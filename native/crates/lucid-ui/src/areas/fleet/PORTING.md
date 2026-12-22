@@ -335,7 +335,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 
 ### Agents: rail and store (#1005, `port/ui-fleet-agents`)
 
-65 rows, 63 done, 2 left.
+65 rows, 60 done, 5 left.
 
 - FLEET-293: done (`agents_list_merges_sources_and_remembers_the_view`); left: view not kept across app restarts
 - FLEET-294: left: no first-run signal reaches an area
@@ -365,7 +365,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-318: done (`agents_activate_refusal_reopens_the_module_with_the_reason`)
 - FLEET-319: done (`agents_activate_refusal_reopens_the_module_with_the_reason`); left: opening Agent Worlds from an area
 - FLEET-320: done (`agents_activate_refusal_reopens_the_module_with_the_reason`)
-- FLEET-321: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
+- FLEET-321: left: the Agents rail entry `row_later("Schedule this Agent")` is still disabled (agents/view.rs); the form opens only from the Builder flyout
 - FLEET-322: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
 - FLEET-323: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
 - FLEET-324: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
@@ -386,11 +386,11 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-339: done, no direct test (Back)
 - FLEET-340: done (`agents_remove_hides_and_undo_restores`)
 - FLEET-341: done (`agents_remove_hides_and_undo_restores`)
-- FLEET-502: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
+- FLEET-502: left: the Agents rail entry `row_later("Schedule this Agent")` is still disabled (agents/view.rs); the form opens only from the Builder flyout
 - FLEET-506: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
 - FLEET-509: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
 - FLEET-512: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
-- FLEET-513: done in the Builder Schedule flyout (`schedule_agent_*`, `schedule_this_agent_posts_one_armed_job`); left: opening it from the Agents rail menu
+- FLEET-513: left: the Agents rail entry `row_later("Schedule this Agent")` is still disabled (agents/view.rs); the form opens only from the Builder flyout
 - FLEET-570: done (`store::*` tests ported from `agents_store.test.ts`)
 - FLEET-571: done (`load_doc`/`save_doc` tests); left: nothing survives an app restart (no store)
 - FLEET-572: done (`store::*` tests ported from `agents_store.test.ts`)
@@ -649,8 +649,8 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 
 - Total FLEET rows: 798
 - Taken: 562
-- Done: 396
-- Left: 166
+- Done: 393
+- Left: 169
 - Not taken (other owners): 236
 
 ## Port notes
