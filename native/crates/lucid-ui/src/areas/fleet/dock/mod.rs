@@ -34,7 +34,7 @@ use super::{Fleet, wire};
 use crate::areas::{AreaCtx, EngineCall};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-pub(super) use ui::{body, header_controls, overlays, pill, tabs};
+pub(super) use ui::{body, header_controls, overlays, pill, settle, tabs};
 
 /// `BOARDS_MAX`.
 const BOARDS_MAX: usize = 24;
