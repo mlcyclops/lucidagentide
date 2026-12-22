@@ -464,7 +464,11 @@ impl EngineRun {
     /// `endRun`: stop the engine tree; the run is marked clean only when the stop is verified.
     pub(crate) fn end(&mut self) -> bool {
         let report = self.sup.end_run();
-        if report.verified {
+        // A relaunch may already own the ledger (the instance lock goes first): never clobber it.
+        let still_ours = read_ledger_text(&self.ledger_path)
+            .and_then(|t| RunLedger::parse(&t))
+            .is_some_and(|l| l.main_pid == self.ledger.main_pid);
+        if report.verified && still_ours {
             write_ledger(&self.ledger_path, &self.ledger.clone().mark_clean());
         }
         report.verified
@@ -645,7 +649,15 @@ mod tests {
         assert!(why.contains("could not be started"), "{why}");
         assert!(why.contains("spawn failed"), "{why}");
         assert!(why.contains(&format!("Port: {}", l.port)), "{why}");
+        // A relaunch took the ledger over: ending this run must not mark the new one clean.
+        let path = run_ledger_path(&l.user_data);
+        let theirs = RunLedger::fresh(std::process::id() + 1, 1.0, l.port, "x");
+        assert!(write_ledger(&path, &theirs));
         assert!(run.end());
+        assert_eq!(
+            RunLedger::parse(&read_ledger_text(&path).expect("ledger")),
+            Some(theirs)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
