@@ -4,3 +4,5 @@
 //! `lucid-ui`: one module tree per feature area of the UI.
 //!
 //! Replaces the rest of `desktop/renderer/` (ADR-R001). Empty until its port unit lands.
+
+pub mod areas;

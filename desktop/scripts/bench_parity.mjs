@@ -18,8 +18,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evictDir } from "./bench_parity/cold.mjs";
-import { groupMembers, killIfSame, listTree, snapshot, startTimeOf, TreeSampler } from "./bench_parity/proc.mjs";
-import { SCHEMA, validateResult } from "./bench_parity/schema.mjs";
+import { groupMembers, killIfSame, listTree, sampleProblem, snapshot, startTimeOf, TreeSampler } from "./bench_parity/proc.mjs";
+import { frameSkips, SCHEMA, validateResult } from "./bench_parity/schema.mjs";
 import { installedBytes, packageSizes } from "./bench_parity/size.mjs";
 import { hostSpecs, loadAvg } from "./bench_parity/specs.mjs";
 import { droppedFrames, summarize } from "./bench_parity/stats.mjs";
@@ -305,7 +305,7 @@ async function sampleWindow(app, seconds) {
 
 /** A sample window in which the app died or the tree could not be read produces no sample. */
 function assertHealthy(app, tag, snap, win) {
-  const why = app.exited ? "the app exited" : snap && snap.processes === 0 ? "the process tree read back empty" : snap && snap.unreadable > 2 ? snap.unreadable + " tree members were unreadable" : win && win.emptyTicks > 0 ? "the tree was empty during " + win.emptyTicks + " ticks" : null;
+  const why = sampleProblem(app, snap, win);
   if (why) throw new Error(tag + ": invalid sample window, " + why);
 }
 
@@ -389,10 +389,10 @@ function frameMetrics(ctx, prefix, iv, warm) {
 
 async function phaseViews(ctx) {
   const { o, store } = ctx;
-  restoreTemplate(ctx);
   for (let i = 0; i < total(o); i++) {
     const warm = i < o.warmups;
     log("views launch", i + 1, "of", total(o));
+    restoreTemplate(ctx); // the app persists view state (Visualize view and style); every launch starts from the template
     const tag = "views-" + i;
     const { app, session } = await startApp(ctx, { cold: false, tag, wantDriver: true });
     try {
@@ -412,23 +412,29 @@ async function phaseViews(ctx) {
         sampler.tick(); // baseline
         const tick = setInterval(() => sampler.tick(), 1000);
         let iv;
-        try { iv = await session.sampleFrames(o.frameSeconds); } finally { clearInterval(tick); }
+        try {
+          if (ctx.caps.frames) iv = await session.sampleFrames(o.frameSeconds);
+          else await sleep(o.frameSeconds * 1000); // same CPU window, no frame timing
+        } finally { clearInterval(tick); }
         sampler.tick();
         const res = sampler.result();
         const snap = snapshot(app.pid);
         assertHealthy(app, tag + " " + v.id, snap, res);
         await session.closeView(v.id);
         await sleep(5000);
-        const afterClose = snapshot(app.pid).pssKb;
+        const closeSnap = snapshot(app.pid);
+        assertHealthy(app, tag + " " + v.id + " after close", closeSnap); // an app that quit is not freed memory
+        const afterClose = closeSnap.pssKb;
         const d = { needsDriver: true, warm };
         store.add(id + "open_ms", "ms", openMs, d);
-        frameMetrics(ctx, id, iv, warm);
+        if (iv) frameMetrics(ctx, id, iv, warm);
+        else for (const s of frameSkips(id, ctx.caps)) store.skip(s.id, s.reason);
         store.add(id + "pss_open_delta_kb", "kB", afterOpen - before, d);
         store.add(id + "pss_close_delta_kb", "kB", afterClose - before, d);
         store.add(id + "cpu_pct", "percent", res.cpuPct, d);
         if (res.gpuCpuPct === null) store.skip(id + "gpu_cpu_pct", "no process with --type=gpu-process in the tree of " + o.label);
         else store.add(id + "gpu_cpu_pct", "percent", res.gpuCpuPct, d);
-        if (!warm) (store.raw.frames[v.id] ??= []).push(iv);
+        if (!warm && iv) (store.raw.frames[v.id] ??= []).push(iv);
       }
     } finally {
       await stopApp(app, session);

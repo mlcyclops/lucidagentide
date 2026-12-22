@@ -7,12 +7,19 @@ export const IDLE_METRICS = ["idle.rss_kb", "idle.pss_kb", "idle.cpu_pct", "idle
 const UNITS = new Set(["ms", "kB", "percent", "count", "per_s", "bytes"]);
 
 const STARTUP = ["window_shown_ms", "first_paint_ms", "interactive_ms", "engine_ready_ms"];
+export const FRAME_METRICS = ["frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "frames"];
+
+/** Skip entries for the frame metrics under prefix when the driver has no frame timing; [] when it has. */
+export function frameSkips(prefix, caps) {
+  if (caps.frames) return [];
+  return FRAME_METRICS.map((m) => ({ id: prefix + m, reason: "the driver reports no frame timing (capabilities.frames is false)" }));
+}
 
 export function REQUIRED_METRICS(driverName, viewIds = []) {
   const startup = (kinds) => ["cold", "warm"].flatMap((t) => kinds.map((k) => "startup." + t + "." + k));
   if (driverName !== "electron") return [...startup(["window_shown_ms", "engine_ready_ms"]), ...IDLE_METRICS];
   const views = viewIds.flatMap((v) =>
-    ["open_ms", "frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "frames", "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"].map((m) => "view." + v + "." + m),
+    ["open_ms", ...FRAME_METRICS, "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"].map((m) => "view." + v + "." + m),
   );
   return [
     ...startup(STARTUP),
