@@ -7,7 +7,6 @@
 //! not ported yet and shows the shared "not ported yet" state.
 
 pub mod dock;
-pub mod json;
 
 use super::{Area, AreaId, NotPorted};
 

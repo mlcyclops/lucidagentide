@@ -16,7 +16,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use super::json::{Json, parse_json};
+use serde_json::Value;
 
 /// localStorage key the Electron app persists [`DockState`] under; the Rust shell keeps the same key.
 pub const STORAGE_KEY: &str = "lucid.asklucid.dock.v1";
@@ -212,24 +212,18 @@ pub struct RawDockState {
 
 impl RawDockState {
     /// Reads the fields of a JSON value; anything that is not an object gives the empty state.
-    pub fn from_json(v: &Json) -> Self {
-        let num = |k: &str| match v.get(k) {
-            Some(Json::Num(n)) => Some(*n),
-            _ => None,
-        };
+    pub fn from_json(v: &Value) -> Self {
+        let num = |k: &str| v.get(k).and_then(Value::as_f64);
         Self {
-            mode: match v.get("mode") {
-                Some(Json::Str(s)) => Some(s.clone()),
-                _ => None,
-            },
-            minimized: matches!(v.get("minimized"), Some(Json::Bool(true))),
+            mode: v.get("mode").and_then(Value::as_str).map(str::to_owned),
+            minimized: matches!(v.get("minimized"), Some(Value::Bool(true))),
             w: num("w"),
             hb: num("hb"),
             fx: num("fx"),
             fy: num("fy"),
             fw: num("fw"),
             fh: num("fh"),
-            fp: v.get("fp").map(|f| matches!(f, Json::Bool(true))),
+            fp: v.get("fp").map(|f| matches!(f, Value::Bool(true))),
         }
     }
 }
@@ -425,15 +419,48 @@ pub fn normalize_dock_state(s: &RawDockState, vp: Viewport) -> DockState {
 
 /// State from stored text; missing or malformed text gives the defaults.
 pub fn parse_dock_state(text: Option<&str>, vp: Viewport) -> DockState {
-    let raw = text
-        .filter(|t| !t.is_empty())
-        .and_then(|t| parse_json(t).ok());
+    let raw = text.filter(|t| !t.is_empty()).and_then(|t| {
+        serde_json::from_str::<Value>(t)
+            .or_else(|_| serde_json::from_str::<Value>(&null_overflows(t)))
+            .ok()
+    });
     normalize_dock_state(
         &raw.as_ref()
             .map(RawDockState::from_json)
             .unwrap_or_default(),
         vp,
     )
+}
+
+/// `text` with every number literal that overflows `f64` (`1e400`) replaced by `null`.
+// quirk: `JSON.parse` reads `1e400` as Infinity where serde_json refuses the whole text. Every
+// field goes through `num`, which treats a non-finite number as absent, so `null` reads the same.
+fn null_overflows(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut in_str = false;
+    while let Some(c) = rest.chars().next() {
+        if in_str {
+            let n = if c == '\\' { 2 } else { 1 };
+            let end = rest.char_indices().nth(n).map_or(rest.len(), |(i, _)| i);
+            in_str = c != '"';
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+        } else if c == '-' || c.is_ascii_digit() {
+            let end = rest
+                .find(|ch: char| !matches!(ch, '0'..='9' | '-' | '+' | '.' | 'e' | 'E'))
+                .unwrap_or(rest.len());
+            let lit = &rest[..end];
+            let inf = lit.parse::<f64>().is_ok_and(f64::is_infinite);
+            out.push_str(if inf { "null" } else { lit });
+            rest = &rest[end..];
+        } else {
+            in_str = c == '"';
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// The stored text of a state, byte-identical to the Electron app's `JSON.stringify`.

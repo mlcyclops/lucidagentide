@@ -11,7 +11,7 @@ use lucid_ui::areas::ask_lucid::dock::{
     page_zoom, parse_dock_state, place_float, reserved_inside, reserves_space, resize_float,
     serialize_dock_state, settle_rows, snap_zone,
 };
-use lucid_ui::areas::ask_lucid::json::{Json, parse_json};
+use serde_json::{Map, Value as Json};
 
 const GOLDEN: &str = include_str!("../../../fixtures/lucid-ui/ask_lucid/dock_golden.json");
 
@@ -20,24 +20,25 @@ fn at<'a>(v: &'a Json, k: &str) -> &'a Json {
 }
 
 fn n(v: &Json) -> f64 {
-    match v {
-        Json::Num(n) => *n,
-        other => panic!("expected number, got {other:?}"),
-    }
+    v.as_f64()
+        .unwrap_or_else(|| panic!("expected number, got {v:?}"))
 }
 
 fn opt_n(v: Option<&Json>) -> Option<f64> {
-    match v {
-        Some(Json::Num(n)) => Some(*n),
-        _ => None,
-    }
+    v.and_then(Json::as_f64)
 }
 
 fn opt_s(v: &Json) -> Option<&str> {
-    match v {
-        Json::Str(s) => Some(s),
-        _ => None,
-    }
+    v.as_str()
+}
+
+/// A number as `JSON.stringify` writes it: non-finite values become `null`.
+fn num(v: f64) -> Json {
+    serde_json::Number::from_f64(v).map_or(Json::Null, Json::Number)
+}
+
+fn jstr(v: impl Into<String>) -> Json {
+    Json::String(v.into())
 }
 
 fn vp(v: &Json) -> Viewport {
@@ -75,45 +76,46 @@ fn gbox(v: &Json) -> GenieBox {
 }
 
 fn obj(kv: &[(&str, Json)]) -> Json {
-    Json::Obj(
+    Json::Object(
         kv.iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
-            .collect(),
+            .collect::<Map<_, _>>(),
     )
 }
 
 fn rect_json(r: Rect) -> Json {
     obj(&[
-        ("x", Json::Num(r.x)),
-        ("y", Json::Num(r.y)),
-        ("w", Json::Num(r.w)),
-        ("h", Json::Num(r.h)),
+        ("x", num(r.x)),
+        ("y", num(r.y)),
+        ("w", num(r.w)),
+        ("h", num(r.h)),
     ])
 }
 
 fn state_json(s: &DockState) -> Json {
     obj(&[
-        ("mode", Json::Str(s.mode.to_string())),
+        ("mode", jstr(s.mode.to_string())),
         ("minimized", Json::Bool(s.minimized)),
-        ("w", Json::Num(s.w)),
-        ("hb", Json::Num(s.hb)),
-        ("fx", Json::Num(s.fx)),
-        ("fy", Json::Num(s.fy)),
-        ("fw", Json::Num(s.fw)),
-        ("fh", Json::Num(s.fh)),
+        ("w", num(s.w)),
+        ("hb", num(s.hb)),
+        ("fx", num(s.fx)),
+        ("fy", num(s.fy)),
+        ("fw", num(s.fw)),
+        ("fh", num(s.fh)),
         ("fp", Json::Bool(s.fp)),
     ])
 }
 
-/// Structural equality; object key order does not matter.
+/// Structural equality; numbers compare as `f64` (serde keeps `3` and `3.0` apart).
 fn same(a: &Json, b: &Json) -> bool {
     match (a, b) {
-        (Json::Obj(x), Json::Obj(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))
+        (Json::Object(x), Json::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
         }
-        (Json::Arr(x), Json::Arr(y)) => {
+        (Json::Array(x), Json::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same(v, w))
         }
+        (Json::Number(x), Json::Number(y)) => x.as_f64() == y.as_f64(),
         _ => a == b,
     }
 }
@@ -121,14 +123,14 @@ fn same(a: &Json, b: &Json) -> bool {
 fn run(fun: &str, a: &[Json]) -> Json {
     let gap = |i: usize| a.get(i).map_or(16.0, n);
     match fun {
-        "clampRight" => Json::Num(clamp_right(opt_n(Some(&a[0])), vp(&a[1]))),
-        "clampBottom" => Json::Num(clamp_bottom(opt_n(Some(&a[0])), vp(&a[1]))),
+        "clampRight" => num(clamp_right(opt_n(Some(&a[0])), vp(&a[1]))),
+        "clampBottom" => num(clamp_bottom(opt_n(Some(&a[0])), vp(&a[1]))),
         "clampFloat" => rect_json(clamp_float(raw_rect(&a[0]), vp(&a[1]))),
         "defaultFloat" => rect_json(default_float(rect(&a[0]), vp(&a[1]), gap(2))),
         "placeFloat" => place_float(rect(&a[0]), n(&a[1]), vp(&a[2]), n(&a[3]), gap(4))
             .map_or(Json::Null, rect_json),
         "settleRows" => {
-            let Json::Arr(rows) = &a[1] else {
+            let Json::Array(rows) = &a[1] else {
                 panic!("rows")
             };
             let rows: Vec<Row> = rows
@@ -152,15 +154,15 @@ fn run(fun: &str, a: &[Json]) -> Json {
             vp(&a[1]),
         )),
         "parseDockState" => state_json(&parse_dock_state(opt_s(&a[0]), vp(&a[1]))),
-        "serializeDockState" => Json::Str(serialize_dock_state(&dock_state(&a[0]))),
+        "serializeDockState" => jstr(serialize_dock_state(&dock_state(&a[0]))),
         "snapZone" => match snap_zone(
             n(&a[0]),
             n(&a[1]),
             vp(&a[2]),
             a.get(3).map_or(DOCK_LIMITS.snap, n),
         ) {
-            Some(SnapEdge::Right) => Json::Str("right".into()),
-            Some(SnapEdge::Bottom) => Json::Str("bottom".into()),
+            Some(SnapEdge::Right) => jstr("right"),
+            Some(SnapEdge::Bottom) => jstr("bottom"),
             None => Json::Null,
         },
         "resizeFloat" => rect_json(resize_float(
@@ -180,8 +182,8 @@ fn run(fun: &str, a: &[Json]) -> Json {
                 ("bottom", Json::Bool(r.bottom)),
             ])
         }
-        "pageZoom" => Json::Num(page_zoom(opt_s(&a[0]))),
-        "reservedInside" => Json::Num(reserved_inside(n(&a[0]), n(&a[1]))),
+        "pageZoom" => num(page_zoom(opt_s(&a[0]))),
+        "reservedInside" => num(reserved_inside(n(&a[0]), n(&a[1]))),
         "genieAllowed" => {
             let load = match &a[0] {
                 Json::Null => None,
@@ -193,7 +195,7 @@ fn run(fun: &str, a: &[Json]) -> Json {
             Json::Bool(genie_allowed(load, a[1] == Json::Bool(true)))
         }
         "genieFrames" => genie_frames(gbox(&a[0]), gbox(&a[1])).map_or(Json::Null, |fr| {
-            Json::Arr(fr.iter().map(frame_json).collect())
+            Json::Array(fr.iter().map(frame_json).collect())
         }),
         other => panic!("unknown fn {other}"),
     }
@@ -217,29 +219,29 @@ fn dock_state(s: &Json) -> DockState {
 
 fn frame_json(f: &lucid_ui::areas::ask_lucid::dock::GenieFrame) -> Json {
     let mut kv = vec![
-        ("offset", Json::Num(f.offset)),
-        ("transformOrigin", Json::Str(GENIE_TRANSFORM_ORIGIN.into())),
-        ("transform", Json::Str(f.transform.clone())),
-        ("clipPath", Json::Str(f.clip_path.clone())),
-        ("opacity", Json::Num(f.opacity)),
+        ("offset", num(f.offset)),
+        ("transformOrigin", jstr(GENIE_TRANSFORM_ORIGIN)),
+        ("transform", jstr(f.transform.clone())),
+        ("clipPath", jstr(f.clip_path.clone())),
+        ("opacity", num(f.opacity)),
     ];
     if let Some(e) = f.easing {
-        kv.push(("easing", Json::Str(e.into())));
+        kv.push(("easing", jstr(e)));
     }
     obj(&kv)
 }
 
 #[test]
 fn golden_cases_match_typescript() {
-    let golden = parse_json(GOLDEN).expect("golden parses");
-    let Some(Json::Arr(cases)) = golden.get("cases") else {
+    let golden: Json = serde_json::from_str(GOLDEN).expect("golden parses");
+    let Some(Json::Array(cases)) = golden.get("cases") else {
         panic!("no cases")
     };
     assert!(cases.len() > 3000, "only {} cases", cases.len());
     let mut fails = Vec::new();
     for c in cases {
         let fun = opt_s(at(c, "fn")).expect("fn");
-        let Json::Arr(args) = at(c, "args") else {
+        let Json::Array(args) = at(c, "args") else {
             panic!("args")
         };
         let got = run(fun, args);
