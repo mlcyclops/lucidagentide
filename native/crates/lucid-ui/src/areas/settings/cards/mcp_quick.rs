@@ -205,6 +205,12 @@ impl Quick {
             format!("Authorized by {who}")
         };
         one_line_label(ui, &src);
+        if self.org_unknown {
+            note(
+                ui,
+                "Couldn't load your organization's server list, so Connect is off.",
+            );
+        }
         let mut cats: Vec<&str> = Vec::new();
         for e in entries {
             if !cats.contains(&e.category.as_str()) {

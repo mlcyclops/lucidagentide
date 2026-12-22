@@ -575,9 +575,9 @@ impl Personal {
             Some(Todo::Toast(t)) => ctx.toast(t),
             Some(Todo::Send(act, path, body)) => {
                 self.confirm = None;
-                // The original rebuilds the form on a lock or a switch, so nothing typed
+                // The original rebuilds the form on a lock, a switch or a destroy, so nothing typed
                 // survives to unlock a store later.
-                if matches!(act, Act::Lock | Act::CuiLock | Act::Scope) {
+                if matches!(act, Act::Lock | Act::CuiLock | Act::Scope | Act::Destroy) {
                     self.pass.clear();
                     self.cui_pass.clear();
                     self.change = Default::default();
@@ -939,7 +939,7 @@ mod tests {
     fn a_switch_or_lock_forgets_typed_passphrases() {
         let requests = Requests::default();
         let ctx = AreaCtx::new(lucid_dark(), &requests, &NoEngine);
-        for act in [Act::Scope, Act::Lock, Act::CuiLock] {
+        for act in [Act::Scope, Act::Lock, Act::CuiLock, Act::Destroy] {
             let mut p = Personal {
                 cui_pass: "cui secret".to_owned(),
                 ..Personal::default()
