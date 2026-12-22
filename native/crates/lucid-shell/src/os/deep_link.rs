@@ -7,6 +7,7 @@
 
 use std::io;
 use std::path::Path;
+#[cfg(not(target_os = "macos"))]
 use std::process::Command;
 
 /// The standard build's scheme. Creator claims `lucid-creator`, never this one.
