@@ -144,7 +144,7 @@ fn tile(ui: &mut Ui, rect: Rect, t: &Tile<'_>, pref: &str) -> Response {
             r,
             CornerRadius::same(4),
             col,
-            Stroke::new(1.0, vis.widgets.noninteractive.bg_stroke.color),
+            Stroke::new(1.0, vis.weak_text_color().gamma_multiply(0.6)),
             StrokeKind::Inside,
         );
     }
@@ -252,7 +252,13 @@ fn season_row(ui: &mut Ui, r: &Row<'_>, role: Role) -> Response {
         let x = inner.left() + f32::from(i) * (chip + 3.0);
         let cr = Rect::from_min_size(egui::pos2(x, inner.top() + 1.0), vec2(chip, chip));
         if let Some(col) = parse_color(c) {
-            p.rect_filled(cr, CornerRadius::same(3), col);
+            p.rect(
+                cr,
+                CornerRadius::same(3),
+                col,
+                Stroke::new(1.0, vis.weak_text_color().gamma_multiply(0.6)),
+                StrokeKind::Inside,
+            );
         } else {
             p.rect_stroke(
                 cr,
