@@ -49,6 +49,14 @@ struct Envelope<T> {
     data: Option<T>,
 }
 
+/// The `postReply` reading: `ok`, `data`, `error`, all optional.
+#[derive(serde::Deserialize)]
+struct Reply {
+    ok: Option<bool>,
+    data: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
 /// An error body: `{ error }`, read only to word an [`ApiError::Status`].
 #[derive(serde::Deserialize)]
 struct ErrorBody {
@@ -81,21 +89,73 @@ impl Client {
         &self.base
     }
 
-    pub(crate) fn get(&self, path: &str) -> reqwest::RequestBuilder {
+    /// A `GET path` with the token, for routes the typed helpers do not fit (custom headers, streams).
+    pub fn get(&self, path: &str) -> reqwest::RequestBuilder {
         self.authed(self.http.get(format!("{}{path}", self.base)))
     }
 
-    pub(crate) fn post(
+    /// A `POST path` with the token, JSON content type, the engine's Origin and `body` as JSON.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Decode`] when `body` cannot be serialized.
+    pub fn post(
         &self,
         path: &str,
         body: &impl Serialize,
     ) -> Result<reqwest::RequestBuilder, ApiError> {
         let bytes = serde_json::to_vec(body).map_err(ApiError::Decode)?;
-        Ok(self
-            .authed(self.http.post(format!("{}{path}", self.base)))
+        Ok(self.post_bytes(path, bytes))
+    }
+
+    /// A `POST path` of raw bytes, still typed `application/json` because the origin guard admits only that on a POST
+    /// (the `/api/worlds/import` convention, `postBytesReply` in `bridge.ts`).
+    pub fn post_bytes(&self, path: &str, bytes: Vec<u8>) -> reqwest::RequestBuilder {
+        self.authed(self.http.post(format!("{}{path}", self.base)))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header(reqwest::header::ORIGIN, &self.base)
-            .body(bytes))
+            .body(bytes)
+    }
+
+    /// `POST path` and the envelope read as `postReply` does: `data` on `{ ok: true, data }`, else
+    /// [`ApiError::Refused`] with the engine's `error`.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Refused`] on a refusal or an `ok` reply without data; transport and decode errors as
+    /// [`Client::get_data`].
+    pub async fn post_reply<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, ApiError> {
+        Self::read_reply(
+            self.post(path, body)?
+                .send()
+                .await
+                .map_err(ApiError::from_reqwest)?,
+        )
+        .await
+    }
+
+    /// The `postReply` reading of a response already sent (see [`Client::post_reply`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::post_reply`].
+    pub async fn read_reply<T: DeserializeOwned>(res: reqwest::Response) -> Result<T, ApiError> {
+        const NO_ANSWER: &str = "The engine did not answer. Try again in a moment.";
+        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        let r: Reply = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        match r {
+            Reply {
+                ok: Some(true),
+                data: Some(d),
+                ..
+            } if !d.is_null() => serde_json::from_value(d).map_err(ApiError::Decode),
+            Reply { error: Some(e), .. } if !e.is_empty() => Err(ApiError::Refused(e)),
+            _ => Err(ApiError::Refused(NO_ANSWER.to_owned())),
+        }
     }
 
     fn authed(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -115,7 +175,7 @@ impl Client {
     /// [`ApiError::Transport`] when the engine cannot be reached; [`ApiError::Decode`] when the body is not the
     /// envelope or `data` is not a `T`.
     pub async fn get_data<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, ApiError> {
-        Self::data(
+        Self::read_data(
             self.get(path)
                 .send()
                 .await
@@ -134,7 +194,7 @@ impl Client {
         path: &str,
         body: &impl Serialize,
     ) -> Result<Option<T>, ApiError> {
-        Self::data(
+        Self::read_data(
             self.post(path, body)?
                 .send()
                 .await
@@ -144,7 +204,11 @@ impl Client {
     }
 
     /// `GET path` bounded by `timeout`, failing on a non-2xx status (`chatStatus`, the recovery probes).
-    pub(crate) async fn get_checked<T: DeserializeOwned>(
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Status`] on a non-2xx answer, [`ApiError::Timeout`], else as [`Client::get_data`].
+    pub async fn get_checked<T: DeserializeOwned>(
         &self,
         path: &str,
         timeout: Duration,
@@ -155,11 +219,15 @@ impl Client {
             .send()
             .await
             .map_err(ApiError::from_reqwest)?;
-        Self::data(Self::checked(res).await?).await
+        Self::read_data(Self::check_status(res).await?).await
     }
 
     /// `POST path` bounded by `timeout`, failing on a non-2xx status (`cancelChat`).
-    pub(crate) async fn post_checked<T: DeserializeOwned>(
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::get_checked`].
+    pub async fn post_checked<T: DeserializeOwned>(
         &self,
         path: &str,
         body: &impl Serialize,
@@ -171,12 +239,16 @@ impl Client {
             .send()
             .await
             .map_err(ApiError::from_reqwest)?;
-        Self::data(Self::checked(res).await?).await
+        Self::read_data(Self::check_status(res).await?).await
     }
 
     /// `GET path` and the whole body as `T`, for the routes that answer without the envelope (`/api/health`).
-    pub(crate) async fn get_raw<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
-        let res = Self::checked(
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Status`] on a non-2xx answer, else as [`Client::get_data`].
+    pub async fn get_raw<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+        let res = Self::check_status(
             self.get(path)
                 .send()
                 .await
@@ -187,7 +259,12 @@ impl Client {
             .map_err(ApiError::Decode)
     }
 
-    async fn checked(res: reqwest::Response) -> Result<reqwest::Response, ApiError> {
+    /// Pass a 2xx response through; anything else becomes [`ApiError::Status`] with the body's `error`.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Status`] on a non-2xx status.
+    pub async fn check_status(res: reqwest::Response) -> Result<reqwest::Response, ApiError> {
         if res.status().is_success() {
             return Ok(res);
         }
@@ -201,7 +278,14 @@ impl Client {
         Err(ApiError::Status { status, error })
     }
 
-    async fn data<T: DeserializeOwned>(res: reqwest::Response) -> Result<Option<T>, ApiError> {
+    /// The envelope's `data` of a response already sent, without a status check (`getData`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::get_data`].
+    pub async fn read_data<T: DeserializeOwned>(
+        res: reqwest::Response,
+    ) -> Result<Option<T>, ApiError> {
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         Ok(serde_json::from_slice::<Envelope<T>>(&bytes)
             .map_err(ApiError::Decode)?

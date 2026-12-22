@@ -30,6 +30,9 @@ pub enum ApiError {
     /// A bounded call (status, cancel) got no answer in time.
     #[error("the engine did not answer in time")]
     Timeout,
+    /// The engine refused the call and said why (`{ ok: false, error }`), or answered without data.
+    #[error("{0}")]
+    Refused(String),
     /// A turn stream failed with recovery events on; the message is the user-facing line.
     #[error("{0}")]
     Stream(String),
