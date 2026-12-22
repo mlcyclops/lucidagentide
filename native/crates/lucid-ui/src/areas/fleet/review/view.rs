@@ -233,6 +233,14 @@ fn file_head(ui: &mut Ui, p: &Palette, f: &File) {
     }
 }
 
+fn mark_of(kind: RowKind) -> &'static str {
+    match kind {
+        RowKind::Add => "+",
+        RowKind::Del => "-",
+        RowKind::Ctx => " ",
+    }
+}
+
 /// One row: the gutter "+", both line numbers and the code, painted one line.
 fn diff_row(
     ui: &mut Ui,
@@ -244,16 +252,23 @@ fn diff_row(
     acts: &mut Vec<Act>,
 ) -> Rect {
     let (fi, hi, ri) = at;
+    // The row is as wide as its code, so a long line scrolls sideways instead of being cut.
+    let code = ui.painter().layout_no_wrap(
+        format!("{}{}", mark_of(row.kind), row.text),
+        FontId::monospace(11.5),
+        c(p, "txt"),
+    );
+    let need = PLUS_W + 4.0 + NO_W * 2.0 + 4.0 + code.size().x + 8.0;
     let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width().max(400.0), ROW_H), Sense::hover());
+        ui.allocate_exact_size(vec2(ui.available_width().max(need), ROW_H), Sense::hover());
     let in_range =
         |a: &super::Anchor| a.file == fi && a.hunk == hi && (a.from..=a.to).contains(&ri);
     let sel = op.sel.is_some_and(|s| in_range(&s.at));
     let marked = notes.iter().any(|n| n.at.as_ref().is_some_and(in_range));
-    let (tint, mark) = match row.kind {
-        RowKind::Add => (c(p, "green").gamma_multiply(0.12), "+"),
-        RowKind::Del => (c(p, "red").gamma_multiply(0.12), "-"),
-        RowKind::Ctx => (Color32::TRANSPARENT, " "),
+    let tint = match row.kind {
+        RowKind::Add => c(p, "green").gamma_multiply(0.12),
+        RowKind::Del => c(p, "red").gamma_multiply(0.12),
+        RowKind::Ctx => Color32::TRANSPARENT,
     };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0, tint);
@@ -284,11 +299,9 @@ fn diff_row(
         );
         x += NO_W;
     }
-    painter.text(
-        egui::pos2(x + 4.0, y),
-        egui::Align2::LEFT_CENTER,
-        format!("{mark}{}", row.text),
-        font,
+    painter.galley(
+        egui::pos2(x + 4.0, y - code.size().y / 2.0),
+        code,
         c(p, "txt"),
     );
     let shift = ui.input(|i| i.modifiers.shift);
@@ -610,9 +623,7 @@ fn foot(ui: &mut Ui, p: &Palette, o: &Open, notes: &[Note], acts: &mut Vec<Act>)
             }
             // The commit panel (`git_ai_panel.ts`) is not ported: its button shows, disabled.
             ui.add_enabled(false, Button::new("Commit").min_size(vec2(0.0, 26.0)))
-                .on_disabled_hover_text(
-                    "Commit|The commit panel is not ported to the Rust app yet",
-                );
+                .on_disabled_hover_text("The commit panel is not ported to the Rust app yet");
             let tone = if o.tone == super::Tone::Warn {
                 c(p, "amber")
             } else {

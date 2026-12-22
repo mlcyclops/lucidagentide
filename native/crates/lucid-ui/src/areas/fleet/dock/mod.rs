@@ -126,7 +126,9 @@ enum Drag {
 pub(super) struct Dock {
     /// Shown as the pill (`dockState.minimized`).
     minimized: bool,
-    /// The tab row is shut (the handle's arrow).
+    /// The tab row is shut (the handle's arrow). Deliberate: it starts open. The TS starts shut
+    /// unless `lucid.fleetBoardsOpen` says "1"; with no store here, open is what a person who made
+    /// boards wants to see.
     boards_shut: bool,
     /// A board being renamed inline.
     renaming: Option<Rename>,
@@ -296,14 +298,9 @@ fn post(
 pub(super) fn apply(f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
     if let Some(st) = &f.last {
         let ids: Vec<&str> = st.lanes.iter().map(|l| l.id.as_str()).collect();
-        if f.dock
-            .layout
-            .order
-            .iter()
-            .map(String::as_str)
-            .ne(ids.iter().copied())
-            || f.dock.layout.order.len() != ids.len()
-        {
+        // Only a changed lane SET reconciles; a user's reorder is not a change.
+        let order = &f.dock.layout.order;
+        if order.len() != ids.len() || !ids.iter().all(|id| order.iter().any(|o| o == id)) {
             f.dock.layout = layout::reconcile(&f.dock.layout, &ids);
         }
     }

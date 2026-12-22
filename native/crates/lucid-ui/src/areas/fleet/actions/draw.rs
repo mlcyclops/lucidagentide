@@ -16,7 +16,7 @@ use lucid_ui_kit::widgets::{icon_button, tooltip};
 use super::super::lane::Lanes;
 use super::super::model::lane_view_model::{LaneActivity, lane_stages};
 use super::super::wire::Lane;
-use super::{Act, Actions, Ask, RiskModal, rules};
+use super::{Act, Actions, Ask, RiskModal, StopCall, rules};
 use crate::areas::AreaId;
 
 /// How long (s) a card "Next that needs you" brought up stays outlined.
@@ -120,7 +120,9 @@ pub(crate) fn card_tools(
         }
         let run = a.run_of(&lane.id);
         if icon_button(ui, "?", "Check in|Status, turns, last activity, queue depth").clicked() {
+            // `toggleLaneCheckin` builds a fresh card, its ask button ready again.
             run.view.checkin = !run.view.checkin;
+            run.ask = Ask::Ready;
         }
         let (glyph, tip) = if run.view.collapsed {
             ("+", "Expand the agent card")
@@ -218,8 +220,9 @@ pub(crate) fn card_body(
     if live == "dead" || live == "stuck" {
         bar(ui, c(p, "red").gamma_multiply(0.10), |ui| {
             ui.horizontal(|ui| {
-                if live == "stuck" && lane.acts.can_stop_call {
-                    let stopping = a.run_of(&id).stopping_call;
+                let state = a.run_of(&id).stop_call;
+                if live == "stuck" && lane.acts.can_stop_call && state != StopCall::Stopped {
+                    let stopping = state == StopCall::Stopping;
                     let label = if stopping { "Stopping..." } else { "Stop command" };
                     let r = ui.add_enabled(!stopping, Button::new(label).min_size(vec2(0.0, 22.0)));
                     if r.on_hover_text("Ends only the processes this tool call started. The agent is told why and continues.").clicked() {
@@ -231,22 +234,6 @@ pub(crate) fn card_body(
                 }
             });
         });
-    }
-    if let Some(note) = a.run_of(&id).note.clone() {
-        Frame::new()
-            .inner_margin(Margin::symmetric(9, 4))
-            .show(ui, |ui| {
-                ui.add(
-                    Label::new(
-                        RichText::new(format!("\u{2022} {note}"))
-                            .size(11.0)
-                            .color(c(p, "txt-3")),
-                    )
-                    .truncate()
-                    .show_tooltip_when_elided(false),
-                )
-                .on_hover_text(&note);
-            });
     }
     let top = ui.cursor().top() - start;
     ui.add_space((target - top).max(0.0));
@@ -290,7 +277,9 @@ fn checkin(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane, now_ms: f64) 
                 a.push(Act::StatusAsk(lane.id.clone()));
             }
             if mini(ui, "Close").clicked() {
-                a.run_of(&lane.id).view.checkin = false;
+                let run = a.run_of(&lane.id);
+                run.view.checkin = false;
+                run.ask = Ask::Ready;
             }
         });
     });

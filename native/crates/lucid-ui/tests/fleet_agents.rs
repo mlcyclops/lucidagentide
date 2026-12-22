@@ -30,15 +30,27 @@ const SPAWN_REFUSED: &str =
 const FOLDER_MOVED: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-moved","mode":"move","files":[],"unchanged":[],"worktrees":null,"removedOld":true,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
 
 /// Answers each route from a fixed table, synchronously, and records every call.
-#[derive(Debug)]
 struct FakeEngine {
     status: &'static str,
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    /// While true, status polls wait here unanswered.
+    hold_status: bool,
+    held: Mutex<Vec<EngineReply>>,
+}
+
+impl std::fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeEngine")
+    }
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
+        if self.hold_status && call.path == "/api/fleet/status" {
+            self.held.lock().expect("lock").push(reply);
+            return;
+        }
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") => self.status,
             (Method::Get, "/api/fleet/boards") => BOARDS,
@@ -79,12 +91,30 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
 
 /// [`harness`] over the given fleet status.
 fn harness_on(theme_id: &str, size: Vec2, status: &'static str) -> Harness<'static, State> {
+    harness_with(theme_id, size, status, Hold::No)
+}
+
+/// Whether status polls wait unanswered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    No,
+    Status,
+}
+
+fn harness_with(
+    theme_id: &str,
+    size: Vec2,
+    status: &'static str,
+    hold: Hold,
+) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
         engine: FakeEngine {
             status,
             calls: Arc::default(),
+            hold_status: hold == Hold::Status,
+            held: Mutex::default(),
         },
         palette,
         applied: false,
@@ -285,6 +315,8 @@ fn agents_activate_refusal_reopens_the_module_with_the_reason() {
     module(&mut h);
     h.run_steps(2);
     h.get_by_label("Start new Fleet session").click();
+    // The user moves on before the refusal lands.
+    pointer_away(&h);
     h.run_steps(4);
     let calls = h.state().engine.calls.lock().expect("lock").clone();
     let spawn = calls
@@ -301,6 +333,7 @@ fn agents_activate_refusal_reopens_the_module_with_the_reason() {
             .iter()
             .any(|t| t == "Starting projects/api in the Fleet")
     );
+    h.run_steps(6);
     h.get_by_label("The engine is at its agent limit right now.");
 }
 
@@ -408,5 +441,62 @@ fn agents_folder_move_relocates_the_agent() {
     assert!(
         h.query_by_label_contains("Moved.").is_some(),
         "the result shows"
+    );
+}
+
+/// Moves the pointer over the grid, away from the rail and any popout.
+fn pointer_away(h: &Harness<'static, State>) {
+    h.event(egui::Event::PointerMoved(egui::pos2(60.0, 500.0)));
+}
+
+#[test]
+fn agents_keyboard_open_module_stays_while_pointer_is_elsewhere() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    pointer_away(&h);
+    h.run_steps(1);
+    tile(&h, "web").focus();
+    h.run_steps(1);
+    h.key_press(Key::Enter);
+    h.run_steps(6);
+    h.get_by_label("Remove from rail");
+}
+
+#[test]
+fn agents_escape_in_rename_discards_the_edit() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    tile(&h, "notes").click();
+    h.run_steps(2);
+    h.get_by_label("Rename").click();
+    h.run_steps(2);
+    h.get_by_label("Agent name").type_text(" box");
+    h.run_steps(1);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("notes box").is_none());
+    assert!(!stored_doc(&h).contains("notes box"));
+    tile(&h, "notes");
+}
+
+#[test]
+fn agents_merge_waits_for_the_first_fleet_poll() {
+    // The status poll has not answered yet; the workspace has.
+    let mut h2 = harness_with("lucid-dark", WIDE, STATUS, Hold::Status);
+    assert_eq!(stored_doc(&h2), "", "merged before the fleet answered");
+    let held: Vec<EngineReply> = std::mem::take(&mut *h2.state().engine.held.lock().expect("lock"));
+    for r in held {
+        r(Ok(STATUS.to_owned()));
+    }
+    h2.state_mut().engine.hold_status = false;
+    h2.run_steps(4);
+    let doc = stored_doc(&h2);
+    // Lane-only folders sit after Main and the recents, not at the top.
+    let at = |p: &str| doc.find(p).unwrap_or_else(|| panic!("{p} in {doc}"));
+    assert!(
+        at("/home/alex/notes") < at("/home/alex/projects/db"),
+        "{doc}"
+    );
+    assert!(
+        doc.starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/projects/api""#),
+        "{doc}"
     );
 }
