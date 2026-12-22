@@ -139,3 +139,90 @@ fn command_palette_filters_and_enter_selects() {
     assert_eq!(*picked, Some("Security"));
     assert!(!pal.is_open());
 }
+
+/// Enter after typing picks the best match, even with the pointer resting over another row
+/// (only a moving pointer selects, as the TS `mousemove`).
+#[test]
+fn command_palette_resting_pointer_does_not_steal_selection() {
+    let pick = |hover: bool| {
+        let mut pal = CommandPalette::default();
+        pal.open();
+        let mut h = Harness::builder()
+            .with_size(vec2(800.0, 600.0))
+            .build_ui_state(
+                |ui, (pal, picked): &mut (CommandPalette, Option<&'static str>)| {
+                    if let Some(a) = pal.show(ui.ctx(), ACTS) {
+                        *picked = Some(a.0);
+                    }
+                },
+                (pal, None),
+            );
+        h.run();
+        if hover {
+            h.get_by_label_contains("New session").hover();
+            h.run();
+        }
+        h.get_by_role(Role::TextInput).type_text("se");
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        h.state().1
+    };
+    assert_eq!(pick(true), pick(false));
+    assert!(pick(false).is_some());
+}
+
+#[test]
+fn command_palette_search_and_secret_field_a11y() {
+    let mut pal = CommandPalette::default();
+    pal.open();
+    let mut h = Harness::builder()
+        .with_size(vec2(800.0, 600.0))
+        .build_ui_state(
+            |ui, pal: &mut CommandPalette| {
+                pal.show(ui.ctx(), ACTS);
+            },
+            pal,
+        );
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Command palette search");
+}
+
+/// A wiped secret cannot be brought back with Ctrl+Z.
+#[test]
+fn secret_field_keeps_no_undo_history() {
+    let mut h = Harness::new_ui_state(
+        |ui, value: &mut String| {
+            super::secret_field(ui, value, "Passphrase");
+        },
+        String::new(),
+    );
+    h.run();
+    h.get_by_role(Role::PasswordInput).type_text("hunter2");
+    h.run();
+    h.state_mut().clear();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().as_str(), "");
+}
+
+#[test]
+fn toasts_carry_alert_or_status_roles() {
+    use super::{ToastOpts, ToastStack, ToastTone};
+    let palette = crate::theme::palettes().first().unwrap();
+    for (tone, role) in [
+        (ToastTone::Danger, Role::Alert),
+        (ToastTone::Warn, Role::Alert),
+        (ToastTone::Ok, Role::Status),
+        (ToastTone::Info, Role::Status),
+    ] {
+        let mut stack = ToastStack::default();
+        stack.push(ToastOpts::new("Heads up", "").tone(tone));
+        let mut h = Harness::builder()
+            .with_size(vec2(800.0, 600.0))
+            .build_ui_state(|ui, s: &mut ToastStack| s.show(ui.ctx(), palette), stack);
+        h.run();
+        h.get_by_role_and_label(role, "Heads up");
+    }
+}
