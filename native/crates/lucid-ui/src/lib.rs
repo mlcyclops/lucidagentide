@@ -7,4 +7,5 @@
 //! [`areas`] holds one module per feature area and the contract they code against.
 
 pub mod areas;
+pub mod engine;
 pub mod shell;

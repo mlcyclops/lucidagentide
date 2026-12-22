@@ -6,7 +6,7 @@
 //! Pure modules (no egui state): [`popover_place`], [`tip_text`], [`toast_stack`], [`ctxmenu`],
 //! [`icons`], [`format`](mod@format), [`scroll_jump`], [`palette_rank`], [`linediff`]. The egui widgets on top
 //! of them: [`button`], [`icon_button`], [`one_line_label`], [`tooltip`], [`text_field`],
-//! [`secret_field`], [`Popover`], [`ToastStack`] and [`CommandPalette`].
+//! [`text_field_hint`], [`secret_field`], [`secret_field_hint`], [`Popover`], [`ToastStack`] and [`CommandPalette`].
 
 pub mod ctxmenu;
 pub mod format;
@@ -28,7 +28,7 @@ mod toast;
 pub use controls::{button, icon_button, one_line_label, tooltip};
 pub use palette::CommandPalette;
 pub use popover::Popover;
-pub use text_field::{secret_field, text_field};
+pub use text_field::{secret_field, secret_field_hint, text_field, text_field_hint};
 pub use toast::{ToastOpts, ToastStack, ToastTone};
 
 #[cfg(test)]

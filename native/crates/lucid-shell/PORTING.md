@@ -257,6 +257,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 - Attention: an item whose `kind` is an inherited object key (`toString`) is dropped, as `KINDS[i.kind] !== true` does.
 - Attention: `seen` takes the highest seq of the reply even when the reply is shown nowhere (unsupported OS), so a later supported tick does not replay it.
 - Run ledger: a missing `engine` key voids the whole ledger (TS `parseEngine(undefined)` returns undefined), while `engine: null` is valid.
+- Run ledger: its own file, `run-state-native.json`. Electron keeps `run-state.json`. Both apps may run at the same time, and with one file each would stop the engine of the other as a leftover. A crashed Electron run is therefore cleaned up by Electron, not by this app. An engine whose recorded main process still runs is never stopped.
 - Run ledger: `appVersion` that is not a string reads back as "" instead of voiding the ledger.
 - `show_in_folder` returns true once asked, even when the file manager fails, as Electron's `showItemInFolder` reports nothing.
 - `admin_bounds` accepts a position only when the title bar lands on a screen, using `x + width > s.x + 40`, `x < s.x + s.width - 40`, `y >= s.y`, `y < s.y + s.height - 40` (all fixture-checked at each edge).

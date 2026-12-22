@@ -1,0 +1,11 @@
+/home/alex/projects/personal/lucidagentide-wt/area-contract2/native/target/debug/build/arrayvec/c6ab5975ee2ad715/out/arrayvec-c6ab5975ee2ad715.d: /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/home/alex/projects/personal/lucidagentide-wt/area-contract2/native/target/debug/build/arrayvec/c6ab5975ee2ad715/out/libarrayvec-c6ab5975ee2ad715.rmeta: /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs:
+/home/alex/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs:
