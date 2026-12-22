@@ -6,6 +6,7 @@
 pub mod composer;
 pub mod events;
 pub mod images;
+mod jsnum;
 pub mod queue;
 pub mod stop_guard;
 pub mod transcript;

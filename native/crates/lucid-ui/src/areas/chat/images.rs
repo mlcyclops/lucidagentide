@@ -36,7 +36,8 @@ pub struct ParsedDataUrl<'a> {
 
 /// JS `String.prototype.trim`: Unicode whitespace plus the BOM.
 fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    // JS `trim` strips White_Space minus U+0085, plus U+FEFF.
+    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
 /// Strip an ASCII prefix case-insensitively.
@@ -99,13 +100,6 @@ pub struct ImageBlockRef<'a> {
 }
 
 impl<'a> ImageBlockRef<'a> {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "wired when the chat view renders tool images; drop this then"
-        )
-    )]
     fn from_json(block: &'a Json) -> Self {
         let field = |k: &str| block.get(k).and_then(Json::as_str);
         Self {
@@ -138,13 +132,6 @@ pub fn image_block_to_data_url(block: ImageBlockRef<'_>) -> Option<String> {
 
 /// The inner image block of a content item, bare (`{type:"image"}`) or ACP-wrapped
 /// (`{type:"content", content:{type:"image"}}`).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired when the chat view renders tool images; drop this then"
-    )
-)]
 fn as_image_block(item: &Json) -> Option<&Json> {
     let kind = item.get("type").and_then(Json::as_str)?;
     if kind == "image" {
@@ -158,14 +145,7 @@ fn as_image_block(item: &Json) -> Option<&Json> {
 /// Non-image parts, malformed blocks and disallowed mimes are dropped; count and size are capped.
 /// A non-array yields nothing.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired when the chat view renders tool images; drop this then"
-    )
-)]
-pub(crate) fn extract_tool_images(content: &Json) -> Vec<ChatImage> {
+pub fn extract_tool_images(content: &Json) -> Vec<ChatImage> {
     let mut out = Vec::new();
     for item in content.as_array().map_or(&[][..], Vec::as_slice) {
         if out.len() >= MAX_TOOL_IMAGES {
@@ -451,6 +431,11 @@ mod tests {
                 assert_eq!(
                     Some(g.data_url.as_str()),
                     w.get("dataUrl").and_then(Json::as_str)
+                );
+                assert_eq!(Some(g.mime_type), w.get("mimeType").and_then(Json::as_str));
+                assert_eq!(
+                    u64::try_from(g.bytes).ok(),
+                    w.get("bytes").and_then(Json::as_u64)
                 );
             }
         }
