@@ -1,8 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Red-state skeleton: signatures only. Port of desktop/update_schedule.ts (clock injected, as in TS).
-#![allow(unused_variables)]
+// Port of desktop/update_schedule.ts (clock injected, as in TS).
+
+use crate::js::{js_number, js_sign};
+use std::cmp::Ordering;
 
 pub const CHECK_INTERVAL_MS: i64 = 4 * 3_600_000;
 pub const SNOOZE_MS: i64 = 24 * 3_600_000;
@@ -22,47 +24,138 @@ pub enum PromptChoice {
     Dismiss,
 }
 
+struct Ver<'a> {
+    core: Vec<f64>,
+    pre: Vec<&'a str>,
+}
+
+fn split(v: &str) -> Ver<'_> {
+    let v = v.strip_prefix('v').unwrap_or(v);
+    let v = v.split('+').next().unwrap_or("");
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, p),
+        None => (v, ""),
+    };
+    let num = |n: &str| {
+        let x = js_number(n);
+        if x.is_nan() { 0.0 } else { x }
+    };
+    Ver {
+        core: core.split('.').map(num).collect(),
+        pre: if pre.is_empty() {
+            vec![]
+        } else {
+            pre.split('.').collect()
+        },
+    }
+}
+
+fn is_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Semver-ish order: -1, 0 or 1. Mirrors the TS parsing quirks (see PORTING.md).
 pub fn compare_versions(a: &str, b: &str) -> i32 {
-    unimplemented!()
+    let (x, y) = (split(a), split(b));
+    for i in 0..x.core.len().max(y.core.len()) {
+        let d = x.core.get(i).copied().unwrap_or(0.0) - y.core.get(i).copied().unwrap_or(0.0);
+        if d != 0.0 && !d.is_nan() {
+            return js_sign(d);
+        }
+    }
+    if x.pre.is_empty() || y.pre.is_empty() {
+        return match y.pre.len().cmp(&x.pre.len()) {
+            Ordering::Less => -1,
+            Ordering::Equal => 0,
+            Ordering::Greater => 1,
+        };
+    }
+    for i in 0..x.pre.len().max(y.pre.len()) {
+        let (p, q) = (x.pre.get(i), y.pre.get(i));
+        let (p, q) = match (p, q) {
+            (Some(p), Some(q)) => (*p, *q),
+            (p, _) => return if p.is_none() { -1 } else { 1 },
+        };
+        if p == q {
+            continue;
+        }
+        let (pn, qn) = (is_digits(p), is_digits(q));
+        if pn && qn {
+            return js_sign(js_number(p) - js_number(q));
+        }
+        if pn != qn {
+            return if pn { -1 } else { 1 };
+        }
+        return if p.encode_utf16().lt(q.encode_utf16()) {
+            -1
+        } else {
+            1
+        };
+    }
+    0
 }
 
 pub struct UpdateSchedule {
-    // Impl owns the fields (boxed clock + state).
+    now: Box<dyn Fn() -> i64>,
+    checked_at: Option<i64>,
+    pending: Option<String>,
+    open: bool,
+    downloading: bool,
+    snoozed_until: i64,
 }
 
 impl UpdateSchedule {
     pub fn new(now: impl Fn() -> i64 + 'static) -> Self {
-        unimplemented!()
+        Self {
+            now: Box::new(now),
+            checked_at: None,
+            pending: None,
+            open: false,
+            downloading: false,
+            snoozed_until: 0,
+        }
     }
     pub fn should_check(&self, trigger: CheckTrigger) -> bool {
-        unimplemented!()
+        trigger != CheckTrigger::Timer
+            || self
+                .checked_at
+                .is_none_or(|c| (self.now)() - c >= CHECK_INTERVAL_MS)
     }
     pub fn note_checked(&mut self) {
-        unimplemented!()
+        self.checked_at = Some((self.now)());
     }
     pub fn next_check_in_ms(&self) -> i64 {
-        unimplemented!()
+        self.checked_at
+            .map_or(0, |c| (CHECK_INTERVAL_MS - ((self.now)() - c)).max(0))
     }
     pub fn offer_pending(&mut self, version: &str) -> bool {
-        unimplemented!()
+        if let Some(p) = &self.pending
+            && compare_versions(version, p) <= 0
+        {
+            return false;
+        }
+        self.pending = Some(version.to_string());
+        true
     }
     pub fn pending(&self) -> Option<&str> {
-        unimplemented!()
+        self.pending.as_deref()
     }
     pub fn can_prompt(&self, manual: bool) -> bool {
-        unimplemented!()
+        !self.open && !self.downloading && (manual || (self.now)() >= self.snoozed_until)
     }
     pub fn prompt_opened(&mut self) {
-        unimplemented!()
+        self.open = true;
     }
     pub fn prompt_closed(&mut self, choice: PromptChoice) {
-        unimplemented!()
+        self.open = false;
+        if choice == PromptChoice::Later {
+            self.snoozed_until = (self.now)() + SNOOZE_MS;
+        }
     }
     pub fn download_started(&mut self) {
-        unimplemented!()
+        self.downloading = true;
     }
     pub fn download_ended(&mut self) {
-        unimplemented!()
+        self.downloading = false;
     }
 }

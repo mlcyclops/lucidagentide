@@ -7,7 +7,7 @@ license = "BUSL-1.1"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 regex = "1"
 
 [workspace]

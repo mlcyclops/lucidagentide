@@ -6,6 +6,7 @@
 pub mod code_graph;
 pub mod design_doc;
 pub mod git_broker;
+pub(crate) mod js;
 pub mod symbol_graph;
 pub mod update_progress;
 pub mod update_schedule;

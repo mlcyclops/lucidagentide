@@ -13,6 +13,7 @@ Cargo.toml goes away once it joins `native/Cargo.toml`).
 | --- | --- |
 | serde (derive) | graph and plan types serialize to the same JSON shape as the TS objects (persisted `.omp/*.json`, differential compare) |
 | serde_json (`float_roundtrip`) | read/write those files; `float_roundtrip` so f64 values in the fixture round-trip bit-exactly |
+| serde_json `preserve_order` | `workspace_setup` lists `package.json` scripts in file order (`Object.keys`); without it serde_json sorts keys. Pulls in `indexmap` |
 | regex | `git_broker` config allowlist, `code_graph` specifier scan: the TS source is regex based, a port keeps the same patterns |
 
 Dev: none (temp dirs are hand-rolled in `tests/common/mod.rs`).
@@ -120,6 +121,12 @@ Not differentially checkable:
 - update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
 - design_doc: clip counts UTF-16 units, trim follows JS whitespace.
 
-## Behavior notes (Impl fills in)
+## Behavior notes
 
-TBD by Impl.
+- Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
+- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units. The TS interpolates `DESIGN.md` into a regex unescaped, so `.` matches any unit except `\n \r U+2028 U+2029` (`DESIGNxmd` matches). Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
+- code_graph: `\s` and `\b` in the import regexes are rebuilt as the JS classes (ECMAScript whitespace incl. U+FEFF, ASCII `\b`). Files are read lossily as UTF-8. Symlinks are neither dirs nor followed (Dirent semantics). Entries are visited sorted, so the 3000 cap keeps a stable subset.
+- symbol_graph: graph assembly follows the TS loop order (files in walk order, declarations in order, refs in first-seen order). `None` parser gives the empty graph with `fileCount` 0.
+- update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).
+- update_schedule: version parts use `Number(x) || 0` (hex, octal, binary, exponent, `Infinity` forms; `d` of NaN counts as equal); prerelease strings compare by UTF-16 unit order.
+- workspace_setup: `package.json` that is a JSON array is accepted with no deps or scripts (TS `typeof [] === "object"`); a BOM makes it unreadable (JSON.parse rejects it). `scripts` keep JS own-key order (integer-like keys first). Directory entries are sorted by name, so the "first 200 entries of src/lib/app" cut is deterministic. The 6 scaffold files use `create_new`; the first non-EEXIST error wins, `ok` false keeps `created`/`skipped`.
