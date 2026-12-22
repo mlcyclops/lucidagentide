@@ -247,6 +247,27 @@ fn escape_in_the_panel_closes_it() {
 }
 
 #[test]
+fn edge_handle_focus_takes_alt_arrows_and_escape() {
+    let mut h = harness(Fake::answering("answered"));
+    h.get_by_role_and_label(Role::Splitter, "Resize Ask Lucid")
+        .focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT | Modifiers::SHIFT, Key::ArrowLeft);
+    h.run();
+    assert!(
+        (state(&h).w - 436.0).abs() < 1e-9,
+        "Alt+Shift+Left widens: {}",
+        state(&h).w
+    );
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        !h.state().panel.is_dock_open(),
+        "Esc on the edge closes Ask Lucid"
+    );
+}
+
+#[test]
 fn close_button_closes() {
     let mut h = harness(Fake::answering("answered"));
     click(&mut h, Role::Button, "Close Ask Lucid");

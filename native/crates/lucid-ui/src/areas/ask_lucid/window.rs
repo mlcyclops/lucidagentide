@@ -133,6 +133,8 @@ pub struct DockWindow {
     was_working: bool,
     /// The header's height last frame.
     head_h: f32,
+    /// A widget in the dock or on its edge had focus at the end of last frame.
+    focus_in: bool,
 }
 
 /// `f64` to egui points.
@@ -479,7 +481,7 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
             |ui| {
                 tooltip(
                     button(ui, "Ask Lucid"),
-                    "Ask Lucid|A side conversation. Ctrl+Shift+L",
+                    "Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.",
                 )
                 .clicked()
             },
@@ -529,12 +531,20 @@ fn window_ui(
     let rect = p.window.screen(r);
     let laid = p.window.laid;
 
-    // Alt+Arrow with focus inside the dock (`root` keydown).
-    let focused_in = ui
-        .memory(egui::Memory::focused)
-        .and_then(|id| ui.ctx().read_response(id))
-        .is_some_and(|f| rect.contains_rect(f.rect));
-    if focused_in {
+    // Esc and Alt+Arrow with focus inside the dock, its edge handle included (`root` keydown).
+    let focus_rect = rect.expand(EDGE);
+    let focused_in = |ui: &Ui| {
+        ui.memory(egui::Memory::focused)
+            .and_then(|id| ui.ctx().read_response(id))
+            .is_some_and(|f| focus_rect.contains_rect(f.rect))
+    };
+    // egui drops focus on Esc before this runs, so the focus remembered from last frame counts.
+    if p.window.focus_in && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        p.window.focus_in = false;
+        p.close_dock();
+        return;
+    }
+    if focused_in(ui) {
         let step = DOCK_LIMITS.step;
         for (key, dx, dy) in [
             (Key::ArrowLeft, -1.0, 0.0),
@@ -580,6 +590,7 @@ fn window_ui(
     }
     handles_ui(p, ui, rect, r, color);
     snap_ui(p, ui, color);
+    p.window.focus_in = focused_in(ui);
 }
 
 /// Resize: the docked edge handle (a keyboard-reachable separator) or the eight floating handles.
@@ -902,6 +913,7 @@ pub(super) fn head(
     let area = Rect::from_min_size(top, vec2(ui.max_rect().width(), h));
     // Registered first, so the tools drawn after it take their own clicks.
     let drag = ui.interact(area, ui.scope_id().with(HEAD_ID), Sense::click_and_drag());
+    drag.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, "Move Ask Lucid"));
     let mut hit = None;
     let resp = ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1003,8 +1015,10 @@ fn figure_ui(ui: &mut Ui, figure: Figure, now: f64) {
             painter.circle_filled(c + vec2(0.0, 6.0), 1.3, red);
         }
     }
-    // Paused while hidden: only a drawn figure asks for frames.
-    ui.ctx().request_repaint_after(FRAME);
+    // Paused while hidden: only a drawn figure asks for frames, and only while it moves.
+    if matches!(figure, Figure::Idle | Figure::Working) {
+        ui.ctx().request_repaint_after(FRAME);
+    }
 }
 
 #[cfg(test)]
