@@ -22,8 +22,19 @@ if (new Date(0).getTimezoneOffset() !== 0) throw new Error("run with TZ=UTC");
 type Cell = string | null;
 const cases: Cell[][] = [];
 
-const unesc = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-const text = (html: string): string => unesc(html.replace(/<[^>]*>/g, ""));
+// One pass, so "&amp;lt;" decodes to "&lt;" and never further (no double unescaping).
+const ENTITY: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&amp;": "&" };
+const unesc = (s: string): string => s.replace(/&(?:lt|gt|quot|amp);/g, (m) => ENTITY[m]!);
+// Tags are removed until none is left, then entities decoded once: decoding can't create a tag.
+const stripTags = (html: string): string => {
+  let prev: string;
+  do {
+    prev = html;
+    html = html.replace(/<[^>]*>/g, "");
+  } while (html !== prev);
+  return html;
+};
+const text = (html: string): string => unesc(stripTags(html));
 const data = (installed: boolean, destinations: DestRow[], version: string | null = "0.9.0"): DestinationsData => ({
   addon: { installed, note: "Fake note about the fake add-on.", version: installed ? version : null },
   kinds: ["azure-kv", "aws-sm", "gcp-sm", "hashicorp-vault"],
