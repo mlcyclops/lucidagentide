@@ -5,7 +5,7 @@
 // and verify run against fixed store files (deterministic) and record exact results plus the rewritten file.
 // The argon2 interop fixture (tests/fixtures/store_argon2.json) is minted once by the TS store and then reused,
 // so regenerating differential.json stays commit-stable.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PAIRING_NAME_RE, PairingStore, SPOKE_NODE_RE, isLaneCount } from "../../../../desktop/controller/store.ts";
@@ -19,8 +19,19 @@ interface Argon2Fixture {
   file: string;
 }
 
+// Read without a separate existence check (no check-then-use race); a missing file reads as null.
+function readIfExists(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
+
 async function argon2Fixture(): Promise<Argon2Fixture> {
-  if (existsSync(FIXTURE)) return JSON.parse(readFileSync(FIXTURE, "utf8")) as Argon2Fixture;
+  const existing = readIfExists(FIXTURE);
+  if (existing !== null) return JSON.parse(existing) as Argon2Fixture;
   const dir = mkdtempSync(join(tmpdir(), "store-fixture-"));
   try {
     const file = join(dir, "pairings.json");
@@ -33,7 +44,8 @@ async function argon2Fixture(): Promise<Argon2Fixture> {
     // a well-formed token for the same id with a different secret
     const wrongToken = `${a.token.slice(0, 26)}${a.token.at(26) === "A" ? "B" : "A"}${a.token.slice(27)}`;
     const fx: Argon2Fixture = { token: a.token, wrongToken, file: readFileSync(file, "utf8") };
-    writeFileSync(FIXTURE, JSON.stringify(fx, null, 2) + "\n");
+    // "wx": create only, never overwrite a fixture that appeared meanwhile.
+    writeFileSync(FIXTURE, JSON.stringify(fx, null, 2) + "\n", { flag: "wx" });
     return fx;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -73,7 +85,8 @@ async function withDirAsync<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 }
 
 function readJson(path: string): unknown {
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
+  const text = readIfExists(path);
+  return text === null ? null : JSON.parse(text);
 }
 
 const mask = (p: Pairing) => ({ ...p, id: "<id>", hash: "<hash>", createdAt: "<createdAt>" });
