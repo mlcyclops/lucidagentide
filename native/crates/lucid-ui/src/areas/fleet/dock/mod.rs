@@ -146,6 +146,9 @@ pub(super) struct Dock {
     last_jump: Option<NextJump>,
     /// The card to scroll into view this frame.
     scroll_to: Option<String>,
+    /// The lane ids of a status that answered since the last prune check (`pruneBoards` runs
+    /// only right after a status read, with that read's list).
+    landed: Option<Vec<String>>,
     /// When boards were last pruned.
     pruned_at: Option<f64>,
     drag: Option<Drag>,
@@ -186,6 +189,11 @@ pub(super) fn reveal(f: &mut Fleet, lane: &str) {
     f.dock.minimized = false;
     EVERYTHING.clone_into(&mut f.current);
     f.dock.scroll_to = Some(lane.to_owned());
+}
+
+/// A status read answered with these lanes: the next prune check may use them.
+pub(super) fn status_landed(f: &mut Fleet, lanes: &[super::wire::Lane]) {
+    f.dock.landed = Some(lanes.iter().map(|l| l.id.clone()).collect());
 }
 
 /// Whether the dock is minimized to its pill.
@@ -445,14 +453,18 @@ fn set_layout(f: &mut Fleet, ctx: &AreaCtx<'_>, mode: BoardLayout, focus: Option
 /// `pruneBoards`: after a local status read that answered, drop agents gone from every board.
 /// With no remote read here, every remote key on a board is kept. Nothing is sent when nothing goes.
 fn prune(f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
-    let (Some(st), Some(v)) = (&f.last, &f.boards) else {
+    // Only a status that answered this frame counts: a stale list would drop newer agents.
+    let Some(landed) = f.dock.landed.take() else {
         return;
     };
-    if f.offline || f.dock.pruned_at.is_some_and(|t| now - t < PRUNE_EVERY_S) {
+    let Some(v) = &f.boards else {
+        return;
+    };
+    if f.dock.pruned_at.is_some_and(|t| now - t < PRUNE_EVERY_S) {
         return;
     }
     f.dock.pruned_at = Some(now);
-    let local: Vec<&str> = st.lanes.iter().map(|l| l.id.as_str()).collect();
+    let local: Vec<&str> = landed.iter().map(String::as_str).collect();
     let mut on: Vec<&str> = v
         .boards
         .iter()
