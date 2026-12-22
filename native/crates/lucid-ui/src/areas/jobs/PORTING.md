@@ -1,0 +1,40 @@
+# Porting notes: the `jobs` area
+
+Source: `desktop/renderer/` files `jobs_*`, `attention_*`, `incident_*`, `recovery_*`, `update_*`,
+`release_*`, `whats_*`, `about` (1,895 lines) and the lines of `app.ts` that wire them. Inventory:
+`origin/parity/inventory:docs/parity/inventory.md` at PR #921.
+
+## Rows taken (87 of the 89 that name these files), by PR of the chain
+
+Most used screen first.
+
+| PR | Screen | Source | Rows | Count |
+|---|---|---|---|---|
+| 1 | Scheduled jobs: rail tile, hover card, sheet, row actions, form | `jobs_view.ts` | FLEET-687 to FLEET-702 | 16 |
+| 2 | Needs you bell and Notifications settings | `attention_bell.ts` | APPA-032, APPB-145, SECURITY-165 to SECURITY-180, SECURITY-197, SECURITY-200 to SECURITY-208, SETTINGS-370 to SETTINGS-373 | 32 |
+| 3 | About, What's new, release notes, update card | `about.ts`, `whats_new.ts`, `release_notes.ts`, `update_card.ts` | APPA-001, SHELL-142, SHELL-146, SHELL-300 to SHELL-314 | 18 |
+| 4 | Recovery supervisor and incident notice | `recovery_supervisor.ts`, `incident_notice.ts` | WORKSPACE-628 to WORKSPACE-636, SECURITY-209 to SECURITY-212, SECURITY-218 to SECURITY-225 | 21 |
+
+Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
+panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
+
+Overlap: the Notifications rows (APPB-145, SETTINGS-370 to 373, SECURITY-200 to 208) sit in the Settings
+overlay but are drawn by `attention_bell.ts`. PR 2 builds the card as a public function the settings area
+can mount; settings owns where it appears.
+
+## Quirks kept (flagged, not fixed)
+
+Listed per PR as the port finds them.
+
+PR 1 (Scheduled jobs, `jobs_view.ts`):
+
+- `nextThree` and `runLine` format dates with `toLocaleDateString` / `toLocaleString`; the port writes the en-US form (`10/9/2026`, `10/8/2026, 2:00:00 PM`) the goldens were taken in, whatever the user's locale.
+- `jobFormRead` turns a non-numeric Cap into `NaN` (sent to the engine as `null`). The port keeps the default 60; the egui field is a 1 to 720 number so it cannot happen from the form.
+- The prompt preview cuts at 180 UTF-16 units in the TS; the port cuts at 180 characters (differs only for astral characters).
+- `cadenceToCron` casts any `kind` string unchecked; `CadenceKind::parse` reads an unknown kind as daily.
+- The tile hides while no job exists, so the original offers no way to add the first job from the rail. The area shows an "Add a scheduled job" button in that state.
+- Local time is a fixed offset (`tz_offset_min`); `JobsArea::new` uses UTC because std has no local time zone and `lucid-ui` has no date crate. The cron's DST branches (spring gap, fall-back repeat) cannot occur at a fixed offset and are not ported. Dependency candidate: a local-offset source (`time` or `jiff`).
+- The shell has no metrics rail yet, so the area's `ui()` draws the tile and opens the sheet as an egui `Modal` (Esc and backdrop close it, as `#jobsModal` does).
+- `lucid-ui` has no JSON crate; `json.rs` is a minimal private parser and writer. Dependency candidate: `serde_json` (already in the workspace via `lucid-ui-kit`).
+- Icons (calendar, folder, clock, info, pen, trash, bolt) are not drawn: the kit's icons are SVG strings with no egui painter yet. Buttons carry their text labels; the OS task and wake notes use a colored bullet.
+- Name and Prompt are `required` in the form, so the browser refuses an empty submit with its own bubble. The port refuses it too and shows "Please fill out the Name and Prompt fields." inline (the bubble text is the browser's, not the app's). Name keeps `maxlength="80"` as an 80 character cut.
