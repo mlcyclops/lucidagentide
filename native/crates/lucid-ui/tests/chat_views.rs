@@ -359,7 +359,10 @@ fn context_menu_copy_and_steer() {
 #[test]
 fn chips_between_prose_replace_the_window() {
     let mut h = direct(RouteEngine::new(Some(CHIPS)), 0.25);
-    type_enter(&mut h, "test it");
+    type_enter(&mut h, "test **it**");
+    // APPA-209: the user prompt renders its inline markdown (no literal asterisks).
+    assert!(h.query_by_label_contains("**it**").is_none());
+    assert!(h.query_by_label("it").is_some());
     assert!(h.query_by_label("bash cargo test -p lucid-ui").is_some());
     assert!(h.query_by_label("I read the parser first.").is_some());
     assert!(h.query_by_label("The tests pass now.").is_some());
