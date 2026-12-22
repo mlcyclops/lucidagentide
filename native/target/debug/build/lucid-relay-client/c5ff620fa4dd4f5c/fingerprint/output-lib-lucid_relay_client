@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["lucid_attach","lucid_base","lucid_models","lucid_policy","lucid_skills","lucid_vault","lucid_workspace"]}

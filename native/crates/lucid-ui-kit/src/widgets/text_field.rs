@@ -15,12 +15,28 @@ use super::ctxmenu::{CtxAction, CtxTargetState, menu_items_for, splice_text};
 /// A single-line text field with the clipboard context menu. `name` is its accessible name (the
 /// visible label a screen reader announces).
 pub fn text_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
-    field(ui, value, name, Kind::Plain)
+    field(ui, value, name, "", Kind::Plain)
+}
+
+/// [`text_field`] with `placeholder` drawn while it is empty (the HTML `placeholder`). The
+/// accessible name stays `name`: a placeholder is never the label.
+pub fn text_field_hint(ui: &mut Ui, value: &mut String, name: &str, placeholder: &str) -> Response {
+    field(ui, value, name, placeholder, Kind::Plain)
+}
+
+/// [`secret_field`] with `placeholder` drawn while it is empty. The placeholder is not masked.
+pub fn secret_field_hint(
+    ui: &mut Ui,
+    value: &mut String,
+    name: &str,
+    placeholder: &str,
+) -> Response {
+    field(ui, value, name, placeholder, Kind::Secret)
 }
 
 /// A password field: masked, and its menu never enables Cut or Copy.
 pub fn secret_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
-    field(ui, value, name, Kind::Secret)
+    field(ui, value, name, "", Kind::Secret)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,8 +46,12 @@ enum Kind {
     Secret,
 }
 
-fn field(ui: &mut Ui, value: &mut String, name: &str, kind: Kind) -> Response {
-    let mut resp = ui.add(TextEdit::singleline(value).password(kind == Kind::Secret));
+fn field(ui: &mut Ui, value: &mut String, name: &str, placeholder: &str, kind: Kind) -> Response {
+    let mut resp = ui.add(
+        TextEdit::singleline(value)
+            .hint_text(placeholder)
+            .password(kind == Kind::Secret),
+    );
     ui.ctx()
         .accesskit_node_builder(resp.id, |node| node.set_label(name));
     // A secret keeps no undo history, so Ctrl+Z cannot bring back a wiped passphrase.
