@@ -32,6 +32,11 @@ lucid-audio = { path = "crates/lucid-audio" }
 lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+egui_extras = { version = "0.38", default-features = false }
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = "1"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
