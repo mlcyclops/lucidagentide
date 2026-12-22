@@ -161,9 +161,9 @@ fn ts_qr_encodes_a_fixed_string_to_a_stable_matrix_fingerprint() {
     let QrMatrix { modules, size, .. } = encode_qr("https://lucid-agent.web.app").unwrap();
     let mut dark = 0u32;
     let mut fp: u32 = 0;
-    for r in 0..size {
-        for c in 0..size {
-            if modules[r][c] {
+    for (r, row) in modules.iter().enumerate() {
+        for (c, &on) in row.iter().enumerate() {
+            if on {
                 dark += 1;
                 fp = fp.wrapping_mul(31).wrapping_add((r * size + c) as u32);
             }

@@ -49,7 +49,7 @@ fn ts_preview_snapshot_defaults_to_max_snapshot_edge() {
         fit_within(4000.0, 2000.0, MAX_SNAPSHOT_EDGE),
         size(1280.0, 640.0)
     );
-    assert!(MAX_SNAPSHOT_EDGE > 0.0);
+    assert_eq!(MAX_SNAPSHOT_EDGE, 1280.0);
 }
 
 #[test]
