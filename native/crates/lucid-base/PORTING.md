@@ -533,11 +533,11 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 - The 2 test.each guards over 4 cross-process files became 8 named tests. They still guard the TS sources (desktop/acp_backend.ts, agent_run.ts, addon_seam.ts, harness/launcher/lucid_acp.ts), since the forbidden expression lives there; the comment stripper and the regexes are reproduced in the test (whitespace-tolerant sequence match; UTF-16 length for the > 500 check).
 - RepoCandidateInput carries fn-pointer join/dirname like the TS injection; tests supply posix/win32 node-style stand-ins.
 - A throwing probe becomes `FnMut(&str) -> io::Result<bool>`; Err counts as a failed probe.
-- resolved_repo() has no import.meta.dir: source_dir is CARGO_MANIFEST_DIR/../.. (native/, directly under the repo root like desktop/), exec_path is current_exe(). A compile-time path, so a moved binary falls through to the exe candidate, same doctrine as the TS.
+- resolved_repo() has no import.meta.dir: source_dir is CARGO_MANIFEST_DIR/../.. (native/, directly under the repo root like desktop/), exec_path is current_exe(). The compile-time path is probed by debug builds only; a release build anchors on the executable, because the build path exists on disk on other machines if someone creates it (the TS virtual root never does). Only absolute keystone paths count.
 - gateRefusal's default param became explicit: gate_refusal(resolved_repo()).
 
 - `join` and `dirname` are injected as `fn` pointers like the TS; `resolved_repo()` is memoized in a `OnceLock`.
-- Anchor change: the TS anchors on `import.meta.dir` (`<repo>/desktop`); the port anchors on `CARGO_MANIFEST_DIR` joined with `../..` (`<repo>/native`), which also sits directly under the repo root. The compiled-binary "virtual root" problem does not exist for a Rust library, but the exe-relative second candidate is kept.
+- Anchor change: the TS anchors on `import.meta.dir` (`<repo>/desktop`); the port anchors on `CARGO_MANIFEST_DIR` joined with `../..` (`<repo>/native`), which also sits directly under the repo root. Release builds drop this anchor and use the executable's directory.
 - `gate_refusal` takes the resolution explicitly (the TS default parameter `resolvedRepo()`); callers pass `resolved_repo()`.
 - Kept: the keystone is the security extension, never a cheap marker; a throwing probe is a failed probe; unproven roots are returned so callers can name what was tried.
 
@@ -717,7 +717,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 - A connector name with "../" escapes connectors/ (dir is lexically normalized); kept (diff case "../escape").
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
-- `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
+- `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
 - `bun` is resolved through `exe_path::require_program` on the process environment, never a bare name.
 - Kept: every failure returns `ok: false` with a reason; a killed or signalled child has no exit code and prints as `connector exited null`; `detail` is cut to 500 chars (first 200 for a bad reply line), counted in UTF-16 units without splitting a char.
 - Not differentially checked: the spawn paths need `bun` and a connector tree; they are exercised by the ported tests.

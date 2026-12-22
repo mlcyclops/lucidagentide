@@ -30221,3 +30221,40 @@ Numbers carried from the dgx-loader prototypes (its `docs/rust-rewrite/inventory
 - Rollback before the switch: delete `native/Cargo.toml`, `native/crates/`, `native/xtask/` and their workflow. The Electron app is untouched.
 
 Relates to ADR-0001, ADR-0533, ADR-0260, ADR-0633 and ADR-0617.
+
+## ADR-R002 -- Web content in the Rust app is a `wry` child view placed by egui `EmbeddedView`, on X11 on Linux, hidden while egui draws over it (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Result of the web content spike (PR #934, `native/crates/lucid-webview`, evidence `docs/parity/evidence/WEBVIEW-*`).
+
+**Context.** ADR-R001 rule 3 shows web content (preview pane, plugin tabs, trainer, artifact games, agent browser) in the system webview. The spike ran eframe 0.38.1 with wry 0.58.2 and WebKitGTK 2.54.5 on Linux, six views at once, one per iframe sandbox the Electron app uses.
+
+**Decision.**
+1. A web view is a `wry` child view (`build_as_child`) whose rectangle comes from an egui `EmbeddedView` widget and is applied in `App::output_hook`. No separate-window fallback: it has the same z-order limit and cannot be positioned on Wayland.
+2. On Linux the app runs on X11. In a Wayland session the launcher sets `GDK_BACKEND=x11` and clears `WAYLAND_DISPLAY`, so eframe and GTK use XWayland. wry 0.58 refuses a Wayland window handle.
+3. A child view always covers egui. While any egui window, popup, menu, tooltip or modal intersects a web view (`EmbeddedViewOutput::egui_paint_areas` is not empty) the view is hidden and the panel shows a placeholder. UI that belongs over web content opens beside it.
+4. The navigation and sandbox rules live in `lucid-webview`, tested against fixtures exported from `desktop/navigation_policy.ts`: only URLs the host announced load, a plugin page may move within its own loopback origin, every new window is denied. This is an exception to ADR-R001 rule 8, which says UI crates hold no policy: the rule that confines untrusted pages has to sit where the view is created.
+5. A view without `allow-same-origin` is incognito. Views with it share one `WebContext` per trust group, as one Electron partition does.
+6. wry and WebKitGTK stay out of the CI workspace build until the runner image has `libwebkit2gtk-4.1-dev`; the host is a standalone Cargo project under the crate's examples.
+
+**Proof.** PR #934: `cargo test -p lucid-webview`, 16 passed; logs and screenshots of the six views, the hide rule, navigation blocks and message passing under Xvfb with openbox.
+
+**Consequences.**
+- Kept and flagged differences from Electron: a view without `allow-same-origin` still has its real origin (no opaque origin; closing this needs a custom scheme per view), and `allow-forms` and `allow-modals` have no WebKitGTK switch and are JavaScript shims behind the navigation gate.
+- Windows (WebView2) and macOS (WKWebView) are untested. The seven checks listed in `docs/parity/evidence/WEBVIEW-ADR.md` must pass on both before any web content row counts as parity there.
+- Linux users on a Wayland-only system without XWayland get no web content surfaces.
+
+Relates to ADR-R001.
+
+## ADR-R003 -- The IDE panel keeps Monaco in a web view; syntect highlights every read-only code view (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Result of the editor spike (PR #931); this is the fallback ADR-R001 rule 4 named.
+
+**Context.** The IDE panel edits files with Monaco, with TypeScript, JavaScript and JSON completion and diagnostics from language workers (`ide_panel.ts:67-104`). The spike built an egui 0.38 `TextEdit` editor with `syntect` highlighting and an incremental per-line cache. Measured headless in release on r630: frames of 10 to 16 ms at 2,000 lines and 145 to 230 ms at 20,000 lines; plain `TextEdit` alone idles at 113 ms at 20,000 lines, because egui lays out the whole document every frame. It has no find, no multi-cursor and no completion.
+
+**Decision.** The IDE panel's editing surface stays Monaco, hosted in a `lucid-webview` child view for this one panel (the listed exception to ADR-R001 rule 3). Every read-only code view in the native UI (chat snippets, tool output, file previews, diffs) uses the syntect highlighter from `lucid-ui`. A native editor replaces Monaco only when a virtualized widget keeps typing frames under 16 ms at 20,000 lines and covers find and completion through a language server.
+
+**Proof.** PR #931: measurement test and `egui_kittest` snapshots `docs/parity/evidence/IDE-editor-{dark,light}.png`; `cargo deny check` licenses ok for syntect and two-face.
+
+**Consequences.** One web view and the vendored Monaco remain in the Rust app, with the content security policy and worker setup of today. The editor theme lives in two places (Monaco themes and the syntect palette) that must be kept in step. ADR-R002's Linux and untested-OS limits apply to the IDE panel too.
+
+Relates to ADR-R001 and ADR-R002.

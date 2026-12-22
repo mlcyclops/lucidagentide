@@ -136,3 +136,34 @@ fn ts_addon_seam_a_connector_that_fails_or_replies_with_garbage_is_reported_as_f
     assert!(!r.ok);
     assert!(r.detail.contains("not JSON"));
 }
+
+#[cfg(unix)]
+#[test]
+fn addon_seam_a_non_unicode_environment_variable_does_not_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut env = Env::lock();
+    env.fake_addon(r"console.log(JSON.stringify({ ok: true }));");
+    // SAFETY: every test in this binary that touches the environment holds ENV_LOCK.
+    unsafe { std::env::set_var("LUCID_BAD_ENV", std::ffi::OsStr::from_bytes(b"\xff")) };
+    let r = run_connector("n8n", "push", "artifact.json", TIMEOUT);
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("LUCID_BAD_ENV") };
+    assert!(r.ok, "{}", r.detail);
+}
+
+#[cfg(unix)]
+#[test]
+fn addon_seam_a_helper_holding_stdout_open_cannot_outlast_the_timeout() {
+    let mut env = Env::lock();
+    env.fake_addon(
+        r#"Bun.spawn(["sleep", "30"], { stdout: "inherit", stderr: "inherit" }).unref();
+console.log(JSON.stringify({ ok: true }));"#,
+    );
+    let start = std::time::Instant::now();
+    let r = run_connector("n8n", "push", "artifact.json", Duration::from_secs(5));
+    assert!(
+        start.elapsed() < Duration::from_secs(15),
+        "blocked on the helper"
+    );
+    assert!(r.ok, "{}", r.detail);
+}

@@ -1,21 +1,30 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-#![expect(
-    clippy::as_conversions,
-    reason = "test fixture numbers and indices are small and exact"
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::as_conversions,
+        reason = "test fixture numbers and indices are small and exact"
+    )
 )]
 #![expect(
     clippy::assert_is_empty,
     reason = "the TS asserts emptiness directly (toEqual([]) / toBe(0)); kept 1:1 in the port test"
 )]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "test fixture numbers and indices are small and exact"
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test fixture numbers and indices are small and exact"
+    )
 )]
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "test helper keeps the Result shape of the API it stubs"
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "test helper keeps the Result shape of the API it stubs"
+    )
 )]
 #![expect(
     clippy::unwrap_used,

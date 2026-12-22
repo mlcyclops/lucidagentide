@@ -8,9 +8,10 @@
 //! (no async runtime in this crate).
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -97,6 +98,40 @@ fn fail(detail: String) -> ConnectorResult {
     }
 }
 
+/// How long past the deadline output already in a pipe is still collected.
+const DRAIN_GRACE: Duration = Duration::from_millis(100);
+
+/// Read a pipe on its own thread, chunk by chunk, so the caller can stop waiting for it.
+fn drain(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut chunk = [0; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) if tx.send(chunk[..n].to_vec()).is_ok() => {}
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
+    });
+    rx
+}
+
+/// Everything the pipe yields until it closes or `deadline` (plus the grace) passes. A process the
+/// connector left behind can hold the pipe open for ever; its reader thread is then abandoned.
+fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> String {
+    let end = deadline.max(Instant::now() + DRAIN_GRACE);
+    let mut buf = Vec::new();
+    while let Ok(c) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        buf.extend(c);
+        if Instant::now() >= end {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 /// Run `bun <dir>/src/cli.ts <verb> --file <artifact>` in `dir`, killed after `timeout`.
 fn run_bun(
     dir: &str,
@@ -104,7 +139,16 @@ fn run_bun(
     artifact_file: &str,
     timeout: Duration,
 ) -> Result<Output, String> {
-    let env: HashMap<String, String> = std::env::vars().collect();
+    // `vars()` panics on a non-Unicode entry; node decodes such an entry lossily. The child inherits the
+    // real environment either way.
+    let env: HashMap<String, String> = std::env::vars_os()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
     let bun =
         require_program("bun", &env, host_platform(), is_executable).map_err(|e| e.to_string())?;
     let mut child = Command::new(bun)
@@ -120,15 +164,8 @@ fn run_bun(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let drain = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = pipe.read_to_end(&mut buf);
-            String::from_utf8_lossy(&buf).into_owned()
-        })
-    };
-    let out_t = drain(Box::new(child.stdout.take().ok_or("no stdout pipe")?));
-    let err_t = drain(Box::new(child.stderr.take().ok_or("no stderr pipe")?));
+    let out_rx = drain(child.stdout.take().ok_or("no stdout pipe")?);
+    let err_rx = drain(child.stderr.take().ok_or("no stderr pipe")?);
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -143,8 +180,8 @@ fn run_bun(
     Ok(Output {
         code: status.code(),
         shell_code: status.code().or_else(|| signal_of(status).map(|n| 128 + n)),
-        stdout: out_t.join().unwrap_or_default(),
-        stderr: err_t.join().unwrap_or_default(),
+        stdout: collect(&out_rx, deadline),
+        stderr: collect(&err_rx, deadline),
     })
 }
 

@@ -9,8 +9,6 @@
 
 use std::collections::HashSet;
 
-use crate::jsnode::js_trim;
-
 /// The guard-relevant parts of a request (TS `ReqShape`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReqShape {
@@ -290,7 +288,6 @@ fn special_host(h: &str, is_file: bool) -> Option<String> {
 
 /// Parse and re-serialize an IPv6 literal (compressing the longest zero run), or None when invalid.
 fn ipv6(s: &str) -> Option<String> {
-    let s = js_trim(s);
     let (head, tail) = match s.split_once("::") {
         Some((h, t)) => (h, Some(t)),
         None => (s, None),
@@ -303,9 +300,15 @@ fn ipv6(s: &str) -> Option<String> {
         let mut out = Vec::new();
         for (i, it) in items.iter().enumerate() {
             if allow_v4 && i == items.len() - 1 && it.contains('.') {
+                // `u8::from_str` takes a leading `+`; the URL parser does not.
                 let o: Vec<u8> = it
                     .split('.')
-                    .map(|x| x.parse().ok())
+                    .map(|x| {
+                        x.bytes()
+                            .all(|b| b.is_ascii_digit())
+                            .then(|| x.parse().ok())
+                            .flatten()
+                    })
                     .collect::<Option<_>>()?;
                 if o.len() != 4
                     || it

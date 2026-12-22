@@ -266,3 +266,16 @@ fn ts_origin_guard_only_this_engine_s_loopback_origin() {
     assert!(!is_engine_document(None, 5319));
     assert!(!is_engine_document(Some("not a url"), 5319));
 }
+
+#[test]
+fn origin_guard_refuses_ipv6_spellings_the_url_parser_rejects() {
+    for o in ["http://[ ::1 ]:5319", "http://[::+0.0.0.1]:5319"] {
+        let r = req(
+            "POST",
+            &format!("localhost:{PORT}"),
+            Some(o),
+            Some("application/json"),
+        );
+        assert!(!is_allowed_request(&r, PORT), "{o}");
+    }
+}

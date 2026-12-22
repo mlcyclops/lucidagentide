@@ -72,21 +72,39 @@ pub fn resolve_repo(
     }
 }
 
-/// The resolved repo, memoized. The TS anchors on `import.meta.dir` (`<repo>/desktop`); the crate's
-/// `<repo>/native/crates/<crate>` manifest dir plays that part, with `../..` to reach `<repo>/native`, a
-/// directory directly under the repo root like `desktop/`.
+/// The source-relative anchor of a dev build: `<repo>/native/crates/<crate>` plays the part of the TS
+/// `import.meta.dir`, and `../..` reaches `<repo>/native`, a directory directly under the repo root like
+/// `desktop/`.
+#[cfg(debug_assertions)]
+fn source_dir(_exec_path: &str) -> String {
+    host::join(&[env!("CARGO_MANIFEST_DIR"), "../.."])
+}
+
+/// A release build never probes the build machine's path: whoever can create that folder on an installed
+/// machine would supply the gate. It anchors next to the executable only.
+#[cfg(not(debug_assertions))]
+fn source_dir(exec_path: &str) -> String {
+    host::dirname(exec_path)
+}
+
+/// The resolved repo, memoized. Only an absolute keystone path counts, so an unknown executable path
+/// never turns into a lookup relative to the working directory.
 pub fn resolved_repo() -> &'static RepoResolution {
     static CACHED: OnceLock<RepoResolution> = OnceLock::new();
     CACHED.get_or_init(|| {
+        let exec_path = std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let input = RepoCandidateInput {
-            source_dir: host::join(&[env!("CARGO_MANIFEST_DIR"), "../.."]),
-            exec_path: std::env::current_exe()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            source_dir: source_dir(&exec_path),
+            exec_path,
             join: host::join,
             dirname: host::dirname,
         };
-        resolve_repo(&input, |p| std::path::Path::new(p).try_exists())
+        resolve_repo(&input, |p| {
+            let p = std::path::Path::new(p);
+            Ok(p.is_absolute() && p.try_exists()?)
+        })
     })
 }
 
