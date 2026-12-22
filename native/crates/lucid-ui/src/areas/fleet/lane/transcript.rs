@@ -654,7 +654,7 @@ pub(crate) struct LaneLog {
 }
 
 impl LaneLog {
-    fn next_id(&mut self, prefix: &str) -> String {
+    pub(super) fn next_id(&mut self, prefix: &str) -> String {
         self.seq += 1;
         format!("{prefix}{}", self.seq)
     }

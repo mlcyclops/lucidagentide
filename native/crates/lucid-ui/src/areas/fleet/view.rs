@@ -346,7 +346,7 @@ fn card(
                     // The kit audit wants 6 px between the tool row and the pane's buttons.
                     ui.add_space(6.0);
                     super::lane::lane_body(ui, p, lanes, lane);
-                    top = actions::card_body(ui, p, acts, lane, now.0, (start, target));
+                    top = actions::card_body(ui, p, acts, lane, now.0, (start, target), lanes);
                 });
             });
     });

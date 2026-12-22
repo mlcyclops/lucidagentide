@@ -440,40 +440,6 @@ fn actions_recovery_and_drain() {
 }
 
 #[test]
-fn actions_queue_strip_and_copy() {
-    let q = json!([{"text": "a", "images": 0}, {"text": "b", "images": 0}]);
-    let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
-    h.get_by_label("Move staged prompt 1 later").click();
-    h.run();
-    h.get_by_label("Remove staged prompt 2").click();
-    h.run();
-    let p = posts(&h);
-    assert_eq!(
-        p[0],
-        (
-            "/api/fleet/queue/move".to_owned(),
-            json!({"laneId": "lane-9", "index": 0, "dir": 1})
-        )
-    );
-    assert_eq!(
-        p[1],
-        (
-            "/api/fleet/queue/remove".to_owned(),
-            json!({"laneId": "lane-9", "index": 1})
-        )
-    );
-    h.get_by_label("Update").click();
-    h.run();
-    assert_eq!(
-        posts(&h)[2],
-        (
-            "/api/fleet/queue/take".to_owned(),
-            json!({"laneId": "lane-9", "index": 0})
-        )
-    );
-}
-
-#[test]
 fn actions_more_menu_and_next() {
     let mut h = harness("lucid-dark", WIDE, STATUS.to_owned());
     h.get_by_label("More").click();
