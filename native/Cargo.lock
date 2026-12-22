@@ -2098,6 +2098,9 @@ dependencies = [
 [[package]]
 name = "lucid-base"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "lucid-features"
@@ -2252,6 +2255,8 @@ name = "lucid-webview"
 version = "0.1.0"
 dependencies = [
  "lucid-base",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
