@@ -1,0 +1,14 @@
+[package]
+name = "lucid-policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = "1"
+idna = "1.1"
+
+[lints]
+workspace = true

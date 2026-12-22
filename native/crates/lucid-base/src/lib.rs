@@ -1,0 +1,26 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Rust port of the LUCID desktop engine's pure helper modules (`desktop/*.ts`), one module per TS file.
+
+pub mod addon_seam;
+pub mod atomic_file;
+pub mod build_capabilities;
+pub mod build_flavor;
+pub mod crash_dumps;
+pub mod exe_path;
+pub mod git_url;
+pub mod health_watch;
+mod jsnode;
+pub mod origin_guard;
+pub mod parent_watch;
+pub mod path_guard;
+pub mod port_guard;
+pub mod process_view;
+pub mod repo_root;
+pub mod run_ledger;
+pub mod step_text;
+pub mod synced_path;
+pub mod system_profile;
+pub mod util_conn;
+pub mod version;

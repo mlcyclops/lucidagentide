@@ -6,9 +6,13 @@ everything the Electron app does.
 
 ## The rule
 
-The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity` or
-`retired`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one commit of
-`staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
+`retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
+commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+
+After the merge users get both apps: the Rust app, and the Electron app, which keeps shipping next to it until
+every `deferred` row is ported or retired (ADR-R004). Both apps must be able to run at the same time before the
+merge (ADR-R004 item 8).
 
 ## Files
 
@@ -32,7 +36,7 @@ or updater behavior, a launch argument. Rows are grouped by area and numbered wi
 | Function | what the user does or sees, in one line |
 | Electron location | file and line in `desktop/` |
 | Rust equivalent | crate, file and line, and the test that covers it |
-| Status | `parity`, `partial` (say what is missing), `missing`, or `retired` |
+| Status | `parity`, `partial` (say what is missing), `missing`, `retired`, or `deferred` (name the decision) |
 | Windows, macOS, Linux | `yes`, `no`, `n/a` (by design), or `untested` (code exists, no test or CI run on that OS) |
 
 Status meanings:
@@ -42,6 +46,10 @@ Status meanings:
 - `partial`: some of it works. The row says what does not.
 - `missing`: nothing in the Rust app yet.
 - `retired`: an ADR removes the function. The row names the ADR.
+- `deferred`: the function stays in the product but its port waits until after this merge, written
+  `deferred (ADR-R00N)`. An ADR names the areas it covers (ADR-R004: Agent Worlds and the purchase of them,
+  visualizations, games and trainer, owner 2026-12-22; the provider plan guides stay in the gate). Deferred rows do not count against the gate; the Electron app keeps serving them
+  until a later port moves them back to `missing`.
 
 `untested` is not `yes`. A row with code and no CI run on an OS does not count toward the gate on that OS.
 

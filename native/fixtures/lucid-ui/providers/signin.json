@@ -1,0 +1,36 @@
+{
+  "oauthFailureHint": [
+    {
+      "message": "",
+      "hint": ""
+    },
+    {
+      "message": "boom",
+      "hint": ""
+    },
+    {
+      "message": "requires GOOGLE_CLOUD_PROJECT",
+      "hint": "Google asked for a Cloud project, which only Workspace and Enterprise accounts need. A personal Google AI Pro / Ultra account signs in with the “Google · Antigravity (AI Pro / Ultra)” card and needs no Cloud project. A Workspace or Enterprise account uses the “Google Cloud · Gemini Enterprise” card."
+    },
+    {
+      "message": "Set google_cloud_project first",
+      "hint": "Google asked for a Cloud project, which only Workspace and Enterprise accounts need. A personal Google AI Pro / Ultra account signs in with the “Google · Antigravity (AI Pro / Ultra)” card and needs no Cloud project. A Workspace or Enterprise account uses the “Google Cloud · Gemini Enterprise” card."
+    },
+    {
+      "message": "No Cloud project found",
+      "hint": "Google asked for a Cloud project, which only Workspace and Enterprise accounts need. A personal Google AI Pro / Ultra account signs in with the “Google · Antigravity (AI Pro / Ultra)” card and needs no Cloud project. A Workspace or Enterprise account uses the “Google Cloud · Gemini Enterprise” card."
+    },
+    {
+      "message": "no cloud PROJECT here",
+      "hint": "Google asked for a Cloud project, which only Workspace and Enterprise accounts need. A personal Google AI Pro / Ultra account signs in with the “Google · Antigravity (AI Pro / Ultra)” card and needs no Cloud project. A Workspace or Enterprise account uses the “Google Cloud · Gemini Enterprise” card."
+    },
+    {
+      "message": "cloudproject",
+      "hint": ""
+    },
+    {
+      "message": "invalid_grant",
+      "hint": ""
+    }
+  ]
+}

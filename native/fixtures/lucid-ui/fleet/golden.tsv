@@ -1,0 +1,52 @@
+turnKey	user:hello world	user	  hello   world  
+turnKey	user:look	user	look\n[attached 1 image]
+turnKey	user:look	user	look\n[attached 12 images]
+turnKey	user:drained	user	drained [3 files]
+turnKey	user:drained	user	drained [1 image, 1 file]
+turnKey	user:drained [x images]	user	drained [x images]
+turnKey	user:cut	user	cut…
+turnKey	user:cut	user	cut…[truncated]
+turnKey	user:éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	user	éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé
+turnKey	user:a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀	user	a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀
+turnKey	assistant:body tail	assistant	[ran: a]\nbody\n[ran: b]\ntail
+turnKey	assistant:x	assistant	x\n[turn ended in error: a]b]
+turnKey	<none>	assistant	[turn ended in error: ]
+turnKey	assistant:pre	assistant	pre [turn ended in error: z]
+turnKey	<none>	assistant	 ﻿
+turnKey	user:tabs and newlines	user	tabs\tand\r\nnewlines
+ranTitle	a b	  a\n\tb  
+ranTitle	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+ranTitle	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+ranTitle	plain	plain
+seedText	prose	assistant	[ran: ls]\n[ran: cat a\nb]\nprose\n[turn ended in error: e]	e	ls	cat a\nb
+seedText		assistant	[ran: ls]\n[ran: cat a\nb]		ls	cat a\nb
+seedText	prose	assistant	[ran: other]\nprose		ls
+seedText	spaced  \n[turn ended in error: e]	assistant	  spaced  \n[turn ended in error: e]	
+seedText	  user text  	user	  user text  		ls
+boardNameProblem	Give the board a name.	
+boardNameProblem	Give the board a name.	 \t 
+boardNameProblem	<none>	ok
+boardNameProblem	Another board already has that name.	été
+boardNameProblem	Another board already has that name.	FIXES
+boardNameProblem	Board names cannot hold control characters.	ab
+boardNameProblem	Board names cannot hold control characters.	ab
+boardNameProblem	<none>	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+boardNameProblem	<none>	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+boardNameProblem	Board names can be 40 characters at most.	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+createGroup	api team	  api   team 
+createGroup	<none>	   
+createGroup	yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy	yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+createGroup	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀
+saveSeeded	{"groups":["backend","docs"],"byLane":{"a":"backend","c":"backend","d":"docs"},"collapsed":{"backend":true}}
+saveEscapes	{"groups":["q\\"uote\\\\back"],"byLane":{"l\\u0001\\b":"q\\"uote\\\\back"},"collapsed":{}}	q"uote\\back	l
+saveEscapes	{"groups":["tab name"],"byLane":{"lane\\u001f":"tab name"},"collapsed":{}}	tab\tname	lane
+acceptLaneImage	ok image/png AAAA	data:image/png;base64,AAAA
+acceptLaneImage	ok image/jpeg AA==	 DATA:IMAGE/JPG;BASE64,AA== 
+acceptLaneImage	ok image/webp A=	data:image/webp;base64,A=
+acceptLaneImage	err only PNG, JPEG, WebP or GIF images can be attached	data:image/gif;base64,
+acceptLaneImage	err only PNG, JPEG, WebP or GIF images can be attached	data:image/png;base64,AA AA
+acceptLaneImage	err only PNG, JPEG, WebP or GIF images can be attached	data:image/pngx;base64,AA
+stagedChip	short|	short	0
+stagedChip	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|1	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	1
+stagedChip	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…|	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	0
+stagedChip	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…|2	😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀	2
