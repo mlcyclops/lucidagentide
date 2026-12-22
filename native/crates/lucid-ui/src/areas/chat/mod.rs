@@ -8,6 +8,7 @@ pub mod composer;
 pub mod events;
 pub mod images;
 mod json;
+pub mod judgment;
 pub mod queue;
 pub mod stall;
 pub mod steps;
