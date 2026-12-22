@@ -1,16 +1,23 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `fleet` area: the Fleet grid dock's read side (`desktop/renderer/fleet_grid.ts`).
+//! The `fleet` area: the Fleet grid dock (`desktop/renderer/fleet_grid.ts`).
 //!
 //! It polls `GET /api/fleet/status` every 2.5 s and `GET /api/fleet/boards` every 10 s, as
-//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Nothing here
-//! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
-//! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
+//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. The card and
+//! header controls write through `actions`; board writes, minimize, groups and layouts live in
+//! `dock`. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+mod actions;
+pub mod activate;
+mod agents;
 pub mod builder;
+mod dock;
 mod headroom;
+mod lane;
 mod model;
+mod review;
+mod spawn;
 pub mod status;
 mod view;
 mod wire;
@@ -33,7 +40,7 @@ const BOARDS_EVERY: Duration = Duration::from_secs(10);
 #[derive(Debug, Default)]
 struct Inbox {
     /// A status poll that answered `ok`.
-    status: Option<FleetStatus>,
+    status: Option<(FleetStatus, f64)>,
     /// A status poll answered but failed (the fleet is offline).
     status_failed: bool,
     /// A boards read that answered `ok`.
@@ -54,17 +61,32 @@ struct Fleet {
     boards: Option<BoardsView>,
     /// The board tab shown (`currentBoard`); [`EVERYTHING`] or a board id.
     current: String,
+    /// The dock chrome, boards writes, groups and layout ([`dock`]).
+    dock: dock::Dock,
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
     /// The Agent Builder, opened from the header.
     builder: builder::Builder,
+    /// The New agent form.
+    spawn: spawn::SpawnForm,
+    /// The card and header actions.
+    acts: actions::Actions,
+    /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
+    clock: Option<fn() -> f64>,
+    /// Each lane card's transcript state.
+    lanes: lane::Lanes,
+    /// Spin-up walkers over starting lanes.
+    spinups: activate::spinup::Spinups,
 }
 
 #[derive(Debug, Default)]
 struct FleetArea {
     fleet: Fleet,
     inbox: Arc<Mutex<Inbox>>,
+    /// The Agents rail (`agents_rail.ts`) at the right.
+    agents: agents::Agents,
+    review: review::Review,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
@@ -111,7 +133,7 @@ impl FleetArea {
                     match r.ok().as_deref().and_then(wire::parse_status) {
                         // Arrival order wins: a success clears an older failure not yet landed.
                         Some(st) => {
-                            i.status = Some(st);
+                            i.status = Some((st, now));
                             i.status_failed = false;
                         }
                         None => i.status_failed = true,
@@ -133,7 +155,11 @@ impl FleetArea {
             }
             self.fleet.boards = Some(b);
         }
-        if let Some(st) = i.status.take() {
+        if let Some((mut st, asked)) = i.status.take() {
+            self.fleet
+                .acts
+                .keep_drained(&mut st, asked, self.fleet.last.as_ref());
+            self.fleet.lanes.status_landed();
             self.fleet.last = Some(st);
             self.fleet.offline = false;
         }
@@ -155,16 +181,46 @@ impl Area for FleetArea {
         let now = ui.input(|i| i.time);
         self.poll(now, ctx);
         self.land();
+        if self.fleet.spawn.pump(now, ctx) {
+            self.fleet.status_at = None;
+        }
+        if let Some(st) = &self.fleet.last {
+            self.fleet.lanes.poll(ctx, &st.lanes, now);
+            self.fleet.spinups.sync(&st.lanes, now * 1000.0);
+        }
         ui.ctx().request_repaint_after(POLL);
         if self.fleet.builder.open {
             self.fleet.builder.ui(ui, ctx);
             return;
         }
-        view::draw(ui, ctx.palette(), &mut self.fleet);
+        if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
+            self.review
+                .prune(st.lanes.iter().map(|l| l.id.as_str()), ctx);
+        }
+        // The review dialog takes Esc before the dock reads it as minimize.
+        self.review.ui(ui, ctx);
+        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        dock::land(&mut self.fleet, ctx);
+        if dock::minimized(&self.fleet) {
+            dock::pill(ui, ctx.palette(), &mut self.fleet);
+        } else {
+            view::draw(ui, ctx.palette(), &mut self.fleet);
+        }
+        dock::apply(&mut self.fleet, ctx, now);
+        let mut acts = std::mem::take(&mut self.fleet.acts);
+        acts.run(&mut self.fleet, ctx, ui.ctx(), now);
+        self.fleet.acts = acts;
     }
 }
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
     Box::new(FleetArea::default())
+}
+
+/// Creates this area on a fixed wall clock (epoch ms), so ages it prints are reproducible.
+pub fn area_at(clock: fn() -> f64) -> Box<dyn Area> {
+    let mut a = FleetArea::default();
+    a.fleet.clock = Some(clock);
+    Box::new(a)
 }

@@ -1,0 +1,369 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The Fleet area's Agents rail against a fake engine answering the real route shapes
+//! (`native/fixtures/lucid-ui/fleet/`): snapshot evidence and a box audit in Lucid Dark and Lucid
+//! Light, wide and narrow, for the list, the hover module and the add popout, plus the flows.
+
+use std::sync::{Arc, Mutex};
+
+use egui::{Id, Key, Modifiers, Vec2};
+use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+};
+use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::theme::{self, Palette};
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(940.0, 600.0);
+
+const STATUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_populated.json");
+const STATUS_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_empty.json");
+const BOARDS: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
+const WORKSPACE: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/workspace.json");
+const BUSY: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/busy.json");
+const SPAWN_REFUSED: &str =
+    include_str!("../../../fixtures/lucid-ui/fleet/agents/spawn_refused.json");
+
+/// Answers each route from a fixed table, synchronously, and records every call.
+#[derive(Debug)]
+struct FakeEngine {
+    status: &'static str,
+    calls: Arc<Mutex<Vec<EngineCall>>>,
+}
+
+impl Engine for FakeEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.calls.lock().expect("lock").push(call.clone());
+        let body = match (call.method, call.path.as_str()) {
+            (Method::Get, "/api/fleet/status") => self.status,
+            (Method::Get, "/api/fleet/boards") => BOARDS,
+            (Method::Get, "/api/workspace") => WORKSPACE,
+            (Method::Get, "/api/session/busy") => BUSY,
+            (Method::Post, "/api/fleet/spawn") => SPAWN_REFUSED,
+            (_, other) => {
+                reply(Err(EngineError::Failed(format!("unexpected {other}"))));
+                return;
+            }
+        };
+        reply(Ok(body.to_owned()));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
+}
+
+struct State {
+    area: Box<dyn Area>,
+    engine: FakeEngine,
+    palette: &'static Palette,
+    applied: bool,
+    toasts: Vec<String>,
+}
+
+/// The Fleet area with the rail flipped to Agents.
+fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    harness_on(theme_id, size, STATUS)
+}
+
+/// [`harness`] over the given fleet status.
+fn harness_on(theme_id: &str, size: Vec2, status: &'static str) -> Harness<'static, State> {
+    let palette = theme::palette(theme_id).expect("theme");
+    let state = State {
+        area: fleet::area_at(clock),
+        engine: FakeEngine {
+            status,
+            calls: Arc::default(),
+        },
+        palette,
+        applied: false,
+        toasts: Vec::new(),
+    };
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, s: &mut State| {
+            let requests = Requests::default();
+            if !s.applied {
+                theme::apply(ui.ctx(), s.palette);
+                s.applied = true;
+            }
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            egui::Frame::new()
+                .fill(s.palette.color("bg-1").unwrap_or_default())
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    s.area.ui(ui, &ctx);
+                });
+            s.toasts
+                .extend(requests.take_toasts().into_iter().map(|t| t.title));
+        },
+        state,
+    );
+    h.run_steps(2);
+    h.get_by_label("Show Agents").click();
+    h.run_steps(4);
+    h
+}
+
+fn stored_doc(h: &Harness<'_, State>) -> String {
+    h.ctx
+        .data_mut(|d| d.get_persisted::<String>(Id::unique("lucid.agents.v1")))
+        .unwrap_or_default()
+}
+
+/// The rail's node labelled `name` (the grid may show the same text further left).
+fn tile<'a>(h: &'a Harness<'static, State>, name: &'a str) -> egui_kittest::Node<'a> {
+    h.query_all_by_label(name)
+        .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap_or_else(|| panic!("no node {name}"))
+}
+
+fn evidence(row: &str, theme_id: &str, tag: &str, open: fn(&mut Harness<'static, State>)) {
+    let size = if tag == "wide" { WIDE } else { NARROW };
+    let name = format!("FLEET-{row}-after-{theme_id}-{tag}");
+    // The list shot shows lane Agents; the popouts sit over the grid, so their shots run with
+    // no lanes to keep grid controls from under them (the audit flags any overlap).
+    let status = if row == "295" { STATUS } else { STATUS_EMPTY };
+    let mut h = harness_on(theme_id, size, status);
+    open(&mut h);
+    h.run_steps(3);
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+fn list(_: &mut Harness<'static, State>) {}
+
+fn module(h: &mut Harness<'static, State>) {
+    tile(h, "projects/api").click();
+}
+
+fn add(h: &mut Harness<'static, State>) {
+    h.get_by_label("Add a folder as an Agent").click();
+}
+
+fn add_kind(h: &mut Harness<'static, State>) {
+    add(h);
+    h.run_steps(2);
+    h.get_by_label("Folder path").focus();
+    h.run_steps(1);
+    h.get_by_label("Folder path").type_text("/home/alex/books");
+    h.run_steps(2);
+    h.get_by_label("Use this folder").click();
+    h.run_steps(2);
+    h.get_by_label("Analyze documents").click();
+}
+
+macro_rules! shots {
+    ($($test:ident: $row:literal, $theme:literal, $tag:literal, $open:ident;)*) => {
+        $(#[test]
+        fn $test() {
+            evidence($row, $theme, $tag, $open);
+        })*
+    };
+}
+
+shots! {
+    agents_list_lucid_dark_wide: "295", "lucid-dark", "wide", list;
+    agents_list_lucid_dark_narrow: "295", "lucid-dark", "narrow", list;
+    agents_list_lucid_light_wide: "295", "lucid-light", "wide", list;
+    agents_list_lucid_light_narrow: "295", "lucid-light", "narrow", list;
+    agents_module_lucid_dark_wide: "311", "lucid-dark", "wide", module;
+    agents_module_lucid_dark_narrow: "311", "lucid-dark", "narrow", module;
+    agents_module_lucid_light_wide: "311", "lucid-light", "wide", module;
+    agents_module_lucid_light_narrow: "311", "lucid-light", "narrow", module;
+    agents_add_lucid_dark_wide: "307", "lucid-dark", "wide", add;
+    agents_add_lucid_dark_narrow: "307", "lucid-dark", "narrow", add;
+    agents_add_lucid_light_wide: "307", "lucid-light", "wide", add;
+    agents_add_lucid_light_narrow: "307", "lucid-light", "narrow", add;
+    agents_add_kind_lucid_dark_wide: "308", "lucid-dark", "wide", add_kind;
+    agents_add_kind_lucid_dark_narrow: "308", "lucid-dark", "narrow", add_kind;
+    agents_add_kind_lucid_light_wide: "308", "lucid-light", "wide", add_kind;
+    agents_add_kind_lucid_light_narrow: "308", "lucid-light", "narrow", add_kind;
+}
+
+#[test]
+fn agents_list_merges_sources_and_remembers_the_view() {
+    let h = harness("lucid-dark", WIDE);
+    // Main's folder first, the recents, then lane folders; equal basenames get parent hints.
+    for name in [
+        "projects/api",
+        "web",
+        "work/api",
+        "notes",
+        "docs",
+        "db",
+        "tools",
+        "e2e",
+    ] {
+        tile(&h, name);
+    }
+    let doc = stored_doc(&h);
+    assert!(
+        doc.starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/projects/api""#),
+        "{doc}"
+    );
+    let view = h
+        .ctx
+        .data_mut(|d| d.get_persisted::<String>(Id::unique("lucid.rail.view")));
+    assert_eq!(view.as_deref(), Some("agents"));
+    let calls = h.state().engine.calls.lock().expect("lock").clone();
+    assert!(calls.iter().any(|c| c.path == "/api/workspace"));
+    assert!(calls.iter().any(|c| c.path == "/api/session/busy"));
+}
+
+#[test]
+fn agents_module_says_who_is_typing() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Typing \u{b7} Main composer");
+    h.get_by_label("Activate");
+    h.get_by_label("Take over main composer");
+}
+
+#[test]
+fn agents_add_flow_puts_a_named_agent_on_the_rail() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    add_kind(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Add agent").click();
+    h.run_steps(3);
+    assert!(
+        h.state()
+            .toasts
+            .iter()
+            .any(|t| t == "books is on your rail")
+    );
+    let doc = stored_doc(&h);
+    assert!(
+        doc.contains(r#""path":"/home/alex/books","name":null,"#)
+            && doc.contains(r#""purpose":"docs""#),
+        "{doc}"
+    );
+    assert!(h.query_by_label("Add an Agent").is_none());
+}
+
+#[test]
+fn agents_remove_hides_and_undo_restores() {
+    let mut h = harness("lucid-dark", WIDE);
+    tile(&h, "web").click();
+    h.run_steps(2);
+    h.get_by_label("Remove from rail").click();
+    h.run_steps(2);
+    h.get_by_label("Yes").click();
+    h.run_steps(3);
+    assert_eq!(
+        h.query_all_by_label("web")
+            .filter(|n| n.rect().left() > 1000.0)
+            .count(),
+        0
+    );
+    assert!(h.state().toasts.iter().any(|t| t == "Agent removed"));
+    assert!(stored_doc(&h).contains(r#""hidden":["/home/alex/projects/web"]"#));
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    tile(&h, "web");
+    assert!(stored_doc(&h).contains(r#""hidden":[]"#));
+}
+
+#[test]
+fn agents_activate_refusal_reopens_the_module_with_the_reason() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Start new Fleet session").click();
+    h.run_steps(4);
+    let calls = h.state().engine.calls.lock().expect("lock").clone();
+    let spawn = calls
+        .iter()
+        .find(|c| c.path == "/api/fleet/spawn")
+        .expect("spawned");
+    assert_eq!(
+        spawn.body.as_deref(),
+        Some(r#"{"cwd":"/home/alex/projects/api","name":"projects/api"}"#)
+    );
+    assert!(
+        h.state()
+            .toasts
+            .iter()
+            .any(|t| t == "Starting projects/api in the Fleet")
+    );
+    h.get_by_label("The engine is at its agent limit right now.");
+}
+
+#[test]
+fn agents_alt_arrow_reorders_and_rename_saves() {
+    let mut h = harness("lucid-dark", WIDE);
+    tile(&h, "projects/api").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+    h.run_steps(3);
+    let doc = stored_doc(&h);
+    assert!(
+        doc.starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/projects/web""#),
+        "{doc}"
+    );
+    assert!(
+        doc.ends_with(r#""manual":true,"main":"/home/alex/projects/api"}"#),
+        "{doc}"
+    );
+
+    tile(&h, "notes").click();
+    h.run_steps(2);
+    h.get_by_label("Rename").click();
+    h.run_steps(2);
+    h.get_by_label("Agent name").type_text(" box");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    tile(&h, "notes box");
+}
+
+#[test]
+fn agents_take_over_while_main_is_busy_asks_first() {
+    let mut h = harness("lucid-dark", WIDE);
+    tile(&h, "web").click();
+    h.run_steps(2);
+    // A click on a tile opens its module with Activate already open.
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    h.get_by_label("Main is still working");
+    let moved = |h: &Harness<'static, State>| {
+        h.state()
+            .engine
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c.method == Method::Post && c.path == "/api/workspace")
+    };
+    assert!(!moved(&h), "nothing moves before the answer");
+    h.get_by_label("Move it now").click();
+    h.run_steps(3);
+    assert!(moved(&h));
+    assert!(h.query_by_label("Main is still working").is_none());
+}
+
+#[test]
+fn agents_change_folder_opens_the_folder_form() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Change folder").click();
+    h.run_steps(3);
+    h.get_by_label("Point here").click();
+    h.run_steps(2);
+    h.get_by_label("Choose the new folder first.");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Point here").is_none());
+}
