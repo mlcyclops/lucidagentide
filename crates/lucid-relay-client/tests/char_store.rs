@@ -307,16 +307,16 @@ fn char_broken_store_refuses_pair_unpair_verify_and_retain() {
         st.pair("hermes", "/w", opts()).err().as_deref(),
         Some("pairing store is malformed")
     );
-    assert!(st.unpair("hermes").is_none());
+    assert!(st.unpair("hermes").unwrap().is_none());
     assert!(
         st.verify(Some(
             "lucidctl_0011223344556677_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         ))
         .is_none()
     );
-    st.retain_lanes(&HashSet::new());
-    st.add_lane("x", "l");
-    st.remove_lane("x", "l");
+    st.retain_lanes(&HashSet::new()).unwrap();
+    st.add_lane("x", "l").unwrap();
+    st.remove_lane("x", "l").unwrap();
     st.advance_crl(
         "x",
         &Crl {
@@ -324,7 +324,8 @@ fn char_broken_store_refuses_pair_unpair_verify_and_retain() {
             serials: vec![],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "garbage",
@@ -638,7 +639,7 @@ fn char_reopen_reads_back_what_was_saved() {
             },
         )
         .unwrap();
-    st.add_lane(&r.pairing.id, "l1");
+    st.add_lane(&r.pairing.id, "l1").unwrap();
     let again = PairingStore::open(&dir.file());
     assert_eq!(again.broken(), None);
     let p = again.by_id(&r.pairing.id).unwrap();
@@ -698,10 +699,13 @@ fn char_unpair_revokes_the_token_at_once() {
     let dir = TempDir::new();
     let mut st = PairingStore::open(&dir.file());
     let r = st.pair("hermes", "/w", opts()).unwrap();
-    let gone = st.unpair("hermes").unwrap();
+    let gone = st.unpair("hermes").unwrap().unwrap();
     assert_eq!(gone.id, r.pairing.id);
     assert!(st.verify(Some(&r.token)).is_none());
-    assert!(st.unpair("hermes").is_none(), "second unpair is null");
+    assert!(
+        st.unpair("hermes").unwrap().is_none(),
+        "second unpair is null"
+    );
     assert_eq!(read(&dir.file()), json!({ "pairings": [] }));
 }
 
@@ -732,14 +736,14 @@ fn char_add_lane_appends_even_duplicates_and_ignores_unknown_pairings() {
     let dir = TempDir::new();
     let path = fixed_store(&dir);
     let mut st = PairingStore::open(&path);
-    st.add_lane("0011223344556677", "l1");
+    st.add_lane("0011223344556677", "l1").unwrap();
     assert_eq!(
         st.by_id("0011223344556677").unwrap().lanes,
         vec!["l1", "l1"]
     );
     assert_eq!(read(&path)["pairings"][0]["lanes"], json!(["l1", "l1"]));
     let before = std::fs::read_to_string(&path).unwrap();
-    st.add_lane("nope", "l9");
+    st.add_lane("nope", "l9").unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         before,
@@ -752,12 +756,12 @@ fn char_remove_lane_drops_every_copy_and_skips_save_when_absent() {
     let dir = TempDir::new();
     let path = fixed_store(&dir);
     let mut st = PairingStore::open(&path);
-    st.add_lane("0011223344556677", "l1");
-    st.remove_lane("0011223344556677", "l1");
+    st.add_lane("0011223344556677", "l1").unwrap();
+    st.remove_lane("0011223344556677", "l1").unwrap();
     assert!(st.by_id("0011223344556677").unwrap().lanes.is_empty());
     let before = std::fs::read_to_string(&path).unwrap();
-    st.remove_lane("0011223344556677", "missing");
-    st.remove_lane("nope", "l2");
+    st.remove_lane("0011223344556677", "missing").unwrap();
+    st.remove_lane("nope", "l2").unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 }
 
@@ -767,13 +771,15 @@ fn char_retain_lanes_keeps_only_listed_lanes_and_saves_only_on_change() {
     let path = fixed_store(&dir);
     let before = std::fs::read_to_string(&path).unwrap();
     let mut st = PairingStore::open(&path);
-    st.retain_lanes(&["l1", "l2", "l3"].iter().map(|s| s.to_string()).collect());
+    st.retain_lanes(&["l1", "l2", "l3"].iter().map(|s| s.to_string()).collect())
+        .unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         before,
         "no change: no save"
     );
-    st.retain_lanes(&["l3".to_string()].into_iter().collect());
+    st.retain_lanes(&["l3".to_string()].into_iter().collect())
+        .unwrap();
     assert!(st.by_id("0011223344556677").unwrap().lanes.is_empty());
     assert_eq!(st.by_id("8899aabbccddeeff").unwrap().lanes, vec!["l3"]);
     assert_eq!(read(&path)["pairings"][1]["lanes"], json!(["l3"]));
@@ -787,7 +793,7 @@ fn char_by_id_and_pairing_for_lane_find_live_pairings_only() {
     assert!(st.by_id("missing").is_none());
     assert_eq!(st.pairing_for_lane("l3").unwrap().id, "8899aabbccddeeff");
     assert!(st.pairing_for_lane("nope").is_none());
-    st.unpair("two");
+    st.unpair("two").unwrap();
     assert!(st.by_id("8899aabbccddeeff").is_none());
     assert!(st.pairing_for_lane("l3").is_none());
 }
@@ -808,7 +814,8 @@ fn char_advance_crl_only_moves_forward() {
                 serials: vec!["new".into()],
                 next_update: None,
             },
-        );
+        )
+        .unwrap();
     }
     st.advance_crl(
         "0011223344556677",
@@ -817,7 +824,8 @@ fn char_advance_crl_only_moves_forward() {
             serials: vec![],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     st.advance_crl(
         "missing",
         &Crl {
@@ -825,7 +833,8 @@ fn char_advance_crl_only_moves_forward() {
             serials: vec![],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         before,
@@ -838,7 +847,8 @@ fn char_advance_crl_only_moves_forward() {
             serials: vec!["s".into(), "t".into()],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         read(&path)["pairings"][1]["remote"]["crl"],
         json!({ "version": 3, "serials": ["s", "t"] })
@@ -857,7 +867,8 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
             serials: vec!["x".into()],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         st.by_id("fedcba9876543210")
             .unwrap()
@@ -875,7 +886,8 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
             serials: vec!["x".into()],
             next_update: Some(200),
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         read(&path)["pairings"][2]["remote"]["crl"],
         json!({ "version": 5, "serials": ["x"], "nextUpdate": 200 })
@@ -888,7 +900,8 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
             serials: vec![],
             next_update: Some(50),
         },
-    );
+    )
+    .unwrap();
     st.advance_crl(
         "8899aabbccddeeff",
         &Crl {
@@ -896,7 +909,8 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
             serials: vec!["z".into()],
             next_update: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(
         st.by_id("8899aabbccddeeff")
             .unwrap()

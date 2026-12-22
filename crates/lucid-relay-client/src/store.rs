@@ -369,14 +369,16 @@ impl PairingStore {
     }
 
     /// Revoke by name. The lanes it spawned stay.
-    pub fn unpair(&mut self, name: &str) -> Option<Pairing> {
+    pub fn unpair(&mut self, name: &str) -> Result<Option<Pairing>, String> {
         if self.broken.is_some() {
-            return None;
+            return Ok(None);
         }
-        let i = self.pairings.iter().position(|p| p.name == name)?;
+        let Some(i) = self.pairings.iter().position(|p| p.name == name) else {
+            return Ok(None);
+        };
         let gone = self.pairings.remove(i);
-        let _ = self.save();
-        Some(gone)
+        self.save().map_err(|e| e.to_string())?;
+        Ok(Some(gone))
     }
 
     /// The live pairing a header token belongs to. Malformed, unknown, revoked or broken: `None`.
@@ -390,29 +392,30 @@ impl PairingStore {
         verify_token(token, &p.hash).then(|| p.clone())
     }
 
-    pub fn add_lane(&mut self, pairing_id: &str, lane_id: &str) {
+    pub fn add_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String> {
         if let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) {
             p.lanes.push(lane_id.into());
-            let _ = self.save();
+            self.save().map_err(|e| e.to_string())?;
         }
+        Ok(())
     }
 
     /// A closed lane is no longer this pairing's.
-    pub fn remove_lane(&mut self, pairing_id: &str, lane_id: &str) {
+    pub fn remove_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String> {
         let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) else {
-            return;
+            return Ok(());
         };
         if !p.lanes.iter().any(|l| l == lane_id) {
-            return;
+            return Ok(());
         }
         p.lanes.retain(|l| l != lane_id);
-        let _ = self.save();
+        self.save().map_err(|e| e.to_string())
     }
 
     /// At boot, keep only the lane ids that came back.
-    pub fn retain_lanes(&mut self, keep: &HashSet<String>) {
+    pub fn retain_lanes(&mut self, keep: &HashSet<String>) -> Result<(), String> {
         if self.broken.is_some() {
-            return;
+            return Ok(());
         }
         let mut changed = false;
         for p in &mut self.pairings {
@@ -421,8 +424,9 @@ impl PairingStore {
             changed |= p.lanes.len() != before;
         }
         if changed {
-            let _ = self.save();
+            self.save().map_err(|e| e.to_string())?;
         }
+        Ok(())
     }
 
     pub fn by_id(&self, pairing_id: &str) -> Option<&Pairing> {
@@ -437,18 +441,20 @@ impl PairingStore {
 
     /// Record a newer CRL for a remote pairing. An older or equal version changes nothing, and neither
     /// does a list without `next_update` once one with it is held.
-    pub fn advance_crl(&mut self, pairing_id: &str, crl: &Crl) {
+    pub fn advance_crl(&mut self, pairing_id: &str, crl: &Crl) -> Result<(), String> {
         let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) else {
-            return;
+            return Ok(());
         };
-        let Some(r) = p.remote.as_mut() else { return };
+        let Some(r) = p.remote.as_mut() else {
+            return Ok(());
+        };
         if crl.version <= r.crl.version
             || (r.crl.next_update.is_some() && crl.next_update.is_none())
         {
-            return;
+            return Ok(());
         }
         r.crl = crl.clone();
-        let _ = self.save();
+        self.save().map_err(|e| e.to_string())
     }
 
     fn save(&self) -> std::io::Result<()> {

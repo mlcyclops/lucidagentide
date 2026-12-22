@@ -321,23 +321,23 @@ fn run_ops(i: usize, inp: &Value, want: &Value) {
         let a = op.as_array().unwrap();
         let got = match a[0].as_str().unwrap() {
             "addLane" => {
-                st.add_lane(&s(&a[1]), &s(&a[2]));
+                st.add_lane(&s(&a[1]), &s(&a[2])).unwrap();
                 Value::Null
             }
             "removeLane" => {
-                st.remove_lane(&s(&a[1]), &s(&a[2]));
+                st.remove_lane(&s(&a[1]), &s(&a[2])).unwrap();
                 Value::Null
             }
             "retainLanes" => {
                 let keep: HashSet<String> = a[1].as_array().unwrap().iter().map(s).collect();
-                st.retain_lanes(&keep);
+                st.retain_lanes(&keep).unwrap();
                 Value::Null
             }
-            "unpair" => opt_pairing_json(st.unpair(&s(&a[1])).as_ref()),
+            "unpair" => opt_pairing_json(st.unpair(&s(&a[1])).unwrap().as_ref()),
             "byId" => opt_pairing_json(st.by_id(&s(&a[1]))),
             "pairingForLane" => opt_pairing_json(st.pairing_for_lane(&s(&a[1]))),
             "advanceCrl" => {
-                st.advance_crl(&s(&a[1]), &crl_from(&a[2]));
+                st.advance_crl(&s(&a[1]), &crl_from(&a[2])).unwrap();
                 Value::Null
             }
             "verify" => st

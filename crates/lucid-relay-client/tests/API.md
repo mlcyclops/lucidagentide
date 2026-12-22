@@ -301,14 +301,14 @@ impl PairingStore {
     pub fn open(file: &std::path::Path) -> Self;                          // never fails; sets broken()
     pub fn broken(&self) -> Option<&str>;                                 // "pairing store is malformed" | "pairing store unreadable: <msg>"
     pub fn pair(&mut self, name: &str, workspace: &str, opts: PairOptions) -> Result<Paired, String>;   // Err(message) == TS { ok:false, error }
-    pub fn unpair(&mut self, name: &str) -> Option<Pairing>;
+    pub fn unpair(&mut self, name: &str) -> Result<Option<Pairing>, String>;   // Err(io message) when the save fails
     pub fn verify(&self, token: Option<&str>) -> Option<Pairing>;
-    pub fn add_lane(&mut self, pairing_id: &str, lane_id: &str);
-    pub fn remove_lane(&mut self, pairing_id: &str, lane_id: &str);
-    pub fn retain_lanes(&mut self, keep: &std::collections::HashSet<String>);
+    pub fn add_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String>;
+    pub fn remove_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String>;
+    pub fn retain_lanes(&mut self, keep: &std::collections::HashSet<String>) -> Result<(), String>;
     pub fn by_id(&self, pairing_id: &str) -> Option<&Pairing>;
     pub fn pairing_for_lane(&self, lane_id: &str) -> Option<&Pairing>;
-    pub fn advance_crl(&mut self, pairing_id: &str, crl: &Crl);
+    pub fn advance_crl(&mut self, pairing_id: &str, crl: &Crl) -> Result<(), String>;
 }
 ```
 Token `lucidctl_<16 hex>_<43 base64url>`; `hash` is an Argon2id PHC string (Bun.password compatible, so a hash made by
