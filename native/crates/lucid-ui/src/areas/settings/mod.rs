@@ -268,8 +268,10 @@ impl SettingsArea {
             let label = settings_category(self.cat).map_or("", |c| c.label);
             ui.add(egui::Label::new(RichText::new(label).strong().size(16.0)).truncate());
             for s in sections_of(self.cat) {
-                if s.unlisted {
+                if s.unlisted || s.sec == "sovereignty" {
                     // The AskSage quota strip: drawn by its own card's port, never a header.
+                    // Restricted-origin models: the original draws that card only when such
+                    // models exist, which only its port can tell; until then it stays absent.
                     continue;
                 }
                 let fold = if self.open.contains(s.sec) {
@@ -282,7 +284,7 @@ impl SettingsArea {
                 } else {
                     card::Look::Plain
                 };
-                let header = card::card(ui, p, s, fold, look, |ui| {
+                let header = card::card(ui, p, s, &cards::header_sub(s.sec), fold, look, |ui| {
                     cards::body(self, ui, ctx, s.sec);
                 });
                 if header.clicked() {
