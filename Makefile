@@ -721,6 +721,10 @@ demo-P-CTX.2b: ## P-CTX.2b (ADR-0579): omp's tool-result window sized to the cha
 demo-P-MODEL.11: ## P-MODEL.11 (ADR-0602): subagent per-call model choice as a LUCID setting - the spawn overlay is written and loaded through omp's own config loader with acp_config.yml; omp's real perCallModelEnabled refuses without it (a project config.yml saying on does not count), accepts On and Only in eval agents, and stays off under AskSage lockdown and every managed model restriction even when the global config.yml says on
 	$(BUN) run desktop/scripts/demo_p_model_11.ts
 
+.PHONY: demo-P-MODEL.14
+demo-P-MODEL.14: ## P-MODEL.14 (ADR-0839): a reviewer subagent runs on another provider than its session - the configured candidates reordered through omp's own extension runner in a mock-model session, other agents untouched, and the engine loading the extension only without AskSage lockdown or a managed model restriction
+	$(BUN) test $(TEST_IGNORES) harness/omp/reviewer_route_extension.test.ts desktop/per_call_model.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-CAP.1a
 demo-P-CAP.1a: ## P-CAP.1a (ADR-0589): find, lookup, count and slice over a stored tool result - real omp sessions with the real scanner, gate and tool extension: a 512,000 character MCP result whose bounded view holds none of eight keyed values, all eight returned by one artifact_lookup call with their line numbers in under 2,000 characters inside the untrusted envelope; count, find and slice on the same artifact; a record with a hidden payload refused; a local tool's artifact answered unfenced; an unknown handle an error
 	$(BUN) run harness/scripts/demo_pcap1a.ts

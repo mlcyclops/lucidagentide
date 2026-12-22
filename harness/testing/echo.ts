@@ -101,6 +101,8 @@ export interface EchoSessionOptions {
   settings?: SessionOpts["settings"];
   /** Offer the model only these tools (omp's `toolNames`). */
   toolNames?: SessionOpts["toolNames"];
+  /** Load only `extensions`, not the ones installed in this machine's `~/.omp/agent/extensions`. */
+  disableExtensionDiscovery?: SessionOpts["disableExtensionDiscovery"];
 }
 
 /**
@@ -135,6 +137,7 @@ export async function createEchoSession(opts: EchoSessionOptions = {}): Promise<
     ...(opts.extensions !== undefined ? { extensions: opts.extensions } : {}),
     ...(opts.settings !== undefined ? { settings: opts.settings } : {}),
     ...(opts.toolNames !== undefined ? { toolNames: opts.toolNames } : {}),
+    ...(opts.disableExtensionDiscovery !== undefined ? { disableExtensionDiscovery: opts.disableExtensionDiscovery } : {}),
   });
 
   return {

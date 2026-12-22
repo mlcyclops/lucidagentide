@@ -50,7 +50,7 @@ import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel,
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
-import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
+import { resolvePerCallModel, writePerCallModelOverlay, type PerCallModelSetting, type PerCallModelView } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
 import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type ResolvedJudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5 (ADR-0416)
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
@@ -275,6 +275,9 @@ const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e",
 // meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
 const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
 const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["-e", USAGE_CAPTURE_EXT] : [];
+// P-MODEL.14 (ADR-0839): a reviewer subagent runs on another provider than its session when the configured
+// candidates have one. Master AND lanes, through reviewerRouteArgs (never under a model restriction).
+const REVIEWER_ROUTE_EXT = repoAsset("harness", "omp", "reviewer_route_extension.ts");
 // P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
 // can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
@@ -323,10 +326,16 @@ export function enforceOneActiveAccounts(): void {
   }
 }
 
-/** P-MODEL.11 (ADR-0602): the stored per-call model choice under the LIVE lock and managed model policy. One
- *  place, so the spawn overlay and the Settings card say the same thing. */
-export function perCallModelView(): PerCallModelView {
-  return resolvePerCallModel(perCallModelSetting(), { asksageLocked: asksageOnly() || managedAsksageOnly(), models: managedConfig().config?.models });
+/** P-MODEL.11 (ADR-0602): a per-call model choice (the stored one by default) under the LIVE lock and managed
+ *  model policy. One place, so the spawn overlay and the Settings card say the same thing. */
+export function perCallModelView(stored: PerCallModelSetting = perCallModelSetting()): PerCallModelView {
+  return resolvePerCallModel(stored, { asksageLocked: asksageOnly() || managedAsksageOnly(), models: managedConfig().config?.models });
+}
+
+/** P-MODEL.14 (ADR-0839): the reviewer route extension, only where a subagent may leave its default model at all.
+ *  Reordering the candidates can promote one the org forbids, so the P-MODEL.11 clamps apply here too. */
+export function reviewerRouteArgs(): string[] {
+  return existsSync(REVIEWER_ROUTE_EXT) && perCallModelView("on").clamp === null ? ["-e", REVIEWER_ROUTE_EXT] : [];
 }
 
 /** P-JEV.5 (ADR-0416): everything the judge chain is built from, read live: the stored choice under the
@@ -653,7 +662,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...reviewerRouteArgs(), ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -1309,7 +1318,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...reviewerRouteArgs(), ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
