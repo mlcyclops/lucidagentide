@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Rust port of the LUCID relay client modules from `desktop/` (see PORTING.md).
+//! `lucid-relay-client`: the relay client, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001). Porting notes: PORTING.md.
 
 pub mod browser_keys;
 pub mod cli_forwarder;

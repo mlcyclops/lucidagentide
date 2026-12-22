@@ -17,8 +17,5 @@ rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 argon2 = { version = "0.5", features = ["password-hash", "std"] }
 getrandom = "0.2"
 
-[dev-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
-
 [lints]
 workspace = true
