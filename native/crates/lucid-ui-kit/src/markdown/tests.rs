@@ -387,6 +387,77 @@ fn markdown_svg_attr_name_case_folds() {
     assert!(!svg_attr_allowed("rect", "STYLE", "#a"));
 }
 
+/// Every recursive `TeX` path counts toward the depth cap, not just `{` groups: a chain of
+/// `\sqrt` once overflowed a 1 MiB stack (the Windows main-thread default).
+#[test]
+fn markdown_deep_tex_commands_fall_back_without_overflow() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            for cmd in ["\\sqrt", "\\frac1", "\\hat", "{"] {
+                let tex = format!("{}x", cmd.repeat(5_000)); // a lone `{` chain also never closes
+                assert!(tex_to_unicode(&tex).is_err(), "{cmd}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn markdown_tex_space_before_closing_brace() {
+    assert_eq!(tex_to_unicode("\\frac{a}{b }").as_deref(), Ok("a/b"));
+    assert_eq!(tex_to_unicode("x^{2 }").as_deref(), Ok("x²"));
+}
+
+/// Trailing `)` trimming is linear: one long run must not take seconds.
+#[test]
+fn markdown_autolink_paren_run_is_linear() {
+    let src = format!("http://a{}", ")".repeat(200_000));
+    let t = std::time::Instant::now();
+    let parts = autolinks(&src);
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(parts.first().and_then(|p| p.1.as_deref()), Some("http://a"));
+    assert_eq!(
+        autolinks("see http://x.y/a_(b)).")
+            .first()
+            .map(|p| p.0.as_str()),
+        Some("see ")
+    );
+    assert_eq!(
+        autolinks("see http://x.y/a_(b)).")
+            .get(1)
+            .map(|p| p.0.as_str()),
+        Some("http://x.y/a_(b)")
+    );
+}
+
+/// A clicked link is handed back to the caller (which applies the external-link policy);
+/// `show` itself opens nothing.
+#[test]
+fn markdown_link_click_returns_target() {
+    let doc = parse("go [docs](https://example.com/d) now");
+    let clicked = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = std::rc::Rc::clone(&clicked);
+    let mut harness = Harness::new_ui(move |ui| {
+        if let Some(u) = show_links(ui, &doc) {
+            *sink.borrow_mut() = Some(u);
+        }
+    });
+    harness.run();
+    harness.get_by_label("docs").click();
+    harness.run();
+    assert_eq!(clicked.borrow().as_deref(), Some("https://example.com/d"));
+    assert!(
+        harness.ctx.output(|o| o.commands.is_empty()),
+        "show must not open the URL itself"
+    );
+}
+
 #[test]
 fn show_links_returns_the_clicked_url_and_opens_nothing() {
     let doc = parse("see [the docs](https://example.com/d)");

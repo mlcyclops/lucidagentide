@@ -21,7 +21,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::hide_window;
 use super::js;
@@ -36,7 +36,8 @@ use super::reaper::{
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// One `GET http://127.0.0.1:<port>/api/health` over a plain socket: `(res.ok, body text)`. `main.ts`
-/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds connect, write and each read.
+/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request, as the
+/// TypeScript fetch abort does; the response is capped at [`HEALTH_MAX`] bytes.
 ///
 /// # Errors
 /// Nothing listening, a timeout, or a response that is not HTTP.
@@ -46,14 +47,29 @@ pub fn http_health(port: u16, timeout: Duration) -> io::Result<(bool, String)> {
     s.set_write_timeout(Some(timeout))?;
     // One write: `write!` would send the request in pieces.
     s.write_all(format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nConnection: close\r\n\r\n").as_bytes())?;
+    let deadline = Instant::now() + timeout;
     let mut raw = Vec::new();
+    let mut buf = [0_u8; 4096];
     // A server that closes with unread input resets the socket; a complete response read before
     // that still counts.
-    match s.read_to_end(&mut raw) {
-        Ok(_) => parse_http_response(&raw),
-        Err(e) => parse_http_response(&raw).map_err(|_| e),
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        s.set_read_timeout(Some(left))?;
+        match s.read(&mut buf) {
+            Ok(0) => return parse_http_response(&raw),
+            Ok(n) if raw.len() + n > HEALTH_MAX => return Err(bad("health response too large")),
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return parse_http_response(&raw).map_err(|_| e),
+        }
     }
 }
+
+/// Largest `/api/health` response read; the real one is well under 1 KiB.
+const HEALTH_MAX: usize = 64 * 1024;
 
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
@@ -1115,8 +1131,36 @@ mod tests {
             head.starts_with("GET /api/health HTTP/1.1\r\n")
                 && !head.to_ascii_lowercase().contains("x-lucid-token")
         );
-        let free = pick_free_loopback_port().expect("free port");
-        assert!(!port_accepting(free));
+        assert!(pick_free_loopback_port().is_some_and(|p| p != 0));
+        // A released listener can still accept: macOS sets CLOEXEC after `socket()`, so a child spawned
+        // by a parallel test may hold it. A connected client's port is taken and never listens.
+        let peer = TcpListener::bind((LOOPBACK, 0)).expect("bind");
+        let client = TcpStream::connect(peer.local_addr().expect("addr")).expect("connect");
+        assert!(!port_accepting(client.local_addr().expect("addr").port()));
+    }
+
+    /// A listener that trickles one byte at a time must not hold the check past its total timeout.
+    #[test]
+    fn http_health_timeout_bounds_the_whole_request() {
+        let l = TcpListener::bind((LOOPBACK, 0)).expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().expect("accept");
+            for _ in 0..20 {
+                if c.write_all(b"H").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        });
+        let t = Instant::now();
+        assert!(http_health(port, Duration::from_millis(500)).is_err());
+        assert!(
+            t.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t.elapsed()
+        );
+        server.join().expect("server");
     }
 
     /// Boots the real engine (`bun desktop/dev.ts`) on a free port with an isolated data root, waits for

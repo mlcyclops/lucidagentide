@@ -65,13 +65,6 @@ fn encode_authenticated(cookie: &str, argv: &[String]) -> Vec<u8> {
 
 /// The argv a connection carries, or `None` when its first line is not `expected` (constant-time compare). Drops
 /// forged connections from other local users on the Windows loopback transport.
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(
-        dead_code,
-        reason = "Windows transport; the check is tested on every host"
-    )
-)]
 fn authenticated(expected: &str, bytes: &[u8]) -> Option<Vec<String>> {
     let nl = bytes.iter().position(|&b| b == b'\n')?;
     let (got, rest) = (&bytes[..nl], &bytes[nl + 1..]);
@@ -83,6 +76,51 @@ fn authenticated(expected: &str, bytes: &[u8]) -> Option<Vec<String>> {
             acc | (a ^ b)
         });
     (diff == 0 && !want.is_empty()).then(|| decode(rest))
+}
+
+/// How long one handoff connection may take, start to end; a silent peer is dropped after this.
+const HANDOFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// Largest argv a handoff may carry.
+const ARGV_MAX: usize = 64 * 1024;
+
+/// One handoff connection's argv, or `None` when it is silent past [`HANDOFF_TIMEOUT`], larger than [`ARGV_MAX`], or
+/// (with `cookie`) its first line is not the cookie, which is checked as soon as that many bytes arrive.
+/// `set_timeout` sets the stream's read timeout to the time left.
+fn read_handoff(
+    s: &mut impl Read,
+    mut set_timeout: impl FnMut(std::time::Duration) -> io::Result<()>,
+    cookie: Option<&str>,
+) -> Option<Vec<String>> {
+    let deadline = std::time::Instant::now() + HANDOFF_TIMEOUT;
+    let head = cookie.map_or(0, |c| c.len() + 1);
+    let mut raw = Vec::new();
+    let mut buf = [0_u8; 4096];
+    let mut checked = cookie.is_none();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        // macOS fails SO_RCVTIMEO with EINVAL once the peer has closed; reads then return at once, so carry on.
+        let _ = set_timeout(left);
+        match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+        if raw.len() > head + ARGV_MAX {
+            return None;
+        }
+        if let Some(c) = cookie.filter(|_| !checked && raw.len() >= head) {
+            authenticated(c, &raw[..head])?;
+            checked = true;
+        }
+    }
+    match cookie {
+        Some(c) => authenticated(c, &raw),
+        None => Some(decode(&raw)),
+    }
 }
 
 fn encode(argv: &[String]) -> Vec<u8> {
@@ -142,40 +180,45 @@ pub fn acquire(user_data: &Path, argv: &[String]) -> io::Result<Instance> {
 #[cfg(windows)]
 pub fn acquire(user_data: &Path, argv: &[String]) -> io::Result<Instance> {
     use std::os::windows::fs::OpenOptionsExt;
+    // ERROR_SHARING_VIOLATION: another process holds the lock open. Any other failure is an error, not a holder.
+    const SHARING_VIOLATION: i32 = 32;
     std::fs::create_dir_all(user_data)?;
     let path = lock_path(user_data);
     let port_file = user_data.join("lucid-instance.port");
-    if let Ok(lock) = std::fs::OpenOptions::new()
+    match std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .share_mode(0)
         .open(&path)
     {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-        let cookie = crate::engine::launch_keys::Token::generate()?
-            .expose()
-            .to_owned();
-        std::fs::write(
-            &port_file,
-            format!("{}\n{cookie}", listener.local_addr()?.port()),
-        )?;
-        Ok(Instance::Primary(InstanceLock {
-            listener,
-            _lock: lock,
-            cookie,
-            path,
-        }))
-    } else {
-        let text = std::fs::read_to_string(&port_file)?;
-        let (port, cookie) = text
-            .split_once('\n')
-            .ok_or_else(|| io::Error::other("bad port file"))?;
-        let port: u16 = port.trim().parse().map_err(io::Error::other)?;
-        let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        let _ = s.write_all(&encode_authenticated(cookie.trim(), argv));
-        Ok(Instance::Secondary)
+        Ok(lock) => {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+            let cookie = crate::engine::launch_keys::Token::generate()?
+                .expose()
+                .to_owned();
+            // Write then rename, so a second launch never reads a half-written file.
+            let tmp = user_data.join("lucid-instance.port.tmp");
+            std::fs::write(&tmp, format!("{}\n{cookie}", listener.local_addr()?.port()))?;
+            std::fs::rename(&tmp, &port_file)?;
+            return Ok(Instance::Primary(InstanceLock {
+                listener,
+                _lock: lock,
+                cookie,
+                path,
+            }));
+        }
+        Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {}
+        Err(e) => return Err(e),
     }
+    let text = std::fs::read_to_string(&port_file)?;
+    let (port, cookie) = text
+        .split_once('\n')
+        .ok_or_else(|| io::Error::other("bad port file"))?;
+    let port: u16 = port.trim().parse().map_err(io::Error::other)?;
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    let _ = s.write_all(&encode_authenticated(cookie.trim(), argv));
+    Ok(Instance::Secondary)
 }
 
 impl InstanceLock {
@@ -192,15 +235,12 @@ impl InstanceLock {
         #[cfg(windows)]
         let cookie = self.cookie.clone();
         Ok(std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let mut buf = Vec::new();
-                if stream.read_to_end(&mut buf).is_err() {
-                    continue;
-                }
+            for stream in listener.incoming().flatten() {
+                let set = |t| stream.set_read_timeout(Some(t));
                 #[cfg(windows)]
-                let argv = authenticated(&cookie, &buf);
+                let argv = read_handoff(&mut &stream, set, Some(&cookie));
                 #[cfg(not(windows))]
-                let argv = Some(decode(&buf));
+                let argv = read_handoff(&mut &stream, set, None);
                 if let Some(argv) = argv {
                     on_second(argv);
                 }
@@ -251,6 +291,44 @@ mod cookie_tests {
             "empty cookie never matches"
         );
     }
+
+    /// Yields `data`, then fails the test if read again: the cookie is judged before the rest is read.
+    struct Once<'a>(Option<&'a [u8]>);
+    impl Read for Once<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let d = self.0.take().expect("read past a rejected cookie");
+            buf[..d.len()].copy_from_slice(d);
+            Ok(d.len())
+        }
+    }
+
+    #[test]
+    fn handoff_is_bounded_and_cookie_checked_first() {
+        let cookie = "ab".repeat(32);
+        let ok = |_| Ok(());
+        let argv = vec!["lucid".to_owned(), "lucid://auth?token=t".to_owned()];
+        let msg = encode_authenticated(&cookie, &argv);
+        assert_eq!(
+            read_handoff(&mut msg.as_slice(), ok, Some(&cookie)),
+            Some(argv.clone())
+        );
+        assert_eq!(
+            read_handoff(&mut encode(&argv).as_slice(), ok, None),
+            Some(argv)
+        );
+        let forged = format!("{}\n", "cd".repeat(32));
+        assert_eq!(
+            read_handoff(&mut Once(Some(forged.as_bytes())), ok, Some(&cookie)),
+            None,
+            "wrong cookie dropped without reading on"
+        );
+        let big = vec![b'x'; ARGV_MAX + 1];
+        assert_eq!(
+            read_handoff(&mut big.as_slice(), ok, None),
+            None,
+            "over the cap"
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -292,11 +370,38 @@ mod tests {
         ));
     }
 
+    /// A peer that connects and says nothing must not block later launches.
+    #[test]
+    fn silent_peer_does_not_block_the_handoff() {
+        let dir = crate::os::test_dir::TempDir::new();
+        let Instance::Primary(lock) = acquire(&dir.0, &[]).expect("first") else {
+            panic!("first must win")
+        };
+        let (tx, rx) = mpsc::channel();
+        lock.listen(move |argv| {
+            let _ = tx.send(argv);
+        })
+        .expect("listen");
+        let _silent = std::os::unix::net::UnixStream::connect(lock_path(&dir.0)).expect("silent");
+        let argv = vec!["lucid".to_owned(), "lucid://auth?token=t".to_owned()];
+        assert!(matches!(
+            acquire(&dir.0, &argv).expect("second"),
+            Instance::Secondary
+        ));
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("argv forwarded past the silent peer");
+        assert_eq!(got, argv);
+    }
+
     #[test]
     fn stale_socket_is_replaced() {
         let dir = crate::os::test_dir::TempDir::new();
         let path = lock_path(&dir.0);
-        drop(std::os::unix::net::UnixListener::bind(&path).expect("stale"));
+        // Not a dropped UnixListener: macOS sets CLOEXEC after `socket()`, so a child spawned by a
+        // parallel test can inherit it and keep it accepting. A stream connect to a datagram socket
+        // fails whether or not anything still holds it.
+        drop(std::os::unix::net::UnixDatagram::bind(&path).expect("stale"));
         assert!(path.exists(), "a crashed run leaves the socket file");
         assert!(matches!(
             acquire(&dir.0, &[]).expect("acquire"),

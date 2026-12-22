@@ -360,7 +360,7 @@ impl Shell {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let current = self.theme;
-                ComboBox::from_id_salt("lucid-theme")
+                ComboBox::from_label("Theme")
                     .width(200.0)
                     .truncate()
                     .selected_text(current.label)

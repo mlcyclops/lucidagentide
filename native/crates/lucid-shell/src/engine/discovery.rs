@@ -335,21 +335,37 @@ pub fn remove_discovery(path: &Path) {
 /// `pidAlive` (`engine_discovery.ts:224`): does a process with this pid exist (someone else's counts)?
 ///
 /// Linux: `/proc/<pid>` exists. Other unix: `ps -p` exit status (another user's process counts).
-/// Windows: `tasklist` lists it. (TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.)
+/// Windows: `tasklist` lists it, with no console window and a 5s limit; a `tasklist` that cannot run or fails counts
+/// as alive, so a wrong answer leaves the engine running. (TS `process.kill(0, 0)` is true for pid 0; callers never
+/// pass 0.)
 pub fn pid_alive(pid: u32) -> bool {
     if cfg!(target_os = "linux") {
         return Path::new("/proc").join(pid.to_string()).exists();
     }
     if cfg!(windows) {
-        return std::process::Command::new("tasklist")
-            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")));
+        let spec = super::CommandSpec::new(
+            "tasklist",
+            ["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")]
+                .map(str::to_owned)
+                .into(),
+        );
+        let out = super::run_with_timeout(&spec, Duration::from_secs(5));
+        let stdout = out
+            .as_ref()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout.as_slice());
+        return tasklist_alive(pid, stdout);
     }
     std::process::Command::new("ps")
         .args(["-p", &pid.to_string()])
         .output()
         .is_ok_and(|o| o.status.success())
+}
+
+/// `tasklist` CSV output (`None`: it did not run or failed) lists `pid`, or cannot tell.
+fn tasklist_alive(pid: u32, stdout: Option<&[u8]>) -> bool {
+    stdout.is_none_or(|s| String::from_utf8_lossy(s).contains(&format!("\"{pid}\"")))
 }
 
 /// `pruneStaleDiscovery` (`engine_discovery.ts:233`): call after verification failed; removes the file
@@ -383,6 +399,20 @@ pub(crate) fn temp_dir(tag: &str) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tasklist_failure_counts_as_alive() {
+        assert!(
+            tasklist_alive(42, None),
+            "tasklist did not run: keep the engine"
+        );
+        assert!(tasklist_alive(42, Some(b"\"bun.exe\",\"42\",\"Console\"")));
+        assert!(!tasklist_alive(42, Some(b"INFO: No tasks are running")));
+        assert!(!tasklist_alive(
+            42,
+            Some(b"\"bun.exe\",\"420\",\"Console\"")
+        ));
+    }
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!(

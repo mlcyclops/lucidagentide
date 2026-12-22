@@ -272,6 +272,18 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
             let inner_w = WIDTH - frame.total_margin().sum().x;
             frame.show(ui, |ui| {
                 ui.set_width(inner_w);
+                // ui.ts:546: warn and danger are alerts, the rest polite status updates.
+                let alert = matches!(t.opts.tone, ToastTone::Warn | ToastTone::Danger);
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
+                    if alert {
+                        n.set_role(egui::accesskit::Role::Alert);
+                        n.set_live(egui::accesskit::Live::Assertive);
+                    } else {
+                        n.set_role(egui::accesskit::Role::Status);
+                        n.set_live(egui::accesskit::Live::Polite);
+                    }
+                    n.set_label(t.opts.title.as_str());
+                });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&t.opts.title).strong().color(accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
