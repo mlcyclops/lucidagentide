@@ -1,0 +1,125 @@
+# Porting notes: lucid-workspace
+
+Port of seven `desktop/*.ts` modules. This file is the skeleton written by the test pass: it fixes the Rust API and the
+test mapping. Impl fills in behavior notes and the "preserved quirks" sections as it implements.
+
+Layout is location independent: `diff/gen.ts` finds the repo root by walking up to `desktop/git_broker.ts` and writes next to
+itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`. The crate can be `git mv`ed (the empty `[workspace]` table in
+Cargo.toml goes away once it joins `native/Cargo.toml`).
+
+## Dependencies
+
+| crate | reason |
+| --- | --- |
+| serde (derive) | graph and plan types serialize to the same JSON shape as the TS objects (persisted `.omp/*.json`, differential compare) |
+| serde_json (`float_roundtrip`) | read/write those files; `float_roundtrip` so f64 values in the fixture round-trip bit-exactly |
+| regex | `git_broker` config allowlist, `code_graph` specifier scan: the TS source is regex based, a port keeps the same patterns |
+
+Dev: none (temp dirs are hand-rolled in `tests/common/mod.rs`).
+
+## Conventions across modules
+
+- Clocks are injected: `now_ms: u64` (code_graph, symbol_graph), a `Fn() -> i64` (update_schedule), `now_ms: f64` args (update_progress), `today: &str` (workspace_setup). The TS reads `Date.now()` / `new Date()`.
+- Directory walks visit entries sorted by name (TS uses OS order). The differential test sorts nodes by id and edges by (from, to), byte order, on both sides.
+- Time numbers: update_progress takes f64 (TS numbers); update_schedule takes i64 ms.
+- Windows path semantics in git_broker are `path.win32` on any host: hand-written string logic (join, normalize, resolve, relative, dirname, basename, isAbsolute), no `std::path`.
+- JS string semantics that the Rust port must reproduce, each pinned by a test: `trim()` (strips U+FEFF, keeps U+0085), `slice(0, n)` / `length` in UTF-16 units, `Number(s)` parsing in `compare_versions` (`"5e1"` is 50, `"0x10"` is 16, junk is 0), `Math.round`, falsy `""` for `gitDir`/`workTree`/`proxyUrl`.
+
+## Public API (signatures are the contract the tests compile against)
+
+See `src/*.rs` (red-state skeletons with `unimplemented!()` bodies). Summary:
+
+design_doc
+- `design_doc_path(&str) -> String`, `is_design_doc_path(&str) -> bool`, `design_invariants_block(Option<&str>) -> String`, `DESIGN_DOC_NAME`, `MAX_DESIGN_CHARS`
+
+code_graph
+- `list_source_files(&Path) -> Vec<String>`, `resolve_import(&str, &str, &HashSet<String>) -> Option<String>`
+- `build_code_graph(&Path, now_ms) -> CodeGraph`, `ingest_code_graph(&Path, now_ms)`, `load_code_graph(&Path) -> Option<CodeGraph>`, `code_graph_status(&Path) -> CodeGraphStatus`
+
+symbol_graph
+- `build_symbol_graph(&Path, Option<Parser>, now_ms) -> SymbolGraph`, `ingest_symbol_graph(...)`, `load_symbol_graph(&Path) -> Option<SymbolGraph>`
+- `Parser = &dyn Fn(&str rel, &str content) -> Option<ParsedFile>`; `None` parser means "compiler unavailable" (empty graph)
+
+update_progress
+- `UpdateProgress::new(Weights, start_ms)`, `.report(phase, done, total, now_ms, cpu_busy) -> ProgressView`, `eta_text(f64) -> String`, `cpu_busy(&[CpuTimes], &[CpuTimes]) -> f64`
+
+update_schedule
+- `compare_versions(&str, &str) -> i32`, `UpdateSchedule::new(impl Fn() -> i64)` with `should_check, note_checked, next_check_in_ms, offer_pending, pending, can_prompt(manual), prompt_opened, prompt_closed(choice), download_started, download_ended`
+
+workspace_setup
+- `profile_workspace(&Path) -> WorkspaceProfile`, `scaffold_agents_framework(&Path, ScaffoldOpts, today) -> AgentsInitResult`
+
+git_broker
+- `BROKERED_SUBCOMMANDS`, `refused_config_key(&[&str]) -> Option<&str>`, `arg_path(value, cwd) -> Option<String>`, `plan_git_call(&[&str], cwd, workspace) -> Result<GitPlan, String>`
+- `forced_config(hooks_dir, Option<proxy>) -> Vec<String>`, `broker_env(&BTreeMap, BrokerEnvOpts) -> BTreeMap`, `push_upstream_calls(&PushUpstream, Option<&str>) -> Vec<Vec<String>>`
+- `worktree_record`, `is_engine_worktree(&serde_json::Value)`, `find_repo(cwd, workspace, &dyn RepoIo, Option<&EngineWorktree>) -> FindRepo`, `broker_scope(BrokerCall, &dyn Fn(&str) -> Option<LaneGitScope>, main) -> Result<BrokerScope, String>`, `refused_git_call`
+
+## Test counts and mapping
+
+Rust `ts_<module>_<snake_case_title>` per TS test (a `test.each` row is its own test, as in `bun test`). Counts by `bun test` at the base: code_graph 3, design_doc 6, git_broker 59, update_progress 27, update_schedule 19, workspace_setup 8, symbol_graph 7 (the brief listed other numbers; these are the real ones).
+
+| module | TS file | TS sha | `ts_` tests | `char_` tests |
+| --- | --- | --- | --- | --- |
+| code_graph | desktop/code_graph.ts | 6b01fede | 3 | 7 |
+| design_doc | desktop/design_doc.ts | 99bb0cb2 | 6 | 6 |
+| git_broker | desktop/git_broker.ts | aefdafb2 | 59 | 14 |
+| update_progress | desktop/update_progress.ts | bd740ed2 | 27 | 8 |
+| update_schedule | desktop/update_schedule.ts | bd740ed2 | 19 | 7 |
+| workspace_setup | desktop/workspace_setup.ts | 908f5110 | 8 | 9 |
+| symbol_graph | desktop/symbol_graph.ts | 5ef9e0a5 | 7 (1 `#[ignore]`) | 4 |
+
+Test-to-test mapping is by title: each Rust name is the TS `test(...)` title in snake case, prefixed `ts_<module>_` (test.each rows are named from the row). Deviations:
+
+- design_doc `does not match other files`: the TS row `isDesignDocPath(undefined)` has no Rust port (a `&str` cannot be undefined).
+- symbol_graph: the TS tests parse with the TypeScript compiler; the Rust ports feed a hand-written `ParsedFile` for the same fixture. `the real loadTs() resolves the compiler` is `#[ignore]` (Rust has no compiler).
+- workspace_setup / code_graph / symbol_graph: `updatedAt` and the scaffold date come from the injected clock.
+
+## Differential test
+
+`bun crates/lucid-workspace/diff/gen.ts` runs the original modules (Date frozen to 1_700_000_000_000) and writes `tests/fixtures/differential.json` (deterministic, no temp paths: roots print as `<ROOT>`, em/en dashes as JSON escapes). `tests/differential.rs` replays every input through the Rust port, numbers compared numerically.
+
+| function | cases |
+| --- | --- |
+| design_doc: design_doc_path / is_design_doc_path / design_invariants_block | 15 / 17 / 18 |
+| code_graph: resolve_import | 24 |
+| code_graph: list_source_files, build, ingest, load, status | 15 layouts, each run through all five (also loads the bytes TS wrote) |
+| symbol_graph: build, ingest, load | 14 layouts (incl. compiler unavailable) |
+| workspace_setup: profile_workspace | 22 layouts |
+| workspace_setup: scaffold_agents_framework | 22 layouts x 4 purposes x scan on/off x 2 runs = 176 |
+| update_progress: report / eta_text / cpu_busy | 18 sequences / 22 / 15 |
+| update_schedule: compare_versions | 45 |
+| update_schedule: should_check, note_checked, next_check_in_ms, offer_pending, pending, can_prompt, prompt_*, download_* | 16 op scripts (clock injected), 111 ops |
+| git_broker: plan_git_call / arg_path / refused_config_key / forced_config / broker_env | 125 / 51 / 34 / 11 / 24 |
+| git_broker: push_upstream_calls / worktree_record / is_engine_worktree / find_repo / broker_scope / refused_git_call | 20 / 13 / 21 / 33 / 22 / 11 |
+
+How the less direct ones work:
+
+- symbol_graph: the Rust side gets a parsed-file table, produced in gen.ts by a COPY of `parseFile`/`refsOf` (those are not exported from the TS module) using the real compiler. The expected graph is the original `buildSymbolGraph` output with the real compiler. If the copy drifted, the graphs would differ and the test would fail.
+- Sorting: node and edge lists are compared sorted (byte order), because directory order is OS defined in TS.
+- workspace_setup `error` text of a failed scaffold is an OS message that differs per runtime: only `ok:false` is compared.
+
+Not differentially checkable:
+
+| item | reason |
+| --- | --- |
+| `list_source_files` 3000-file cap | which files survive the cap depends on OS directory order; pinned by `char_code_graph_file_cap_is_3000` (count only) |
+| symbol_graph unparseable file (`parser` returns None) | the TS compiler never fails to produce a tree; pinned by `char_symbol_graph_unparseable_files_are_skipped_and_counts_follow_parsed_files` |
+| code_graph / symbol_graph persist write failure | best-effort catch; needs an unwritable dir, not portable in a temp-dir test |
+| scaffold OS error text | see above |
+| `load_code_graph` on a corrupt file | covered by `char_code_graph_persisted_json_is_camel_case_and_loads_ts_shape` and the `preexisting_bad_store` layout |
+
+## Not ported
+
+- git_broker: `hold`/`Held` (Win32 `CreateFileW` via bun:ffi), `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `emptyHooksDir`, `runBrokeredGit` and `BrokerDeps`. They need Win32 FFI or the Bun runtime, and `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`).
+- symbol_graph: `loadTs`, `parseFile`, `refsOf` (the npm `typescript` compiler has no Rust equivalent). Ported: graph assembly from a parsed table, ingest/load persistence, the empty-graph fallback.
+
+## Preserved quirks (tests pin them; Impl: keep them)
+
+- code_graph: the edge de-dup key is `rel + to` without a separator; `resolve_import` tries the bare path, then 6 extensions, then `/index.ts|tsx|js`; `from "x"` matches inside strings and template literals (regex, not a parser).
+- git_broker: path-like detection also catches refs such as `origin/foo` (they land in `paths`) and one-letter refspecs `a:b` (read as a drive-relative path); `isEngineWorktree` compares paths case-insensitively; `brokerEnv` treats `""` as unset.
+- update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
+- design_doc: clip counts UTF-16 units, trim follows JS whitespace.
+
+## Behavior notes (Impl fills in)
+
+TBD by Impl.
