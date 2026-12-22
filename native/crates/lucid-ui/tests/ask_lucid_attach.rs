@@ -763,6 +763,9 @@ fn evidence_snapshots() {
     results.unwrap();
 }
 
+/// Reads of [`Unread`] files.
+static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// A dropped file whose bytes must never be read.
 #[derive(Debug)]
 struct Unread(PathBuf);
@@ -773,7 +776,8 @@ impl DroppedFile for Unread {
     }
 
     fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("{} was read before its checks", self.0.display());
+        READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(format!("{} was read before its checks", self.0.display()))
     }
 }
 
@@ -805,5 +809,6 @@ fn refused_and_oversize_files_are_never_read() {
         h.state().engine.calls_to(Method::Post, STAGE_PATH),
         Vec::<String>::new()
     );
+    assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 0);
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
