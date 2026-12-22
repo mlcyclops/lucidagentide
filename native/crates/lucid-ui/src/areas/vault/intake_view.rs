@@ -234,7 +234,7 @@ pub fn replace_text(replaces_label: Option<&str>, reference: &str) -> String {
     format!("Replace my saved {}", replaces_label.unwrap_or(reference))
 }
 
-/// The header line: "<requester> asks for <name>. In its words:".
+/// The header line: `"<requester> asks for <name>. In its words:"`.
 pub fn asks_text(v: &RequestView) -> String {
     format!("{} asks for {}. In its words:", v.requester, v.name)
 }
@@ -257,7 +257,7 @@ pub fn error_text(code: &str, error: &str) -> String {
     }
 }
 
-/// The stored confirmation: "<label> is in the vault as <ENV> (ends in xxxx). <how>".
+/// The stored confirmation: `"<label> is in the vault as <ENV> (ends in xxxx). <how>"`.
 pub fn stored_text(st: &StoredView, how: &str) -> String {
     let env = st
         .env_name
