@@ -120,17 +120,29 @@ enum Ask {
 pub(crate) struct Run {
     view: CardView,
     ask: Ask,
-    /// The card note line (`setLaneNote`).
+    /// A note for the card's line (`setLaneNote`), handed to the lane card's 6 s note store each frame.
     note: Option<String>,
     /// A stage request is in flight.
     staging: bool,
     /// A prompt, retry or drain stream is open.
     streaming: bool,
     stage_key: Option<rules::StageKey>,
-    /// "Stopping..." on the Stop command button.
-    stopping_call: bool,
+    /// The Stop command button's state.
+    stop_call: StopCall,
     /// ui time of the last drain (`drainAt`).
     drain_at: f64,
+}
+
+/// The Stop command button (`data-lane-stopcall`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopCall {
+    /// Shown while the poll says the call can be stopped.
+    #[default]
+    Ready,
+    /// "Stopping...", disabled.
+    Stopping,
+    /// The engine stopped it: hidden until the next status poll.
+    Stopped,
 }
 
 /// What the card shows open.
@@ -172,7 +184,8 @@ enum Landed {
     Removed(String),
     NotRemoved(String, Option<Json>),
     Respawned(String, Option<Json>),
-    Stream(String, Result<String, String>),
+    /// A stream ended: the lane, the prompt it carried (text, images) when it was a send, the body.
+    Stream(String, Option<(String, usize)>, Result<String, String>),
     Staged(String, String, usize, Option<Json>),
     Model(String, String, Option<Json>),
     Asked(String, Option<Json>),
@@ -285,6 +298,11 @@ impl Actions {
             .collect();
         // A card gone from the poll takes its local state with it.
         self.runs.retain(|k, _| ids.contains(k));
+        for (id, run) in &mut self.runs {
+            if let Some(text) = run.note.take() {
+                f.lanes.note(id, now, &text);
+            }
+        }
         for id in ids {
             self.maybe_drain(&id, f, ctx, now);
         }
@@ -391,7 +409,7 @@ impl Actions {
                     ctx,
                     "/api/fleet/retry",
                     &json!({ "laneId": id }),
-                    move |reply| Some(Landed::Stream(key, reply.map(|b| format!("\n{b}")))),
+                    move |reply| Some(Landed::Stream(key, None, reply)),
                 );
             }
             Act::Respawn(id) => {
@@ -426,7 +444,7 @@ impl Actions {
                 });
             }
             Act::StopCall(id) => {
-                self.run_of(&id).stopping_call = true;
+                self.run_of(&id).stop_call = StopCall::Stopping;
                 let key = id.clone();
                 self.post(
                     ctx,
@@ -561,10 +579,19 @@ impl Actions {
         let text = draft.trim().to_owned();
         let pics = super::lane::images_json(images);
         let n_pics = images.len();
+        // `stageSignature`: images by type and length, so a different picture is a new draft.
+        let sig = json!([
+            text,
+            images
+                .iter()
+                .map(|im| format!("{}:{}", im.mime_type, im.data.len()))
+                .collect::<Vec<_>>()
+        ])
+        .to_string();
         let Some(lane) = lane_mut(f, id) else { return };
         let status = lane.status.clone();
         let run = self.runs.entry(id.to_owned()).or_default();
-        if text.is_empty() {
+        if text.is_empty() && n_pics == 0 {
             return;
         }
         if run.staging {
@@ -574,7 +601,7 @@ impl Actions {
             );
             return;
         }
-        let key = rules::stage_key_for(run.stage_key.take(), text.clone(), rules::new_stage_id);
+        let key = rules::stage_key_for(run.stage_key.take(), sig, rules::new_stage_id);
         run.stage_key = Some(key.clone());
         let mut body = json!({ "laneId": id, "text": text, "stageId": key.id });
         if n_pics > 0 {
@@ -604,18 +631,24 @@ impl Actions {
         images.clear();
         let chip_text = text;
         self.post(ctx, "/api/fleet/prompt", &body, move |r| {
-            Some(Landed::Stream(key, r.map(|b| format!("{chip_text}\n{b}"))))
+            Some(Landed::Stream(key, Some((chip_text, n_pics)), r))
         });
     }
 
     /// `pollLaneView` (P-FLEET.DRAIN1): a poll asked (ui time `asked`) before a lane's last drain
     /// still lists the popped head, so that lane keeps its local `queued` and `status`.
     pub(crate) fn keep_drained(
-        &self,
+        &mut self,
         polled: &mut super::wire::FleetStatus,
         asked: f64,
         local: Option<&super::wire::FleetStatus>,
     ) {
+        // A stopped call's button is the poll's to show again (`paintProgress`).
+        for run in self.runs.values_mut() {
+            if run.stop_call == StopCall::Stopped {
+                run.stop_call = StopCall::Ready;
+            }
+        }
         for lane in &mut polled.lanes {
             let drained = self.runs.get(&lane.id).is_some_and(|r| asked <= r.drain_at);
             if let Some(l) = local
@@ -658,7 +691,7 @@ impl Actions {
             ctx,
             "/api/fleet/drain",
             &json!({ "laneId": id }),
-            move |r| Some(Landed::Stream(k, r.map(|b| format!("\n{b}")))),
+            move |r| Some(Landed::Stream(k, None, r)),
         );
     }
 
@@ -701,14 +734,13 @@ impl Actions {
                     f.status_at = None;
                 }
             }
-            Landed::Stream(id, r) => {
+            Landed::Stream(id, sent, r) => {
                 let run = self.run_of(&id);
                 run.streaming = false;
                 match r {
                     Err(e) => run.note = Some(e),
                     Ok(body) => {
-                        let (sent, events) = body.split_once('\n').unwrap_or(("", &body));
-                        for ev in events
+                        for ev in body
                             .lines()
                             .filter_map(|x| serde_json::from_str::<Json>(x).ok())
                         {
@@ -716,8 +748,10 @@ impl Actions {
                                 Some("staged") => {
                                     run.stage_key = None;
                                     run.note = Some("This agent was still busy, so your prompt was staged. It runs when the current turn ends.".into());
-                                    if let Some(lane) = lane_mut(f, &id) {
-                                        stage_local(lane, sent, 0);
+                                    if let (Some(lane), Some((text, pics))) =
+                                        (lane_mut(f, &id), sent.as_ref())
+                                    {
+                                        stage_local(lane, text, *pics);
                                     }
                                     break;
                                 }
@@ -791,7 +825,12 @@ impl Actions {
             }
             Landed::CallStopped(id, d) => {
                 let run = self.run_of(&id);
-                run.stopping_call = false;
+                let stopped = d.as_ref().and_then(|d| d.get("ok")?.as_bool()) == Some(true);
+                run.stop_call = if stopped {
+                    StopCall::Stopped
+                } else {
+                    StopCall::Ready
+                };
                 run.note = Some(reason(&d, "Stop command: the engine did not answer."));
             }
             Landed::BoardMade(lane, d) => {

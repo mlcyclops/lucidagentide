@@ -180,6 +180,11 @@ impl Lanes {
         (&mut c.draft, &mut c.images, &mut c.focus)
     }
 
+    /// `setLaneNote` from the card actions: the card's one transient note line.
+    pub(crate) fn note(&mut self, id: &str, now: f64, text: &str) {
+        self.cards.entry(id.to_owned()).or_default().note(now, text);
+    }
+
     /// A status poll answered: the shown queues are the engine's again.
     pub(super) fn status_landed(&mut self) {
         self.landed = true;
