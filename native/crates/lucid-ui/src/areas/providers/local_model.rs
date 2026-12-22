@@ -82,7 +82,7 @@ pub struct LocalProviderDef {
     pub vault_ref: Option<String>,
     /// API key header name.
     pub header_name: Option<String>,
-    /// `zone === "external"`.
+    /// Anything but `zone === "internal"`: a missing or unknown zone is external (fail closed).
     pub external: bool,
     /// DGX enclave attestation.
     pub enclave: Option<bool>,
