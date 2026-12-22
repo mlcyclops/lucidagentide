@@ -75,6 +75,8 @@ impl CommandPalette {
                     .hint_text("Search views, settings, sessions, agents, commands\u{2026}")
                     .desired_width(f32::INFINITY),
             );
+            ui.ctx()
+                .accesskit_node_builder(field.id, |n| n.set_label("Command palette search"));
             if std::mem::take(&mut self.focus) {
                 field.request_focus();
             }
@@ -104,7 +106,9 @@ impl CommandPalette {
                     let hint = RichText::new(item.hint().unwrap_or_default()).weak();
                     let row =
                         ui.add(Button::selectable(i == self.sel, (item.title(), hint)).truncate());
-                    if row.hovered() {
+                    // Only a moving pointer selects (ui.ts mousemove): a resting one must not
+                    // override the keyboard.
+                    if row.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
                         self.sel = i;
                     }
                     if row.clicked() {

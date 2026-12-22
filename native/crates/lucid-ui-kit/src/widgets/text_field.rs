@@ -34,6 +34,13 @@ fn field(ui: &mut Ui, value: &mut String, name: &str, kind: Kind) -> Response {
     let mut resp = ui.add(TextEdit::singleline(value).password(kind == Kind::Secret));
     ui.ctx()
         .accesskit_node_builder(resp.id, |node| node.set_label(name));
+    // A secret keeps no undo history, so Ctrl+Z cannot bring back a wiped passphrase.
+    if kind == Kind::Secret
+        && let Some(mut state) = TextEdit::load_state(ui.ctx(), resp.id)
+    {
+        state.clear_undoer();
+        TextEdit::store_state(ui.ctx(), resp.id, state);
+    }
     if resp.enabled() && menu(&resp, value, kind) {
         resp.mark_changed();
     }
