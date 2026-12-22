@@ -5,7 +5,7 @@
 //! Enter sends, Shift+Enter adds a line. Reused by any bar that sends a prompt (fleet lane,
 //! worlds panel, Ask Lucid).
 
-use egui::{Id, Key, Modifiers, TextEdit, Ui};
+use egui::{Id, Key, TextEdit, Ui};
 use lucid_ui_kit::widgets::button;
 
 /// The prompt field's placeholder in app.ts (`#input`).
@@ -87,11 +87,13 @@ impl Composer {
     )]
     pub fn ui(&mut self, ui: &mut Ui, running: bool) -> Option<ComposerAction> {
         let id = Id::unique(&self.opts.id_salt);
-        // Plain Enter in the focused field sends; it is taken before the field sees it, so only
-        // Shift+Enter reaches it as a newline.
-        let enter = !running
-            && ui.memory(|m| m.has_focus(id))
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        // Any non-Shift Enter (plain, Ctrl or Cmd) in the focused field is taken before the field
+        // sees it, so only Shift+Enter reaches it as a newline. While a turn runs it does nothing.
+        let enter = ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| {
+                let mods = i.modifiers;
+                !mods.shift && i.consume_key(mods, Key::Enter)
+            });
         let mut act = None;
         ui.horizontal(|ui| {
             let btn_w = 72.0;
@@ -112,9 +114,9 @@ impl Composer {
             } else {
                 button(ui, "Send").clicked()
             };
-            act = match (running, pressed || enter) {
-                (true, true) => Some(ComposerAction::Stop),
-                (false, true) if !self.text.trim().is_empty() => {
+            act = match (running, pressed, enter) {
+                (true, true, _) => Some(ComposerAction::Stop),
+                (false, true, _) | (false, _, true) if !self.text.trim().is_empty() => {
                     Some(ComposerAction::Send(std::mem::take(&mut self.text)))
                 }
                 _ => None,

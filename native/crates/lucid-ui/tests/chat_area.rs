@@ -5,6 +5,7 @@
 //! to `/api/chat`, the NDJSON reply lands in the transcript, and a missing engine shows an honest
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role;
@@ -19,16 +20,44 @@ const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
 const STREAM: &str = include_str!("../../../fixtures/lucid-ui/chat/stream_basic.ndjson");
 
-/// Answers every call with the fixture stream and records what it was asked.
-#[derive(Debug, Default, Clone)]
+/// Records every call. Answers it at once with `body`, or (`body` is `None`) holds the reply
+/// until the test releases it.
+#[derive(Default, Clone)]
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    body: Option<&'static str>,
+    held: Arc<Mutex<Vec<EngineReply>>>,
+}
+
+impl fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeEngine")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FakeEngine {
+    fn answering(body: &'static str) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the held replies, oldest first.
+    fn take_held(&self) -> Vec<EngineReply> {
+        std::mem::take(&mut *self.held.lock().expect("held lock"))
+    }
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("calls lock").push(call);
-        reply(Ok(STREAM.to_owned()));
+        match self.body {
+            Some(body) => reply(Ok(body.to_owned())),
+            None => self.held.lock().expect("held lock").push(reply),
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -58,7 +87,7 @@ fn send(h: &mut Harness<'static, Shell>, prompt: &str) {
 
 #[test]
 fn enter_sends_and_answer_appears() {
-    let engine = FakeEngine::default();
+    let engine = FakeEngine::answering(STREAM);
     let calls = Arc::clone(&engine.calls);
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
     send(&mut h, "What is 2 + 2?");
@@ -90,8 +119,67 @@ fn no_engine_shows_an_honest_error() {
     assert!(h.query_by_label(&msg).is_some(), "notice {msg:?} shown");
 }
 
+#[test]
+fn stop_then_late_reply_adds_no_turn() {
+    let engine = FakeEngine::default();
+    let (calls, held) = (Arc::clone(&engine.calls), engine.clone());
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    h.get_by_label("Stop").click();
+    h.run();
+    {
+        let calls = calls.lock().expect("calls lock");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[1].path, "/api/chat/cancel");
+        let body = calls[1].body.as_deref().unwrap_or_default();
+        assert!(body.starts_with(r#"{"requestId":"req-"#), "{body}");
+    }
+    let mut replies = held.take_held().into_iter();
+    let (chat, cancel) = (
+        replies.next().expect("chat"),
+        replies.next().expect("cancel"),
+    );
+    cancel(Ok("{}".to_owned()));
+    chat(Ok(STREAM.to_owned()));
+    h.run();
+    assert!(
+        h.query_by_label_contains("The answer is").is_none(),
+        "a stale reply after Stop adds nothing"
+    );
+    assert!(h.query_by_label("Send").is_some(), "settled by the cancel");
+}
+
+#[test]
+fn enter_while_running_leaves_text_unchanged() {
+    let engine = FakeEngine::default();
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "first");
+    h.get_by_role(Role::MultilineTextInput).type_text("more");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let value = h.get_by_role(Role::MultilineTextInput).value();
+    assert_eq!(value.as_deref(), Some("more"));
+    assert_eq!(calls.lock().expect("calls lock").len(), 1, "nothing sent");
+}
+
+#[test]
+fn dropped_stream_shows_a_notice_not_answer_text() {
+    let engine = FakeEngine::answering("{\"type\":\"token\",\"text\":\"partial\"}\n");
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "q");
+    assert!(
+        h.query_by_label_contains("connection to the engine dropped mid-turn")
+            .is_some(),
+        "notice shown"
+    );
+    assert!(h.query_by_label("partial").is_some(), "answer text alone");
+    assert!(h.query_by_label("Send").is_some(), "turn settled");
+}
+
 fn evidence(name: &str, theme: &str, size: Vec2) {
-    let mut h = harness(Box::new(FakeEngine::default()), theme, size);
+    let mut h = harness(Box::new(FakeEngine::answering(STREAM)), theme, size);
     send(&mut h, "What is 2 + 2?");
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");

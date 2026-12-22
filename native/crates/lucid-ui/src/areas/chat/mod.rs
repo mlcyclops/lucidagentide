@@ -9,14 +9,16 @@ mod json;
 pub mod transcript;
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::Ui;
+use lucid_ui_kit::widgets::ToastOpts;
 
 use self::composer::{Composer, ComposerAction, ComposerOpts};
-use self::events::{ChatEvent, NdjsonSplitter};
+use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
 use self::transcript::{Notice, NoticeKind, Transcript};
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
@@ -29,7 +31,8 @@ enum Incoming {
     End,
 }
 
-type Inbox = Arc<Mutex<VecDeque<Incoming>>>;
+/// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
+type Inbox = Arc<Mutex<VecDeque<(u64, Incoming)>>>;
 
 /// The conversation area.
 #[derive(Debug)]
@@ -37,7 +40,10 @@ pub struct ChatArea {
     transcript: Transcript,
     composer: Composer,
     inbox: Inbox,
+    /// Bumped on every Send and Stop; replies tagged with an older value are stale.
+    seq: u64,
     request_id: Option<String>,
+    turn_id: Option<String>,
 }
 
 impl Default for ChatArea {
@@ -46,7 +52,9 @@ impl Default for ChatArea {
             transcript: Transcript::new(),
             composer: Composer::new(ComposerOpts::default()),
             inbox: Arc::default(),
+            seq: 0,
             request_id: None,
+            turn_id: None,
         }
     }
 }
@@ -66,11 +74,11 @@ fn request_id() -> String {
     format!("req-{t:x}-{}", N.fetch_add(1, Ordering::Relaxed))
 }
 
-fn push(inbox: &Inbox, items: impl IntoIterator<Item = Incoming>) {
+fn push(inbox: &Inbox, seq: u64, items: impl IntoIterator<Item = Incoming>) {
     inbox
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .extend(items);
+        .extend(items.into_iter().map(|i| (seq, i)));
 }
 
 fn failure_notice(e: &EngineError) -> Notice {
@@ -80,17 +88,74 @@ fn failure_notice(e: &EngineError) -> Notice {
     )
 }
 
+/// The inbox items of a `/api/chat` reply body: its events up to and including the first
+/// terminal one, or (no terminal event) the dropped-stream notice, then the end marker.
+fn reply_items(body: &str) -> Vec<Incoming> {
+    let mut sp = NdjsonSplitter::new();
+    let mut items = Vec::new();
+    let mut terminal = false;
+    // A line that is not an event is skipped, as streamNdjson does.
+    for e in sp
+        .push(body.as_bytes())
+        .into_iter()
+        .chain(sp.finish())
+        .filter_map(|l| ChatEvent::parse(&l).ok())
+    {
+        terminal = e.is_terminal();
+        items.push(Incoming::Event(e));
+        if terminal {
+            break;
+        }
+    }
+    if !terminal {
+        // stream_end.ts: no terminal event means the stream dropped mid-turn; readChat reports it
+        // through onRecovery as a failed connection.
+        items.push(Incoming::Event(ChatEvent::Connection {
+            state: "failed".to_owned(),
+            message: STREAM_DROPPED_NOTICE.to_owned(),
+        }));
+    }
+    items.push(Incoming::End);
+    items
+}
+
 impl ChatArea {
-    fn drain(&mut self) {
+    fn drain(&mut self, ctx: &AreaCtx<'_>) {
         let items: Vec<_> = self
             .inbox
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .drain(..)
+            .filter(|(seq, _)| *seq == self.seq)
+            .map(|(_, i)| i)
             .collect();
         for item in items {
             match item {
-                Incoming::Event(e) => self.transcript.apply(&e),
+                Incoming::Event(e) => {
+                    if let Some(id) = e.turn_id() {
+                        self.turn_id = Some(id);
+                    }
+                    if let ChatEvent::Block {
+                        tool,
+                        reason,
+                        severity,
+                        findings,
+                        quarantined,
+                        ..
+                    } = &e
+                        && *quarantined != Some(false)
+                    {
+                        // app.ts onBlock: the inline line plus this toast.
+                        let mut meta = format!("tool={tool} \u{b7} severity={severity}");
+                        if !findings.is_empty() {
+                            let _ = write!(meta, " \u{b7} {findings}");
+                        }
+                        let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
+                        t.meta = Some(meta);
+                        ctx.toast(t);
+                    }
+                    self.transcript.apply(&e);
+                }
                 Incoming::Notice(n) => self.transcript.push_notice(n),
                 Incoming::End => self.transcript.settle(),
             }
@@ -104,43 +169,32 @@ impl ChatArea {
             json::quote(&text),
             json::quote(&id)
         );
+        self.seq += 1;
         self.request_id = Some(id);
+        self.turn_id = None;
         self.transcript.push_user(text);
-        let inbox = Arc::clone(&self.inbox);
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
         ctx.engine().call(
             EngineCall::post("/api/chat", body),
             Box::new(move |reply| {
-                let mut items = Vec::new();
-                match reply {
-                    Ok(body) => {
-                        let mut sp = NdjsonSplitter::new();
-                        let lines = sp.push(body.as_bytes()).into_iter().chain(sp.finish());
-                        // A line that is not an event is skipped, as streamNdjson does.
-                        let events: Vec<_> =
-                            lines.filter_map(|l| ChatEvent::parse(&l).ok()).collect();
-                        // stream_end.ts: no terminal event means the stream dropped mid-turn.
-                        let dropped = !events.iter().any(ChatEvent::is_terminal);
-                        items.extend(events.into_iter().map(Incoming::Event));
-                        if dropped {
-                            items.push(Incoming::Event(ChatEvent::Token(
-                                events::STREAM_DROPPED_NOTICE.to_owned(),
-                            )));
-                        }
-                    }
-                    Err(e) => items.push(Incoming::Notice(failure_notice(&e))),
-                }
-                items.push(Incoming::End);
-                push(&inbox, items);
+                let items = match reply {
+                    Ok(body) => reply_items(&body),
+                    Err(e) => vec![Incoming::Notice(failure_notice(&e)), Incoming::End],
+                };
+                push(&inbox, seq, items);
             }),
         );
     }
 
     fn stop(&mut self, ctx: &AreaCtx<'_>) {
-        let body = self.request_id.as_deref().map_or_else(
-            || "{}".to_owned(),
-            |id| format!("{{\"requestId\":{}}}", json::quote(id)),
-        );
-        let inbox = Arc::clone(&self.inbox);
+        // dev.ts /api/chat/cancel: the turn by id once a snapshot named it, else the request.
+        let body = match (&self.turn_id, &self.request_id) {
+            (Some(t), _) => format!("{{\"turnId\":{}}}", json::quote(t)),
+            (None, Some(r)) => format!("{{\"requestId\":{}}}", json::quote(r)),
+            (None, None) => "{}".to_owned(),
+        };
+        self.seq += 1;
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
         ctx.engine().call(
             EngineCall::post("/api/chat/cancel", body),
             Box::new(move |reply| {
@@ -152,7 +206,7 @@ impl ChatArea {
                         format!("Stop was not confirmed: {e}. Reconnect or try Stop again."),
                     ))],
                 };
-                push(&inbox, items);
+                push(&inbox, seq, items);
             }),
         );
     }
@@ -163,20 +217,38 @@ impl Area for ChatArea {
         AreaId::Chat
     }
 
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
-        self.drain();
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.drain(ctx);
         self.transcript.ui(ui);
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.drain();
+        self.drain(ctx);
         match self.composer.ui(ui, self.transcript.is_running()) {
             Some(ComposerAction::Send(text)) => {
                 self.send(text, ctx);
-                self.drain();
+                self.drain(ctx);
             }
             Some(ComposerAction::Stop) => self.stop(ctx),
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_stops_at_first_terminal_and_flags_drops() {
+        let items = reply_items(
+            "{\"type\":\"token\",\"text\":\"a\"}\n{\"type\":\"done\"}\n{\"type\":\"token\",\"text\":\"b\"}\n",
+        );
+        assert_eq!(items.len(), 3, "{items:?}");
+        let items = reply_items("{\"type\":\"token\",\"text\":\"a\"}\n");
+        assert!(
+            matches!(&items[1], Incoming::Event(ChatEvent::Connection { message, .. }) if message == STREAM_DROPPED_NOTICE),
+            "{items:?}"
+        );
     }
 }
