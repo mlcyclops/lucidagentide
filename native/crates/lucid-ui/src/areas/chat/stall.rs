@@ -143,8 +143,8 @@ pub fn slow_toast_copy(waited_ms: f64, pending: &[SlowPending]) -> ToastCopy {
 
 #[cfg(test)]
 mod tests {
-    use super::super::json::{self, Json};
     use super::*;
+    use serde_json::Value as Json;
 
     fn pending() -> Vec<SlowPending> {
         vec![
@@ -260,17 +260,17 @@ mod tests {
     // Golden pairs from the real TS module: native/fixtures/lucid-ui/chat/gen_stall.ts.
     #[test]
     fn golden_fixture() {
-        let g = json::parse(include_str!(
+        let g = serde_json::from_str::<Json>(include_str!(
             "../../../../../fixtures/lucid-ui/chat/stall.json"
         ))
         .expect("fixture parses");
-        for c in g.as_arr().expect("cases") {
+        for c in g.as_array().expect("cases") {
             let num = |obj: &Json, key: &str| obj.get(key).and_then(Json::as_f64).expect("number");
             let text =
                 |obj: &Json, key: &str| obj.get(key).and_then(Json::as_str).map(str::to_owned);
             let pending: Vec<SlowPending> = c
                 .get("pending")
-                .and_then(Json::as_arr)
+                .and_then(Json::as_array)
                 .expect("pending")
                 .iter()
                 .map(|p| SlowPending {

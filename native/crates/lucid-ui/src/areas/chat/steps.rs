@@ -6,8 +6,8 @@
 //! predicates (`turn_restore.ts`) and the result-window line (`result_window_view.ts`). All pure.
 
 use super::answer::{ChipKind, classify_tool};
-use super::json::{self, Json};
 use super::toolfail::ToolFailEntry;
+use serde_json::Value as Json;
 
 // ---------------------------------------------------------------------------------------------------------
 // tool_describe.ts
@@ -97,19 +97,16 @@ fn first_arg_line(input: Option<&str>) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("");
     let parsed = if raw.starts_with('{') {
-        Some(json::parse(raw))
+        Some(serde_json::from_str::<Json>(raw))
     } else {
         None
     };
     if let Some(parsed) = &parsed {
         t = match parsed {
-            // Quirk kept: JS `JSON.parse` keeps the LAST of duplicate keys, so the lookup scans from the end.
-            Ok(Json::Obj(fields)) => SUBJECT_KEYS
+            // JS `JSON.parse` keeps the LAST of duplicate keys; serde_json does too.
+            Ok(Json::Object(fields)) => SUBJECT_KEYS
                 .iter()
-                .find_map(|k| {
-                    let v = fields.iter().rev().find(|(name, _)| name == *k)?;
-                    v.1.as_str().filter(|s| !s.trim().is_empty())
-                })
+                .find_map(|k| fields.get(*k)?.as_str().filter(|s| !s.trim().is_empty()))
                 .map_or("", |v| {
                     let v = v.trim();
                     v.find('\n').map_or(v, |end| &v[..end])
@@ -888,8 +885,12 @@ mod tests {
 
     #[test]
     fn golden_fixture() {
-        let g = json::parse(GOLDEN).expect("fixture parses");
-        for c in g.get("describe").and_then(Json::as_arr).expect("describe") {
+        let g = serde_json::from_str::<Json>(GOLDEN).expect("fixture parses");
+        for c in g
+            .get("describe")
+            .and_then(Json::as_array)
+            .expect("describe")
+        {
             let i = c.get("in").expect("in");
             let call = ToolCall {
                 name: s(i, "name").expect("name"),
@@ -908,14 +909,14 @@ mod tests {
                 o.get("informative").and_then(Json::as_bool)
             );
         }
-        for c in g.get("stepKey").and_then(Json::as_arr).expect("stepKey") {
+        for c in g.get("stepKey").and_then(Json::as_array).expect("stepKey") {
             let got = step_key(s(c, "name").expect("name"), s(c, "input"), s(c, "intent"));
             assert_eq!(got, s(c, "out").expect("out"));
         }
-        for c in g.get("fold").and_then(Json::as_arr).expect("fold") {
+        for c in g.get("fold").and_then(Json::as_array).expect("fold") {
             let quick: Vec<&str> = c
                 .get("quick")
-                .and_then(Json::as_arr)
+                .and_then(Json::as_array)
                 .expect("quick")
                 .iter()
                 .filter_map(Json::as_str)
@@ -926,7 +927,7 @@ mod tests {
                 .expect("processing");
             assert_eq!(fold_summary(&quick, p), s(c, "out").expect("out"));
         }
-        for c in g.get("spill").and_then(Json::as_arr).expect("spill") {
+        for c in g.get("spill").and_then(Json::as_array).expect("spill") {
             let i = c.get("in").expect("in");
             let spill = ResultSpill {
                 stored_bytes: i.get("storedBytes").and_then(Json::as_f64).expect("stored"),
