@@ -143,5 +143,8 @@ fn char_device_code_scanner_debug_hides_transcript_and_code() {
     let mut s = DeviceCodeScanner::new(0);
     s.push("secret-transcript Enter code: ABCD-1234\n", true);
     let d = format!("{s:?}");
-    assert!(!d.contains("secret-transcript") && !d.contains("ABCD"), "{d}");
+    assert!(
+        !d.contains("secret-transcript") && !d.contains("ABCD"),
+        "{d}"
+    );
 }
