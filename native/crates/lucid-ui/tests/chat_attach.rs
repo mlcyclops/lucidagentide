@@ -19,7 +19,7 @@ use lucid_ui::areas::chat::composer::attach_menu::{
     plus_button_tip,
 };
 use lucid_ui::areas::chat::composer::kinds::StagedAttachment;
-use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
+use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray, folder_files};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
     Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Requests,
@@ -590,6 +590,80 @@ fn unreadable_file_is_blocked() {
         tray.items()[0].view.reason.as_deref(),
         Some("The file could not be read.")
     );
+}
+
+#[test]
+fn file_grown_past_the_limit_is_blocked_not_read_whole() {
+    // CHAT-021: sized under the limit when added, over it when read.
+    let eng =
+        Eng::new(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":4,"retentionDays":7}}"#);
+    eng.hold("/api/attachments/policy");
+    let reqs = Requests::default();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &reqs, &eng);
+    let d = tmp("grown");
+    let p = file(&d, "grow.txt", b"abc");
+    let picked = PickedFile::from_path(&p).expect("picked");
+    let mut tray = Tray::new();
+    tray.add(vec![picked], AddFrom::Files, ctx.engine());
+    std::fs::write(&p, b"0123456789").expect("grow");
+    eng.release();
+    tray.drain(ctx.engine());
+    assert_eq!(
+        tray.items()[0].view.reason.as_deref(),
+        Some("It is larger than the 4 B limit per file.")
+    );
+    assert!(eng.calls_to("/api/attachments").is_empty(), "nothing sent");
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_walk_skips_symlinks() {
+    let d = tmp("symlinks");
+    let outside = d.join("outside");
+    file(&outside, "secret.txt", b"s");
+    let root = d.join("proj");
+    file(&root, "a.txt", b"a");
+    std::os::unix::fs::symlink(&outside, root.join("linked_dir")).expect("dir link");
+    std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("linked.txt"))
+        .expect("file link");
+    std::os::unix::fs::symlink(&root, root.join("loop")).expect("loop link");
+    let rels: Vec<_> = folder_files(&root, 100)
+        .into_iter()
+        .filter_map(|f| f.rel)
+        .collect();
+    assert_eq!(rels, ["proj/a.txt"]);
+}
+
+#[test]
+fn turn_end_never_sweeps_images_or_files_into_the_staged_send() {
+    // P-QUEUE-IMG.1 (app.ts releaseHeldPrompt): a composer holding images or files is a draft.
+    let eng = Eng::new(POLICY_ON);
+    eng.hold("/api/chat");
+    let mut h = direct(&eng);
+    for prompt in ["first", "A"] {
+        let f = h.get_by_role(egui::accesskit::Role::MultilineTextInput);
+        f.focus();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+            .type_text(prompt);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    }
+    assert!(h.query_by_label("next turn").is_some(), "A is staged");
+    let d = tmp("sweep");
+    drop_paths(&mut h, &[file(&d, "shot.png", b"\x89PNG\r\n\x1a\nabc")]);
+    pick(&mut h, &file(&d, "notes.txt", b"hello"));
+    assert!(h.query_by_label("notes.txt, 5 B").is_some());
+    eng.release();
+    for _ in 0..4 {
+        h.run();
+    }
+    let chat = eng.calls_to("/api/chat");
+    assert_eq!(chat.len(), 1, "the staged item did not run: {chat:?}");
+    assert!(chat[0].get("images").is_none());
+    assert!(chat[0].get("attachments").is_none());
+    assert!(h.query_by_label("next turn").is_some(), "A stays staged");
 }
 
 #[test]
