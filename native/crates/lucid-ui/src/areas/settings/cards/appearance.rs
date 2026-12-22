@@ -1,23 +1,146 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `appearance` card. Not ported yet: shows the shared "not ported" note.
+//! The `appearance` card, "Chat background" (`secAppearance`, P-APPEAR.1). Reads
+//! `GET /api/chat-bg` and saves through `POST /api/chat-bg` (`desktop/dev.ts` route,
+//! `desktop/chat_bg.ts` shape `{ image, mode, opacity }`). The engine owns the stored value: the card
+//! shows each reply as it lands (the engine turns the mode off when there is no image).
 
-use egui::Ui;
+use egui::{Button, Frame, RichText, Stroke, Ui, Vec2, vec2};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
+use serde_json::{Value, json};
 
-use super::{Card, CardReq, not_ported};
-use crate::areas::AreaCtx;
+use super::chat_scroll::{note, select_row};
+use super::{Card, CardReq};
+use crate::areas::settings::fetch::{Call, Fetch, ready, s};
+use crate::areas::{AreaCtx, EngineCall};
+
+const PATH: &str = "/api/chat-bg";
+/// `.bg-thumb` size.
+const THUMB: Vec2 = vec2(96.0, 60.0);
+const MODES: &[(&str, &str)] = &[
+    ("off", "Off"),
+    ("ambient", "Ambient - faint 25% wash"),
+    ("flashlight", "Flashlight - reveal on hover"),
+];
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
-    Box::new(Stub)
+    Box::new(Appearance {
+        load: Fetch::new(PATH),
+        save: Call::default(),
+        cur: None,
+    })
 }
 
 #[derive(Debug)]
-struct Stub;
+struct Appearance {
+    load: Fetch,
+    save: Call,
+    /// The latest `data` the engine sent (the GET, then each save's reply).
+    cur: Option<Value>,
+}
 
-impl Card for Stub {
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        not_ported(ui);
+impl Appearance {
+    fn post(&mut self, ctx: &AreaCtx<'_>, patch: &Value) {
+        self.save
+            .send(ctx, EngineCall::post(PATH, patch.to_string()));
+    }
+
+    /// `updateChatBg`: a refused or failed save shows the original's warning toast.
+    fn land(&mut self, ctx: &AreaCtx<'_>) {
+        let Some(r) = self.save.poll() else { return };
+        match r {
+            Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
+                self.cur = v.get("data").cloned();
+            }
+            _ => ctx.toast(
+                ToastOpts::new(
+                    "Couldn't update background",
+                    "The image may be too large - try one under ~9 MB.",
+                )
+                .tone(ToastTone::Warn)
+                .timeout(3600.0),
+            ),
+        }
+    }
+}
+
+fn thumb(ui: &mut Ui, text: &str) {
+    let stroke = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
+    Frame::new()
+        .stroke(stroke)
+        .corner_radius(6)
+        .fill(ui.visuals().extreme_bg_color)
+        .show(ui, |ui| {
+            ui.set_min_size(THUMB);
+            ui.set_max_size(THUMB);
+            ui.centered_and_justified(|ui| {
+                // ponytail: the stored data URL is not decoded into a texture yet (no image loader
+                // in lucid-ui); a set image shows as "image set" until one lands.
+                ui.label(RichText::new(text).weak());
+            });
+        });
+}
+
+impl Card for Appearance {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        self.land(ctx);
+        if self.cur.is_none() {
+            let load = self.load.poll(ctx);
+            let Some(v) = ready(ui, load) else { return };
+            self.cur = Some(v.get("data").cloned().unwrap_or(Value::Null));
+        }
+        let cur = self.cur.clone().unwrap_or(Value::Null);
+        let has_image = !s(&cur, "image").is_empty();
+        let busy = self.save.busy();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            thumb(ui, if has_image { "image set" } else { "no image" });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                // The file picker belongs to the shell (Electron's hidden <input type=file>); until it
+                // has one the button says so instead of pretending.
+                ui.add_enabled(
+                    false,
+                    Button::new(if has_image {
+                        "Replace image…"
+                    } else {
+                        "Choose image…"
+                    })
+                    .min_size(vec2(0.0, 28.0)),
+                )
+                .on_disabled_hover_text("Choosing a file is not ported to the Rust app yet.");
+                if has_image
+                    && ui
+                        .add_enabled_ui(!busy, |ui| button(ui, "Remove"))
+                        .inner
+                        .clicked()
+                {
+                    self.post(ctx, &json!({ "image": "", "mode": "off" }));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        let mut mode = MODES
+            .iter()
+            .find(|(v, _)| *v == s(&cur, "mode"))
+            .map_or("off", |(v, _)| *v);
+        if select_row(ui, "Display", &mut mode, MODES) {
+            self.post(ctx, &json!({ "mode": mode }));
+            if let Some(c) = self.cur.as_mut().and_then(Value::as_object_mut) {
+                c.insert("mode".to_owned(), json!(mode));
+            }
+        }
+        ui.add_space(8.0);
+        note(
+            ui,
+            "Ambient shows your image faintly (25%) behind the whole chat. Flashlight keeps the \
+             background black and reveals the image only under your cursor - like a flashlight \
+             sweeping a dark room.",
+        );
+        if busy {
+            one_line_label(ui, "Saving…");
+        }
     }
 }
