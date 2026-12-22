@@ -15,6 +15,7 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { stillOurs } from "./bench_parity/proc.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PORT = 7958;
@@ -200,13 +201,14 @@ try {
   let left2 = leftovers(owned2, work2);
   while (left2.length && Date.now() < end) { await new Promise((r) => setTimeout(r, 500)); left2 = leftovers(owned2, work2); }
   check(left2.length === 0, `interrupt run: processes alive after SIGINT: ${left2.join(" | ")}`);
-  for (const h of left2) { try { process.kill(Number(h.split(":")[0]), "SIGKILL"); } catch {} }
+  // Stop only what the bench started; a foreign process that mentions the work dir is reported above, never killed.
+  for (const pid of stillOurs([...owned2.keys()], owned2, startTime)) { try { process.kill(pid, "SIGKILL"); } catch {} }
 } finally {
   await new Promise((r) => setTimeout(r, 1500));
   const left = leftovers();
   check(left.length === 0, `leftover processes: ${left.join(" | ")}`);
   rmSync(work2, { recursive: true, force: true });
-  for (const h of leftovers()) { const pid = Number(h.split(":")[0]); if (startTime(pid) === owned.get(pid) || owned.has(pid) === false) { try { process.kill(pid, "SIGKILL"); } catch {} } }
+  for (const pid of stillOurs([...owned.keys()], owned, startTime)) { if (pid !== process.pid) { try { process.kill(pid, "SIGKILL"); } catch {} } }
   rmSync(work, { recursive: true, force: true });
   const leaked = [...listDirs()].filter((e) => !dirsBefore.has(e) && OURS.test(path.basename(e)));
   check(leaked.length === 0, `entries left in /tmp or /dev/shm: ${leaked.join(", ")}`);
