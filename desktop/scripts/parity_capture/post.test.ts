@@ -204,7 +204,8 @@ describe("writeIndex across runs", () => {
   const e = (n: number, extra: any = {}) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: n, fps: 30, seconds: 1, bytes: 1, frame_stepped: true, ...extra });
   const mk = (name: string) => { const ev = join(dir, name); mkdirSync(ev, { recursive: true }); return ev; };
   const read = (ev: string) => JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
-  testNeeding(["symlinks"], "runs writing at the same time lose no record", async () => {
+  // Not on Windows: a contended symlink() can answer EPERM there instead of EEXIST, which the lock does not retry. The harness captures on Linux only.
+  testNeeding(["symlinks", "posix"], "runs writing at the same time lose no record", async () => {
     const ev = mk("ev-index-race");
     await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "OLD-1": e(9) } });
     await Promise.all(Array.from({ length: 14 }, (_, i) =>
@@ -247,7 +248,7 @@ describe("writeIndex lock", () => {
     symlinkSync(String(dead), join(ev, "index-before.json.lock"));
     await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } });
     expect(JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8")).entries["A-1"].frames).toBe(30);
-    expect(readdirSync(ev).filter((f) => /\.lock|\.break|\.tmp$/.test(f))).toEqual([]);
+    expect(readdirSync(ev).filter((f) => /\.(lock|break|tmp)$/.test(f))).toEqual([]);
   });
   testNeeding(["symlinks"], "a valid JSON file that is not an index is reported and left as it is", async () => {
     const ev = join(dir, "ev-index-array");

@@ -14,6 +14,13 @@ test("a well-formed inventory passes", () => {
   expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([]);
 });
 
+test("deferred rows need a named decision and may have no Rust equivalent", () => {
+  const ok = "| SHELL-001 | Splash window while the engine boots | View, launch the app, `desktop/main.ts:10-20` | | deferred (ADR-R005) | no | no | no |";
+  expect(checkInventory(doc([ok], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors).toEqual([]);
+  const bare = ok.replace("deferred (ADR-R005)", "deferred");
+  expect(checkInventory(doc([bare], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors.join("\n")).toContain("deferred must name the decision");
+});
+
 test("bad rows and stale totals are reported", () => {
   const bad = [
     good,
@@ -27,4 +34,9 @@ test("bad rows and stale totals are reported", () => {
   const e = checkInventory(doc(bad, "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors.join("\n");
   for (const want of ["duplicate id", "no such file", "filled for parity", 'OS value "maybe"', 'status "done"', "has only", "cannot be yes", "must say what is missing", "totals line"])
     expect(e).toContain(want);
+});
+
+test("the real docs/parity/inventory.md passes", async () => {
+  const text = await Bun.file(join(root, "docs/parity/inventory.md")).text();
+  expect(checkInventory(text, root).errors).toEqual([]);
 });

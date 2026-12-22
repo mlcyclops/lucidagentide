@@ -1,0 +1,1 @@
+{"ok":true,"data":{"installed":false,"version":null,"running":false,"enabled":false,"port":8787,"url":"http://127.0.0.1:8787","installHint":"pip install \"headroom-ai[proxy]\"  (Python 3.10+, runs on-device)"}}

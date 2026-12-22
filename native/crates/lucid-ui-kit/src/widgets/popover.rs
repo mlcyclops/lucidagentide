@@ -1,0 +1,94 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The anchored popover (`desktop/renderer/ui.ts` `popover`, P-VOICE.2, P-ASKPLUS.1): a floating
+//! card next to an anchor, placed by [`place_popover`] every frame (so a card whose content grows
+//! is refit), height-capped so a tall card scrolls, closed by Escape or a press outside it.
+
+use std::fmt::Debug;
+use std::hash::Hash;
+
+use egui::{Area, Context, Frame, Id, Key, Modifiers, Order, Rect, ScrollArea, Ui, Vec2, pos2};
+
+use super::popover_place::{PlaceOpts, Side, place_popover};
+
+/// An anchored popover; build it each frame and call [`Popover::show`].
+#[derive(Clone, Copy, Debug)]
+pub struct Popover {
+    id: Id,
+    prefer: Side,
+}
+
+impl Popover {
+    /// A popover identified by `id_salt`, preferring below its anchor.
+    pub fn new(id_salt: impl Hash + Debug) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            prefer: Side::Below,
+        }
+    }
+
+    /// The side tried first (a prompt bar's menu prefers [`Side::Above`]).
+    #[must_use]
+    pub fn prefer(mut self, side: Side) -> Self {
+        self.prefer = side;
+        self
+    }
+
+    /// Show the card next to `anchor` while `*open`; Escape or a press outside the card and the
+    /// anchor sets `*open = false`. Returns what `add` returned when shown.
+    pub fn show<R>(
+        self,
+        ctx: &Context,
+        anchor: Rect,
+        open: &mut bool,
+        add: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<R> {
+        if !*open {
+            return None;
+        }
+        // The card's NATURAL size, measured last frame with no cap (zero before the first frame).
+        let natural: Vec2 = ctx.data(|d| d.get_temp(self.id)).unwrap_or_default();
+        let place = place_popover(
+            anchor,
+            natural,
+            ctx.content_rect().size(),
+            PlaceOpts::prefer(self.prefer),
+        );
+        let frame = Frame::popup(&ctx.global_style());
+        let chrome = frame.total_margin().sum();
+        let shown = Area::new(self.id)
+            .order(Order::Foreground)
+            .fixed_pos(pos2(place.left, place.top))
+            .show(ctx, |ui| {
+                frame
+                    .show(ui, |ui| {
+                        // Both bounds: egui's default minimum (64) would otherwise cut a short card.
+                        let cap = (place.max_height - chrome.y).max(0.0);
+                        let out = ScrollArea::vertical()
+                            .min_scrolled_height(cap)
+                            .max_height(cap)
+                            .show(ui, add);
+                        (out.inner, out.content_size)
+                    })
+                    .inner
+            });
+        let (inner, content) = shown.inner;
+        let measured = content + chrome;
+        if measured != natural {
+            ctx.data_mut(|d| d.insert_temp(self.id, measured));
+            ctx.request_repaint();
+        }
+        let card = shown.response.rect;
+        let pressed_outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !card.contains(p) && !anchor.contains(p))
+        });
+        if pressed_outside || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            *open = false;
+        }
+        Some(inner)
+    }
+}

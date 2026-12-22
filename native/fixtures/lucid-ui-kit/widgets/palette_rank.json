@@ -1,0 +1,257 @@
+{
+ "items": [
+  {
+   "title": "Open Security panel",
+   "hint": "panel"
+  },
+  {
+   "title": "Settings: Theme",
+   "hint": "Appearance",
+   "keywords": "light and dark/theme/dark/light/color"
+  },
+  {
+   "title": "Security",
+   "hint": "view",
+   "keywords": "Findings, quarantine & approvals"
+  },
+  {
+   "title": "New session"
+  },
+  {
+   "title": "Settings: Workspace",
+   "hint": "Workspace & profile",
+   "keywords": "folder/repo/git"
+  },
+  {
+   "title": "Reset theater"
+  },
+  {
+   "title": "Settings: Vault destinations (Enterprise)"
+  },
+  {
+   "title": "Settings: Credential vault"
+  },
+  {
+   "title": "Help with local logs",
+   "hint": "command"
+  },
+  {
+   "title": "Settings: Personalization",
+   "hint": "Appearance",
+   "keywords": "accent color/wallpaper/background image/display name/avatar/greeting/windows hello"
+  },
+  {
+   "title": "openSecurityPanel",
+   "hint": "camel_case-id"
+  },
+  {
+   "title": "Zoë Été café",
+   "keywords": "unicode"
+  }
+ ],
+ "cases": [
+  {
+   "query": "",
+   "titles": [
+    "Open Security panel",
+    "Settings: Theme",
+    "Security",
+    "New session",
+    "Settings: Workspace",
+    "Reset theater",
+    "Settings: Vault destinations (Enterprise)",
+    "Settings: Credential vault",
+    "Help with local logs",
+    "Settings: Personalization",
+    "openSecurityPanel",
+    "Zoë Été café"
+   ]
+  },
+  {
+   "query": "  ",
+   "titles": [
+    "Open Security panel",
+    "Settings: Theme",
+    "Security",
+    "New session",
+    "Settings: Workspace",
+    "Reset theater",
+    "Settings: Vault destinations (Enterprise)",
+    "Settings: Credential vault",
+    "Help with local logs",
+    "Settings: Personalization",
+    "openSecurityPanel",
+    "Zoë Été café"
+   ]
+  },
+  {
+   "query": "secur",
+   "titles": [
+    "Security",
+    "openSecurityPanel",
+    "Open Security panel"
+   ]
+  },
+  {
+   "query": "osp",
+   "titles": [
+    "Settings: Workspace",
+    "Settings: Vault destinations (Enterprise)",
+    "openSecurityPanel",
+    "Open Security panel"
+   ]
+  },
+  {
+   "query": "pso",
+   "titles": [
+    "Settings: Personalization"
+   ]
+  },
+  {
+   "query": "quarantine",
+   "titles": [
+    "Security"
+   ]
+  },
+  {
+   "query": "repo",
+   "titles": [
+    "Settings: Workspace"
+   ]
+  },
+  {
+   "query": "dark theme",
+   "titles": [
+    "Settings: Theme"
+   ]
+  },
+  {
+   "query": "dark zebra",
+   "titles": []
+  },
+  {
+   "query": "set the",
+   "titles": [
+    "Settings: Theme",
+    "Reset theater"
+   ]
+  },
+  {
+   "query": "vault",
+   "titles": [
+    "Settings: Credential vault",
+    "Settings: Vault destinations (Enterprise)"
+   ]
+  },
+  {
+   "query": "zzzq",
+   "titles": []
+  },
+  {
+   "query": "hello",
+   "titles": [
+    "Settings: Personalization",
+    "Help with local logs"
+   ]
+  },
+  {
+   "query": "SECURITY",
+   "titles": [
+    "Security",
+    "openSecurityPanel",
+    "Open Security panel"
+   ]
+  },
+  {
+   "query": "  New  ",
+   "titles": [
+    "New session"
+   ]
+  },
+  {
+   "query": "panel",
+   "titles": [
+    "openSecurityPanel",
+    "Open Security panel"
+   ]
+  },
+  {
+   "query": "s",
+   "titles": [
+    "Security",
+    "Settings: Theme",
+    "Settings: Workspace",
+    "Settings: Personalization",
+    "Settings: Credential vault",
+    "Settings: Vault destinations (Enterprise)",
+    "New session",
+    "openSecurityPanel",
+    "Open Security panel",
+    "Reset theater",
+    "Help with local logs"
+   ]
+  },
+  {
+   "query": "se th",
+   "titles": [
+    "Settings: Theme",
+    "Reset theater"
+   ]
+  },
+  {
+   "query": "case",
+   "titles": [
+    "openSecurityPanel"
+   ]
+  },
+  {
+   "query": "id",
+   "titles": [
+    "openSecurityPanel",
+    "Settings: Credential vault",
+    "Settings: Vault destinations (Enterprise)"
+   ]
+  },
+  {
+   "query": "café",
+   "titles": [
+    "Zoë Été café"
+   ]
+  },
+  {
+   "query": "été",
+   "titles": [
+    "Zoë Été café"
+   ]
+  },
+  {
+   "query": "o s p",
+   "titles": [
+    "openSecurityPanel",
+    "Open Security panel",
+    "Settings: Workspace",
+    "Help with local logs",
+    "Settings: Personalization",
+    "Settings: Vault destinations (Enterprise)",
+    "Security",
+    "Settings: Theme"
+   ]
+  },
+  {
+   "query": "the",
+   "titles": [
+    "Reset theater",
+    "Settings: Theme"
+   ]
+  },
+  {
+   "query": "ap",
+   "titles": [
+    "Security",
+    "Settings: Theme",
+    "Settings: Personalization",
+    "Settings: Vault destinations (Enterprise)"
+   ]
+  }
+ ]
+}

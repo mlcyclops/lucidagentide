@@ -22,6 +22,8 @@ const execFileP = promisify(execFile);
 const sh = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() });
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The external frame-stepped-capture init scripts (vclock.js, overlay.js, a --video run) both open with this header line.
+export const isOverlayScript = (src) => /^\/\/ (?:Virtual clock|Demo overlay) for frame-stepped capture\b/.test(src);
 const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
 
 // In-page, no DOM writes: a unique CSS path for the element.
@@ -188,7 +190,7 @@ export function createElectronBackend(opts = {}) {
   async function setMode(live) {
     const want = live ? "live" : "stepped";
     if (mode === want) return;
-    if (mode) for (const [id, src] of [...ids]) if (isPageClockScript(src)) await tab.removeInitScript(id);
+    if (mode) for (const [id, src] of [...ids]) if (isPageClockScript(src) || isOverlayScript(src)) await tab.removeInitScript(id);
     if (!live) await installPageClock(tab, { width: ctx.width, height: ctx.height });
     mode = want;
   }
@@ -242,6 +244,7 @@ export function createElectronBackend(opts = {}) {
     }`, buf.toString("base64"), basename(file), mimeOf(file));
   }
   // Pastes text or a fixture image into the target through a synthetic clipboard event. Never the host clipboard.
+  // A browser inserts nothing for a synthetic event, so text nobody cancels is then inserted into the focused target.
   async function pasteInto(r, data) {
     if (data.file) {
       const buf = readFileSync(data.file);
@@ -254,14 +257,16 @@ export function createElectronBackend(opts = {}) {
         return true;
       }`, buf.toString("base64"), basename(data.file), mimeOf(data.file));
     } else {
-      await callOn(r, `function (text) {
+      const outcome = await callOn(r, `function (text) {
         this.focus?.();
         const dt = new DataTransfer(); dt.setData("text/plain", text);
         const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
         Object.defineProperty(ev, "clipboardData", { value: dt });
-        this.dispatchEvent(ev);
-        return true;
+        if (!this.dispatchEvent(ev)) return "handled";
+        return this.contains(this.getRootNode().activeElement) ? "insert" : "unfocused";
       }`, data.text);
+      if (outcome === "unfocused") throw new Error("paste: the target did not take focus, so its text cannot be inserted");
+      if (outcome === "insert") await cdp.send("Input.insertText", { text: data.text });
     }
   }
   const eachKey = (keys) => { const { mods, key } = parseKeys(keys); return [...mods, key]; };
@@ -442,8 +447,8 @@ export function createElectronBackend(opts = {}) {
     },
     /** Read-only: runs the entry's steps up to `upto` (default: until one fails, or all), then dumps the reduced tree.
      *  Takes no still. Returns { failed: { index, step, error } | null, tree: [{ role, name, visible, inViewport }] }. */
-    async inspectEntry({ steps, upto, fixtureDir }) {
-      const stage = steppedStage(clockOnly(ctx.fps), ctx.fps);
+    async inspectEntry({ steps, upto, fixtureDir, live }) {
+      const stage = live ? liveStage() : steppedStage(clockOnly(ctx.fps), ctx.fps); // as walk: a live entry's page has no virtual clock
       const limit = upto === undefined ? steps.length : Math.min(upto, steps.length);
       let failed = null;
       for (let i = 0; i < limit; i++) {

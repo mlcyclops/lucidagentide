@@ -1,0 +1,112 @@
+{
+ "emails": [
+  [
+   "ada@acme.com",
+   true
+  ],
+  [
+   " ada@acme.com ",
+   true
+  ],
+  [
+   "ada@acme",
+   false
+  ],
+  [
+   "ada@@acme.com",
+   false
+  ],
+  [
+   "a b@acme.com",
+   false
+  ],
+  [
+   "@acme.com",
+   false
+  ],
+  [
+   "ada@.com",
+   false
+  ],
+  [
+   "ada@acme.",
+   false
+  ],
+  [
+   "ada@a.b.c",
+   true
+  ],
+  [
+   "ada@a..b",
+   true
+  ],
+  [
+   "x@y.z",
+   true
+  ]
+ ],
+ "tiles_unlocked": [
+  [
+   "Personal",
+   "17",
+   null
+  ],
+  [
+   "Work",
+   "4",
+   null
+  ],
+  [
+   "CUI",
+   "-",
+   "locked"
+  ],
+  [
+   "Security pack",
+   "340",
+   "active"
+  ],
+  [
+   "Work notes",
+   "12",
+   null
+  ],
+  [
+   "Untitled KG",
+   "-",
+   null
+  ]
+ ],
+ "tiles_cui": [
+  [
+   "Personal",
+   "17",
+   null
+  ],
+  [
+   "Work",
+   "4",
+   null
+  ],
+  [
+   "CUI",
+   "3",
+   null
+  ],
+  [
+   "Security pack",
+   "340",
+   "active"
+  ],
+  [
+   "Work notes",
+   "12",
+   null
+  ],
+  [
+   "Untitled KG",
+   "-",
+   null
+  ]
+ ]
+}

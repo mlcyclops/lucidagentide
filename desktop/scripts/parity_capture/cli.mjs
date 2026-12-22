@@ -19,12 +19,12 @@ import { spawn, execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { cpSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { childEnv } from "./env.mjs";
 import { DEFAULT_MANIFEST, ID_RE, loadManifest, manifestDefaults } from "./manifest.mjs";
 import { runEntry } from "./driver.mjs";
-import { assertMemory, assertPortFree, killStarted, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+import { assertMemory, assertPortFree, engineState, killStarted, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..", "..");
@@ -93,7 +93,7 @@ async function startEngine(port, workDir) {
   toolFarm(farm);
   const env = childEnv({ PATH: `${farm}:${dirname(bunBin)}` }); // allow list only (env.mjs); the PATH also serves the scripted fake agent, which runs `env bun`
   const root = join(tmpdir(), `lucid-qa-fleet-${port}`);
-  const snap = join(workDir, "engine-snapshot");
+  const state = engineState(root, workDir, port);
   const url = `http://127.0.0.1:${port}/`;
   let child = null;
   let exited = true;
@@ -140,8 +140,8 @@ async function startEngine(port, workDir) {
     url,
     async close() { closed = true; await stop(); },
     detach() { closed = true; const c = child; child = null; untrack(c); c?.unref(); return c?.pid ?? null; },
-    async snapshot() { await stop(); rmSync(snap, { recursive: true, force: true }); cpSync(root, snap, { recursive: true, verbatimSymlinks: true }); await start(true); },
-    async restore() { await stop(); rmSync(root, { recursive: true, force: true }); cpSync(snap, root, { recursive: true, verbatimSymlinks: true }); await start(true); },
+    async snapshot() { await stop(); state.save(); await start(true); },
+    async restore() { await stop(); state.load(); await start(true); },
   };
 }
 
@@ -279,7 +279,7 @@ async function cmdInspect(f) {
     await backend.reset(entry);
     const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
     if (setup.length) await backend.runSetup(setup, { fixtureDir });
-    const { failed, tree } = await backend.inspectEntry({ steps: entry.steps, upto, fixtureDir });
+    const { failed, tree } = await backend.inspectEntry({ steps: entry.steps, upto, fixtureDir, live: entry.live });
     const report = { id, backend: backendName, steps: entry.steps.length, ran_upto: failed ? failed.index : (upto ?? entry.steps.length), failed, nodes: reduceTree(tree) };
     if (failed?.step?.target) report.nearest = nearestNames(tree, failed.step.target);
     console.log(JSON.stringify(report, null, 2));
