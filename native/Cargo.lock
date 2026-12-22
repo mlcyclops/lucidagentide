@@ -2213,6 +2213,8 @@ name = "lucid-webview"
 version = "0.1.0"
 dependencies = [
  "lucid-base",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

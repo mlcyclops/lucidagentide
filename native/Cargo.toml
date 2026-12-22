@@ -45,7 +45,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 tokio = { version = "1.55", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
-url = "2"
+url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
