@@ -21,6 +21,7 @@ pub mod mcp_ui;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
+pub mod role_icons;
 
 /// Which screen of the area shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
