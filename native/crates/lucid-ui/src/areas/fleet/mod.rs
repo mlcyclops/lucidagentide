@@ -8,6 +8,7 @@
 //! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
 //! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+mod agents;
 mod headroom;
 mod model;
 pub mod status;
@@ -62,6 +63,8 @@ struct Fleet {
 struct FleetArea {
     fleet: Fleet,
     inbox: Arc<Mutex<Inbox>>,
+    /// The Agents rail (`agents_rail.ts`) at the right.
+    agents: agents::Agents,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
@@ -153,6 +156,7 @@ impl Area for FleetArea {
         self.poll(now, ctx);
         self.land();
         ui.ctx().request_repaint_after(POLL);
+        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
         view::draw(ui, ctx.palette(), &mut self.fleet);
     }
 }

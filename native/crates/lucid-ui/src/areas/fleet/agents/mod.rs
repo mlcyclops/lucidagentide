@@ -1,0 +1,600 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The Agents rail inside the Fleet area (`desktop/renderer/agents_rail.ts`): a mini Lucid
+//! toggle flips a right rail between collapsed and the Agents list, one tile per folder the user
+//! works in, with the hover module (color, rename, Activate, remove with Undo) and the add flow.
+//!
+//! Data: lanes come from the Fleet area's own status poll; Main's folder and the recents from
+//! `GET /api/workspace`, Main's busy flag from `GET /api/session/busy`, both every 2.5 s while
+//! the rail shows Agents. The list lives in egui memory under the TS storage key.
+
+mod art;
+mod geom;
+mod store;
+mod view;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{Context, Id};
+use serde_json::Value as Json;
+
+use super::super::{AreaCtx, EngineCall};
+use super::wire::FleetStatus;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, RemovedAgent};
+
+/// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
+const POLL_S: f64 = 2.5;
+/// `HOVER_INTENT_MS`.
+const HOVER_INTENT_S: f64 = 0.14;
+/// `HOVER_GRACE_MS`.
+const HOVER_GRACE_S: f64 = 0.26;
+/// `RING_MS`.
+const RING_S: f64 = 1.6;
+/// `TURN_DEDUPE_MS`.
+const TURN_DEDUPE_S: f64 = 4.0;
+/// The Undo toast's 6 s.
+const UNDO_S: f64 = 6.0;
+
+/// One of the three Activate choices (`ActivateKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Activate {
+    /// Take over the main composer.
+    Takeover,
+    /// A new Fleet lane.
+    Fleet,
+    /// A lane shown in Agent Worlds.
+    World,
+}
+
+/// Replies that landed since the last frame.
+#[derive(Debug, Default)]
+struct Inbox {
+    /// `(current, recent paths)` from `/api/workspace`.
+    workspace: Option<(Option<String>, Vec<String>)>,
+    /// Main's busy flag.
+    busy: Option<bool>,
+    /// Reads in flight.
+    pending: u8,
+    /// Finished activations: agent id, kind, the failure reason.
+    activated: Vec<(String, Activate, Option<String>)>,
+}
+
+fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The open hover module.
+#[derive(Debug, Clone, Default)]
+struct Module {
+    id: String,
+    activate_open: bool,
+    /// The rename field's text while renaming.
+    rename: Option<String>,
+    confirm_remove: bool,
+    /// The message line (`showMsg`).
+    msg: Option<String>,
+}
+
+impl Module {
+    /// A closed-submenu module on `id`.
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The add popout (`adding`).
+#[derive(Debug, Clone, Default)]
+struct AddFlow {
+    /// The chosen folder; `None` is step 1.
+    path: Option<String>,
+    /// Step 1's typed folder.
+    typed: String,
+    /// Step 2's name field.
+    name: String,
+    purpose: Option<Purpose>,
+    /// Select the name field once when step 2 opens.
+    select_name: bool,
+}
+
+/// The rail's state, kept on the Fleet area.
+#[derive(Debug, Default)]
+pub(super) struct Agents {
+    loaded: bool,
+    doc: AgentsDoc,
+    /// The rail shows Agents (`view === "agents"`).
+    shown: bool,
+    inbox: Arc<Mutex<Inbox>>,
+    /// `None` until the workspace answered: nothing is pruned before then.
+    recent: Option<Vec<String>>,
+    main: Option<String>,
+    main_busy: bool,
+    lanes: Vec<LaneLike>,
+    lane_names: HashMap<String, String>,
+    memo: Option<HashMap<String, LaneMemo>>,
+    working: HashSet<String>,
+    polled_at: Option<f64>,
+    rings: HashMap<String, f64>,
+    module: Option<Module>,
+    /// Tile hovered and since when.
+    hover: Option<(String, f64)>,
+    /// The pointer left the module zone at.
+    away_since: Option<f64>,
+    add: Option<AddFlow>,
+    undo: Option<(RemovedAgent, f64)>,
+    /// Scroll the list to this offset next frame.
+    scroll_to: Option<f32>,
+    /// Focus this tile id next frame (`ADD_ID` for the add tile).
+    focus: Option<String>,
+    /// The tile being dragged and the pointer y it started at.
+    drag: Option<(String, f32)>,
+    /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
+    tile_rects: Vec<egui::Rect>,
+}
+
+/// The add tile's focus id.
+const ADD_ID: &str = "\u{1}add";
+
+impl Agents {
+    /// Draws the rail at the right of `ui` and runs its polls. `status` is the Fleet poll's last
+    /// answer.
+    pub(super) fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &AreaCtx<'_>,
+        status: Option<&FleetStatus>,
+    ) {
+        let now = ui.input(|i| i.time);
+        if !self.loaded {
+            self.loaded = true;
+            let (doc, view) = ui.ctx().data_mut(|d| {
+                (
+                    d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)),
+                    d.get_persisted::<String>(Id::unique(store::VIEW_KEY)),
+                )
+            });
+            self.doc = store::load_doc(doc.as_deref());
+            self.shown = geom::read_view(view.as_deref());
+        }
+        self.lanes_from(status, now);
+        if self.shown {
+            self.poll(now, ctx);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
+        }
+        self.land(ui.ctx(), ctx);
+        view::draw(ui, ctx, self, now);
+    }
+
+    /// Reads the lanes and plays the ring for turns that ended (`pollLanes`, `ring`).
+    fn lanes_from(&mut self, status: Option<&FleetStatus>, now: f64) {
+        let Some(st) = status else { return };
+        let lanes: Vec<LaneLike> = st
+            .lanes
+            .iter()
+            .map(|l| LaneLike {
+                id: l.id.clone(),
+                cwd: l.cwd.clone(),
+                status: l.status.clone(),
+                turns: l.turns,
+            })
+            .collect();
+        if lanes == self.lanes && self.memo.is_some() {
+            return;
+        }
+        self.lane_names = st
+            .lanes
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone()))
+            .collect();
+        if self.shown {
+            let (ended, next) = store::lane_turn_ends(self.memo.as_ref(), &lanes);
+            self.memo = Some(next);
+            for f in ended {
+                self.ring(&f, now);
+            }
+        } else {
+            // A turn that ended while the view was away is not news.
+            self.memo = None;
+        }
+        self.lanes = lanes;
+    }
+
+    /// The tile's racing ring, deduped per folder (`ring`, `noteTurnEnd`).
+    fn ring(&mut self, folder: &str, now: f64) {
+        for id in store::lane_folder_ids(folder) {
+            let fresh = self.rings.get(&id).is_none_or(|t| now - t >= TURN_DEDUPE_S);
+            if fresh && self.doc.agents.iter().any(|a| a.id == id) {
+                self.rings.insert(id, now);
+            }
+        }
+    }
+
+    fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
+        if lock(&self.inbox).pending > 0 || self.polled_at.is_some_and(|t| now - t < POLL_S) {
+            return;
+        }
+        self.polled_at = Some(now);
+        lock(&self.inbox).pending = 2;
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/workspace"),
+            Box::new(move |r| {
+                let mut i = lock(&inbox);
+                i.pending = i.pending.saturating_sub(1);
+                if let Some(w) = r.ok().as_deref().and_then(parse_workspace) {
+                    i.workspace = Some(w);
+                }
+            }),
+        );
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/session/busy"),
+            Box::new(move |r| {
+                let mut i = lock(&inbox);
+                i.pending = i.pending.saturating_sub(1);
+                if let Some(d) = r.ok().as_deref().and_then(data) {
+                    // `busy` is the busy reason or null.
+                    i.busy = Some(
+                        d.get("busy")
+                            .is_some_and(|b| !b.is_null() && b != "" && b != false),
+                    );
+                }
+            }),
+        );
+    }
+
+    /// Lands replies and folds the sources in (`sync`).
+    fn land(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>) {
+        let (ws, busy, activated) = {
+            let mut i = lock(&self.inbox);
+            (
+                i.workspace.take(),
+                i.busy.take(),
+                std::mem::take(&mut i.activated),
+            )
+        };
+        if let Some((main, recent)) = ws {
+            self.main = main;
+            self.recent = Some(recent);
+        }
+        if let Some(b) = busy {
+            self.main_busy = b;
+        }
+        if let Some(recent) = &self.recent {
+            let lanes = store::lane_source_folders(&self.lanes);
+            let next = store::merge_sources(
+                &self.doc,
+                &store::Sources {
+                    main: self.main.as_deref(),
+                    recent,
+                    lanes: &lanes,
+                },
+            );
+            self.commit(egui_ctx, next);
+        }
+        self.working =
+            store::working_folders(self.main.as_deref().filter(|_| self.main_busy), &self.lanes);
+        for (id, kind, failed) in activated {
+            self.activated(ctx, &id, kind, failed);
+        }
+    }
+
+    /// Stores a changed doc (`commit`).
+    fn commit(&mut self, egui_ctx: &Context, next: AgentsDoc) {
+        if next == self.doc {
+            return;
+        }
+        self.doc = next;
+        let raw = store::save_doc(&self.doc);
+        egui_ctx.data_mut(|d| d.insert_persisted(Id::unique(store::AGENTS_KEY), raw));
+    }
+
+    /// Flips the view between metrics and Agents (`setView`).
+    fn flip_view(&mut self, egui_ctx: &Context) {
+        self.shown = !self.shown;
+        let v = if self.shown { "agents" } else { "metrics" };
+        egui_ctx.data_mut(|d| d.insert_persisted(Id::unique(store::VIEW_KEY), v.to_owned()));
+        self.module = None;
+        self.add = None;
+        self.memo = None;
+        self.polled_at = None;
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        store::display_names(&self.doc.agents)
+            .remove(id)
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// The module's live state line (`whereLine`).
+    fn where_line(&self, id: &str) -> String {
+        if !self.working.contains(id) {
+            return "Meditating \u{b7} idle".to_owned();
+        }
+        if self.main_busy && self.main.as_deref().map(store::norm_folder).as_deref() == Some(id) {
+            return "Typing \u{b7} Main composer".to_owned();
+        }
+        let lane = self.lanes.iter().find(|l| {
+            store::is_lane_busy(&l.status) && store::lane_folder_ids(&l.cwd).iter().any(|f| f == id)
+        });
+        match lane {
+            Some(l) => format!(
+                "Typing \u{b7} Fleet lane {}",
+                self.lane_names.get(&l.id).unwrap_or(&l.id)
+            ),
+            None => "Typing \u{b7} an agent".to_owned(),
+        }
+    }
+
+    /// Starts an Activate choice (`runActivate`): the module gets out of the way at once.
+    fn activate(&mut self, ctx: &AreaCtx<'_>, kind: Activate) {
+        let Some(m) = self.module.take() else { return };
+        let Some(a) = self.doc.agents.iter().find(|a| a.id == m.id) else {
+            return;
+        };
+        let name = self.name_of(&a.id);
+        let (call, title) = match kind {
+            Activate::Takeover => (
+                EngineCall::post(
+                    "/api/workspace",
+                    Json::from_iter([("path", a.path.as_str())]).to_string(),
+                ),
+                format!("Moving Main to {name}"),
+            ),
+            Activate::Fleet | Activate::World => (
+                EngineCall::post(
+                    "/api/fleet/spawn",
+                    serde_json::json!({ "cwd": a.path, "name": name }).to_string(),
+                ),
+                if kind == Activate::Fleet {
+                    format!("Starting {name} in the Fleet")
+                } else {
+                    format!("Starting {name} in Agent Worlds")
+                },
+            ),
+        };
+        ctx.toast(
+            ToastOpts::new(title, "")
+                .tone(ToastTone::Info)
+                .timeout(4000.0),
+        );
+        let inbox = Arc::clone(&self.inbox);
+        let id = a.id.clone();
+        ctx.engine().call(
+            call,
+            Box::new(move |r| {
+                let failed = match r {
+                    Err(e) => Some(e.to_string()),
+                    Ok(body) => activate_failure(&body, kind),
+                };
+                lock(&inbox).activated.push((id, kind, failed));
+            }),
+        );
+        self.polled_at = None;
+    }
+
+    /// A failed Activate brings the module back with the reason, or warns by toast when the user
+    /// has moved on.
+    fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, failed: Option<String>) {
+        let Some(reason) = failed else { return };
+        let fallback = if kind == Activate::Takeover {
+            "Main did not move to this folder."
+        } else {
+            "That session could not start."
+        };
+        let reason = if reason.is_empty() {
+            fallback.to_owned()
+        } else {
+            reason
+        };
+        let on_rail = self.doc.agents.iter().any(|a| a.id == id);
+        if self.module.is_some() || !on_rail || !self.shown {
+            let name = self.name_of(id);
+            let title = if kind == Activate::Takeover {
+                "Could not take over the main composer".to_owned()
+            } else {
+                format!("{name}: the session did not start")
+            };
+            ctx.toast(
+                ToastOpts::new(title, reason)
+                    .tone(ToastTone::Warn)
+                    .timeout(8000.0),
+            );
+            return;
+        }
+        self.module = Some(Module {
+            id: id.to_owned(),
+            activate_open: true,
+            msg: Some(reason),
+            ..Module::default()
+        });
+    }
+
+    /// Remove from rail > Yes (`doRemove`).
+    fn remove(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>, now: f64) {
+        let Some(m) = self.module.take() else { return };
+        let name = self.name_of(&m.id);
+        let at = self
+            .doc
+            .agents
+            .iter()
+            .position(|a| a.id == m.id)
+            .unwrap_or(0);
+        let (next, removed) = store::remove_agent(&self.doc, &m.id);
+        let Some(removed) = removed else { return };
+        self.commit(egui_ctx, next);
+        self.focus = Some(
+            self.doc
+                .agents
+                .get(at.min(self.doc.agents.len().saturating_sub(1)))
+                .map_or_else(|| ADD_ID.to_owned(), |a| a.id.clone()),
+        );
+        // Deliberate: kit toasts carry no actions, so Undo is a button on the rail for as long
+        // as the toast shows.
+        ctx.toast(
+            ToastOpts::new(
+                "Agent removed",
+                format!("{name} is off the rail. Add its folder again any time."),
+            )
+            .tone(ToastTone::Info)
+            .timeout(UNDO_S * 1000.0),
+        );
+        self.undo = Some((removed, now));
+    }
+
+    /// Add agent (`finishAdd`).
+    fn finish_add(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>) {
+        let Some(AddFlow {
+            path: Some(path),
+            purpose: Some(purpose),
+            name: typed,
+            ..
+        }) = self.add.take()
+        else {
+            return;
+        };
+        let id = store::norm_folder(&path);
+        let auto = self.auto_name(&path);
+        let name = (!typed.trim().is_empty() && typed.trim() != auto).then_some(typed.as_str());
+        self.commit(
+            egui_ctx,
+            store::add_agent(&self.doc, &path, name, Some(purpose)),
+        );
+        let shown = self.name_of(&id);
+        ctx.toast(
+            ToastOpts::new(
+                format!("{shown} is on your rail"),
+                format!(
+                    "{}. Hover it to color it, or Activate it to start working in its folder.",
+                    purpose.label()
+                ),
+            )
+            .timeout(6000.0),
+        );
+        self.scroll_to = Some(0.0);
+        self.focus = Some(id);
+    }
+
+    /// The auto name a new folder would get next to the others (`kindHtml`'s `auto`).
+    fn auto_name(&self, path: &str) -> String {
+        let id = store::norm_folder(path);
+        let mut list: Vec<store::AgentRecord> = self
+            .doc
+            .agents
+            .iter()
+            .filter(|a| a.id != id)
+            .cloned()
+            .collect();
+        let mut rec = store::add_agent(&AgentsDoc::default(), path, None, None)
+            .agents
+            .remove(0);
+        rec.name = None;
+        list.push(rec);
+        store::display_names(&list).remove(&id).unwrap_or_default()
+    }
+
+    /// Up to three recent folders not on the rail yet (`freshRecents`).
+    fn fresh_recents(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for p in self.recent.iter().flatten() {
+            let id = store::norm_folder(p);
+            let have = self
+                .doc
+                .agents
+                .iter()
+                .any(|a| a.id == id && !self.doc.hidden.contains(&a.id));
+            if id.is_empty() || have || out.iter().any(|(o, _)| store::norm_folder(o) == id) {
+                continue;
+            }
+            out.push((p.clone(), store::base_name(p).to_owned()));
+            if out.len() == 3 {
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// The `data` of an `{ ok: true, data }` reply.
+fn data(body: &str) -> Option<Json> {
+    let mut v: Json = serde_json::from_str(body).ok()?;
+    (v.get("ok").and_then(Json::as_bool) == Some(true))
+        .then(|| v.get_mut("data").map(Json::take))?
+}
+
+/// `WorkspaceInfo`: `current` and the recent paths.
+fn parse_workspace(body: &str) -> Option<(Option<String>, Vec<String>)> {
+    let d = data(body)?;
+    let current = d
+        .get("current")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let recent = d
+        .get("recent")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.get("path").and_then(Json::as_str).map(str::to_owned))
+        .collect();
+    Some((current, recent))
+}
+
+/// Why an Activate reply failed, or `None` when it worked. A spawn answers `{ ok, lane, reason }`
+/// inside `data`; a workspace switch answers the new `WorkspaceInfo`, whose `error` is a refusal.
+fn activate_failure(body: &str, kind: Activate) -> Option<String> {
+    let v: Json = serde_json::from_str(body).unwrap_or(Json::Null);
+    let reason = |o: &Json| {
+        o.get("reason")
+            .or_else(|| o.get("error"))
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    if v.get("ok").and_then(Json::as_bool) != Some(true) {
+        return Some(reason(&v));
+    }
+    let d = v.get("data").unwrap_or(&Json::Null);
+    match kind {
+        Activate::Takeover => d.get("error").and_then(Json::as_str).map(str::to_owned),
+        Activate::Fleet | Activate::World => {
+            let ok = d.get("ok").and_then(Json::as_bool) == Some(true) && d.get("lane").is_some();
+            (!ok).then(|| reason(d))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_read() {
+        let w = parse_workspace(
+            r#"{"ok":true,"data":{"current":"/w/a","recent":[{"path":"/w/b"},{"x":1}]}}"#,
+        );
+        assert_eq!(w, Some((Some("/w/a".into()), vec!["/w/b".into()])));
+        assert_eq!(parse_workspace(r#"{"ok":false}"#), None);
+        let ok = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l1"}}}"#;
+        assert_eq!(activate_failure(ok, Activate::Fleet), None);
+        let no = r#"{"ok":true,"data":{"ok":false,"reason":"No room"}}"#;
+        assert_eq!(
+            activate_failure(no, Activate::World).as_deref(),
+            Some("No room")
+        );
+        assert_eq!(
+            activate_failure(r#"{"ok":true,"data":{"current":"/w"}}"#, Activate::Takeover),
+            None
+        );
+        assert_eq!(
+            activate_failure("nope", Activate::Takeover).as_deref(),
+            Some("")
+        );
+    }
+}
