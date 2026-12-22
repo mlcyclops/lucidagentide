@@ -5,13 +5,15 @@
 //
 // STAGE. Each file is COPIED into <root>/<YYYY-MM-DD>/<id>/ with its text extracted (PDF, Word, Excel,
 // PowerPoint, or strict UTF-8 for anything else) and scanned. The folder holds the original bytes under the
-// file's sanitized name, text.txt and meta.json. An agent with file tools can read the copy; the prompt gets
-// a bounded excerpt.
+// file's sanitized name (for a text file whose hidden characters were removed, its sanitized text; see
+// SANITATION), text.txt and meta.json. An agent with file tools can read the copy the header names; the prompt
+// gets a bounded excerpt.
 //
 // FAIL-CLOSED (invariant 3). A file whose text cannot be extracted, whose bytes are not UTF-8, whose text is
-// too long to scan, or whose scan blocks or cannot run is refused and its folder deleted. Nothing unscanned
-// is ever kept. The prompt block is scanned AGAIN when a message is sent: the staging folder lives under
-// ~/.omp, which the contained agent may write, so what was clean at staging is not trusted at send.
+// too long to scan, or whose scan blocks or cannot run is refused and its folder deleted. Nothing the scan did
+// not pass is offered to the agent. The prompt block is scanned AGAIN when a message is sent: the staging
+// folder lives under ~/.omp, which the contained agent may write, so what was clean at staging is not trusted
+// at send.
 //
 // UNTRUSTED (invariant 5). File text enters a prompt only inside fenceUntrusted, under a harness-written
 // header line per file.
@@ -20,9 +22,12 @@
 // mark, zero-width spaces and joiners (emoji sequences, web and PDF exports), and bidi embedding marks (right-to-
 // left text). The scanner rates each of them high, so a whole PDF or Word file used to be refused for one of
 // them. The extracted text is now sanitized FIRST (harness/memory/sanitize.ts: zero-width and bidi controls
-// removed), then scanned, and only the sanitized text is kept. Unicode tag characters are NOT removed: they
-// exist to hide text and have no use in a document, so they still block. Anything the scanner still rates
-// high after sanitation still blocks (fail-closed is unchanged).
+// removed), then scanned, and only the sanitized text reaches the agent. Unicode tag characters are NOT removed:
+// they exist to hide text and have no use in a document, so they still block. Anything the scanner still rates
+// high after sanitation still blocks (fail-closed is unchanged). The copy the agent may open must not bring the
+// removed characters back: a text file's copy is rewritten with the sanitized text, and a PDF or Office file
+// with characters removed is not offered as a copy (its header names only text.txt); the original stays only
+// for the prompt bar's chip.
 
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
@@ -270,6 +275,9 @@ export async function stageAttachment(
       ...(clean.removed ? { hiddenRemoved: clean.removed } : {}),
     };
     writeFileSync(join(dir, "text.txt"), text, "utf8");
+    // A text file's copy is its text: once characters were removed, the copy holds the sanitized text, so an
+    // agent that opens it reads what was scanned, not the hidden characters (ADR-0836 amendment).
+    if (clean.removed && info.extract === "utf8") writeFileSync(stagedPath, text, "utf8");
     writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     const attachment: StagedAttachment = {
       id, name, ext, kind: info.kind, label: info.label, bytes,
@@ -394,9 +402,11 @@ export async function attachmentsPromptBlock(rawIds: unknown, deps: Pick<AttachD
     budget -= excerpt.length;
     const truncated = excerpt.length < text.length;
     const n = sections.length + 1;
+    // A PDF or Office original still holds the characters its text lost: it is not offered (ADR-0836 amendment).
+    const offerCopy = !meta.hiddenRemoved || attachKindOf(meta.name).extract === "utf8";
     const head = [
       `[Attached file ${n}: "${meta.name}" (${meta.label}, ${formatBytes(meta.bytes)}${meta.pages !== undefined ? `, ${meta.pages} page${meta.pages === 1 ? "" : "s"}` : ""}).`,
-      `Copy: ${join(dir, storedFileName(meta.name))}.`,
+      offerCopy ? `Copy: ${join(dir, storedFileName(meta.name))}.` : `No copy of the original: hidden characters were removed from its text; the text is in ${textPath}.`,
       `${text.length.toLocaleString("en-US")} characters of text${!truncated ? "" : excerpt.length ? `; only the first ${excerpt.length.toLocaleString("en-US")} characters are below; the full text is in ${textPath}` : `; none of it fits in this message; the full text is in ${textPath}`}.]`,
     ].join(" ");
     sections.push(excerpt ? `${head}\n${fenceUntrusted(excerpt)}` : head);
