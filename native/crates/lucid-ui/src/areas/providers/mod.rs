@@ -11,6 +11,9 @@ use super::{Area, AreaCtx, AreaId};
 pub mod auth;
 pub mod hub;
 pub mod hub_ui;
+pub mod local_model;
+pub mod local_presets;
+pub mod local_ui;
 pub mod relogin;
 
 /// The providers area: draws the Provider Hub.
