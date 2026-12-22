@@ -5,6 +5,8 @@
 //! Pure fold plus guarded operations over injected IO ([`JobIo`]).
 
 use serde::{Deserialize, Serialize};
+
+use crate::jsutil::{join, slice_utf16};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -387,31 +389,6 @@ pub fn job_stats(jobs: &[CreatorJob]) -> JobStats {
 pub fn job_duration_ms(job: &CreatorJob, now: i64) -> Option<i64> {
     let started = job.started_at?;
     Some((job.ended_at.unwrap_or(now) - started).max(0))
-}
-
-/// TS `parts.join("/")` then collapse runs of `/`.
-fn join(parts: &[&str]) -> String {
-    let joined = parts.join("/");
-    let mut out = String::with_capacity(joined.len());
-    for c in joined.chars() {
-        if c == '/' && out.ends_with('/') {
-            continue;
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// JS `s.slice(0, max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
-fn slice_utf16(s: &str, max: usize) -> String {
-    let mut n = 0;
-    for (i, c) in s.char_indices() {
-        n += c.len_utf16();
-        if n > max {
-            return s[..i].to_string();
-        }
-    }
-    s.to_string()
 }
 
 fn find(io: &mut impl JobIo, base: &str, id: &str) -> Option<CreatorJob> {

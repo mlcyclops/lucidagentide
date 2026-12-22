@@ -130,7 +130,7 @@ pub fn verify_whistle_asset(
     }
     let got = sha256_hex.to_lowercase();
     if got != spec.sha256 {
-        let head = |s: &str| s.chars().take(12).collect::<String>();
+        let head = |s: &str| crate::jsutil::slice_utf16(s, 12);
         return Err(format!(
             "{}: sha256 mismatch (got {}, pinned {})",
             spec.name.as_str(),

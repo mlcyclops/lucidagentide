@@ -5,6 +5,7 @@ pub mod creator_jobs;
 pub mod creator_library;
 pub mod creator_preamble;
 pub mod figma_client;
+mod jsutil;
 pub mod voice_flags;
 pub mod whisper_binaries;
 pub mod whisper_capability;

@@ -27005,6 +27005,38 @@
      "ok": false,
      "reason": "needle.js: sha256 mismatch (got éééééééééééé, pinned abababababab)"
     }
+   },
+   {
+    "in": {
+     "spec": {
+      "name": "needle.js",
+      "url": "https://x/needle.js",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "bytes": 4
+     },
+     "len": 4,
+     "sha256": "aaaaaaaaaaa😀bc"
+    },
+    "out": {
+     "ok": false,
+     "reason": "needle.js: sha256 mismatch (got aaaaaaaaaaa\ud83d, pinned abababababab)"
+    }
+   },
+   {
+    "in": {
+     "spec": {
+      "name": "needle.js",
+      "url": "https://x/needle.js",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "bytes": 4
+     },
+     "len": 4,
+     "sha256": "😀😀😀😀😀😀😀"
+    },
+    "out": {
+     "ok": false,
+     "reason": "needle.js: sha256 mismatch (got 😀😀😀😀😀😀, pinned abababababab)"
+    }
    }
   ]
  }

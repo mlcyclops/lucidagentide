@@ -365,7 +365,7 @@ Differential: resolveWhistleDir 12 (`exists` encoded as a list of present paths)
 Behavior notes and kept quirks:
 - Candidate order env, bundled (`join(resourcesPath, "whistle")`), staged. Empty strings for env / resourcesPath / stagedDir are falsy and skipped. The env and staged dirs are returned as given (not normalized), the bundled one is normalized by `join`; existence probes use `join(dir, name)` (normalized) and stop at the first missing file per candidate.
 - `join_path` must match Node posix `path.join` (Linux host). On Windows Node would use `\`; not ported, posix only.
-- Hash compare lowercases the input only (spec hash assumed lowercase). Reason slices are 12 UTF-16 code units in TS; Rust slices 12 chars, not UTF-16 units: a deliberate deviation, identical for hex hashes and different only for astral input (differential has a non-ASCII hash case).
+- Hash compare lowercases the input only (spec hash assumed lowercase). Reason slices are 12 UTF-16 code units in both (`jsutil::slice_utf16`); the differential has non-ASCII and astral hash cases.
 - Size compare is on byte length.
 
 Not ported: nothing (pure). New deps: none.
@@ -524,7 +524,7 @@ Behavior notes:
 - Module state becomes a `WhisperRuntime` value with interior mutability (`Mutex`), methods take `&self`. Tests read `whisper_install_state()` from inside the injected `download`/`spawn` closures, so the implementation must never hold the lock while calling a dep or a `WhisperProc` closure. Each test owns a fresh runtime; this replaces the TS `afterEach(stopWhisper)` reset.
 - TS cycle (runtime imports `DownloadResult`/`ResolvedBin` types from manager, manager imports `WhisperProc` from runtime) is kept as is: each type stays in its TS home module and the two Rust modules `use` each other.
 - `start_whisper` order: resolve bin, plan, set install state (starting/1 when present, else downloading/0), download, stop a previous proc, probe the port; when occupied: `reap_port`, sleep 300, probe again, adopt if still up; else spawn, sleep 300, then up to 60 rounds of (failure check, health, sleep 500). `char_whisper_runtime_unhealthy_timeout_reason_and_probe_count` pins 61 probes and 61 sleeps.
-- `should_autostart_whisper` hostname check follows WHATWG URL parsing (`new URL(..).hostname`): `http://127.1` and `http://0x7f.0.0.1` normalize to 127.0.0.1 (true), `http://[::1]` keeps its brackets (true), `localhost:9000` parses with scheme `localhost:` and empty host (false), `http://localhost.:9000` is not loopback (false), an unparseable url (`not a url`, `/relative/path`) counts as unset (true), surrounding spaces are trimmed. Impl hand wrote the parser instead of adding the `url` crate (see Implementation notes); non-ASCII host IDNA is a deliberate deviation (below).
+- `should_autostart_whisper` hostname check follows WHATWG URL parsing (`new URL(..).hostname`): `http://127.1` and `http://0x7f.0.0.1` normalize to 127.0.0.1 (true), `http://[::1]` keeps its brackets (true), `localhost:9000` parses with scheme `localhost:` and empty host (false), `http://localhost.:9000` is not loopback (false), an unparseable url (`not a url`, `/relative/path`) counts as unset (true), surrounding spaces are trimmed. Parsed with the `url` crate (see Implementation notes).
 - Differential: `whisperStatus` (12 cases) and `removeWhisperModel` (11) on a fresh module with injected fake deps, `shouldAutostartWhisper` (24), `whisperModelFiles` (1, zero-argument). The generator deletes `LUCID_WHISPER_PORT` before a dynamic import so `port` is always 9111.
 
 Kept quirks:
@@ -681,7 +681,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 - join_path reimplements Node posix path.join: drop empty args, join with "/", normalize (collapse slashes, drop ".", resolve "..", keep ".." above root when relative, drop at root when absolute, keep trailing slash, empty result becomes ".").
 - Empty env, resourcesPath or stagedDir skipped (JS falsy). Env and staged dirs returned unnormalized; bundled normalized.
-- Hash reason slices 12 chars (not UTF-16 units); lowercase via Rust to_lowercase on input only.
+- Hash reason slices 12 UTF-16 units via `jsutil::slice_utf16`, same as TS (astral differential cases pin it); lowercase via Rust to_lowercase on input only.
 
 
 ### whisper_install
@@ -703,8 +703,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 - `default_port_from_env` uses a JS `Number()` port (`whisper_manager::js_number`, pub(crate)): hex/octal/binary prefixes, exponents, surrounding JS whitespace; then requires an integer in 1..=65535, else 9111 (documented deviation from TS which keeps fractions and > 65535).
 - `TS setInstall({ ...reason: undefined })` maps to `reason = None`.
 - Summary rewrite uses `replacen(.., 1)` (JS String.replace with a string pattern replaces the first match only).
-- `should_autostart_whisper` uses a hand written WHATWG `new URL(x).hostname` reduction (no `url` crate dep; spec says prefer std): C0/space trim, tab/newline removal, scheme validation, special vs non special vs `file:` authority handling, userinfo strip, port validation (digits, <= 65535, leading zeros ok), percent decoding, forbidden host/domain code points, IPv4 (dec/octal/hex, 1 to 4 parts, trailing dot), IPv6 via `std::net::Ipv6Addr` with WHATWG compression serialization, `file://localhost` reading as empty. Cross checked against Bun `new URL().hostname` on 32 extra edge inputs (all equal) plus the 24 fixture cases.
-- Deviation: non ASCII domains skip full UTS 46 IDNA (no punycode/NFKC/disallowed checks); only fullwidth ASCII (U+FF01..U+FF5E) and ideographic dots map. A non ASCII host is never a loopback name, so the gate only differs where TS IDNA would reject the URL outright (TS then returns true, Rust false).
+- `should_autostart_whisper` takes `new URL(x).hostname` from the `url` crate (`Url::parse`, `host_str`; a host-less parse such as `localhost:9000` gives an empty hostname, a parse failure counts as unset). Dep reason: WHATWG parsing (IPv4 forms, IPv6 serialization, IDNA) is the spec behavior TS relies on; the hand parser is gone. The 24 fixture cases pass unchanged.
 - Invalid UTF-8 after host percent decoding fails the parse (TS: U+FFFD then IDNA rejects).
 
 
@@ -727,4 +726,4 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 - `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
-- Open review should-fix items (not blocking, left for the human reviewers): replace the hand-written URL parser with the `url` crate; share the duplicated `join` and `slice_utf16` between creator_jobs and creator_library; basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS).
+- Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
