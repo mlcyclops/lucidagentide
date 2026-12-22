@@ -50,10 +50,8 @@ enum Stop {
 struct FakeEngine {
     status: &'static str,
     calls: Arc<Mutex<Vec<EngineCall>>>,
-    /// While true, status polls wait in `held` unanswered.
-    hold_status: bool,
-    /// While true, a folder change waits in `held` unanswered.
-    hold_folder: bool,
+    /// Calls to this path wait in `held` unanswered.
+    hold: Option<&'static str>,
     held: Mutex<Vec<EngineReply>>,
     /// What `GET /api/workspace` answers.
     workspace: &'static str,
@@ -88,12 +86,7 @@ impl std::fmt::Debug for FakeEngine {
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
-        let hold = match call.path.as_str() {
-            "/api/fleet/status" => self.hold_status,
-            "/api/agents/folder" => self.hold_folder,
-            _ => false,
-        };
-        if hold {
+        if self.hold == Some(call.path.as_str()) {
             self.held.lock().expect("lock").push(reply);
             return;
         }
@@ -164,8 +157,7 @@ fn harness_with(
         engine: FakeEngine {
             status,
             calls: Arc::default(),
-            hold_status: hold == Hold::Status,
-            hold_folder: false,
+            hold: (hold == Hold::Status).then_some("/api/fleet/status"),
             held: Mutex::default(),
             workspace: WORKSPACE,
             idle: false,
@@ -573,7 +565,7 @@ fn start_move(h: &mut Harness<'static, State>) {
 /// [`start_move`] on an engine that does not answer the change yet.
 fn start_slow_move() -> Harness<'static, State> {
     let mut h = harness("lucid-dark", WIDE);
-    h.state_mut().engine.hold_folder = true;
+    h.state_mut().engine.hold = Some("/api/agents/folder");
     start_move(&mut h);
     h
 }
@@ -727,7 +719,7 @@ fn agents_merge_waits_for_the_first_fleet_poll() {
     for r in held {
         r(Ok(STATUS.to_owned()));
     }
-    h2.state_mut().engine.hold_status = false;
+    h2.state_mut().engine.hold = None;
     h2.run_steps(4);
     let doc = stored_doc(&h2);
     // Lane-only folders sit after Main and the recents, not at the top.

@@ -5,6 +5,8 @@
 //! (`native/fixtures/lucid-ui/fleet/lane/`): snapshot evidence and a box audit in Lucid Dark and Lucid Light,
 //! wide and narrow, and the backfill, follow and chevron behavior.
 
+mod unlocked;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{OutputCommand, Vec2};
@@ -122,7 +124,7 @@ impl Engine for FakeEngine {
             "/api/fleet/transcript?laneId=lane-b" => Some(T_B),
             "/api/fleet/transcript?laneId=lane-d" => Some(T_D),
             "/api/fleet/transcript?laneId=lane-e" => Some(T_EMPTY),
-            _ => None,
+            p => unlocked::settings(p),
         };
         reply(
             body.map(str::to_owned)

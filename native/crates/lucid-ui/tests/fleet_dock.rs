@@ -6,6 +6,8 @@
 //! card Boards and group menus, "Next that needs you" and prune. Snapshot evidence and a box
 //! audit in Lucid Dark and Lucid Light, wide and narrow.
 
+mod unlocked;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{Key, Vec2};
@@ -67,6 +69,9 @@ impl Engine for FakeEngine {
                     .expect("lock")
                     .push((call.path.clone(), body));
                 self.post_reply.clone()
+            }
+            (Method::Get, p) if unlocked::settings(p).is_some() => {
+                unlocked::settings(p).map(str::to_owned)
             }
             other => panic!("unexpected call {other:?}"),
         };
@@ -141,12 +146,14 @@ fn harness_dt(theme_id: &str, size: Vec2, boards: &str, step_dt: f32) -> Harness
     h
 }
 
-fn posts(h: &Harness<'_, State>) -> Vec<(String, String)> {
-    h.state().engine.posts.lock().expect("lock").clone()
+/// The body as a value: key order depends on which `serde_json` features the build unifies.
+fn post(path: &str, body: &str) -> (String, serde_json::Value) {
+    (path.to_owned(), serde_json::from_str(body).expect("json"))
 }
 
-fn post(path: &str, body: &str) -> (String, String) {
-    (path.to_owned(), body.to_owned())
+fn posts(h: &Harness<'_, State>) -> Vec<(String, serde_json::Value)> {
+    let sent = h.state().engine.posts.lock().expect("lock");
+    sent.iter().map(|(path, body)| post(path, body)).collect()
 }
 
 type Setup = fn(&mut Harness<'static, State>);

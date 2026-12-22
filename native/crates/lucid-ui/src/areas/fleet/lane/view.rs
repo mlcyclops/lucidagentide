@@ -205,22 +205,8 @@ pub(in super::super) fn lane_body(
         ..
     } = lanes;
     let card = cards.entry(lane.id.clone()).or_default();
-    // A reply's links go through `AreaCtx::open_external` (next frame), never egui's own open.
-    let before = ui.ctx().output(|o| o.commands.len());
-    let h = pane(ui, p, card, lane, fit);
-    ui.ctx().output_mut(|o| {
-        let mut n = 0;
-        o.commands.retain(|c| {
-            n += 1;
-            match c {
-                egui::OutputCommand::OpenUrl(u) if n > before => {
-                    links.push(u.url.clone());
-                    false
-                }
-                _ => true,
-            }
-        });
-    });
+    // A reply's links go through `AreaCtx::open_external` (next frame).
+    let h = pane(ui, p, card, lane, fit, links);
     progress_strip(ui, p, lane, progress.as_ref());
     queue_strip(ui, p, card, lane, actions);
     h
@@ -228,7 +214,14 @@ pub(in super::super) fn lane_body(
 
 /// The transcript pane. Turns outside the viewport are skipped by their measured height, and a control only
 /// counts while wholly in view (the catch-up corner excluded), so nothing scrolled away is clickable.
-fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane, max_h: Option<f32>) -> f32 {
+fn pane(
+    ui: &mut Ui,
+    p: &Palette,
+    card: &mut Card,
+    lane: &Lane,
+    max_h: Option<f32>,
+    links: &mut Vec<String>,
+) -> f32 {
     let now = ui.input(|x| x.time);
     Frame::new()
         .inner_margin(Margin::symmetric(10, 4))
@@ -280,7 +273,7 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane, max_h: Option<f3
                     }
                     let h = ui
                         .push_id(&t.id, |ui| {
-                            turn(ui, p, card, i, t, safe, &mut toggle, &mut copy);
+                            turn(ui, p, card, i, t, safe, &mut toggle, &mut copy, links);
                         })
                         .response
                         .rect
@@ -400,6 +393,7 @@ fn turn(
     safe: egui::Rect,
     toggle: &mut Option<String>,
     copy: &mut Option<usize>,
+    links: &mut Vec<String>,
 ) {
     let t = turn_row;
     let now = ui.input(|x| x.time);
@@ -432,10 +426,11 @@ fn turn(
                     chip(ui, p, tool, safe, toggle);
                 }
                 if !t.text.trim().is_empty() {
-                    match card.docs.get(&t.id) {
-                        Some(doc) => markdown::show(ui, doc),
-                        None => markdown::show(ui, &markdown::parse(&t.text)),
-                    }
+                    let clicked = match card.docs.get(&t.id) {
+                        Some(doc) => markdown::show_links(ui, doc),
+                        None => markdown::show_links(ui, &markdown::parse(&t.text)),
+                    };
+                    links.extend(clicked);
                 }
                 if let Some(e) = &t.error {
                     ui.horizontal(|ui| {

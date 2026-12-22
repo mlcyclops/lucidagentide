@@ -4,6 +4,8 @@
 //! The new-agent form's model list (`desktop/renderer/spoke_prefs.ts`): `spawnModelDefault`
 //! and `fleetModelOptions`.
 
+use super::super::allowed::Rules;
+
 /// One offered model: `value` is the id, `label` the catalog's display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelOption {
@@ -45,6 +47,22 @@ pub(crate) fn spawn_model_default(
         return m.to_owned();
     }
     options.first().map(|o| o.value.clone()).unwrap_or_default()
+}
+
+/// The model the form starts on: [`spawn_model_default`] over the `offered` (already filtered)
+/// models, where the master's model counts only when `rules` allow it. `Some("")` is the engine's
+/// default. `None` means nothing may be sent: no model is allowed, and an agent started without
+/// one runs the master's.
+pub(crate) fn start_model(
+    rules: &Rules,
+    offered: &[ModelOption],
+    remembered: &str,
+    master: &str,
+) -> Option<String> {
+    let main = if rules.allows(master) { master } else { "" };
+    let pick = spawn_model_default(offered, remembered, main);
+    let default_ok = master.is_empty() && rules.lockdown.is_none();
+    (!pick.is_empty() || default_ok).then_some(pick)
 }
 
 /// `loginLabel`.
@@ -154,6 +172,62 @@ mod tests {
         assert_eq!(
             spawn_model_default(&g, "xai-oauth/grok-4.7", "xai-oauth/grok-4.7"),
             "xai-oauth/grok-4.7"
+        );
+    }
+
+    fn locked() -> Rules {
+        Rules {
+            lockdown: Some(std::collections::HashSet::new()),
+            claude_ok: true,
+        }
+    }
+
+    #[test]
+    fn start_model_skips_a_master_that_is_not_allowed() {
+        let gov = [opt("asksage-openai/gpt-6", "GPT 6")];
+        assert_eq!(
+            start_model(&locked(), &gov, "", "anthropic/claude-opus-5-5").as_deref(),
+            Some("asksage-openai/gpt-6")
+        );
+        assert_eq!(
+            start_model(&locked(), &gov, "", "asksage-openai/gpt-6-sol").as_deref(),
+            Some("asksage-openai/gpt-6-sol"),
+            "an allowed master wins"
+        );
+    }
+
+    #[test]
+    fn start_model_skips_a_remembered_model_that_is_not_allowed() {
+        let gov = [
+            opt("asksage-openai/gpt-6", "GPT 6"),
+            opt("asksage-google/gemini-4", "Gemini 4"),
+        ];
+        let start = |remembered: &str| {
+            start_model(&locked(), &gov, remembered, "anthropic/claude-opus-5-5")
+        };
+        assert_eq!(
+            start("anthropic/claude-sonnet-5").as_deref(),
+            Some("asksage-openai/gpt-6")
+        );
+        assert_eq!(
+            start("asksage-google/gemini-4").as_deref(),
+            Some("asksage-google/gemini-4"),
+            "an allowed one is kept"
+        );
+    }
+
+    #[test]
+    fn start_model_never_falls_back_to_an_engine_default_that_is_not_allowed() {
+        let main = "anthropic/claude-opus-5-5";
+        assert_eq!(start_model(&locked(), &[], "", main), None);
+        assert_eq!(start_model(&locked(), &[], "", ""), None);
+        let off = Rules::default();
+        assert_eq!(start_model(&off, &[], "", main).as_deref(), Some(main));
+        assert_eq!(start_model(&off, &[], "", "").as_deref(), Some(""));
+        assert_eq!(
+            start_model(&off, &[], "", "anthropic/claude-fable-5"),
+            None,
+            "an unavailable master"
         );
     }
 

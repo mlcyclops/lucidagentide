@@ -5,6 +5,8 @@
 //! fake engine answering the real route shapes: snapshot evidence and a box audit in Lucid Dark
 //! and Lucid Light, wide and narrow, plus the writes as the renderer's bridge sends them.
 
+mod unlocked;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Key;
@@ -59,6 +61,7 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/automations") => self.automations,
             (Method::Get, p) if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY),
             (Method::Post, _) => Some(self.post_reply),
+            (Method::Get, p) if unlocked::settings(p).is_some() => unlocked::settings(p),
             other => panic!("unexpected call {other:?}"),
         };
         reply(
@@ -170,7 +173,12 @@ fn harness_on(
     h
 }
 
-fn posts(h: &Harness<'_, State>) -> Vec<(String, String)> {
+/// The body as a value: key order depends on which `serde_json` features the build unifies.
+fn post(path: &str, body: &str) -> (String, serde_json::Value) {
+    (path.to_owned(), serde_json::from_str(body).expect("json"))
+}
+
+fn posts(h: &Harness<'_, State>) -> Vec<(String, serde_json::Value)> {
     h.state()
         .engine
         .asked
@@ -178,7 +186,7 @@ fn posts(h: &Harness<'_, State>) -> Vec<(String, String)> {
         .expect("lock")
         .iter()
         .filter(|(m, ..)| *m == Method::Post)
-        .map(|(_, p, b)| (p.clone(), b.clone().unwrap_or_default()))
+        .map(|(_, p, b)| post(p, b.as_deref().unwrap_or("null")))
         .collect()
 }
 
@@ -330,14 +338,8 @@ fn toggle_and_delete_post_as_the_bridge_and_reload() {
     assert_eq!(
         posts(&h),
         [
-            (
-                "/api/automations/enable".to_owned(),
-                r#"{"enabled":false,"id":"a1"}"#.to_owned()
-            ),
-            (
-                "/api/automations/delete".to_owned(),
-                r#"{"id":"a1"}"#.to_owned()
-            ),
+            post("/api/automations/enable", r#"{"enabled":false,"id":"a1"}"#),
+            post("/api/automations/delete", r#"{"id":"a1"}"#),
         ]
     );
     assert_eq!(
@@ -365,7 +367,11 @@ fn save_creates_disabled_automation_or_warns() {
     assert_eq!(path, "/api/automations");
     assert_eq!(
         body,
-        r#"{"cadence":{"everyMin":60.0,"kind":"interval"},"condition":"Nightly dependency audit","goal":"Nightly dependency audit","maxIters":6}"#
+        post(
+            "/api/automations",
+            r#"{"cadence":{"everyMin":60.0,"kind":"interval"},"condition":"Nightly dependency audit","goal":"Nightly dependency audit","maxIters":6}"#
+        )
+        .1
     );
     assert_eq!(h.state().toasts, ["Add a goal", "Automation saved"]);
     h.state_mut().engine.post_reply = r#"{"ok":false,"error":"invalid cadence"}"#;
@@ -484,10 +490,7 @@ fn goal_keeps_its_line_breaks() {
     h.get_by_label("Save automation").click();
     h.run();
     let (_, body) = posts(&h).pop().expect("post");
-    assert!(
-        body.contains(r#""goal":"Audit deps\nthen file issues""#),
-        "{body}"
-    );
+    assert_eq!(body["goal"], "Audit deps\nthen file issues");
 }
 
 #[test]

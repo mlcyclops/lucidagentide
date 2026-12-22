@@ -5,6 +5,8 @@
 //! the Take over busy confirm and the Change folder form, each with snapshot evidence and a box
 //! audit in Lucid Dark and Lucid Light, wide and narrow.
 
+mod unlocked;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{Key, Vec2};
@@ -69,6 +71,7 @@ impl Engine for FakeEngine {
             "/api/agents/folder" if self.hold => return,
             "/api/agents/folder" => self.folder_reply,
             p if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY),
+            p if unlocked::settings(p).is_some() => unlocked::settings(p),
             other => panic!("unexpected call {other}"),
         };
         reply(

@@ -12,11 +12,13 @@
 mod actions;
 pub mod activate;
 mod agents;
+mod allowed;
 pub mod builder;
 mod dock;
 mod headroom;
 mod lane;
 mod model;
+mod policy;
 mod review;
 pub mod sched;
 pub mod shots;
@@ -77,6 +79,8 @@ struct Fleet {
     builder: builder::Builder,
     /// The New agent form.
     spawn: spawn::SpawnForm,
+    /// The settings that decide which models the form and the cards offer.
+    policy: policy::PolicyReads,
     /// The card and header actions.
     acts: actions::Actions,
     /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
@@ -200,11 +204,17 @@ impl Area for FleetArea {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
+            // Lockdown may have changed there.
+            self.fleet.policy.reset();
         }
         self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
         self.land();
-        if self.fleet.spawn.pump(now, ctx) {
+        if self.fleet.spawn.opening() {
+            self.fleet.policy.reset();
+        }
+        self.fleet.policy.pump(now, ctx);
+        if self.fleet.spawn.pump(now, ctx, &self.fleet.policy) {
             self.fleet.status_at = None;
         }
         if let Some(st) = &self.fleet.last {
