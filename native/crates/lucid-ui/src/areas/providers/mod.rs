@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `providers` area: the Provider Hub (`app.ts` `openProviderHub`, P-PROV.2) and the pure
-//! grouping and re-login logic behind it.
+//! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), one screen each behind a tab row, with the pure logic behind
+//! them ported from `desktop/renderer/`.
 
 use egui::Ui;
 
@@ -17,16 +17,37 @@ pub mod picker;
 pub mod picker_families;
 pub mod relogin;
 
-/// The providers area: draws the Provider Hub.
+/// Which screen of the area shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Screen {
+    /// Provider Hub (`app.ts` `openProviderHub`, P-PROV.2).
+    #[default]
+    Hub,
+    /// Model picker (`app.ts` `openConfigPopover`).
+    Models,
+}
+
+/// Tab order and labels.
+const TABS: &[(Screen, &str)] = &[(Screen::Hub, "Providers"), (Screen::Models, "Models")];
+
+/// The providers area.
 #[derive(Debug, Default)]
 pub struct ProvidersArea {
+    screen: Screen,
     hub: hub_ui::HubUi,
+    picker: picker::PickerScreen,
 }
 
 impl ProvidersArea {
-    /// A fresh area; it loads `/api/auth` on its first frame.
+    /// A fresh area on the Provider Hub; each screen loads on its first frame.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The screen that shows.
+    pub fn screen(&self) -> Screen {
+        self.screen
     }
 }
 
@@ -36,7 +57,22 @@ impl Area for ProvidersArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.hub.ui(ui, ctx);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for &(s, label) in TABS {
+                if ui.selectable_label(self.screen == s, label).clicked() {
+                    self.screen = s;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        match self.screen {
+            Screen::Hub => self.hub.ui(ui, ctx),
+            Screen::Models => self.picker.ui(ui, ctx),
+        }
+        if self.picker.take_manage() {
+            self.screen = Screen::Hub;
+        }
     }
 }
 

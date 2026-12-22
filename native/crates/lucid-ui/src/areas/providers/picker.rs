@@ -239,6 +239,7 @@ pub struct PickerScreen {
     collapsed: HashSet<String>,
     search: String,
     login_open: Option<bool>,
+    manage: bool,
     inbox: Inbox,
 }
 
@@ -286,6 +287,11 @@ impl PickerScreen {
     /// A picker that loads on its first frame.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Takes a press of "Add or manage providers": the area then shows the Provider Hub.
+    pub fn take_manage(&mut self) -> bool {
+        std::mem::take(&mut self.manage)
     }
 
     /// The starred model ids, oldest first.
@@ -509,6 +515,8 @@ impl PickerScreen {
             .show(ui, |ui| self.list(ui, ctx, &models, &current, &mut act));
         ui.separator();
         if tooltip(button(ui, ADD_PROVIDERS), ADD_PROVIDERS_TIP).clicked() {
+            // The hub lives in this same area, so the area switches to it (`take_manage`).
+            self.manage = true;
             ctx.open(AreaId::Providers);
         }
         if let Some(a) = act {

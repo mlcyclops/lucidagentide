@@ -108,3 +108,56 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Rename and Remove are labelled text buttons (the kit has no pen or trash glyph); accessible names match app.ts.
 - Card status badges are plain uppercase text, no check icon (the font has no U+2714).
 - Extra fields are named by their env var for screen readers (app.ts: a `<label for>` with the human label plus an env tooltip); the visible label is the human one.
+
+## PR2 Model picker: row status
+
+| ID | Status | Test or reason |
+|---|---|---|
+| RUNTIME-283 | done | providers_picker_error_and_empty_states |
+| RUNTIME-308 | done | providers_picker_engine_down_shows_offline_list (model list only; Mode and Thinking pickers are outside the picker screen) |
+| RUNTIME-393 | left | backend logic (checker_model.ts withSeenModels), not renderer |
+| RUNTIME-395 | left | backend lockdown clamp (checker_model.ts), needs lockdown_route port |
+| RUNTIME-396 | left | backend managed model policy per turn |
+| SETTINGS-094 | left | the toggle lives in Settings > AskSage. Picker side done: providers_picker_golden_lockdown_and_labels, providers_picker_lockdown_keeps_only_routable_rows |
+| SETTINGS-410 | left | warm-poll timer belongs to the shell; picker shows only the updating spinner while loading |
+| SETTINGS-411 | left | same as 410 |
+| SETTINGS-518 | done | providers_picker_golden_groups_and_local, providers_picker_sections_order_and_hidden_rows, providers_picker_lucid_{dark,light}_{wide,narrow} |
+| SETTINGS-520 | done | providers_picker_search_filters_and_empty_state |
+| SETTINGS-521 | done | providers_picker_sections_order_and_hidden_rows |
+| SETTINGS-522 | done | providers_picker_sections_order_and_hidden_rows, providers_picker_golden_groups_and_local (collapse in screen state, not persisted) |
+| SETTINGS-523 | done | providers_picker_footer_opens_hub_and_pending_is_honest (pending rows read "<id> loads after a restart. Restart LUCID to load it."; Restart now relaunch left: the Rust app has no relaunch route) |
+| SETTINGS-524 | done | providers_picker_star_pins_and_never_selects |
+| SETTINGS-525 | done | providers_picker_star_pins_and_never_selects |
+| SETTINGS-526 | done | providers_picker_golden_favorites (cap and parse ported; persistence left: no store, favorites live in screen state) |
+| SETTINGS-527 | done | providers_picker_golden_favorites (pure offered_models; Session Share caller not here) |
+| SETTINGS-528 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-529 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-530 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-532 | done | providers_picker_sections_order_and_hidden_rows, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-533 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-534 | done | providers_picker_golden_per_id, providers_picker_curation_hides_and_keeps_current |
+| SETTINGS-535 | done | providers_picker_golden_ranking, providers_picker_session_usage_orders_family (usage from GET /api/sessions) |
+| SETTINGS-536 | left | capability_tier ported (providers_picker_golden_per_id); hover card not ported |
+| SETTINGS-537 | done | providers_picker_golden_ranking incl. accept predicate (pure preferred_default_model/top_model; boot-time selection is the shell's) |
+| SETTINGS-538 | left | is_local_model ported (providers_picker_golden_per_id); "Choose a model" composer behavior lives in chat/shell |
+| SETTINGS-539 | done | providers_picker_unavailable_api_only_without_claude |
+| SETTINGS-541 | left | no_response_restart_hint ported (providers_picker_golden_per_id); the no-response card is in chat |
+| SETTINGS-542 | left | group_by_family ported (providers_picker_golden_groups_and_local); /goal modal and lockdown not here |
+| SETTINGS-546 | done | providers_picker_footer_opens_hub_and_pending_is_honest |
+
+### Model picker: quirks kept
+
+- Stale favorites never pruned (stars of hidden models survive).
+- Current model always shown even when deprecated or otherwise hidden.
+- Family collapse ignored while searching.
+- Starred models listed in both Favorites and their family.
+- Picker lockdown filter keys on the user's asksage.only only, as app.ts does; the org-managed lock alone does not filter the picker (it only empties the enclave set). The backend clamps per turn.
+- Usage order runs after gov-first sort, so a used direct model can sit above a gov one in its family.
+
+### Model picker: deviations
+
+- localeCompare approximated by ASCII collation (punct < digits < letters, lowercase first); matches golden sorts.
+- Context-window and IQ columns not drawn. Colliding-name provider tag ported (providers_picker_colliding_names_get_a_provider_tag).
+- Star painted (no star glyph in bundled fonts).
+- Pending-row "Restart now" relaunch not ported (no relaunch route); copy says to restart LUCID instead.
+- Login toggle accessible name is "Login menu" (rows already use "Login"); expanded state set via accesskit.
