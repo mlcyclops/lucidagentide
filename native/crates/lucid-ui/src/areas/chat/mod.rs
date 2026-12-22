@@ -13,6 +13,8 @@ pub mod stall;
 pub mod steps;
 pub mod stop_guard;
 pub mod subagent;
+pub mod timeline;
+pub mod timeline_model;
 pub mod toolfail;
 pub mod transcript;
 
@@ -27,6 +29,7 @@ use lucid_ui_kit::widgets::ToastOpts;
 
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
+use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Transcript};
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
@@ -52,6 +55,8 @@ pub struct ChatArea {
     seq: u64,
     request_id: Option<String>,
     turn_id: Option<String>,
+    /// The Timeline dock; its open state lives here.
+    timeline: TimelineDock,
 }
 
 impl Default for ChatArea {
@@ -63,6 +68,7 @@ impl Default for ChatArea {
             seq: 0,
             request_id: None,
             turn_id: None,
+            timeline: TimelineDock::default(),
         }
     }
 }
@@ -243,10 +249,18 @@ impl Area for ChatArea {
                 ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
             }
         }
+        self.timeline.ui(ui.ctx(), ctx);
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
+        // The tools row.
+        ui.horizontal(|ui| {
+            let t = timeline::toggle_button(ui);
+            if t.clicked() {
+                self.timeline.toggle(t.id, ctx);
+            }
+        });
         match self.composer.ui(ui, self.transcript.is_running()) {
             Some(ComposerAction::Send(text)) => {
                 self.send(text, ctx);
