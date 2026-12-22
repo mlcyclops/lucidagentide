@@ -19,7 +19,9 @@ use lucid_ui::areas::chat::composer::attach_menu::{
     plus_button_tip,
 };
 use lucid_ui::areas::chat::composer::kinds::StagedAttachment;
-use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray, folder_files};
+#[cfg(unix)]
+use lucid_ui::areas::chat::composer::tray::folder_files;
+use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
     Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Requests,
