@@ -315,3 +315,20 @@ async fn read_shapes_decode() {
     assert_eq!(modes.ui, None);
     assert_eq!(c.local_providers_list().await.expect("ok"), []);
 }
+
+#[tokio::test]
+async fn a_config_option_without_a_category_keeps_the_live_list() {
+    let (_s, c) = engine(|_| json!([{ "id": "model", "name": "Model", "type": "select", "options": [{ "value": "v" }] }])).await;
+    let live = c.config().await.expect("decoded");
+    assert_eq!((live.len(), live[0].category.as_str()), (1, ""));
+}
+
+#[tokio::test]
+async fn an_unknown_composer_mode_is_never_sent() {
+    let (s, c) = engine(|_| Value::Null).await;
+    assert!(matches!(
+        c.set_ui_mode(UiMode::Unknown).await,
+        Err(ApiError::Decode(_))
+    ));
+    assert_eq!(s.paths(), [""; 0]);
+}

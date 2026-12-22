@@ -367,3 +367,20 @@ async fn cancelling_a_join_stops_the_stream_without_error() {
         .expect("cancelled join is not an error");
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn stop_ends_a_join_that_is_still_waiting_for_headers() {
+    let s = Server::start(|_| Reply::HangHeaders).await;
+    let stop = CancellationToken::new();
+    let c = client(&s);
+    let join = c.collab_join("link", |_| {}, &stop);
+    let cancel = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        stop.cancel();
+    };
+    let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(join, cancel).0
+    })
+    .await;
+    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
+}

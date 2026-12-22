@@ -129,8 +129,8 @@ pub enum GrantMode {
     Rx,
     /// Read and write.
     Rw,
-    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    /// A mode this client does not know. Sending it fails with [`ApiError::Decode`] before any request.
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -543,13 +543,13 @@ pub enum ReportKind {
     Aar,
     /// Engineering brief.
     Brief,
-    /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    /// A kind this client does not know. Sending it fails with [`ApiError::Decode`] before any request.
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
 /// A saved report in the list (`ReportEntry`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ReportEntry {
@@ -564,7 +564,7 @@ pub struct ReportEntry {
     /// Role it was written for.
     pub role: String,
     /// Last update, epoch milliseconds.
-    pub updated_at: u64,
+    pub updated_at: f64,
     /// Path relative to the reports folder.
     pub rel: String,
 }
@@ -1028,7 +1028,7 @@ impl Client {
         let kind = match kind {
             ReportKind::Aar => "aar",
             ReportKind::Brief => "brief",
-            ReportKind::Unknown => "",
+            ReportKind::Unknown => return Err(ApiError::unknown_value()),
         };
         let archived = if archive.archived() {
             "&archived=1"
@@ -1253,7 +1253,7 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let j: Value = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let j: Value = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
         match j["data"]["path"].as_str() {
             Some(path) if !path.is_empty() => Ok(SecretFallbackFile {
                 path: path.to_owned(),
@@ -1320,7 +1320,7 @@ impl Client {
             return VaultEnvelope::failed(NO_ANSWER);
         };
         let status = res.status().as_u16();
-        let mut envelope = match res.bytes().await.map(|b| serde_json::from_slice(&b)) {
+        let mut envelope = match res.bytes().await.map(|b| crate::json::from_slice(&b)) {
             Ok(Ok(Value::Object(m))) if m.contains_key("ok") => m,
             _ => return VaultEnvelope::failed(&format!("the engine answered HTTP {status}")),
         };
@@ -1357,7 +1357,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return refused(UNREACHABLE, "unreachable");
         };
-        let Ok(mut j) = serde_json::from_slice::<Value>(&bytes) else {
+        let Ok(mut j) = crate::json::from_slice::<Value>(&bytes) else {
             return refused(UNREACHABLE, "unreachable");
         };
         if j["ok"] == true

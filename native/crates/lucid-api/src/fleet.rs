@@ -161,7 +161,7 @@ pub enum BoardLayout {
     /// Free placement.
     Free,
     /// A layout this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -529,7 +529,7 @@ wire! {
 /// One line of a lane stream (`LaneEvent`).
 ///
 /// The stream methods deliver [`ChatEvent`], as the bridge's shared reader does; decode a
-/// [`ChatEvent::Other`] value into this type. [`ChatEvent::Tool`] does not keep `status` or `elapsedMs`.
+/// [`ChatEvent::Other`] value into this type.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 #[non_exhaustive]
@@ -1525,7 +1525,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return refused("unreachable", "LUCID could not reach its engine");
         };
-        let Ok(j) = serde_json::from_slice::<Value>(&bytes) else {
+        let Ok(j) = crate::json::from_slice::<Value>(&bytes) else {
             return refused("unreachable", "LUCID could not reach its engine");
         };
         if j.get("ok") == Some(&json!(true)) {
@@ -1717,7 +1717,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return ProbeRead::default();
         };
-        let Ok(mut body) = serde_json::from_slice::<Value>(&bytes) else {
+        let Ok(mut body) = crate::json::from_slice::<Value>(&bytes) else {
             return ProbeRead::default();
         };
         ProbeRead {

@@ -71,7 +71,7 @@ pub enum FolderMode {
     /// Move everything.
     Move,
     /// A mode this client does not know. The engine refuses it when sent.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -610,7 +610,7 @@ pub enum JudgmentMode {
     /// An LLM.
     Llm,
     /// A mode this client does not know.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -1072,7 +1072,7 @@ pub enum Cadence {
         hhmm: String,
     },
     /// A cadence this client does not know. The engine refuses it when sent.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 

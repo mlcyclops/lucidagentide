@@ -193,6 +193,15 @@ pub struct RepoPush {
     pub host: String,
     /// The host's provider.
     pub provider: GitProvider,
+    /// The owner path; empty for a local remote.
+    #[serde(default)]
+    pub owner: String,
+    /// The repository name.
+    #[serde(default)]
+    pub repo: String,
+    /// The repo's web page; empty when there is none.
+    #[serde(default)]
+    pub web_url: String,
 }
 
 /// One git repo (`RepoView`).
@@ -272,6 +281,9 @@ pub struct LocalRepoChoice {
     pub slug: String,
     /// The push target's provider; empty when the repo pushes nowhere.
     pub provider: String,
+    /// Whether this is a linked worktree.
+    #[serde(default)]
+    pub worktree: bool,
 }
 
 /// A GitHub repo the user can clone (`RemoteRepoChoice`).

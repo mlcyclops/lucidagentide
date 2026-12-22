@@ -97,8 +97,8 @@ pub enum PerCallModelSetting {
     Eval,
     /// Always.
     On,
-    /// A value this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    /// A value this client does not know. Sending it fails with [`ApiError::Decode`] before any request.
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -739,7 +739,8 @@ pub struct CheckerModelInfo {
 }
 
 /// One choice of a [`ConfigOption`].
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 #[non_exhaustive]
 pub struct ConfigChoice {
     /// Value.
@@ -749,8 +750,9 @@ pub struct ConfigChoice {
 }
 
 /// One omp session config option (model, mode, thinking).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 #[non_exhaustive]
 pub struct ConfigOption {
     /// Option id.
@@ -863,8 +865,8 @@ pub enum UiMode {
     Ask,
     /// Plan.
     Plan,
-    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    /// A mode this client does not know. Sending it fails with [`ApiError::Decode`] before any request.
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -1006,8 +1008,8 @@ pub enum SessionModeKind {
     Cui,
     /// Search.
     Search,
-    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    /// A mode this client does not know. Sending it fails with [`ApiError::Decode`] before any request.
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 

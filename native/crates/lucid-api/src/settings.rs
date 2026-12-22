@@ -23,7 +23,7 @@ pub enum UserRole {
     /// The immersive-stage role.
     LucidAgent,
     /// A role this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 

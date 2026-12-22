@@ -118,6 +118,9 @@ pub struct Message {
     pub role: String,
     /// The message text.
     pub text: String,
+    /// 1-based ordinal of a user message.
+    #[serde(default)]
+    pub turn: Option<u32>,
 }
 
 /// A transcript page (`/api/session?id=`). `limit` 0 means the whole transcript.
@@ -128,6 +131,12 @@ pub struct SessionPage {
     pub messages: Vec<Message>,
     /// The message count of the whole transcript.
     pub total: u32,
+    /// The user-message count of the whole transcript.
+    #[serde(default, rename = "userTotal")]
+    pub user_total: Option<u32>,
+    /// Recorded agent activity per user turn (`RestoredTurn`), opaque to this client.
+    #[serde(default)]
+    pub steps: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -456,7 +465,7 @@ pub struct AskTurn {
     pub text: String,
 }
 
-/// Ask Lucid's answer (`AskReplyView` in `ask_lucid_panel.ts`). Fields beyond these are not typed yet.
+/// Ask Lucid's answer (`AskReplyView` in `ask_lucid_panel.ts`).
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct AskReply {
@@ -468,6 +477,12 @@ pub struct AskReply {
     /// Why it did not answer.
     #[serde(default)]
     pub error: Option<String>,
+    /// What the security scan kept from the model (`screen`, `knowledge`, ...).
+    #[serde(default)]
+    pub withheld: Vec<String>,
+    /// Everything else as sent: `actions`, `followups`, `picture`, `attached`, `seen`, `model`, `timing`.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, Value>,
 }
 
 /// A staged attachment.
@@ -588,7 +603,7 @@ fn ask_line(
     on_phase: &mut impl FnMut(&str, Option<&str>),
     reply: &mut Option<AskReply>,
 ) {
-    let Ok(mut v) = serde_json::from_slice::<Value>(line) else {
+    let Ok(mut v) = crate::json::from_slice::<Value>(line) else {
         return;
     };
     match v.get("type").and_then(Value::as_str) {
@@ -654,7 +669,7 @@ impl Client {
             return Ok(None);
         }
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let envelope: ListEnvelope = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let envelope: ListEnvelope = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
         let list = |sessions| SessionList {
             sessions,
             ingest: Vec::new(),
@@ -704,7 +719,12 @@ impl Client {
             PageWire::Page(p) => p,
             PageWire::Bare(messages) => {
                 let total = u32::try_from(messages.len()).unwrap_or(u32::MAX);
-                SessionPage { messages, total }
+                SessionPage {
+                    messages,
+                    total,
+                    user_total: None,
+                    steps: Vec::new(),
+                }
             }
         }))
     }
@@ -1003,7 +1023,7 @@ impl Client {
             let Ok(bytes) = res.bytes().await else {
                 return Ok(None);
             };
-            return Ok(serde_json::from_slice::<Envelope>(&bytes)
+            return Ok(crate::json::from_slice::<Envelope>(&bytes)
                 .ok()
                 .and_then(|e| e.data));
         }
@@ -1077,7 +1097,7 @@ fn classify_switch(status: u16, body: &[u8]) -> SessionSwitch {
             SessionSwitch::Failed
         };
     }
-    let r: SwitchRefusal = serde_json::from_slice(body).unwrap_or(SwitchRefusal {
+    let r: SwitchRefusal = crate::json::from_slice(body).unwrap_or(SwitchRefusal {
         busy: None,
         session_id: None,
         held_by: None,

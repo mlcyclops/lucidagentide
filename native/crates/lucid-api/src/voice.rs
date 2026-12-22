@@ -29,7 +29,7 @@ pub enum SttProvider {
     /// The whistle engine.
     Whistle,
     /// An engine this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -49,7 +49,7 @@ pub enum TtsProvider {
     /// The self-hosted dots.tts service on the DGX.
     DotsTts,
     /// An engine this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -142,7 +142,7 @@ pub struct ElevenVoiceView {
     /// The provider's description, when it has one.
     pub description: Option<String>,
     /// Free-form labels (accent, age, use case).
-    pub labels: Option<HashMap<String, String>>,
+    pub labels: Option<HashMap<String, serde_json::Value>>,
 }
 
 /// One engine's live readiness (`TtsEngineView`). `reason` is empty when `ready`.

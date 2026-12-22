@@ -39,8 +39,11 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
   message }` (`dev.ts` `/api/chat` attachment refusal) and `TERMINAL_EVENT_TYPES` names it.
 - Redirects are not followed (`fetch` follows them). The engine's API routes never redirect, and a followed redirect
   would carry `x-lucid-token` to wherever it points.
-- Enums the engine may extend read an unknown value as `Unknown`. Sent back, `Unknown` serializes as `unknown`,
-  which the engine refuses; it never panics (the TS types cannot express such a value at all).
+- Enums the engine may extend read an unknown value as `Unknown`. Sending one fails with `ApiError::Decode`
+  before any request (`Client::post`): the engine does not refuse an unknown word, it picks a default (Agent mode
+  for an unknown composer mode). It never panics.
+- `jobsList` returns `Result<Option<T>>`, so a list the client cannot read never looks like "no jobs".
+- Half emoji (`\ud83d`) in any reply reads as U+FFFD, as the renderer shows it.
 - URLs that carry the token as `?t=` (`/api/worlds/export`, `/api/kgw/asset`, `/api/preview/serve`) are built
   by free functions that take the token from the caller (`world_export_url`, `kgw_asset_url`,
   `preview_serve_url`); `Client` exposes no token accessor.

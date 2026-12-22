@@ -363,3 +363,21 @@ async fn unknown_enum_values_are_an_error_not_a_panic_and_send_nothing() {
     ));
     assert_eq!(s.paths(), [""; 0]);
 }
+
+#[tokio::test]
+async fn a_report_with_a_fractional_mtime_and_half_an_emoji_is_listed() {
+    let s = Server::start(|_| {
+        Reply::Stream(vec![support::Step::Raw(
+            r#"{"data":[{"kind":"aar","id":"i","title":"cut \ud83d","outcome":"","role":"","updatedAt":1797906586851.4575,"rel":"r.md"}]}"#
+                .to_owned(),
+        )])
+    })
+    .await;
+    let list = client(&s)
+        .reports(Archive::Live)
+        .await
+        .expect("decoded")
+        .expect("data");
+    assert_eq!(list[0].title, "cut \u{fffd}");
+    assert!(list[0].updated_at > 1.0);
+}

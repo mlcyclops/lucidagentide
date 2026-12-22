@@ -46,7 +46,11 @@ async fn jobs_list_decodes_the_wire_shape_and_keeps_null_next_fire() {
         } }))
     })
     .await;
-    let data = client(&s).jobs_list().await.expect("jobs");
+    let data = client(&s)
+        .jobs_list()
+        .await
+        .expect("answered")
+        .expect("jobs");
     let job = &data.jobs[0];
     assert_eq!(job.missed, MissedPolicy::RunOnce);
     assert_eq!(job.last_outcome, Some(JobOutcome::Ok));
@@ -64,7 +68,7 @@ async fn jobs_list_decodes_the_wire_shape_and_keeps_null_next_fire() {
 #[tokio::test]
 async fn jobs_list_is_none_when_the_envelope_has_no_data() {
     let s = Server::start(|_| Reply::Json(200, json!({ "ok": false, "error": "locked" }))).await;
-    assert_eq!(client(&s).jobs_list().await, None);
+    assert_eq!(client(&s).jobs_list().await.expect("answered"), None);
 }
 
 #[tokio::test]
@@ -337,4 +341,23 @@ async fn build_info_is_none_without_creator_build_or_features() {
     })
     .await;
     assert_eq!(client(&s).build_info().await, None);
+}
+
+#[tokio::test]
+async fn an_odd_stored_job_number_neither_hides_the_list_nor_looks_empty() {
+    let s = Server::start(|_| {
+        let mut job = job_json("j1");
+        job["maxMinutes"] = json!(22.5);
+        job["createdAt"] = json!(1.5);
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": { "jobs": [job], "running": [], "upcoming": [] } }),
+        )
+    })
+    .await;
+    let c = client(&s);
+    let data = c.jobs_list().await.expect("answered").expect("jobs");
+    assert!(data.jobs[0].max_minutes > 22.0);
+    let s = Server::start(|_| Reply::Close).await;
+    assert!(client(&s).jobs_list().await.is_err());
 }

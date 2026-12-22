@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::Client;
+use crate::{ApiError, Client};
 
 /// How a finished job run ended. A value from a newer engine reads as [`JobOutcome::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -47,19 +47,19 @@ pub enum MissedPolicy {
     /// Skip the missed fires.
     Skip,
     /// A policy this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
 /// One past run of a job (`JobRunView`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct JobRun {
     /// Epoch milliseconds the run started.
-    pub started_at: i64,
+    pub started_at: f64,
     /// Epoch milliseconds the run ended, `None` while it runs.
-    pub ended_at: Option<i64>,
+    pub ended_at: Option<f64>,
     /// How it ended.
     pub outcome: JobOutcome,
     /// The lane it ran in.
@@ -99,7 +99,7 @@ pub struct OsTask {
 }
 
 /// One scheduled job (`JobView`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Job {
@@ -116,19 +116,19 @@ pub struct Job {
     /// Whether the run may approve its own tool calls.
     pub auto_approve: bool,
     /// Time limit per run, in minutes.
-    pub max_minutes: u32,
+    pub max_minutes: f64,
     /// What happens to missed fires.
     pub missed: MissedPolicy,
     /// Epoch milliseconds the job was created.
-    pub created_at: i64,
+    pub created_at: f64,
     /// Epoch milliseconds of the last run.
-    pub last_run_at: Option<i64>,
+    pub last_run_at: Option<f64>,
     /// Outcome of the last run.
     pub last_outcome: Option<JobOutcome>,
     /// The suspension reason, when suspended.
     pub suspended: Option<String>,
     /// Epoch milliseconds of the next fire, `None` when disarmed or suspended.
-    pub next_fire_at: Option<i64>,
+    pub next_fire_at: Option<f64>,
     /// Past runs.
     pub history: Vec<JobRun>,
     /// A one-time run, disarmed by the engine after its date.
@@ -186,7 +186,7 @@ pub enum ManagedPin {
 }
 
 /// The `GET /api/jobs` data (`JobsData`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct JobsData {
@@ -600,9 +600,14 @@ fn prefs_of(data: Option<Value>) -> Option<BTreeMap<String, String>> {
 impl Client {
     /// The scheduled jobs and the next fires (`jobsList`).
     ///
-    /// Returns `None` on any failure, like `bridge.ts`.
-    pub async fn jobs_list(&self) -> Option<JobsData> {
-        self.get_data("/api/jobs").await.unwrap_or_default()
+    /// `Ok(None)` when the engine sends no data. Unlike `bridge.ts` a failure is an error, so an unreadable list
+    /// never looks like "no jobs" while armed jobs still run.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::get_data`].
+    pub async fn jobs_list(&self) -> Result<Option<JobsData>, ApiError> {
+        self.get_data("/api/jobs").await
     }
 
     /// The lanes a job can target (`jobsTargets`). `None` on any failure.

@@ -764,7 +764,7 @@ impl Client {
             .map_err(ApiError::from_reqwest)?;
         let status = res.status().as_u16();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let r: Authz = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let r: Authz = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
         if r.ok == Some(true) {
             Ok(())
         } else {
@@ -805,11 +805,11 @@ impl Client {
         mut on_frame: impl FnMut(CollabGuestFrame) + Send,
         stop: &CancellationToken,
     ) -> Result<(), ApiError> {
-        let mut res = self
-            .post("/api/collab/join", &json!({ "link": link }))?
-            .send()
-            .await
-            .map_err(ApiError::from_reqwest)?;
+        let req = self.post("/api/collab/join", &json!({ "link": link }))?;
+        let mut res = tokio::select! {
+            () = stop.cancelled() => return Ok(()),
+            r = req.send() => r.map_err(ApiError::from_reqwest)?,
+        };
         let json_body = res
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -919,7 +919,7 @@ impl Client {
 pub type CollabP2PConfigReply = Value;
 
 fn parse_frame(line: &[u8]) -> Option<CollabGuestFrame> {
-    let v: Value = serde_json::from_slice(line.trim_ascii()).ok()?;
+    let v: Value = crate::json::from_slice(line.trim_ascii()).ok()?;
     if v.get("type").and_then(Value::as_str) == Some("ping") {
         return None;
     }
