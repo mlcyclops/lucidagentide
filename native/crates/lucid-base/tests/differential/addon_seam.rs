@@ -101,6 +101,9 @@ fn diff_addon_seam() {
     let root = std::env::temp_dir().join(format!("lucid-diff-addon-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     build_tree(&root, &cases[0]["input"]["connectors"]);
+    // Canonical path: on macOS temp_dir() is under the /tmp -> /private/tmp symlink, and the seam reports
+    // resolved paths, so the <ADDON> placeholder must replace the resolved form.
+    let root = fs::canonicalize(&root).unwrap();
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
