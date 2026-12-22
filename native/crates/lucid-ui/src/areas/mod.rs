@@ -947,6 +947,10 @@ pub enum StreamCall {
 }
 
 /// One thing an [`EngineStream`] delivered.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every item is an event, so boxing it would only add an allocation per token"
+)]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum StreamItem {
