@@ -3,12 +3,14 @@
 
 //! The `chat` area: transcript and main composer. Porting notes: `PORTING.md` here.
 
+pub mod answer;
 pub mod composer;
 pub mod events;
 pub mod images;
 mod json;
 pub mod queue;
 pub mod stop_guard;
+pub mod subagent;
 pub mod transcript;
 
 use std::collections::VecDeque;
