@@ -528,12 +528,12 @@ mod tests {
 
     #[test]
     fn golden_matches_ts() {
-        use super::super::json::{Json, parse};
-        let g = parse(include_str!(
+        use serde_json::Value as Json;
+        let g = serde_json::from_str::<Json>(include_str!(
             "../../../../../fixtures/lucid-ui/chat/answer.json"
         ))
         .expect("golden parses");
-        let arr = |j: &Json, k: &str| j.get(k).and_then(Json::as_arr).expect(k).to_vec();
+        let arr = |j: &Json, k: &str| j.get(k).and_then(Json::as_array).expect(k).to_vec();
         let st = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).map(str::to_owned);
         for c in arr(&g, "sections") {
             let md = st(&c, "md").expect("md");
