@@ -6,6 +6,7 @@
 //! predicates (`turn_restore.ts`) and the result-window line (`result_window_view.ts`). All pure.
 
 use super::answer::{ChipKind, classify_tool};
+use super::jsnum::to_fixed;
 use super::toolfail::ToolFailEntry;
 use serde_json::Value as Json;
 
@@ -104,6 +105,8 @@ fn first_arg_line(input: Option<&str>) -> String {
     if let Some(parsed) = &parsed {
         t = match parsed {
             // JS `JSON.parse` keeps the LAST of duplicate keys; serde_json does too.
+            // Quirk: serde_json rejects lone surrogate escapes (`"\ud800"`) and nesting deeper
+            // than 128 that `JSON.parse` accepts; such input reads as a clipped object (no subject).
             Ok(Json::Object(fields)) => SUBJECT_KEYS
                 .iter()
                 .find_map(|k| fields.get(*k)?.as_str().filter(|s| !s.trim().is_empty()))
@@ -175,7 +178,7 @@ pub const QUICK_MS: f64 = 5_000.0;
 
 /// Where a settled call belongs in the activity window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum StepFate {
     /// Its own row.
     Row,
@@ -471,20 +474,6 @@ pub struct ResultSpill {
     pub artifact_id: Option<String>,
 }
 
-/// JS `Number.prototype.toFixed(1)`: exact ties round up, unlike Rust's half-to-even formatting.
-#[expect(
-    clippy::float_cmp,
-    reason = "detects an exact binary tie, which is the point"
-)]
-fn to_fixed1(v: f64) -> String {
-    let t = v * 10.0;
-    if t.fract() == 0.5 {
-        format!("{:.1}", (t.floor() + 1.0) / 10.0)
-    } else {
-        format!("{v:.1}")
-    }
-}
-
 /// "512 B", "3.7 KB", "2.1 MB"; non-finite or negative reads "0 B".
 #[must_use]
 pub fn human_bytes(n: f64) -> String {
@@ -493,9 +482,9 @@ pub fn human_bytes(n: f64) -> String {
     } else if n < 1024.0 {
         format!("{} B", n.round())
     } else if n < 1024.0 * 1024.0 {
-        format!("{} KB", to_fixed1(n / 1024.0))
+        format!("{} KB", to_fixed(n / 1024.0, 1))
     } else {
-        format!("{} MB", to_fixed1(n / (1024.0 * 1024.0)))
+        format!("{} MB", to_fixed(n / (1024.0 * 1024.0), 1))
     }
 }
 
@@ -936,5 +925,13 @@ mod tests {
             };
             assert_eq!(result_window_line(&spill), s(c, "out").expect("out"));
         }
+    }
+
+    #[test]
+    fn human_bytes_rounds_like_to_fixed() {
+        assert_eq!(super::super::jsnum::to_fixed(0.15, 1), "0.1");
+        // 1177.6 / 1024 is just under 1.15: JS reads "1.1", a tie-up shortcut "1.2".
+        assert_eq!(human_bytes(1177.6), "1.1 KB");
+        assert_eq!(human_bytes(2.25 * 1024.0 * 1024.0), "2.3 MB");
     }
 }

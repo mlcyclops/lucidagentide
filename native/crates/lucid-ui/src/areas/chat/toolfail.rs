@@ -42,7 +42,7 @@ impl ToolFailEntry {
 
 /// Whether the failed-call list is expanded under its badge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum GroupState {
     /// Only the badge shows.
     #[default]
