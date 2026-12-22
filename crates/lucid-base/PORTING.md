@@ -99,7 +99,8 @@ Source: `desktop/build_capabilities.ts` @ `1d43cca56a6cf128e5116c8e2a4ef3c7e3c48
 | empty by default, the resolved list when given | ts_build_capabilities_empty_by_default_the_resolved_list_when_given |
 | neither the standard build nor the Creator overlay names a capability | ts_build_capabilities_neither_the_standard_build_nor_the_creator_overlay_names_a_capability |
 
-Notes, quirks, decisions:
+**Behavior notes and kept quirks**
+
 - `normalizeBuildCapabilities(raw: unknown)` takes `&serde_json::Value` (Main decision); `undefined` folds into `Value::Null`. `isBuildCapability(1)` and `parseBuildCapabilitiesList(["github"])` assertions: a non-string cannot reach a `&str`/`Option<&str>` parameter, so the type system enforces them (the `1` case is checked as the string "1").
 - `Object.isFrozen(buildCapabilities())` does not port: the returned `&'static [BuildCapability]` is immutable by type.
 - The process list is a `OnceLock`; only one test in tests/ts_build_capabilities.rs touches it (tests in a binary share one process).
@@ -108,8 +109,6 @@ Notes, quirks, decisions:
 - Kept quirk: `Number(offset)` treats "" as 0 (fixture "offset-empty" reads package.json). 0x/0o/0b offsets: not required in Rust.
 - TextDecoder strips a leading UTF-8 BOM and replaces invalid bytes with U+FFFD; Rust must do the same (fixture "bom-and-invalid-utf8", loose BOM file).
 - A loose `app/package.json` that reads as empty bytes returns Some("") (truthy Uint8Array), not None.
-
-**Behavior notes and kept quirks**
 
 - Inputs typed `unknown` in TS are `&serde_json::Value`; `Env` is `Option<&HashMap<String, String>>`.
 - The per-process list is a `OnceLock` (TS: a module `let`). First call wins; unset reads as none (fail closed). `Object.freeze` has no analogue: the returned slice is immutable by type.
@@ -162,7 +161,8 @@ Source: `desktop/crash_dumps.ts` @ `463852c8d9b5daff00e2b5e68701fecef5789fce`
 | crash_dumps_installer.test.ts: the dump folder sits under the real LOCALAPPDATA, never APPDATA | ts_crash_dumps_installer_the_dump_folder_sits_under_the_real_localappdata_never_appdata |
 | crash_dumps_installer.test.ts: prune keeps a WER dump of a recorded main pid on NTFS | ts_crash_dumps_installer_prune_keeps_a_wer_dump_of_a_recorded_main_pid_on_ntfs |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - Both TS files map into tests/ts_crash_dumps.rs. The installer test loop over werLocalDumps() values became three named tests (DumpFolder, DumpCount, DumpType).
 - The two `describe.skipIf(process.platform !== "win32")` tests are `#[cfg_attr(not(windows), ignore)]`, so they compile everywhere and run on Windows only.
 - The installer tests read desktop/build/installer.nsh (CARGO_MANIFEST_DIR/../../desktop) and pin it to the Rust wer_local_dumps(); the TS regexes are reproduced with a small literal + `\s+` + `[\s\S]*?` matcher in the test file (no regex dependency). The Creator test reads lucid_base::build_flavor::CREATOR_FLAVOR.product_name.
@@ -173,8 +173,6 @@ Kept quirks, ambiguities, decisions:
 - next_main_pids: JS `\s+` split and ASCII `^\d+$`; Arabic-Indic digits are dropped (diff case). U+FEFF is JS whitespace but not Rust White_Space: not exercised, note for the impl.
 - isMainProcessDump needles are length-prefixed ("ptype", "browser" with a u32 LE length); the test's trailing NUL is not part of the needle.
 - wer_local_dumps rejects names containing "..", any of `\/:"*?<>|`, or not ending in .exe (case-insensitive); a newline in the name is allowed by the TS regex (diff case "new\nline.exe").
-
-**Behavior notes and kept quirks**
 
 - Times are `f64` epoch milliseconds (node `mtimeMs` is fractional). `PruneOptions` fields are optional with the TS defaults; `now` defaults to the system clock.
 - `RegValue.type` rides on the `RegData` variant (`type_name()` returns the REG name).
@@ -205,7 +203,8 @@ Source: `desktop/exe_path.ts` @ `d9f31aee3b48582fb6cec6ead55af5c4e769c199`
 | exe_path.test.ts: nothing on PATH is an error naming the program, never the bare name back | ts_exe_path_nothing_on_path_is_an_error_naming_the_program_never_the_bare_name_back |
 | exe_path.test.ts: an argv[0] already absolute is kept; a bare one is resolved | ts_exe_path_an_argv0_already_absolute_is_kept_a_bare_one_is_resolved |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - Env params are &HashMap<String, String> (Main's decision); TS defaults (process.env, process.platform, isExecutable) are explicit params. env_value over a HashMap with two keys differing only in case is unspecified (TS: first in insertion order); no test relies on it.
 - The first test changes the process cwd (TS process.chdir) for the duration of the lookups; only this test in its binary touches cwd.
 - "on this Windows host each one exists where we name it" is `#[cfg_attr(not(windows), ignore)]`.
@@ -213,8 +212,6 @@ Kept quirks, ambiguities, decisions:
 - PATHEXT entries are trimmed, lowercased and must start with "."; "cmd" without a dot is dropped (diff case). Empty PATHEXT falls back to .COM;.EXE;.BAT;.CMD like JS `||`.
 - Duplicate PATH entries are probed twice (no dedup), kept.
 - system_shell(Some(""), ..) behaves like None (JS falsy).
-
-**Behavior notes and kept quirks**
 
 - TS defaults (`process.env`, `process.platform`, `isExecutable`) are explicit parameters; `is_exec` closures receive `(path, platform)`.
 - `node:path` `posix`/`win32` join, basename and extname are re-implemented in the private `jsnode` module because the platform string, not the host, selects the rules.
@@ -378,7 +375,8 @@ Source: `desktop/origin_guard.ts` @ `5ae401a4af7e2fba9828e10059fc23bd423c7113`
 | fail-closed: no token, a wrong token, or an unset agent token | ts_origin_guard_fail_closed_no_token_a_wrong_token_or_an_unset_agent_token |
 | only this engine's loopback origin | ts_origin_guard_only_this_engine_s_loopback_origin |
 
-Notes, quirks, decisions:
+**Behavior notes and kept quirks**
+
 - `reqShape(Request)`: Rust has no fetch Request; `req_shape(method, &[(name, value)])` with case-insensitive names, duplicate values joined ", " (Headers.get). Method kept as given (fetch uppercases the standard methods). Not differentially checkable.
 - `ApiAuthInput` optional booleans `controllerAuthorized?`/`channelAuthorized?` become `bool` (TS compares `=== true`).
 - Kept quirk: the agent token is accepted from `?t=` on any agent route, even one that is not in queryRoutes (TS checks `i.queryToken`, not the route-filtered `query`). Fixture: "/api/lane/say" with query agent token -> true.
@@ -387,8 +385,6 @@ Notes, quirks, decisions:
 - Kept quirk: an empty Origin header ("") counts as absent and passes.
 - `isEngineDocument`/origin parsing need a WHATWG URL subset (std has no URL parser); the fixture pins whitespace trimming, case folding, userinfo, leading-zero ports, port > 65535 failure, default-port dropping, IPv6 brackets, trailing-dot host.
 - `tokenValid` compares UTF-16 code units in TS; result is the same as byte equality (equal strings, equal lengths), so the Rust compare may run on bytes.
-
-**Behavior notes and kept quirks**
 
 - `req_shape(method, headers)` replaces `reqShape(Request)`: Rust has no fetch `Request`. Header names match case-insensitively; repeated headers join with ", " like `Headers.get`.
 - std has no WHATWG URL parser, so `parse_url` implements the subset the guards read: scheme, userinfo, host (lowercased, IPv6 canonicalized), port (leading zeros dropped, default port dropped, > 65535 fails), tab/newline stripping, special-scheme slash handling.
@@ -532,14 +528,13 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: ../harness/launcher/lucid_acp.ts resolves its paths through repo_root.ts | ts_repo_root_harness_launcher_lucid_acp_ts_resolves_its_paths_through_repo_root_ts |
 | repo_root.test.ts: repo_root.ts is the only production module allowed to read import.meta.dir for the root | ts_repo_root_repo_root_ts_is_the_only_production_module_allowed_to_read_import_meta_dir_for_the_root |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - The 2 test.each guards over 4 cross-process files became 8 named tests. They still guard the TS sources (desktop/acp_backend.ts, agent_run.ts, addon_seam.ts, harness/launcher/lucid_acp.ts), since the forbidden expression lives there; the comment stripper and the regexes are reproduced in the test (whitespace-tolerant sequence match; UTF-16 length for the > 500 check).
 - RepoCandidateInput carries fn-pointer join/dirname like the TS injection; tests supply posix/win32 node-style stand-ins.
 - A throwing probe becomes `FnMut(&str) -> io::Result<bool>`; Err counts as a failed probe.
 - resolved_repo() has no import.meta.dir: source_dir is CARGO_MANIFEST_DIR/.. (crates/, directly under the repo root like desktop/), exec_path is current_exe(). A compile-time path, so a moved binary falls through to the exe candidate, same doctrine as the TS.
 - gateRefusal's default param became explicit: gate_refusal(resolved_repo()).
-
-**Behavior notes and kept quirks**
 
 - `join` and `dirname` are injected as `fn` pointers like the TS; `resolved_repo()` is memoized in a `OnceLock`.
 - Anchor change: the TS anchors on `import.meta.dir` (`<repo>/desktop`); the port anchors on `CARGO_MANIFEST_DIR` joined with `..` (`<repo>/crates`), which also sits directly under the repo root. The compiled-binary "virtual root" problem does not exist for a Rust library, but the exe-relative second candidate is kept.
@@ -567,7 +562,8 @@ Source: `desktop/run_ledger.ts` @ `755aa0acd27eb0b2741feb7b33bdcfe795da20f4`
 | run_ledger.test.ts: the unclean-then-clean lifecycle reads back through the file | ts_run_ledger_the_unclean_then_clean_lifecycle_reads_back_through_the_file |
 | run_ledger.test.ts: an unwritable path reports failure instead of throwing | ts_run_ledger_an_unwritable_path_reports_failure_instead_of_throwing |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - RunLedger drops the constant `version: 1` field; serialize_ledger always writes it. PreviousRun is an enum None | Clean(RunLedger) | Unclean(RunLedger).
 - pid is u64, port u16, times f64. Deliberate difference: TS accepts an integer-valued pid above u64::MAX (e.g. 1e20); Rust rejects it. A pid above 2^53 (9007199254740993) parses to a different value in JS (rounded), so that input is not in the differential fixture.
 - Integer checks are by value: 4000.0 and 4.0e3 are valid pids, version 1.0 is version 1 (diff case).
@@ -577,8 +573,6 @@ Kept quirks, ambiguities, decisions:
 - appVersion of any non-string type becomes "".
 - run_ledger_path returns PathBuf via Path::join (no lexical normalization, unlike node join); not in the differential fixture.
 - serialize_ledger must print numbers like JS (1790000000000, 1.25, 123.456) and escape strings like JSON.stringify; numbers >= 1e21 or < 1e-6 (JS exponent form) are outside the fixture.
-
-**Behavior notes and kept quirks**
 
 - `version: 1` is a constant, not a field. Pids are `u64` (an integer above `u64::MAX` is rejected; the TS accepts them as doubles).
 - `serialize_ledger` is hand-written to equal `JSON.stringify(ledger, null, 2)` (key order, two-space indent, JS number text, `engine: null`).
@@ -630,7 +624,8 @@ Source: `desktop/synced_path.ts` @ `784e12b688343be981edac0b4481a2536b68eca4`
 | synced_path.test.ts: the conventional client folders under home are roots even without env vars | ts_synced_path_the_conventional_client_folders_under_home_are_roots_even_without_env_vars |
 | synced_path.test.ts: Windows and macOS compare case-insensitively | ts_synced_path_windows_and_mac_os_compare_case_insensitively |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - SyncedPathEnv's optional fields (process.env, os.homedir(), process.platform) are required fields; env is &HashMap<String, String>.
 - The TS test uses host node:path; the Rust tests are POSIX-only (`#![cfg(unix)]`) and use literal "/home/ada/..." paths.
 - Env lookups here are exact-case (env.OneDrive), unlike exe_path::env_value.
@@ -638,8 +633,6 @@ Kept quirks, ambiguities, decisions:
 - Segment split is on runs of "/" or "\\" even on POSIX, so "/data/x\\Dropbox\\y" is synced (diff case).
 - JS `.` in `( - .+)?` excludes \n, \r, U+2028, U+2029: "OneDrive - a\u2028b" is not synced (diff case).
 - The final "Windows and macOS compare case-insensitively" test is satisfied by the segment rule as well as by the root rule (TS quirk: the uppercased path still has an ONEDRIVE segment).
-
-**Behavior notes and kept quirks**
 
 - `process.env`, `os.homedir()` and `process.platform` are explicit fields of `SyncedPathEnv`. Path rules are the host's `node:path`; `platform` only picks the extra roots and whether comparison is case-folded.
 - The segment regexes are hand-matched; they are compared ASCII case-insensitively.
@@ -689,7 +682,7 @@ Source: `desktop/version.ts` @ `6dbbcdd38bbde312b6217c15428e48184746f7be`
 Differential: APP_VERSION 1 (the module exports one constant and no functions).
 
 - The module is 910 lines of release-notes comment plus `export const APP_VERSION`. The unit-prompt lists "omp-legacy-pi-modules" as an external import, but that name only appears inside a comment (desktop/version.ts:458); there is no runtime import, so nothing is left unported.
-- version.ts says desktop/package.json mirrors APP_VERSION. That is not tested from the crate: it would reach outside crates/lucid-base and go red on any TS version bump while the port is pinned to the shas.txt snapshot. PORTING.md should state the mirror rule (bump the Rust constant with each release; the differential fixture catches drift on regeneration).
+- version.ts says desktop/package.json mirrors APP_VERSION. That is not tested from the crate: it would reach outside crates/lucid-base and go red on any TS version bump while the port is pinned to the shas.txt snapshot. Rule: Bump APP_VERSION in src/version.rs with each release; regenerating the differential fixture catches drift.
 
 **Behavior notes and kept quirks**
 
@@ -712,7 +705,8 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 | addon_seam.test.ts: an installed connector is dispatched and its one-line JSON reply is returned | ts_addon_seam_an_installed_connector_is_dispatched_and_its_one_line_json_reply_is_returned |
 | addon_seam.test.ts: a connector that fails, or replies with garbage, is reported as failure, never success | ts_addon_seam_a_connector_that_fails_or_replies_with_garbage_is_reported_as_failure_never_success |
 
-Kept quirks, ambiguities, decisions:
+**Behavior notes and kept quirks**
+
 - addon_dir() reads LUCID_ADDON_DIR from the process env at call time, like the TS; the Rust tests serialize env changes behind a Mutex and use unsafe set_var/remove_var (edition 2024).
 - Tests 3 and 4 run real `bun` connectors from PATH, as the TS does.
 - run_connector takes a Duration timeout (TS default 60_000 ms is passed explicitly).
@@ -722,8 +716,6 @@ Kept quirks, ambiguities, decisions:
 - The sync form ignores the JSON line of a failing connector (detail is the raw line); the async form parses it whatever the exit code (diff cases failJson*).
 - A connector name with "../" escapes connectors/ (dir is lexically normalized); kept (diff case "../escape").
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
-
-**Behavior notes and kept quirks**
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
 - `bun` is resolved through `exe_path::require_program` on the process environment, never a bare name.
@@ -759,14 +751,13 @@ Source: `desktop/build_flavor.ts` @ `71b2a0bf5cdeb7f4732bf048a7588cacd9ee0e40`
 | reports the running port beside the flavor default and scopes the vault | ts_build_flavor_reports_the_running_port_beside_the_flavor_default_and_scopes_the_vault |
 | carries no credential-shaped field at all (paths only) | ts_build_flavor_carries_no_credential_shaped_field_at_all_paths_only |
 
-Notes, quirks, decisions:
+**Behavior notes and kept quirks**
+
 - `normalizeBuildFlavor`/`normalizeUiMode` raw and `resolveBuildFlavor` packageFlavor take `&serde_json::Value` (`Option<&Value>` for the optional one); TS `undefined` and `null` are `Value::Null` / None.
 - `AGENT_FLAVOR`/`CREATOR_FLAVOR` are `static` so `flavor_info` can return the same reference (`toBe` identity, checked with `std::ptr::eq`).
 - "carries no credential-shaped field": TS checks JSON.stringify; Rust checks the Debug form with snake_case banned names (token, secret, api_key, vault_ref, password).
 - `build_info_view` copies `runtime.capabilities` as given (not normalized), like the TS.
 - JS trim removes U+FEFF, Rust `trim` does not: " \u{feff}creator" differs. Not in the fixture; noted divergence.
-
-**Behavior notes and kept quirks**
 
 - `unknown` inputs are `&serde_json::Value`. `AGENT_FLAVOR` / `CREATOR_FLAVOR` are `static` so `flavor_info` returns the same item every time (TS identity).
 - Kept: anything unrecognized is the standard build; `creator` as a UI mode is accepted only in a Creator build.
@@ -808,7 +799,8 @@ Source: `desktop/port_guard.ts` @ `f6b1d47e5d1b8f0776f6935e3c12592389784de6`
 | empty stdout is null on every platform (probe found nothing) | ts_port_guard_empty_stdout_is_null_on_every_platform_probe_found_nothing |
 | garbage is null, never a half-filled SquatterInfo | ts_port_guard_garbage_is_null_never_a_half_filled_squatter_info |
 
-Notes, quirks, decisions:
+**Behavior notes and kept quirks**
+
 - `healthVerdict(body: unknown)` takes `Option<&serde_json::Value>`; None is TS undefined.
 - `ownerProbeSpec` calls `powershellExe()` with process.env in TS; Rust takes `env: &HashMap<String, String>` explicitly. The fixture records the win32 cmd as "<powershell>" so it does not depend on the generating machine's SystemRoot.
 - `test.each(["darwin", "linux"])` is two Rust tests.
@@ -819,8 +811,6 @@ Notes, quirks, decisions:
 - Kept quirk: command "/usr/bin/ x" gives name Some("") (basename of a path ending in "/").
 - Kept quirk: JSON duplicate keys: last wins ({"Id":1,"Id":2} -> pid 2). serde_json behaves the same.
 - Kept quirk: an array whose first element is not an object returns None even if a later element is valid.
-
-**Behavior notes and kept quirks**
 
 - The health body is `Option<&Value>` (`None` = nothing parsed). The squatter probe scripts are byte-identical to the TS; the port number is substituted into a template.
 - `/Date(ms)/` timestamps are rendered by a small `toISOString` (civil-from-days); the posix `ps` line is matched by hand against `^\s*(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(\S.*)$`.
@@ -857,7 +847,8 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 | aggregateProcs groups by name, sums, sorts by memory and caps | ts_system_profile_aggregate_procs_groups_by_name_sums_sorts_by_memory_and_caps |
 | topProcesses uses a FIXED argv per platform and fails quiet to [] | ts_system_profile_top_processes_uses_a_fixed_argv_per_platform_and_fails_quiet_to |
 
-Notes, quirks, decisions:
+**Behavior notes and kept quirks**
+
 - `ProfileIo` is a trait (cpus -> io::Result, totalmem, freemem, sleep synchronous); `sampleSystem` is async in TS only because sleep is. `ExecIo` is `FnMut(&[String]) -> io::Result<String>`.
 - Not ported: REAL_IO (node:os cpus/totalmem/freemem; std has no per-core CPU times API) and realExec (execFileSync with timeout/maxBuffer). TS default args (platform, exec, top = 10, delayMs = 250) become explicit params.
 - `top_processes` takes `env` for `powershell_exe(env)` (TS reads process.env).
@@ -870,8 +861,6 @@ Notes, quirks, decisions:
 - Kept quirk: aggregateProcs ties keep first-seen order (stable sort); cpuSec stays null only when every row's cpuSec is null.
 - Divergence: TS `slice(0, top)` with a negative top drops from the end; usize cannot be negative. fmtMB of values >= 1e21 GB would print in exponent form in JS; not in fixture.
 
-**Behavior notes and kept quirks**
-
 - `node:os` and `node:child_process` are injected, as the TS already does through `ProfileIo` and `ExecIo`. `REAL_IO` and `realExec` are not ported: std has no per-core CPU time API, and spawning is the caller's job (`exec` is a closure).
 - JS `Math.round` is `floor(x + 0.5)`, used everywhere the TS rounds.
 - Kept: unknown busy% never raises the level; a zeroed snapshot is `ok`; process names never include arguments (they can carry secrets).
@@ -879,6 +868,15 @@ Notes, quirks, decisions:
 **Not differentially checked**
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
+
+## Security review notes (parity kept)
+
+- atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).
+- path_guard: `path_within` with root "/" rejects everything (TS same).
+- origin_guard: content-type is a substring match and Origin is optional on POST (TS same).
+- addon_seam: the connector name is not validated (callers pass literals).
+- port_guard: shells out through bare "sh".
+- Layout: the differential test is tests/differential/main.rs, not tests/differential.rs.
 
 ## Not ported
 

@@ -29,7 +29,7 @@ pub(crate) fn resolve(base: &Path, p: &Path) -> PathBuf {
 
 /// `candidate` canonicalized, only if it is `root` or a descendant of it.
 pub fn path_within(root: &str, candidate: &str) -> Option<String> {
-    let cwd = std::env::current_dir().unwrap_or_default();
+    let cwd = std::env::current_dir().ok()?;
     let r = resolve(&cwd, Path::new(root));
     let c = resolve(&r, Path::new(candidate));
     let (r, c) = (r.to_string_lossy(), c.to_string_lossy());
