@@ -1,0 +1,214 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The lane card's transcript, progress strip and ring (port of `desktop/renderer/lane_view.ts`,
+//! `lane_transcript.ts`, and `paintProgress`, `paintRing`, `syncFollow`, `backfill` of `fleet_grid.ts`).
+//!
+//! Deliberate: the engine trait is request and reply only, so a card does not hold the lane's NDJSON watch
+//! stream (`POST /api/fleet/watch`). It reads `GET /api/fleet/transcript` instead: once when the card first
+//! shows, every status poll (2.5 s) for the lanes [`pick_follows`] picks (busy or promoted, at most
+//! [`FOLLOW_MAX`]), and for any other lane when its turn count or status changes. Settled turns therefore land
+//! a poll after they settle, and there is no token-by-token live block: a working lane shows a working line
+//! under its last settled turn instead.
+
+mod progress;
+mod transcript;
+mod view;
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde_json::Value as Json;
+
+use super::super::{AreaCtx, EngineCall};
+use super::model::dock::{
+    FOLLOW_MAX, FollowCandidate, FollowState, lane_busy, pick_follows, should_follow,
+};
+use super::wire::Lane;
+pub(super) use view::{copy_all_button, lane_body, ring};
+
+/// The card's part of `LaneView`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LaneWire {
+    /// `progress`.
+    pub(crate) progress: Option<progress::Progress>,
+    /// `waiting`.
+    pub(crate) waiting: Option<progress::Wait>,
+    /// The main composer drives this lane.
+    pub(crate) promoted: bool,
+    /// `lastActivityAt`, epoch ms.
+    pub(crate) last_activity_at: i64,
+}
+
+impl LaneWire {
+    /// Reads the card fields of one `LaneView`.
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "an epoch ms; `as` saturates"
+    )]
+    pub(crate) fn read(v: &Json) -> Self {
+        Self {
+            progress: progress::parse_progress(v),
+            waiting: progress::parse_wait(v),
+            promoted: v.get("promoted").and_then(Json::as_bool) == Some(true),
+            last_activity_at: v
+                .get("lastActivityAt")
+                .and_then(Json::as_f64)
+                .unwrap_or(0.0) as i64,
+        }
+    }
+}
+
+/// One card's transcript state, kept between frames and polls.
+#[derive(Debug, Default)]
+struct Card {
+    log: transcript::LaneLog,
+    /// A transcript read is in flight.
+    seeding: bool,
+    /// Read again once the one in flight lands (it may predate what is wanted now).
+    again: bool,
+    /// The first read was asked.
+    read_once: bool,
+    /// Turn count and status at the last read, to tell when a non-followed lane changed.
+    turns: u64,
+    status: String,
+    /// Parsed markdown of each settled reply, by turn id.
+    docs: HashMap<String, lucid_ui_kit::markdown::Doc>,
+    /// The copy button that confirms, and when it was pressed (s).
+    copied: Option<(String, f64)>,
+    /// A catch-up jump to apply on the next frame.
+    jump: Option<f32>,
+}
+
+/// Transcript replies by lane id: `Some` records, or `None` when the read failed.
+type Inbox = HashMap<String, Option<Vec<transcript::Record>>>;
+
+/// Every card's state.
+#[derive(Debug, Default)]
+pub(super) struct Lanes {
+    cards: HashMap<String, Card>,
+    inbox: Arc<Mutex<Inbox>>,
+    /// The status poll last seen, so follows are read once per poll and not per frame.
+    seen: Option<f64>,
+}
+
+impl Lanes {
+    /// Moves landed transcript replies into the cards.
+    fn land(&mut self) {
+        let landed =
+            std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+        for (id, recs) in landed {
+            let Some(c) = self.cards.get_mut(&id) else {
+                continue;
+            };
+            c.seeding = false;
+            // A failed read keeps what the card shows.
+            if let Some(r) = recs {
+                c.log.apply_seed(&r);
+                for t in &c.log.turns {
+                    if t.role == super::model::dock::Role::Assistant && !c.docs.contains_key(&t.id)
+                    {
+                        c.docs
+                            .insert(t.id.clone(), lucid_ui_kit::markdown::parse(&t.text));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks the transcript reads due this frame. `polled` is when the status shown was asked.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], polled: Option<f64>) {
+        self.land();
+        self.cards.retain(|id, _| lanes.iter().any(|l| &l.id == id));
+        let fresh = polled.is_some() && polled != self.seen;
+        self.seen = polled;
+        let cands: Vec<FollowCandidate> = lanes
+            .iter()
+            .filter(|l| {
+                should_follow(FollowState {
+                    card: true,
+                    streaming: false,
+                    promoted: l.card.promoted,
+                    status: &l.status,
+                })
+            })
+            .map(|l| FollowCandidate {
+                id: l.id.clone(),
+                promoted: l.card.promoted,
+                // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
+                visible: true,
+                following: false,
+                last_activity_at: l.card.last_activity_at,
+            })
+            .collect();
+        let follows = pick_follows(&cands, FOLLOW_MAX);
+        for l in lanes {
+            let c = self.cards.entry(l.id.clone()).or_default();
+            let followed = fresh && follows.contains(&l.id);
+            let changed = c.turns != l.turns || c.status != l.status;
+            let want = !c.read_once || followed || (fresh && changed) || (c.again && !c.seeding);
+            if !want {
+                continue;
+            }
+            if c.seeding {
+                c.again = true;
+                continue;
+            }
+            c.read_once = true;
+            c.again = false;
+            c.seeding = true;
+            c.turns = l.turns;
+            l.status.clone_into(&mut c.status);
+            let inbox = Arc::clone(&self.inbox);
+            let id = l.id.clone();
+            ctx.engine().call(
+                EngineCall::get(format!("/api/fleet/transcript?laneId={}", encode(&l.id))),
+                Box::new(move |r| {
+                    let recs = r.ok().as_deref().and_then(transcript::parse_transcript);
+                    inbox
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(id, recs);
+                }),
+            );
+        }
+    }
+}
+
+/// `encodeURIComponent`.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// `idleLabel`: what an empty pane says.
+fn idle_label(lane: &Lane, card: &Card) -> &'static str {
+    let seeding = card.seeding;
+    match lane.status.as_str() {
+        "starting" => "Starting the agent\u{2026}",
+        "stopped" => "Agent stopped.",
+        _ if seeding => "Loading this agent's recent output\u{2026}",
+        s if lane_busy(s) => "Working on a turn. Its output shows here as it arrives\u{2026}",
+        _ => "No output yet - prompt this agent below.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_like_encode_uri_component() {
+        assert_eq!(encode("lane-1"), "lane-1");
+        assert_eq!(encode("a b/c"), "a%20b%2Fc");
+    }
+}

@@ -40,7 +40,7 @@ impl Engine for FakeEngine {
         let body = match call.path.as_str() {
             "/api/fleet/status" => self.status,
             "/api/fleet/boards" => Some(self.boards),
-            other => panic!("unexpected call {other}"),
+            _ => None,
         };
         reply(
             body.map(str::to_owned)
@@ -51,6 +51,11 @@ impl Engine for FakeEngine {
     fn is_running(&self) -> bool {
         true
     }
+}
+
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
 }
 
 struct State {
@@ -68,7 +73,7 @@ fn harness(
 ) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
-        area: fleet::area(),
+        area: fleet::area_at(clock),
         engine: FakeEngine {
             status,
             boards,
@@ -179,7 +184,12 @@ fn fleet_offline_lucid_light_narrow() {
 fn fleet_polls_both_routes_once_per_interval() {
     let mut h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_NONE);
     let asked = || h.state().engine.asked.lock().expect("lock").clone();
-    assert_eq!(asked(), ["/api/fleet/boards", "/api/fleet/status"]);
+    let routes = |a: Vec<String>| -> Vec<String> {
+        a.into_iter()
+            .filter(|p| p == "/api/fleet/boards" || p == "/api/fleet/status")
+            .collect()
+    };
+    assert_eq!(routes(asked()), ["/api/fleet/boards", "/api/fleet/status"]);
     // 40 steps of 0.25 s are 10 s: four status polls (2.5 s) and at most one boards read
     // (10 s), never one per frame.
     for _ in 0..40 {
