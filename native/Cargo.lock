@@ -2498,8 +2498,9 @@ dependencies = [
 name = "lucid-vault"
 version = "0.1.0"
 dependencies = [
- "lucid-base",
- "lucid-policy",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
