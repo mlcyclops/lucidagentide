@@ -30196,6 +30196,8 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 10. **Merge gate.** `docs/parity/README.md`. Electron is removed from `master` only when every inventory row is `parity` or `retired`, on Windows, macOS and Linux, at one commit.
 11. **Electron keeps shipping.** `master` keeps releasing the Electron app while the port runs. `staging/rust-integration` takes `master` by merge, never by rebase. Nothing under `desktop/` is edited on staging except by such a merge.
 
+**Amended by ADR-R004 (2026-12-22):** items 10 and 11 now read: the merge gate also accepts `deferred` rows, and after the merge `master` keeps releasing the Electron app next to the Rust app until every deferred row is `parity` or `retired`. Electron is removed only then.
+
 **Options considered.**
 
 | Option | License | Screen reader | Web content | Code editor | 3D | Verdict |
@@ -30261,16 +30263,21 @@ Relates to ADR-R001 and ADR-R002.
 
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
-**Status:** Accepted. The owner approved it on 2026-12-22.
+**Status:** Accepted for the deferral (items 1 to 5). Items 6 and 7 are proposed, owner to confirm.
 
-**Context.** The merge gate in `docs/parity/README.md` requires every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY areas hold 3,307 of the 10,188 rows, and four more trainer rows sit in the `app.ts` areas. None of them was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
+**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: "owner decisions, all approved 2026-12-22. (1) Deferred areas: write the follow-up ADR on staging that marks WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to master does not wait for them." The earlier owner note in #1024: "the areas the owner put last (Agent Worlds, visualizations, games and trainer; owner 2026-12-22)".
+
+**Context.** The merge gate in `docs/parity/README.md` required every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY sections hold 3,307 of the 10,188 rows, and other sections describe the same areas again (`app.ts` wiring, the arcade in ASK, Trivia Wire settings). None of these rows was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
 
 **Decision.**
-1. Every row of the WORLDS (Agent Worlds), VIZ (visualizations) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`.
-2. So do the trainer rows outside PLAY: APPA-046 (rail button), APPA-180 (stage), APPB-503 (panel) and APPB-504 (closing it). Rows that only mention the trainer among other things (the theme tiles SHELL-323 to SHELL-329, the rail toggle APPD-149, the marketplace cards in PLUGINS) are not deferred.
-3. The Electron app keeps serving these functions until a later port moves their rows back to `missing`.
-4. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they count against whatever gate applies and reach `parity` the same way as other rows.
+1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer, with the provider guides filed there) sections reads `deferred (ADR-R004)`.
+2. So does every row of another section that is one of these views or exists only inside one: its panels, keys, toasts, settings and the background work only it uses.
+3. Games include the arcade (`desktop/renderer/mascot_game.ts`, `mascot_minigames.ts`, `desktop/arcade_games.ts`, `renderer/games/`: the app's own menu calls it "Games") and Trivia Wire (the app calls it a "status-bar game", it shares the arcade's points, and PLAY already lists it). The composer mascot and its animations are not games.
+4. A row of another section that only opens or links to one of these views from a surface that stays (the Visualize button, the World button, the Games menu entry, the Arcade button, the Trainer rail button, "Open in Visualize") stays in the gate. So do the store rows: world cards, purchase, restore, library, updates.
+5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app (amends ADR-R001 items 10 and 11).
+6. **Proposed, owner to confirm.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
+7. **Proposed, owner to confirm.** Agent Worlds open in the Electron app until the Rust port lands. Purchase and library stay, and the Rust app's Open action hands off to Electron as in item 6.
 
-**Consequences.** The merge to master does not wait for these areas. The rows stay in the inventory, and the totals line and `cargo xtask parity` count them under Deferred. Changes to these areas on master still update their rows.
+**Consequences.** The merge to master does not wait for these areas. Users who want them keep the Electron app, so two apps are released until the last deferred row is ported or retired. The rows stay in the inventory, and `cargo xtask parity` counts them under Deferred. Changes to these areas on master still update their rows.
 
 Relates to ADR-R001.

@@ -6,9 +6,12 @@ everything the Electron app does.
 
 ## The rule
 
-The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity` or
-`retired`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one commit of
-`staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
+`retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
+commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+
+After the merge users get both apps: the Rust app, and the Electron app, which keeps shipping next to it until
+every `deferred` row is ported or retired (ADR-R004).
 
 ## Files
 
