@@ -297,10 +297,61 @@ impl<'a> AreaCtx<'a> {
         self.requests.open.set(Some(id));
     }
 
+    /// Opens `url` in the user's browser after this frame, as `lucid:openExternal` does in the
+    /// Electron app. Areas use this and never `egui::Context::open_url`, so the http(s)-only
+    /// rule of `desktop/navigation_policy.ts` (`openExternalHttp`) holds in one place.
+    ///
+    /// # Errors
+    /// [`ExternalUrlRefused`] when `url` is not `http://` or `https://` with a host, or carries
+    /// userinfo, a control character or whitespace. Nothing is opened then.
+    pub fn open_external(&self, url: &str) -> Result<(), ExternalUrlRefused> {
+        if !is_external_http_url(url) {
+            return Err(ExternalUrlRefused);
+        }
+        self.requests.external.borrow_mut().push(url.to_owned());
+        Ok(())
+    }
+
     /// The engine handle for async calls.
     pub fn engine(&self) -> &'a dyn Engine {
         self.engine
     }
+}
+
+/// [`AreaCtx::open_external`] refused a URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExternalUrlRefused;
+
+impl std::fmt::Display for ExternalUrlRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("only http and https links with a host can be opened")
+    }
+}
+
+impl std::error::Error for ExternalUrlRefused {}
+
+/// Whether `url` may be handed to the OS browser: `http` or `https`, a non-empty host, no
+/// userinfo, no whitespace or control characters anywhere.
+fn is_external_http_url(url: &str) -> bool {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once(':').map_or(authority, |(h, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            h
+        } else {
+            authority
+        }
+    });
+    !host.is_empty() && !authority.contains('@') && !authority.contains('\\')
 }
 
 /// What areas asked of the shell during a frame, acted on when the frame ends.
@@ -308,6 +359,7 @@ impl<'a> AreaCtx<'a> {
 pub struct Requests {
     toasts: RefCell<Vec<ToastOpts>>,
     open: Cell<Option<AreaId>>,
+    external: RefCell<Vec<String>>,
 }
 
 impl Requests {
@@ -319,6 +371,11 @@ impl Requests {
     /// Takes the area to open, if one was asked for.
     pub fn take_open(&self) -> Option<AreaId> {
         self.open.take()
+    }
+
+    /// Takes the checked http(s) URLs to open in the user's browser, oldest first.
+    pub fn take_external(&self) -> Vec<String> {
+        self.external.take()
     }
 }
 
@@ -456,6 +513,32 @@ fn not_ported_note(ui: &mut Ui, what: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_external_takes_http_and_https_with_a_host_only() {
+        for ok in [
+            "https://techlead187.com/docs?a=1#x",
+            "HTTP://127.0.0.1:7811/",
+            "https://[::1]:8443/cb",
+        ] {
+            assert!(is_external_http_url(ok), "{ok} should open");
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "lucid://auth?code=1",
+            "https://",
+            "https:///path",
+            "https://user:pw@example.com/",
+            "https://example.com\\@evil.test/",
+            "https://exa mple.com/",
+            "https://example.com/\n",
+            "//example.com",
+            "",
+        ] {
+            assert!(!is_external_http_url(bad), "{bad:?} must be refused");
+        }
+    }
     use std::collections::HashSet;
 
     #[test]
