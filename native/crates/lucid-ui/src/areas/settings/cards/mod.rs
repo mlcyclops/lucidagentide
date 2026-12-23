@@ -23,6 +23,7 @@ mod compression;
 mod developer;
 mod embeddings;
 mod floating_agents;
+mod folder_browser;
 mod judgment;
 mod local_providers;
 mod mcp;
