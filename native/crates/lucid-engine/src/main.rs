@@ -9,7 +9,8 @@
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 //!
-//! `--owners FILE` reads the owner table from FILE instead of the one built in. With `LUCID_ENGINE_COMPARE=1` this
+//! `--owners FILE` names a JSON object from group to owner (`{"usage": "rust"}`) that counts before the table this
+//! program was built with. With `LUCID_ENGINE_COMPARE=1` this
 //! program answers the reads of the groups the TypeScript engine owns as well and logs where the two differ.
 
 use std::collections::HashMap;
@@ -38,9 +39,8 @@ use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
 const EXIT_PORT_BUSY: u8 = 48;
-const USAGE: &str = "usage: lucid-engine-rs --port N [--owners FILE] \
-                     (--engine-folder DIR -- PROGRAM ARGS... | --attach PORT), \
-                     DIR and a PROGRAM with a folder in it as full paths";
+const USAGE: &str = "usage: lucid-engine-rs --port N ([--owners FILE] --engine-folder DIR -- PROGRAM ARGS... | --attach PORT), \
+                     DIR and a PROGRAM with a folder in it as full paths; FILE a full path";
 /// Set to `1`: compare the groups of the TypeScript engine with this program's answers.
 const COMPARE: &str = "LUCID_ENGINE_COMPARE";
 
@@ -77,11 +77,14 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
         }
     }
     let target = match (attach, folder, program) {
-        (Some(port), None, None) => Target::Attach(port),
+        (Some(port), None, None) if owners.is_none() => Target::Attach(port),
         (None, Some(folder), Some(program)) => {
             // A relative path would mean one thing here and another in the engine's folder.
             let path = Path::new(&program);
-            if !folder.is_absolute() || !(path.is_absolute() || path.components().count() == 1) {
+            if !folder.is_absolute()
+                || !(path.is_absolute() || path.components().count() == 1)
+                || owners.as_ref().is_some_and(|o| !o.is_absolute())
+            {
                 return None;
             }
             Target::Start(EngineCommand {
@@ -99,16 +102,19 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
     })
 }
 
-/// The owner table this run goes by. A table that is named and cannot be read stops the program: nobody may guess who
-/// writes a file.
-fn owner_table(named: Option<&Path>) -> Result<OwnerTable, Box<dyn Error>> {
-    let Some(file) = named else {
-        return Ok(OwnerTable::embedded());
+/// The table this program was built with and the owners in `file`. A file that is named and cannot be used stops the
+/// program: nobody may guess who writes a file.
+fn owner_table(file: Option<&Path>) -> Result<OwnerTable, String> {
+    let table = OwnerTable::embedded();
+    let Some(file) = file else {
+        return Ok(table);
     };
+    let place = file.display();
     let text = std::fs::read_to_string(file)
-        .map_err(|e| format!("the owner table {} cannot be read: {e}", file.display()))?;
-    Ok(OwnerTable::from_json(&text)
-        .map_err(|e| format!("the owner table {} is not one: {e}", file.display()))?)
+        .map_err(|e| format!("the owners in {place} cannot be read: {e}"))?;
+    table
+        .with_owners(&text)
+        .map_err(|e| format!("the owners in {place} cannot be used: {e}"))
 }
 
 fn main() -> ExitCode {

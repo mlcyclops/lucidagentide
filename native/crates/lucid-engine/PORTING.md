@@ -66,8 +66,9 @@ generated files and compares answers and files byte for byte.
 
 ## Switching
 
-The table is built into the program. `--owners FILE` reads another one, so that a switch and the way back need a
-restart and no build. Both engines have to read the same table.
+The table is built into the program. `--owners FILE` names a JSON object from group to owner that counts before it, so
+a switch and the way back need a restart and no build. It is read at the start. The TypeScript engine has to be told
+the same owners.
 
 ## Tests
 

@@ -106,16 +106,8 @@ impl App {
 
     /// The program in front and its engine, with the group `usage` owned by `owner`.
     fn start(&self, owner: &str) -> Child {
-        let text = std::fs::read_to_string(repo().join("docs/parity/engine-owners.json"))
-            .expect("the table");
-        let mut table: Value = serde_json::from_str(&text).expect("JSON");
-        for group in table["groups"].as_array_mut().expect("groups") {
-            if group["name"] == "usage" {
-                group["owner"] = json!(owner);
-            }
-        }
         let owners = self.dir.0.join(format!("{owner}.json"));
-        std::fs::write(&owners, table.to_string()).expect("written");
+        std::fs::write(&owners, json!({ "usage": owner }).to_string()).expect("written");
         Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
             .args(["--port", &self.addr.port().to_string(), "--owners"])
             .arg(&owners)
@@ -220,18 +212,20 @@ async fn the_owner_changes_there_and_back_and_no_line_is_lost() {
 }
 
 #[tokio::test]
-async fn an_owner_table_that_cannot_be_read_stops_the_program() {
+async fn an_owners_file_that_cannot_be_used_stops_the_program() {
     common::limit_run();
     let dir = Folder::new();
     let broken = dir.0.join("broken.json");
-    std::fs::write(&broken, r#"{"version":1,"groups":[{"name":"usage"}]}"#).expect("written");
+    std::fs::write(&broken, r#"{"usage":"nobody"}"#).expect("written");
     for owners in [broken, dir.0.join("none.json")] {
         let out = soon(
             "the program to end",
             Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
-                .args(["--port", "1", "--owners"])
+                .args(["--port", &free_port().to_string(), "--owners"])
                 .arg(&owners)
-                .args(["--attach", "2"])
+                .arg("--engine-folder")
+                .arg(&dir.0)
+                .args(["--", "bun"])
                 .kill_on_drop(true)
                 .output(),
         )
@@ -239,6 +233,6 @@ async fn an_owner_table_that_cannot_be_read_stops_the_program() {
         .expect("runs");
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{said}");
-        assert!(said.contains("cannot start: the owner table"), "{said}");
+        assert!(said.contains("cannot start: the owners in"), "{said}");
     }
 }
