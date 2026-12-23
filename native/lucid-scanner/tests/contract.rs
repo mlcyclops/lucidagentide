@@ -130,8 +130,25 @@ fn names_its_versions() {
         .arg("--version")
         .output()
         .expect("the scanner starts");
+    // Both versions are the Python scanner's own.
+    let of = |source: &'static str, name: &str| {
+        source
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(name)?
+                    .strip_prefix(" = \"")?
+                    .strip_suffix('"')
+            })
+            .expect("the version is set")
+    };
+    let scanner = include_str!("../../../scanner-sidecar/scanner.py");
+    let data = include_str!("../../../scanner-sidecar/unicode_data.py");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "lucid-scanner 0.1.0 scanner 0.2.0 unicode 15.0.0"
+        format!(
+            "lucid-scanner 0.1.0 scanner {} unicode {}",
+            of(scanner, "SCANNER_VERSION"),
+            of(data, "UNICODE_VERSION")
+        )
     );
 }

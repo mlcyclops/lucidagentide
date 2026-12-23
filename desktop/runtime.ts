@@ -51,11 +51,11 @@ function bundled(tool: "bun" | "uv"): string | null {
 function bundledPython(): string | null {
   if (!app.isPackaged) return null;
   const dir = join(process.resourcesPath, "runtimes", `python-${process.platform}-${process.arch}`);
-  // POSIX: prefer bin/python3, but fall back to the versioned bin/python3.12 — the real binary the others
+  // POSIX: prefer bin/python3, but fall back to the versioned bin/python3.15 — the real binary the others
   // symlink to (belt-and-suspenders in case packaging ever drops the alias; see fetch-runtimes dereference).
   const cands = process.platform === "win32"
     ? [join(dir, "python.exe")]
-    : [join(dir, "bin", "python3"), join(dir, "bin", "python3.12"), join(dir, "bin", "python")];
+    : [join(dir, "bin", "python3"), join(dir, "bin", "python3.15"), join(dir, "bin", "python")];
   return firstExisting(cands);
 }
 
@@ -217,7 +217,8 @@ export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): 
   }
   if (omp) env.LUCID_OMP_BIN = omp;
 
-  // 2) scanner Python - the sidecar has zero pip deps, so any 3.11+ interpreter works.
+  // 2) scanner Python - the sidecar has zero pip deps, so a bare interpreter suffices: 3.15, or 3.11 to
+  //    3.14 completed by scanner-sidecar/unicode_data.py (ADR-R008).
   //    A packaged (esp. air-gap) build bundles a relocatable CPython (bundledPython, ADR-0225),
   //    so findScannerPython resolves OFFLINE and the uv path below never runs. Only a dev/non-air-gap
   //    box with no bundled Python falls through to uv, which downloads a managed Python if needed.
@@ -227,7 +228,7 @@ export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): 
     if (uv) {
       try {
         onStatus("Provisioning the scanner runtime…");
-        await run(uv, ["venv", venvDir(), "--python", "3.12"]);
+        await run(uv, ["venv", venvDir(), "--python", "3.15"]);
         py = existsSync(venvPython()) ? venvPython() : null;
       } catch (e) {
         console.warn("[runtime] scanner venv failed:", (e as Error).message);

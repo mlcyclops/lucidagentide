@@ -25,7 +25,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rm
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedRuntimeCurrent, parsePins, PINS_FILE, satisfiesMinimum } from "./runtime_pin.ts";
-import { checkBundledPython, PY_OPENSSL_MIN } from "./python_floor.ts";
+import { checkBundledPython, PY_OPENSSL_MIN, scannerUnicodeVersion } from "./python_floor.ts";
 
 // Locate the extracted member by basename, recursively. Cross-platform ON PURPOSE: it replaces a
 // `find … -name` shell call that on the Windows CI runner resolves to System32\find.exe (a text-search
@@ -50,12 +50,12 @@ const BUN_VERSION = "1.4.4"; // github.com/oven-sh/bun -> release tag bun-v<ver>
 const UV_VERSION = "0.11.23"; // github.com/astral-sh/uv -> release tag <ver>
 // python-build-standalone (astral-sh): a RELOCATABLE CPython we bundle so the scanner
 // interpreter is provisioned OFFLINE (air-gap, ADR-0225 / add-on ADR-A009). Without it,
-// `desktop/runtime.ts` falls back to `uv venv --python 3.12`, which DOWNLOADS a managed
+// `desktop/runtime.ts` falls back to `uv venv --python 3.15`, which DOWNLOADS a managed
 // Python on first run — impossible on an air-gapped host. The scanner has zero pip deps
 // (scanner-sidecar/pyproject.toml `dependencies = []`), so a bare interpreter suffices.
 // `install_only` archives extract to a single top-level `python/` directory.
-const PY_TAG = "20261201"; // github.com/astral-sh/python-build-standalone -> release tag
-const PY_VERSION = "3.12.16"; // CPython inside that tag (scanner requires >=3.11)
+const PY_TAG = "20261215"; // github.com/astral-sh/python-build-standalone -> release tag
+const PY_VERSION = "3.15.3"; // CPython inside that tag; 3.15 is the one with the scanner's Unicode version (ADR-R008)
 
 interface RuntimeSpec {
 	readonly platform: "darwin" | "win32" | "linux"; // the process.platform this runtime targets
@@ -168,17 +168,18 @@ const SPECS: readonly RuntimeSpec[] = [
 	},
 	// Relocatable CPython for the scanner (air-gap) — copy the whole extracted `python/` tree.
 	// Hashes below were cross-checked against python-build-standalone's published SHA256SUMS
-	// for release 20261201 (…/releases/download/20261201/SHA256SUMS).
+	// for release 20261215 (…/releases/download/20261215/SHA256SUMS).
 	// P-RUNTIME-PY.1 (ADR-0548): 20260623 (3.12.13) carried OpenSSL 3.5.7, below the 3.5.8/3.5.9 fixes for
 	// CVE-2026-84782 (High) and three Moderates; 20261026 (3.12.16) carried OpenSSL 3.5.9 and expat 2.9.0.
 	// P-RUNTIME-PY.2 (ADR-0730): 20261201 (still 3.12.16) carries OpenSSL 3.5.10 and its five Low fixes.
+	// ADR-R008: 20261215 (3.15.3) carries Unicode 17.0.0, the version of the scanner, and the same OpenSSL.
 	{
 		platform: "win32",
 		name: "python-win32-x64",
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-pc-windows-msvc"),
-		sha256: "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa",
+		sha256: "99a8b2506ed3cf898e92b8eb1105dde2e86e22a22e107206c316edbe5082fa68",
 	},
 	{
 		platform: "linux",
@@ -186,7 +187,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-unknown-linux-gnu"),
-		sha256: "ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55",
+		sha256: "77d546b24ce1aa47a12680ce41ed6daab65f55777fe56de6592a1bab71dbe49f",
 	},
 	{
 		platform: "linux",
@@ -194,7 +195,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("aarch64-unknown-linux-gnu"),
-		sha256: "e1ce94941e27f99e4cdbabdfe5e82d05a35b76afbae977b8531d4afcd35b2566",
+		sha256: "0d8b85bd41118a9fcb280fd246473671ed0ff97549cdc01908709ccb2f00ba6b",
 	},
 	{
 		platform: "darwin",
@@ -202,7 +203,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("aarch64-apple-darwin"),
-		sha256: "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
+		sha256: "9c1903c3ab5bfc0af38a946b434b03e85c5a531f4ca1d13271f599e606a52536",
 	},
 	{
 		platform: "darwin",
@@ -210,7 +211,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		tree: "python",
 		url: pyUrl("x86_64-apple-darwin"),
-		sha256: "5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e",
+		sha256: "dac94977ad1c1cbf87f2fea190eae3bc088bc5bafb424db33914640a887304e9",
 	},
 ];
 
@@ -314,14 +315,14 @@ for (const spec of specs) {
 		}
 		rmSync(dest, { recursive: true, force: true });
 		// dereference: the POSIX Python tree ships `bin/python3` + `bin/python` as SYMLINKS to the real
-		// `python3.12`; electron-builder DROPS those symlinks when it copies runtimes/ into the app, leaving
+		// `python3.15`; electron-builder DROPS those symlinks when it copies runtimes/ into the app, leaving
 		// the packaged app with no `bin/python3` (the air-gap gate caught this on Linux). Copying with
 		// dereference turns every symlink into a real file, so the bundled tree survives packaging intact.
 		cpSync(srcDir, dest, { recursive: true, dereference: true });
 		// cpSync doesn't reliably carry the exec bit; restore it on the POSIX interpreters (now real files)
 		// so the packaged app can spawn them (Windows executability is by extension — no-op there).
 		if (process.platform !== "win32") {
-			const minor = PY_VERSION.split(".").slice(0, 2).join("."); // "3.12"
+			const minor = PY_VERSION.split(".").slice(0, 2).join("."); // "3.15"
 			for (const rel of ["bin/python3", "bin/python", `bin/python${minor}`]) {
 				const exe = join(dest, rel);
 				if (existsSync(exe)) chmodSync(exe, 0o755);
@@ -421,10 +422,10 @@ if (!REFRESH) {
 	const py = SPECS.find((s) => s.platform === TARGET && s.name === `python-${TARGET}-${TARGET_ARCH}`);
 	if (py && TARGET === process.platform && TARGET_ARCH === process.arch) {
 		const exe = join(OUT, py.name, ...(TARGET === "win32" ? ["python.exe"] : ["bin", "python3"]));
-		const probe = await $`${exe} -I -c ${"import json, platform, ssl; print(json.dumps({'python': platform.python_version(), 'openssl': ssl.OPENSSL_VERSION}))"}`.text();
-		const refusal = checkBundledPython(probe, PY_VERSION, PY_OPENSSL_MIN);
+		const probe = await $`${exe} -I -c ${"import json, platform, ssl, unicodedata; print(json.dumps({'python': platform.python_version(), 'openssl': ssl.OPENSSL_VERSION, 'unicode': unicodedata.unidata_version}))"}`.text();
+		const refusal = checkBundledPython(probe, PY_VERSION, PY_OPENSSL_MIN, scannerUnicodeVersion(readFileSync(join(HERE, "..", "..", "scanner-sidecar", "unicode_data.py"), "utf8")));
 		if (refusal) throw new Error(`fetch-runtimes: ${py.name}: ${refusal}`);
-		console.log(`runtimes: ${py.name} is CPython ${PY_VERSION} with OpenSSL >= ${PY_OPENSSL_MIN}`);
+		console.log(`runtimes: ${py.name} is CPython ${PY_VERSION} with OpenSSL >= ${PY_OPENSSL_MIN} and the scanner's Unicode version`);
 	}
 }
 

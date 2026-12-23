@@ -21,7 +21,43 @@ from __future__ import annotations
 
 import unicodedata
 
-SCANNER_VERSION = "0.2.0"
+from unicode_data import ASSIGNED, NAMES, OLDER, UNICODE_VERSION
+
+SCANNER_VERSION = "0.3.0"
+
+
+class UnicodeVersionError(Exception):
+    """This Python's Unicode data is of a version whose differences from UNICODE_VERSION are not known."""
+
+
+def _unicode(version: str):
+    """The category and name functions for an interpreter with Unicode `version`. Every scan gives the
+    findings of UNICODE_VERSION: an older version named in OLDER is completed from unicode_data.py, and any
+    other raises, which the server answers with an error and the gate with a block that shows the message."""
+    if version == UNICODE_VERSION:
+        return unicodedata.category, unicodedata.name
+    if version not in OLDER:
+
+        def refuse(*_args):
+            raise UnicodeVersionError(
+                f"this Python has Unicode {version} and the scanner needs {UNICODE_VERSION}. Use Python 3.15: set "
+                "SCANNER_PYTHON to its path, or run 'uv venv --clear --python 3.15 scanner-sidecar/.venv', then "
+                "restart LUCID"
+            )
+
+        return refuse, refuse
+    newer = {chr(c): kind for first, last, kind in ASSIGNED for c in range(first, last + 1)}
+
+    def category(ch: str) -> str:
+        return newer.get(ch) or unicodedata.category(ch)
+
+    def name(ch: str, default: str) -> str:
+        return NAMES.get(ord(ch)) or unicodedata.name(ch, default)
+
+    return category, name
+
+
+_category, _name = _unicode(unicodedata.unidata_version)
 
 # Bidirectional control / override characters by canonical name.
 BIDI_NAMES = {
@@ -109,9 +145,9 @@ def _classify(code: int, name: str, cat: str) -> str | None:
 def _script_of(ch: str) -> str | None:
     """Best-effort script tag for a letter, derived from its Unicode name
     (e.g. "CYRILLIC SMALL LETTER IE" -> "CYRILLIC"). Non-letters return None."""
-    if not unicodedata.category(ch).startswith("L"):
+    if not _category(ch).startswith("L"):
         return None
-    name = unicodedata.name(ch, "")
+    name = _name(ch, "")
     if not name:
         return None
     return name.split(" ", 1)[0]
@@ -121,7 +157,7 @@ def _iter_letter_tokens(text: str):
     """Yield (start_index, token_str) for maximal runs of letters/marks."""
     start = None
     for i, ch in enumerate(text):
-        is_wordch = unicodedata.category(ch)[0] in ("L", "M")
+        is_wordch = _category(ch)[0] in ("L", "M")
         if is_wordch and start is None:
             start = i
         elif not is_wordch and start is not None:
@@ -136,6 +172,8 @@ def _detect_homoglyphs(text: str) -> list[dict]:
     One finding per smuggled (non-Latin, prone-script) character."""
     findings: list[dict] = []
     for start, token in _iter_letter_tokens(text):
+        if _LATIN_CONFUSABLE.isdisjoint(map(ord, token)):  # nothing to flag, so its scripts do not matter
+            continue
         scripts: dict[str, list[int]] = {}
         for j, ch in enumerate(token):
             s = _script_of(ch)
@@ -156,7 +194,7 @@ def _detect_homoglyphs(text: str) -> list[dict]:
                         "codepoint": f"U+{ord(ch):04X}",
                         "index": idx,
                         "severity": _SEVERITY["mixed-script-homoglyph"],
-                        "name": unicodedata.name(ch, "<unnamed>"),
+                        "name": _name(ch, "<unnamed>"),
                     }
                 )
     return findings
@@ -172,8 +210,10 @@ def inspect_text(text: str) -> list[dict]:
     # pass 1: per-character classification (invisible / control / out-of-band)
     for i, ch in enumerate(text):
         code = ord(ch)
-        cat = unicodedata.category(ch)
-        name = unicodedata.name(ch, "<unnamed>")
+        if code < 0x80:  # none of these is a finding, and most of a text is ASCII
+            continue
+        cat = _category(ch)
+        name = _name(ch, "<unnamed>")
         ftype = _classify(code, name, cat)
         if ftype is None:
             continue

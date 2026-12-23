@@ -5,7 +5,7 @@
 //
 // Runs in CI right after electron-builder packages the app, on the SAME native runner. It proves the
 // PACKAGED bundle is self-contained: the two runtimes that used to be fetched on first launch — the omp
-// agent (`bun add -g @oh-my-pi/pi-coding-agent`) and the scanner's Python (`uv venv --python 3.12`) — now
+// agent (`bun add -g @oh-my-pi/pi-coding-agent`) and the scanner's Python (`uv venv --python 3.15`) — now
 // resolve and RUN entirely from bundled resources, with no network. If the installer isn't self-contained
 // (a runtime is missing, or the POSIX omp shim / bundled Python lost its exec bit through packaging), this
 // fails the build — the whole point being that an air-gapped host must work cold.
@@ -57,10 +57,10 @@ if (!resolved.exact) console.log(`  note: gating a tree other than the expected 
 
 // --- 1) scanner Python: bundled interpreter runs the scanner OFFLINE ---------------------------------
 const pyDir = join(res, "runtimes", `python-${PLAT}-${ARCH}`);
-// POSIX ships bin/python3 as a symlink to the real bin/python3.12; accept either (see fetch-runtimes).
+// POSIX ships bin/python3 as a symlink to the real bin/python3.15; accept either (see fetch-runtimes).
 const pyCands = PLAT === "win32"
   ? [join(pyDir, "python.exe")]
-  : [join(pyDir, "bin", "python3"), join(pyDir, "bin", "python3.12"), join(pyDir, "bin", "python")];
+  : [join(pyDir, "bin", "python3"), join(pyDir, "bin", "python3.15"), join(pyDir, "bin", "python")];
 const py = pyCands.find((p) => existsSync(p));
 if (!py) fail(`bundled Python interpreter missing under ${pyDir}/bin (tried: ${pyCands.map((p) => p.slice(pyDir.length + 1)).join(", ")})`);
 
