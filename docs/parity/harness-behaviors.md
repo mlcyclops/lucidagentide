@@ -7,9 +7,10 @@ moves to Rust too, `harness/` included (ADR-R001 amendment 3), so every row here
 proven by a test, not a picture. Each row names the TypeScript test that proves it, or says `no test`: write that
 test before porting the row.
 
-`cargo xtask parity` does not read this file yet. `bun tools/parity_inventory_check.ts
-docs/parity/harness-behaviors.md` checks it: one `## HARNESS <folder> (N rows)` section per folder, ids unique and
-ascending across the file, and every cited file and line present.
+`cargo xtask parity` counts `inventory.md` unless it is given a path:
+`cargo xtask parity ../docs/parity/harness-behaviors.md` counts this file. `bun tools/parity_inventory_check.ts
+docs/parity/harness-behaviors.md` also checks it: one `## HARNESS <folder> (N rows)` section per folder, ids unique
+and ascending across the file, and every cited file and line present.
 
 Left out:
 
