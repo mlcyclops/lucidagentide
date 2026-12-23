@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -66,6 +66,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 7 `char_cred_env_*` |
 | auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` and 25 `char_auth_vault_*` over real temporary database files; `tests/auth_vault_bun.rs` shares one WAL database with Bun (needs `bun` on PATH) |
 | env_file.test.ts | 13 | tests/ts_env_file.rs | 13 `ts_env_file_*`, 5 `char_env_file_*` |
+| oauth_relogin.test.ts | 10 | tests/ts_oauth_relogin.rs | 10 `ts_oauth_relogin_*`, 6 `char_oauth_relogin_*` |
 | (none) env_name_policy.ts | 0 | tests/ts_env_name_policy.rs | 7 `char_env_name_policy_*` |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
@@ -186,6 +187,15 @@ Differences from TS:
 - An unclosed quote is searched one line at a time (TS re-scans the whole joined value per line). Same result.
 - `map_env_name("constructor", ..)` and other `Object.prototype` names are ordinary names. TS looks them up in the `GIT_HOST_ENV` object, finds the inherited member and throws a `TypeError`.
 - `git_cred_ref` and `git_token_env_name` come from `lucid-base`.
+- Nothing calls it yet.
+
+## oauth_relogin
+
+- `ProviderSignIn` holds the five fields of `ProviderAuth` (`auth_status.ts`, which needs omp) this module reads and writes. TS takes the whole snapshot and walks `gateway`, `majors`, `others`; here the caller passes one slice of cards in that order.
+- "Returns the same object when nothing changed" is `None` from `observe_oauth`, `forget_oauth` and `clear_displaced`.
+- `OauthMemory.displaced` is a sorted map; TS keeps insertion order in the settings file.
+- A `detail` cut through a surrogate pair drops the pair (JS keeps the lone half).
+- `Debug` of `VaultRowLite` and `ReloginNeed` omits the cause text, which holds a sign-in server's response.
 - Nothing calls it yet.
 
 ## Gitignore trap

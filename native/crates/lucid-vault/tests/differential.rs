@@ -18,7 +18,7 @@ use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
     device_code, env_file, env_name_policy, market_token, meetings_hub, oauth_failure,
-    oscrypt_seed, secret_intake_view, vault_hint,
+    oauth_relogin, oscrypt_seed, secret_intake_view, vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -959,5 +959,126 @@ fn diff_map_env_name() {
                 v
             }
         }
+    });
+}
+
+// ---- oauth_relogin ----
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().expect("array input")
+}
+
+fn rows(v: &Value) -> Vec<oauth_relogin::VaultRowLite> {
+    list(v)
+        .iter()
+        .map(|r| oauth_relogin::VaultRowLite {
+            provider: s(&r["provider"]).to_owned(),
+            credential_type: s(&r["credential_type"]).to_owned(),
+            disabled_cause: r["disabled_cause"].as_str().map(str::to_owned),
+        })
+        .collect()
+}
+
+fn memory(v: &Value) -> oauth_relogin::OauthMemory {
+    oauth_relogin::OauthMemory {
+        seen: list(&v["seen"]).iter().map(|x| s(x).to_owned()).collect(),
+        displaced: v["displaced"]
+            .as_object()
+            .expect("object")
+            .iter()
+            .map(|(k, m)| (k.clone(), s(m).to_owned()))
+            .collect(),
+    }
+}
+
+fn memory_json(m: Option<oauth_relogin::OauthMemory>) -> Value {
+    m.map_or(
+        Value::Null,
+        |m| json!({"seen": m.seen, "displaced": m.displaced}),
+    )
+}
+
+fn need_json(n: Option<oauth_relogin::ReloginNeed>) -> Value {
+    n.map_or(Value::Null, |n| {
+        let mut v = json!({"reason": match n.reason {
+            oauth_relogin::ReloginReason::Expired => "expired",
+            oauth_relogin::ReloginReason::Missing => "missing",
+        }});
+        if let Some(detail) = n.detail {
+            v["detail"] = json!(detail);
+        }
+        v
+    })
+}
+
+fn cards(v: &Value) -> Vec<oauth_relogin::ProviderSignIn> {
+    list(v)
+        .iter()
+        .map(|c| oauth_relogin::ProviderSignIn {
+            oauth_id: s(&c["oauthId"]).to_owned(),
+            can_oauth: c["canOauth"] == true,
+            oauth_active: c["oauthActive"] == true,
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[test]
+fn diff_model_provider() {
+    check("model_provider", |i| {
+        json!(oauth_relogin::model_provider(s(i)))
+    });
+}
+
+#[test]
+fn diff_relogin_need() {
+    check("relogin_need", |i| {
+        need_json(oauth_relogin::relogin_need(
+            s(&i["id"]),
+            &rows(&i["rows"]),
+            &memory(&i["memory"]),
+        ))
+    });
+}
+
+#[test]
+fn diff_observe_oauth() {
+    check("observe_oauth", |i| {
+        let current: Vec<&str> = list(&i["current"]).iter().map(s).collect();
+        memory_json(oauth_relogin::observe_oauth(
+            &cards(&i["cards"]),
+            &rows(&i["rows"]),
+            &memory(&i["memory"]),
+            &current,
+        ))
+    });
+}
+
+#[test]
+fn diff_forget_oauth() {
+    check("forget_oauth", |i| {
+        let ids: Vec<&str> = list(&i["ids"]).iter().map(s).collect();
+        memory_json(oauth_relogin::forget_oauth(&memory(&i["memory"]), &ids))
+    });
+}
+
+#[test]
+fn diff_clear_displaced() {
+    check("clear_displaced", |i| {
+        memory_json(oauth_relogin::clear_displaced(
+            &memory(&i["memory"]),
+            s(&i["id"]),
+        ))
+    });
+}
+
+#[test]
+fn diff_annotate_relogin() {
+    check("annotate_relogin", |i| {
+        let mut all = cards(&i["cards"]);
+        oauth_relogin::annotate_relogin(&mut all, &rows(&i["rows"]), &memory(&i["memory"]));
+        all.into_iter()
+            .map(|c| json!({"relogin": need_json(c.relogin), "restoreModel": c.restore_model}))
+            .collect()
     });
 }
