@@ -5,11 +5,11 @@
 //!
 //! The unit is a file and the moment is the write: a write claims its files for the caller's running
 //! turn, another session's write to a claimed file waits until that turn ends, and
-//! [`WriteClaims::end_turn`] drops the turn's claims. Reads and writes to other files never wait. A
+//! `WriteClaims::end_turn` drops the turn's claims. Reads and writes to other files never wait. A
 //! wait is bounded by the caller, and two sessions waiting on each other's files are refused at once
 //! instead of being left to time out.
 //!
-//! [`WriteClaims::acquire`] blocks the calling thread while it waits. Neither callback (`on_wait`, the
+//! `WriteClaims::acquire` blocks the calling thread while it waits. Neither callback (`on_wait`, the
 //! running probe) is called under the lock.
 
 use std::collections::{HashMap, HashSet};
