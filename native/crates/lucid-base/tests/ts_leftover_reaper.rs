@@ -6,7 +6,7 @@
 // the test itself spawned.
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -640,6 +640,8 @@ const END: Duration = Duration::from_secs(3600);
 /// A table on a fake clock that records every signal.
 struct Fake {
     rows: Vec<ProcRow>,
+    /// The answers to the first listings, instead of the table; `None` is a listing that failed.
+    script: VecDeque<Option<Vec<ProcRow>>>,
     /// The table from the first signal on.
     after_signal: Option<Vec<ProcRow>>,
     /// Pids that SIGTERM ends; SIGKILL ends any.
@@ -659,6 +661,9 @@ impl ProcessOps for Fake {
             return Err(io::ErrorKind::TimedOut.into());
         }
         self.answers -= 1;
+        if let Some(answer) = self.script.pop_front() {
+            return answer.ok_or_else(|| io::ErrorKind::TimedOut.into());
+        }
         if !self.signals.is_empty()
             && let Some(rows) = self.once.take()
         {
@@ -687,6 +692,7 @@ impl ProcessOps for Fake {
 fn fake(rows: Vec<ProcRow>) -> Fake {
     Fake {
         rows,
+        script: VecDeque::new(),
         after_signal: None,
         dies: Vec::new(),
         answers: u32::MAX,
@@ -759,6 +765,90 @@ fn char_leftover_reaper_a_pid_recycled_during_the_wait_gets_no_sigkill_and_is_no
         assert_eq!(fate, [(10, StopFate::StopFailed)]);
         assert_eq!(t.signals, [(10, Signal::Term)]);
     }
+}
+
+/// ADR-0848 point 9: no SIGKILL without a SIGTERM before it.
+#[test]
+fn char_leftover_reaper_a_target_that_got_no_sigterm_gets_no_sigkill() {
+    let targets = [10, 11].map(|pid| row(pid, 1, "x", None, Some(T0)));
+    let mut t = fake(targets.to_vec());
+    // The first listing misses pid 10, the later ones show it again.
+    t.script.push_back(Some(vec![targets[1].clone()]));
+    let fate = stop_processes(&mut t, &targets, "linux", None, END);
+    assert_eq!(fate, [(10, StopFate::StopFailed), (11, StopFate::Stopped)]);
+    assert_eq!(t.signals, [(11, Signal::Term), (11, Signal::Kill)]);
+}
+
+#[test]
+fn char_leftover_reaper_a_pid_that_showed_another_start_time_is_never_seen_to_stop() {
+    let targets = [10, 11].map(|pid| row(pid, 1, "x", None, Some(T0)));
+    let moved = row(10, 1, "x", None, Some(T0 + 1000.0));
+    // Pid 10 shows another start time once and is gone after that; pid 11 keeps the wait going.
+    let mut t = fake(vec![targets[1].clone()]);
+    t.script = [
+        Some(targets.to_vec()),
+        Some(vec![moved, targets[1].clone()]),
+    ]
+    .into();
+    let fate = stop_processes(&mut t, &targets, "linux", None, END);
+    assert_eq!(fate, [(10, StopFate::StopFailed), (11, StopFate::Stopped)]);
+    assert_eq!(
+        t.signals,
+        [(10, Signal::Term), (11, Signal::Term), (11, Signal::Kill)]
+    );
+}
+
+#[test]
+fn char_leftover_reaper_a_failed_first_listing_ends_the_stop() {
+    let targets = [row(10, 1, "x", None, Some(T0))];
+    // The listings after it would show the target gone, but nothing was asked to end.
+    let mut t = fake(Vec::new());
+    t.script.push_back(None);
+    let fate = stop_processes(&mut t, &targets, "linux", None, END);
+    assert_eq!(fate, [(10, StopFate::StopFailed)]);
+    assert_eq!(t.signals, []);
+}
+
+#[test]
+fn char_leftover_reaper_a_live_engines_tree_leaves_out_held_lanes_and_this_process() {
+    let mut rows = running_tree();
+    rows[0].ppid = 1;
+    let holder = ProcRow {
+        holder: true,
+        ..win(
+            200,
+            100,
+            "lucid-holder.exe",
+            "C:\\x\\lucid-holder.exe",
+            2000.0,
+        )
+    };
+    rows.extend([
+        holder,
+        win(201, 200, "omp.exe", "C:\\x\\omp.exe", 2500.0),
+        win(SELF, 100, "app.exe", "C:\\x\\app.exe", 3000.0),
+        win(SELF + 1, SELF, "child.exe", "C:\\x\\child.exe", 3500.0),
+    ]);
+    let got = current(&rows, Some(100));
+    assert_eq!(got, (vec![100, 101, 102], vec![], true));
+}
+
+#[test]
+fn char_leftover_reaper_a_system_pid_is_no_engine_to_stop() {
+    let rows = [
+        win(4, 1, "System", "C:\\x\\s.exe", 0.0),
+        win(10, 4, "x.exe", "C:\\x\\x.exe", 100.0),
+    ];
+    let (selected, _, _) = current(&rows, Some(4));
+    assert!(!selected.contains(&4), "{selected:?}");
+}
+
+/// While the handle says the engine runs, the ledger has no say, even when the listing misses it.
+#[test]
+fn char_leftover_reaper_a_running_engine_that_is_not_listed_gives_nothing_to_the_ledger_rules() {
+    let rows = [win(101, 100, "omp.exe", "C:\\x\\omp.exe", 1000.0)];
+    assert_eq!(current(&rows, Some(100)), (vec![], vec![], false));
+    assert_eq!(current(&rows, None), (vec![], vec![101], false));
 }
 
 #[test]

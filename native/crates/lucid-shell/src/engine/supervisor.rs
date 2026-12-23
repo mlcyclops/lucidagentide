@@ -9,7 +9,8 @@
 //! Whose a process is, what a stop ends and what it only reports: `lucid_base::leftover_reaper`. While
 //! an engine runs, [`Supervisor::observe`] writes its helpers down, so that a stop can name those that
 //! it can no longer trace to the engine. They stay on that list, over restarts and through the run
-//! ledger, until a listing shows that they are gone.
+//! ledger, until a listing shows that they are gone. Stricter than the original: on Windows the job of
+//! a running engine has a veto, a process it does not hold is reported and not ended.
 //!
 //! # Time
 //!
@@ -21,7 +22,7 @@
 //! once the run is ending; the quit waits for the step in progress out of its own budget.
 //!
 //! Not here (callers own them): engine.log banner and incident records, the run ledger file, dialogs,
-//! the vault shutdown request, credential env preparation.
+//! the vault's part of the end of a run, credential env preparation.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -375,7 +376,7 @@ pub struct StopReport {
     /// The process list was read before and after, the engine is gone, all of `processes` are
     /// confirmed stopped and `unproven` is empty.
     pub verified: bool,
-    /// The process list did not tell what the engine had started, so `left` may not name all of it.
+    /// The process list did not tell what the engine had started.
     pub unchecked: bool,
     /// The incident event text.
     pub event: String,
@@ -528,12 +529,10 @@ fn stop_texts(
         log.insert_str(0, &line);
     }
     if let Some(why) = unseen {
-        event.push_str(
-            " What it had started could not be fully checked, so helpers may still run without being named here.",
-        );
+        event.push_str(" What it had started could not be fully checked.");
         let _ = writeln!(
             log,
-            "- Could not check what the engine had started ({why}): helpers may still run."
+            "- Could not check what the engine had started ({why})."
         );
     } else if unproven.is_empty() {
         log.push_str("- No other process known to be the engine's is running.\n");
@@ -889,9 +888,16 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         match before {
             Err(e) => unseen = Some(e.to_string()),
             Ok(rows) => {
-                let (plan, walked) = self.note(&rows);
+                let (mut plan, walked) = self.note(&rows);
                 if was_running && !walked {
                     unseen = Some("the process list does not show the engine's start".to_owned());
+                }
+                // Stricter than the original: on Windows the engine's job has a veto. What it does
+                // not hold is on the list of helpers by now, so it is reported and left running.
+                if self.platform == "win32"
+                    && let Some(members) = self.members(&rows)
+                {
+                    plan.targets.retain(|t| members.contains(&t.row.pid));
                 }
                 processes = self.end_all(plan.targets, end);
             }
@@ -1062,7 +1068,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         }
     }
 
-    /// `endRun` (`desktop/main.ts:241`) minus the vault request: mark the run ending (restarts refuse from
+    /// The engine part of `endRun` (`desktop/main.ts:241`): mark the run ending (restarts refuse from
     /// now on) and stop the engine in at most `budget`. The run may be marked clean only when the report
     /// is `verified`.
     pub fn end_run(&mut self, budget: Duration) -> StopReport {
@@ -1097,6 +1103,8 @@ mod tests {
         stubborn: Option<u32>,
         /// The engine ignores signals and kills.
         immortal: bool,
+        /// A helper that ends by itself within half a second.
+        short_lived: Option<u32>,
     }
 
     fn row(pid: u32, parent: u32, name: &str, started_at: f64) -> ProcRow {
@@ -1226,7 +1234,13 @@ mod tests {
             }
         }
         fn pause(&mut self, d: Duration) {
-            w(&self.0).clock += d;
+            let mut g = w(&self.0);
+            g.clock += d;
+            if d >= Duration::from_millis(500)
+                && let Some(pid) = g.short_lived.take()
+            {
+                g.rows.retain(|r| r.pid != pid);
+            }
         }
         fn now(&mut self) -> Duration {
             w(&self.0).clock
@@ -1626,6 +1640,81 @@ mod tests {
         assert_eq!(r.reason, RestartReason::Exiting);
         assert!(r.stop.is_some_and(|r| r.verified));
         assert!(!w(&world).alive);
+    }
+
+    /// Stricter than the original: on Windows a process the engine's job does not hold is not ended,
+    /// whatever its parent pid says. Without a job, and elsewhere, the parent pids decide.
+    #[test]
+    fn on_windows_only_what_the_job_holds_is_ended() {
+        for (platform, job, ended, spared) in [
+            ("win32", true, vec![101, 501], vec![600, 601]),
+            ("win32", false, vec![101, 501, 600, 601], vec![]),
+            ("linux", true, vec![101, 501, 600, 601], vec![]),
+        ] {
+            let world = Shared::default();
+            let mut s = started(&world);
+            s.platform = platform.into();
+            {
+                let mut g = w(&world);
+                g.rows.extend([
+                    row(600, 101, "explorer.exe", 1_010_500.0),
+                    row(601, 600, "WINWORD.EXE", 1_010_600.0),
+                ]);
+                if !job {
+                    g.group = None;
+                }
+            }
+            let r = s.stop(QUIT_BUDGET);
+            let got: Vec<u32> = r.processes.iter().map(|p| p.target.row.pid).collect();
+            assert_eq!(got, ended, "{platform} {job}");
+            assert_eq!(left(&r), spared, "{platform} {job}");
+            assert_eq!(r.verified, job && spared.is_empty(), "{platform} {job}");
+            let alive: Vec<u32> = w(&world).rows.iter().map(|r| r.pid).collect();
+            assert_eq!(alive, spared, "{platform} {job}");
+        }
+    }
+
+    /// No group and no earlier look name the orphan: the handle says the engine has exited, so it is
+    /// looked for as the ledger describes it.
+    #[test]
+    fn the_orphan_of_an_exited_engine_is_found_by_its_record() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        {
+            let mut g = w(&world);
+            g.alive = false;
+            g.rows.retain(|r| r.pid != 101);
+            g.group = Some(HashSet::new());
+        }
+        let r = s.stop(QUIT_BUDGET);
+        assert_eq!((left(&r), r.verified), (vec![501], false), "{r:?}");
+    }
+
+    /// An exited engine that is not reaped is still in the table. It is no process to stop.
+    #[test]
+    fn an_exited_engine_still_in_the_table_is_no_target() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        {
+            let mut g = w(&world);
+            g.alive = false;
+            g.rows.retain(|r| r.pid == 101);
+        }
+        let r = s.stop(QUIT_BUDGET);
+        assert_eq!((r.processes.len(), r.verified), (0, true), "{r:?}");
+    }
+
+    #[test]
+    fn a_helper_that_ends_between_the_two_looks_is_not_named() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        {
+            let mut g = w(&world);
+            g.on_term = Some(row(900, 800, "short", 3_000_000.0));
+            g.short_lived = Some(900);
+        }
+        let r = s.stop(QUIT_BUDGET);
+        assert!(r.verified && r.unproven.is_empty(), "{r:?}");
     }
 
     #[test]

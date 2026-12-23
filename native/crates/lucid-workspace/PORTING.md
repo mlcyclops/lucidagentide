@@ -159,9 +159,8 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 23 of 23 TS tests. `char_` tests: 6.
 - Added dependency: `libc` on unix, for `O_NONBLOCK` only.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
-- Differences: stricter than the original in which files are read: a regular file of at most 64 MiB, opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
-- Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test.
-- Untested: `cfg(windows)` case folding in `key_of`.
+- Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test. `key_of` folds case on Windows.
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 
@@ -183,10 +182,10 @@ Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTIN
 
 ### lane_runtime (desktop/lane_runtime.ts)
 
-- 9 of 11 TS tests (one is Windows only and was not run). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
+- 9 of 11 TS tests (one of them runs on Windows only). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
 - Added dependency: `sha2` (already in the workspace through `lucid-relay-client`), for the build key.
 - API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
 - The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
-- Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
-- Untested: every `cfg(windows)` path (the `icacls` grant, `win32` path joining, rename retry on a locked file).
+- Differences: stricter than the original, on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
+- The Windows CI row runs the mapping tests and the `icacls` grant test.

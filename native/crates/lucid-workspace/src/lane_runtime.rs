@@ -569,7 +569,10 @@ impl LaneRuntime {
         });
         let end = end.or_else(|| (seen == units).then_some(p.len()))?;
         let (head, rest) = p.split_at(end);
-        (head.to_lowercase() == prefix.to_lowercase()).then_some(rest)
+        // Stricter than the original: `/` separates as `\` does, so a path written with either, or
+        // with both, names the copy's file.
+        let folded = |s: &str| s.to_lowercase().replace('/', "\\");
+        (folded(head) == folded(&prefix)).then_some(rest)
     }
 
     /// `p` in the copy `dir` when it lies under the install's resources and the copy has it, else `p`

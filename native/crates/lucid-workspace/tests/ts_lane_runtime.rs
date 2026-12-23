@@ -45,7 +45,7 @@ fn install() -> Install {
         file(name, name);
     }
     file("repo/bin/lucid-engine.exe", &"x".repeat(4096));
-    let resources = tmp.path().join(rel);
+    let resources = PathBuf::from(under(tmp.path(), rel));
     let data = tmp.path().join("data");
     Install {
         tmp,
@@ -75,8 +75,11 @@ fn text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// `parts` (`a/b/c`) under `p`, joined name by name so the host's separator stands between them.
 fn under(p: &Path, parts: &str) -> String {
-    text(&p.join(parts))
+    let mut path = p.to_path_buf();
+    path.extend(parts.split('/'));
+    text(&path)
 }
 
 /// A lane's working folder with no venv of its own.
@@ -273,7 +276,9 @@ fn ts_lane_runtime_the_copy_carries_an_omp_overlay_naming_the_copys_own_python_n
         body,
         python_overlay_yaml(&under(&dir, "runtimes/python-win32-x64/python.exe"))
     );
-    assert!(!body.contains(&text(&i.resources)), "{body}");
+    // As the overlay writes it, so that Windows backslashes are escaped here too.
+    let folder = serde_json::Value::String(text(&i.resources)).to_string();
+    assert!(!body.contains(folder.trim_matches('"')), "{body}");
 }
 
 #[test]
@@ -303,8 +308,9 @@ fn ts_lane_runtime_a_lane_with_no_venv_of_its_own_omps_kernel_interpreter_is_the
     // The interpreter the overlay names exists, in the copy.
     let python = under(&dir, "runtimes/python-win32-x64/python.exe");
     let body = std::fs::read_to_string(overlay).expect("overlay");
+    let interpreter = serde_json::Value::String(python.clone()).to_string();
     assert!(
-        body.contains(&format!("interpreter: \"{python}\"")),
+        body.contains(&format!("interpreter: {interpreter}")),
         "{body}"
     );
     assert!(Path::new(&python).exists(), "{python}");
@@ -428,8 +434,20 @@ fn char_lane_runtime_a_doubled_separator_stays_inside_the_copy() {
     let i = install();
     let rt = runtime(&i);
     let dir = rt.prepare().expect("copied");
-    let doubled = format!("{}//runtimes", text(&i.resources));
-    assert_eq!(rt.map_path(&doubled, &dir), under(&dir, "runtimes"));
+    let resources = text(&i.resources);
+    let sep = std::path::MAIN_SEPARATOR;
+    let mut written = vec![
+        format!("{resources}{sep}{sep}runtimes"),
+        format!("{resources}//runtimes"),
+    ];
+    // Windows takes `/` for a separator too, also inside the install folder's own path.
+    if cfg!(windows) {
+        written.push(format!("{resources}\\/runtimes"));
+        written.push(format!("{resources}\\runtimes").replace('\\', "/"));
+    }
+    for p in written {
+        assert_eq!(rt.map_path(&p, &dir), under(&dir, "runtimes"), "{p}");
+    }
 }
 
 #[test]

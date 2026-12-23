@@ -12,11 +12,11 @@
 //! Seams left to their owners (named so they can be found):
 //! - RUNTIME SEAM: omp and scanner provisioning (`ensureRuntimes`): only the bun lookup and a
 //!   managed omp that already exists are passed on.
-//! - VAULT SEAM: `prepareLocalProviders` and `prepareCredEnv` env, and the vault shutdown request of
-//!   `endRun` (the vault main token is minted and handed to the engine, never used here yet).
-//! - PORT ROLL SEAM: the busy default port rolls to a free one, but the holder text
-//!   (`LUCID_PORT_ROLL_HOLDER`) and the interactive orphan dialog (`reapOrphanedEngine`) are not
-//!   ported; leftovers of an unclean run are reaped from the run ledger instead.
+//! - VAULT SEAM: the vault's part of the launch env (`prepareLocalProviders`, `prepareCredEnv`) and of
+//!   `endRun`. The vault main token is minted and handed to the engine.
+//! - PORT ROLL SEAM: the busy default port rolls to a free one; the holder text
+//!   (`LUCID_PORT_ROLL_HOLDER`) and the dialog of `reapOrphanedEngine` belong here. Leftovers of an
+//!   unclean run are reaped from the run ledger.
 //! - PACKAGING SEAM: a build counts as packaged when `<exe dir>/resources/repo` exists. There is
 //!   no native package yet, so no `lucidBuildFlavor` or capability stamp is read: a packaged
 //!   build is the Agent flavor with no capabilities.
@@ -366,7 +366,7 @@ fn recover(
         Err(e) => {
             let _ = writeln!(
                 out.log,
-                "- The previous run (main pid {}) did not end cleanly, and the process list could not be read ({e}): nothing was stopped, helpers may still run.",
+                "- The previous run (main pid {}) did not end cleanly, and the process list could not be read ({e}): nothing was stopped.",
                 prev.main_pid
             );
             (out.keep_ledger, out.unchecked) = (true, true);
@@ -387,6 +387,10 @@ fn recover(
         "- The previous run (main pid {}) did not end cleanly.",
         prev.main_pid
     );
+    if prev.engine.is_none() {
+        out.log
+            .push_str("- The previous run recorded no engine process.\n");
+    }
     let at = epoch_ms();
     let mut targets: Vec<LeftoverTarget> = Vec::new();
     for engine in prev.engine.iter().chain(&prev.earlier) {
@@ -608,14 +612,18 @@ impl EngineRun {
     /// another run that kept the ledger until now and died. Blocks for one process query, in the second
     /// case up to [`START_BUDGET`] more.
     pub(crate) fn observe(&mut self) {
+        self.observe_with(&mut SystemProcesses::new(platform()));
+    }
+
+    /// [`Self::observe`], with the process table a late recovery reads.
+    fn observe_with(&mut self, procs: &mut impl ProcessOps) {
         let rows = self.sup.observe();
         let Some(prev) = self.book.claim(rows.as_deref()) else {
             self.book.save(self.sup.recorded());
             return;
         };
-        let mut procs = SystemProcesses::new(platform());
         let end = procs.now() + START_BUDGET;
-        let found = recover(&mut procs, &prev, std::process::id(), platform(), end);
+        let found = recover(procs, &prev, std::process::id(), platform(), end);
         append_log(&self.log, "recovery", &found.log);
         let notice = left_running_notice(self.product, found.left.iter(), found.unchecked);
         self.notice = notice.or(self.notice.take());
@@ -1226,6 +1234,52 @@ mod tests {
         let ending = Arc::new(AtomicBool::new(true));
         assert!(EngineRun::start(&l, &ending).is_err());
         assert_eq!(read_ledger_text(&run_ledger_path(&l.user_data)), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A dead run's orphan is named, not ended, and a record without an engine says so.
+    #[test]
+    fn recovery_names_the_orphans_of_a_gone_engine_and_a_record_without_one() {
+        let orphan = ProcRow {
+            ppid: 100,
+            ..table_row(400, "whisper-server")
+        };
+        let mut t = Table::new(Some(vec![orphan]));
+        let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert_eq!(r.left.iter().map(|t| t.row.pid).collect::<Vec<_>>(), [400]);
+        assert!(t.signals.is_empty() && !r.log.contains("no engine process"));
+        let line = "left running, not proven ours: pid 400 whisper-server";
+        assert!(r.log.contains(line), "{}", r.log);
+        let bare = RunLedger::fresh(90, 1_700_000_000_000.0, 1, "x");
+        let r = recover(&mut t, &bare, 7, "linux", START_BUDGET);
+        assert!(r.log.contains("recorded no engine process"), "{}", r.log);
+    }
+
+    /// A late recovery that cannot read the process list keeps what the dead run had on record.
+    #[test]
+    fn a_late_recovery_without_a_process_list_keeps_the_dead_runs_record() {
+        let root = std::env::temp_dir().join(format!("lucid-app-unread-{}", std::process::id()));
+        let l = no_engine(&root);
+        let (main, engine) = (Idle::start(), Idle::start());
+        std::fs::create_dir_all(&l.user_data).expect("data");
+        let mut ledger = ledger_of(&main, &engine);
+        ledger.children = vec![ChildRecord {
+            pid: 300,
+            started_at: None,
+            name: "omp".into(),
+        }];
+        let path = run_ledger_path(&l.user_data);
+        assert!(write_ledger(&path, &ledger));
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        main.stop();
+        let mut unread = Table::new(None);
+        run.observe_with(&mut unread);
+        assert!(unread.signals.is_empty() && engine.runs());
+        let kept = RunLedger::parse(&read_ledger_text(&path).expect("ledger")).expect("parses");
+        assert_eq!(kept.earlier, ledger.engine.into_iter().collect::<Vec<_>>());
+        assert_eq!(kept.children, ledger.children);
+        let told = run.take_notice().expect("told");
+        assert!(told.contains("could not check"), "{told}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

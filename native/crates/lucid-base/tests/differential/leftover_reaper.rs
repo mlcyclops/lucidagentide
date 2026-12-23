@@ -51,9 +51,8 @@ fn row(v: &Value) -> ProcRow {
     }
 }
 
-/// Compares a plan with the one the TypeScript on this branch makes. A live engine and its tree are the
-/// same. For an engine that is gone the port has the rules of ADR-0848: what the fixture picks as its
-/// orphans is reported, and nothing is stopped.
+/// Compares a plan with the fixture's. A live engine and its tree must be the same. For an engine that
+/// is gone the port follows ADR-0848: the orphans are in `unproven` and `targets` is empty.
 fn same_plan(plan: &LeftoverPlan, want: &Value) {
     assert_eq!(
         plan.engine_verdict.as_str(),

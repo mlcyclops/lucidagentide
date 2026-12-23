@@ -12,7 +12,8 @@
 //!   (`CREATE_BREAKAWAY_FROM_JOB`).
 //!
 //! Membership says who started a process. It does not say that ending it is right: a browser that a
-//! sign-in opened is a member too. [`crate::leftover_reaper`] has those rules.
+//! sign-in opened is a member too. [`crate::leftover_reaper`] has those rules. On Windows a process the
+//! job does not hold is not ended for a running engine.
 
 use std::collections::HashSet;
 use std::io;
@@ -33,7 +34,7 @@ pub type ExitCode = Option<i32>;
 
 impl OwnedChild {
     /// Starts `command` in a group (unix) or job (Windows) of its own, on Windows without a console
-    /// window. When Windows refuses the job the child still runs and [`Self::members`] is `None`.
+    /// window. [`Self::members`] answers from that group or job, and is `None` when there is none to ask.
     ///
     /// # Errors
     ///

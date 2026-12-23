@@ -10,7 +10,8 @@
 //!    its pid, image path (case-insensitive on win32) and start time (within 5s) match the run ledger
 //!    ([`plan_leftovers`]).
 //! 2. What hangs from a live engine by parent pid, when no process on the way started before its parent,
-//!    after the listing, or at an unknown time.
+//!    after the listing, or at an unknown time. On Windows the job of a running engine must hold the
+//!    process too (`lucid_shell::engine::supervisor`).
 //!
 //! That includes a program the engine opened for the user, as long as the engine is its parent. Never
 //! stopped: this process and what it started besides the engine, pids 0-4, held lanes ([`held_lanes`]),
@@ -28,8 +29,9 @@
 //! Every signal goes to one process, and only when it still is the one that was listed: a fresh listing
 //! shows the same start time (Linux, macOS), and the system confirms it right before the signal, by a
 //! pidfd and clock ticks since boot on Linux, by the creation time through the handle on Windows, by the
-//! start time on macOS. A target counts as stopped when two complete listings in a row do not show its
-//! pid. A listing is complete when it holds this very process and every entry of it could be read.
+//! start time on macOS. SIGKILL goes only to a process that got SIGTERM. A target counts as stopped
+//! when two complete listings in a row do not show its pid. A listing is complete when it holds this
+//! very process and every entry of it could be read.
 //!
 //! # Time
 //!
@@ -857,7 +859,7 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
                 )
             };
         }
-        // A kernel before 5.3 has no pidfd.
+        // No pidfd to be had: by the pid just compared.
         None => {
             // SAFETY: kill takes no pointers, and `pid` is positive, so it names one process.
             unsafe { libc::kill(pid, signal) };
@@ -1036,8 +1038,9 @@ fn look_again(ops: &mut impl ProcessOps, left: &mut Vec<(&ProcRow, Look)>, end: 
 
 /// Stops exactly `targets` and returns each pid's fate, in target order. win32: ends each at once.
 /// POSIX: SIGTERM to those a fresh listing still shows, up to `grace` (default 3s) for them to go, then
-/// SIGKILL to those the last listing still shows. A target with an unknown start time is never signalled.
-/// Over by `end` ([`ProcessOps::now`]'s clock), give or take 300ms.
+/// SIGKILL to those of them the last listing still shows: never to one that got no SIGTERM. A target
+/// with an unknown start time is never signalled. Over by `end` ([`ProcessOps::now`]'s clock), give or
+/// take 300ms.
 pub fn stop_processes(
     ops: &mut impl ProcessOps,
     targets: &[ProcRow],
@@ -1069,19 +1072,21 @@ fn stop_all(
     end: Duration,
 ) {
     let windows = platform == "win32";
-    let signal_same = |ops: &mut _, left: &[(&ProcRow, Look)], signal| {
-        for (t, _) in left.iter().filter(|(_, look)| *look == Look::Same) {
-            ProcessOps::signal(ops, t, signal);
-        }
-    };
+    // The pids that were asked to end: only they may be killed.
+    let mut asked = Vec::new();
     if windows {
-        signal_same(ops, left, Signal::Kill);
+        for (t, _) in left.iter() {
+            ops.signal(t, Signal::Kill);
+        }
     } else {
         look_again(ops, left, end);
         if left.iter().any(|(_, look)| *look == Look::Unknown) {
             return;
         }
-        signal_same(ops, left, Signal::Term);
+        for (t, _) in left.iter().filter(|(_, look)| *look == Look::Same) {
+            ops.signal(t, Signal::Term);
+            asked.push(t.pid);
+        }
     }
     look_again(ops, left, end);
     let deadline = (ops.now() + grace.unwrap_or(Duration::from_secs(3))).min(end);
@@ -1095,8 +1100,12 @@ fn stop_all(
         }
         look_again(ops, left, end);
     }
-    if !windows && left.iter().any(|(_, look)| *look == Look::Same) {
-        signal_same(ops, left, Signal::Kill);
+    // `asked` is empty on win32.
+    let ignored = |(t, look): &&(&ProcRow, Look)| *look == Look::Same && asked.contains(&t.pid);
+    if left.iter().any(|l| ignored(&l)) {
+        for (t, _) in left.iter().filter(ignored) {
+            ops.signal(t, Signal::Kill);
+        }
         ops.pause(Duration::from_millis(300));
         look_again(ops, left, end);
     }
