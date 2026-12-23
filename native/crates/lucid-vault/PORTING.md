@@ -178,7 +178,7 @@ Differences from TS:
 ## env_name_policy
 
 - `vault_types::is_env_name` and `vault_types::VaultKind` are the pure items of `engine_vault.ts`, which is not ported. The `engine_vault` port should take them over or re-export them.
-- The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (that module needs omp and stays in TypeScript). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
+- The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (not ported yet; when it is, this copy goes and the tables are used from there). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
 - Nothing calls it yet.
 
 ## env_file
@@ -192,7 +192,7 @@ Differences from TS:
 
 ## oauth_relogin
 
-- `ProviderSignIn` holds the five fields of `ProviderAuth` (`auth_status.ts`, which needs omp) this module reads and writes. TS takes the whole snapshot and walks `gateway`, `majors`, `others`; here the caller passes one slice of cards in that order.
+- `ProviderSignIn` holds the five fields of `ProviderAuth` (`auth_status.ts`, not ported yet) this module reads and writes. TS takes the whole snapshot and walks `gateway`, `majors`, `others`; here the caller passes one slice of cards in that order.
 - "Returns the same object when nothing changed" is `None` from `observe_oauth`, `forget_oauth` and `clear_displaced`.
 - `OauthMemory.displaced` is a sorted map; TS keeps insertion order in the settings file.
 - A `detail` cut through a surrogate pair drops the pair (JS keeps the lone half).
