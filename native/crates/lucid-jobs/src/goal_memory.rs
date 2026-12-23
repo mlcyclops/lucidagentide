@@ -187,7 +187,7 @@ impl GoalStore {
         let target = path_within(&root, &format!("{workspace}/{rel}"))
             .map(PathBuf::from)
             .ok_or_else(refused)?;
-        refuse_links(Path::new(&root), target.parent().ok_or_else(refused)?)?;
+        no_links(&root, &target)?;
         Ok(target)
     }
 
@@ -209,7 +209,7 @@ impl GoalStore {
             .and_then(|dir| path_within(&root, &format!("{dir}/{file}")))
             .map(PathBuf::from)
             .ok_or_else(refused)?;
-        refuse_links(Path::new(&root), target.parent().ok_or_else(refused)?)?;
+        no_links(&root, &target)?;
         let under = target.strip_prefix(&root).map_err(|_| refused())?;
         let rel = Path::new(".omp").join("loops").join(under);
         let rel = rel.to_str().ok_or_else(refused)?.to_owned();
@@ -440,6 +440,12 @@ impl GoalStore {
             prior,
         ))
     }
+}
+
+/// Nothing from `.omp` down to the folder of `target` may be a link: the workspace is above it.
+fn no_links(root: &str, target: &Path) -> io::Result<()> {
+    let workspace = Path::new(root).ancestors().nth(2).ok_or_else(refused)?;
+    refuse_links(workspace, target.parent().ok_or_else(refused)?)
 }
 
 fn regular(file: &File) -> io::Result<u64> {

@@ -288,7 +288,7 @@ fn char_moves_and_delete_reject_traversal_and_folders() {
 #[test]
 fn char_the_brief_store_refuses_linked_folders() {
     use std::os::unix::fs::symlink;
-    for linked in [".omp", ".omp/lucid-briefs", ".omp/lucid-briefs/archived"] {
+    for linked in [".omp/lucid-briefs", ".omp/lucid-briefs/archived"] {
         let other = Scratch::new();
         let rel = other.store.save("1", "dev", "# kept").expect("saved");
         other.store.archive(&rel).expect("archived");
@@ -347,4 +347,37 @@ fn char_brief_record_debug_leaves_out_the_title() {
     s.store.save("1", "dev", "# rotate secret").expect("saved");
     let shown = format!("{:?}", s.store.list(50, Shelf::Active));
     assert!(!shown.contains("secret"), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn char_the_brief_store_follows_a_linked_home_and_omp_folder() {
+    use std::os::unix::fs::symlink;
+    let mine = Scratch::new();
+    let omp = mine.home.join("dotfiles-omp");
+    fs::create_dir_all(&omp).expect("omp");
+    symlink(&omp, mine.home.join(".omp")).expect("link");
+    let via = mine.home.join("via");
+    symlink(&mine.home, &via).expect("link");
+
+    for store in [
+        BriefStore::under_home(&mine.home),
+        BriefStore::under_home(&via),
+    ] {
+        let rel = store.save("1", "dev", "# T").expect("saved");
+        assert_eq!(store.list(50, Shelf::Active).len(), 1);
+        assert_eq!(store.read(&rel, Shelf::Active).expect("read"), "# T");
+        store.archive(&rel).expect("archived");
+        store.restore(&rel).expect("restored");
+        store.archive(&rel).expect("archived");
+        store.delete(&rel).expect("deleted");
+    }
+    assert!(omp.join("lucid-briefs").is_dir());
+
+    // Below `.omp` links are still refused.
+    let outside = mine.home.join("outside.md");
+    fs::write(&outside, "# outside").expect("outside");
+    symlink(&outside, omp.join("lucid-briefs").join("2-a.md")).expect("link");
+    assert!(mine.store.read("2-a.md", Shelf::Active).is_err());
+    assert_eq!(mine.store.list(50, Shelf::Active), []);
 }

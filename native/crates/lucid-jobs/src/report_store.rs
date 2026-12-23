@@ -93,10 +93,15 @@ impl BriefStore {
         let target = path_within(base, &format!("{base}/{rel}"))
             .map(PathBuf::from)
             .ok_or_else(escapes)?;
-        // Resolved as `target` is, so the walk below starts from the same spelling.
-        let root = self.root.to_str().ok_or_else(escapes)?;
-        let root = PathBuf::from(path_within(root, root).ok_or_else(escapes)?);
-        refuse_links(&root, target.parent().ok_or_else(escapes)?)?;
+        // The home folder and `.omp` may be links (dotfiles setups). Resolved as `target` is, so
+        // the walk below starts from the same spelling.
+        let omp = self
+            .root
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or_else(escapes)?;
+        let omp = PathBuf::from(path_within(omp, omp).ok_or_else(escapes)?);
+        refuse_links(&omp, target.parent().ok_or_else(escapes)?)?;
         Ok(target)
     }
 
@@ -201,16 +206,12 @@ fn link_refused() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "links are refused")
 }
 
-/// Stores refuse links: every folder from `.omp` (the parent of the store folder `root`) down to
-/// `dir` must not be one. A missing folder ends the walk.
-pub(crate) fn refuse_links(root: &Path, dir: &Path) -> io::Result<()> {
-    let mut path = root
-        .ancestors()
-        .nth(2)
-        .ok_or_else(link_refused)?
-        .to_path_buf();
+/// Stores refuse links: no folder below `base` down to `dir` may be one. A missing folder ends the
+/// walk.
+pub(crate) fn refuse_links(base: &Path, dir: &Path) -> io::Result<()> {
+    let mut path = base.to_path_buf();
     for part in dir
-        .strip_prefix(&path)
+        .strip_prefix(base)
         .map_err(|_| link_refused())?
         .components()
     {
