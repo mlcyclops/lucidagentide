@@ -169,6 +169,39 @@ pub fn refused_config_key<'a>(keys: &[&'a str]) -> Option<&'a str> {
         .find(|k| !CONFIG_ALLOW.is_match(&k.to_ascii_lowercase()))
 }
 
+/// A config key as a message may name it: the part between section and name can be an address with a
+/// login in it.
+pub fn key_label(key: &str) -> std::borrow::Cow<'_, str> {
+    match (key.find('.'), key.rfind('.')) {
+        (Some(first), Some(last)) if first < last => {
+            format!("{}.<...>{}", &key[..first], &key[last..]).into()
+        }
+        _ => key.into(),
+    }
+}
+
+/// A call's first argument as a refusal or an audit event may name it: the subcommand or the option,
+/// without a value.
+fn sub_name(arg: &str) -> String {
+    let word = |c: u8| c.is_ascii_lowercase() || c == b'-';
+    if arg.as_bytes().first().is_some_and(u8::is_ascii_lowercase) && arg.bytes().all(word) {
+        arg.to_owned()
+    } else if arg.starts_with("--") {
+        arg.split('=')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(40)
+            .collect()
+    } else if arg.starts_with('-') {
+        arg.chars().take(2).collect()
+    } else if arg.is_empty() {
+        String::new()
+    } else {
+        "(other)".to_owned()
+    }
+}
+
 /// node `path.win32`, hand-written (byte indices are safe: every boundary is an ASCII separator, dot or colon).
 pub(crate) mod w {
     fn sep(c: u8) -> bool {
@@ -912,12 +945,14 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
     let sub = argv[0];
     if sub.starts_with('-') {
         return Err(format!(
-            "global options ({sub}) are not accepted: LUCID sets git's directory, config and pager itself"
+            "global options ({}) are not accepted: LUCID sets git's directory, config and pager itself",
+            sub_name(sub)
         ));
     }
     let Some((repo, spec_network, unheld)) = sub_spec(sub) else {
         return Err(format!(
-            "`{sub}` is not one of the git subcommands LUCID runs outside the sandbox (aliases and external git-* commands never run). Allowed: {}",
+            "`{}` is not one of the git subcommands LUCID runs outside the sandbox (aliases and external git-* commands never run). Allowed: {}",
+            sub_name(sub),
             BROKERED_SUBCOMMANDS.join(", ")
         ));
     };
@@ -943,10 +978,10 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
         }
         if let Some(deny) = deny_short(sub)
             && is_short_opt(a)
-            && deny.chars().any(|c| a[1..].contains(c))
+            && let Some(letter) = deny.chars().find(|&c| a[1..].contains(c))
         {
             return Err(format!(
-                "`{sub} {a}` can make git run a program, so LUCID refuses it"
+                "`{sub} -{letter}` can make git run a program, so LUCID refuses it"
             ));
         }
         let eq = a.find('=');
@@ -1577,6 +1612,6 @@ pub fn refused_git_call(args: &[&str], why: &str) -> BrokerResult {
         stdout: Vec::new(),
         stderr: format!("lucid-git: refused: {why}\n"),
         refused: Some(why.into()),
-        sub: args.first().copied().unwrap_or("").into(),
+        sub: sub_name(args.first().copied().unwrap_or_default()),
     }
 }

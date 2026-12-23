@@ -61,7 +61,8 @@ fn raw_base() -> RepoRaw {
         name_status: "M\tsrc/app.ts\nM\tsrc/old.ts".to_owned(),
         pr_json: Some(r#"[{"number":7,"title":"Add login","author":{"login":"ada"},"state":"OPEN","url":"u","updatedAt":"2026-07-05T00:00:00Z"}]"#.to_owned()),
         pr_status: PrStatus::Ok,
-        unread: Vec::new(),
+        not_read: None,
+        gaps: Vec::new(),
     }
 }
 
@@ -354,6 +355,8 @@ fn ts_repo_activity_with_pr_data_merged_ship_open_await_review_counts_per_repo()
             added: 125,
             removed: 50,
             files: 2,
+            not_read: None,
+            gap: None,
         }])
     );
     let shipped: Vec<(&str, Option<&str>)> = u
@@ -505,4 +508,154 @@ fn char_repo_activity_a_lone_surrogate_does_not_lose_the_pr_list() {
     let prs = parse_pr_json(Some(r#"[{"number":1,"title":"a\ud800b","state":"OPEN"}]"#));
     assert_eq!(prs.len(), 1);
     assert_eq!(prs[0].title, "a\u{fffd}b");
+}
+
+#[test]
+fn ts_repo_activity_www_makes_no_link_wherever_it_stands() {
+    for text in ["_www.example.com", "xwww.example.com", "1WWW.example.com"] {
+        let out = clean(text, 140).to_lowercase();
+        assert!(!out.contains("www."), "{out}");
+    }
+}
+
+/// Without a markdown renderer here: nothing from the repository keeps what makes a link or image.
+fn plain_text(markdown: &str) {
+    for mark in ["](", "![", "<a", "<img", "<http", "://example", "@example"] {
+        assert!(!markdown.contains(mark), "{mark}: {markdown}");
+    }
+}
+
+const LINKS: &str = "![pic](https://example.com/p.png) and [site](https://example.com/l) and https://example.org/z and <https://example.org/y>";
+
+fn linked_activity(pr_status: PrStatus) -> RepoActivity {
+    let mut raw = raw_base();
+    raw.branch_logs = vec![BranchLog {
+        branch: "[b](https://example.com/b)".to_owned(),
+        remote: false,
+        log: format!("a1b2c3d\x1f[Ann](https://example.com/a)\x1f2026-12-20\x1f{LINKS}"),
+    }];
+    raw.pr_json = Some(
+        serde_json::json!([{ "number": 4, "title": LINKS, "author": { "login": "[Bo](https://example.com/bo)" },
+            "state": "OPEN", "url": "https://example.com/pr/4", "updatedAt": "2026-12-20" }])
+        .to_string(),
+    );
+    raw.pr_status = pr_status;
+    build_repo_activity(&raw)
+}
+
+#[test]
+fn ts_repo_activity_the_annex_has_no_link_or_image_from_a_subject_author_branch_or_pr_title() {
+    let text = render_repo_activity_annex(
+        &[linked_activity(PrStatus::Ok)],
+        AnnexOptions {
+            per_branch: 12,
+            period_days: Some(7),
+        },
+    );
+    // A code span makes no link of the branch name.
+    plain_text(&text.replace("`[b](https://example.com/b)`", ""));
+    assert!(text.contains("`[b](https://example.com/b)`"), "{text}");
+}
+
+#[test]
+fn ts_repo_activity_the_brief_has_no_link_or_image_from_a_commit_subject_or_pr_title() {
+    for status in [PrStatus::Ok, PrStatus::SkippedOff] {
+        let update = fold_activity(
+            &EngineeringUpdate::default(),
+            &[linked_activity(status)],
+            7,
+            12,
+        );
+        for item in update
+            .recently_shipped
+            .iter()
+            .chain(&update.upcoming_decisions)
+        {
+            plain_text(&format!("{} {:?} {}", item.title, item.detail, item.source));
+        }
+    }
+}
+
+#[test]
+fn ts_report_copy_remote_address_may_be_fetched_and_is_shown_without_user_info() {
+    for (url, shown) in [
+        (
+            "https://u:p@example.com:8443/a/b.git",
+            "https://example.com:8443/a/b.git",
+        ),
+        (
+            "https://example.com/a%20b/c.git",
+            "https://example.com/a%20b/c.git",
+        ),
+        ("ssh://git@[::1]:22/a.git", "ssh://[::1]:22/a.git"),
+        (
+            "https://u:p@x@example.com/a/b.git",
+            "https://example.com/a/b.git",
+        ),
+        (
+            "https://example.com/a/b.git?token=tok-1",
+            "https://example.com/a/b.git",
+        ),
+        (
+            "ssh://git@example.com:2222/a/b.git",
+            "ssh://example.com:2222/a/b.git",
+        ),
+        ("git@example.com:a/b.git", "ssh://example.com/a/b.git"),
+        ("example.com:a/b.git", "ssh://example.com/a/b.git"),
+    ] {
+        assert_eq!(remote_address(url), (shown.to_owned(), Some(url)), "{url}");
+    }
+}
+
+#[test]
+fn ts_report_copy_remote_address_is_never_fetched() {
+    for (url, shown) in [
+        (
+            "http://u:tok-1@example.com/a.git",
+            "http://example.com/a.git",
+        ),
+        (
+            "https://u:p%40x@example.com/a.git",
+            "https://example.com/a.git",
+        ),
+        (
+            "ssh://example.org%2F@example.com/a.git",
+            "(address not shown)",
+        ),
+        ("ssh://u;x@example.com/a.git", "(address not shown)"),
+        ("ssh://u:p@example.com/a.git", "(address not shown)"),
+        (
+            "probe::https://u:tok-1@example.com/a.git",
+            "(address not shown)",
+        ),
+        ("probe::x", "probe::x"),
+        ("ext::sh", "ext::sh"),
+        ("file:///srv/a.git", "file:///srv/a.git"),
+        ("/srv/a.git", "/srv/a.git"),
+        ("../a.git", "../a.git"),
+        ("C:\\src\\a.git", "C:\\src\\a.git"),
+        ("C:/src/a.git", "C:/src/a.git"),
+        ("git://example.com/a.git", "git://example.com/a.git"),
+        ("-x@example.com:a.git", "(address not shown)"),
+        ("ssh://-x/a.git", "ssh://-x/a.git"),
+        ("--upload-pack=x", "--upload-pack=x"),
+        ("https://example.com/a b", "https://example.com/a b"),
+        ("", ""),
+    ] {
+        assert_eq!(remote_address(url), (shown.to_owned(), None), "{url}");
+    }
+}
+
+#[test]
+fn ts_report_copy_an_ipv6_host_is_read_from_its_address() {
+    let found = parse_remote_url("ssh://[::1]:22/acme/widgets.git");
+    assert_eq!(
+        (
+            found.host.as_str(),
+            found.owner.as_str(),
+            found.repo.as_str(),
+            found.is_git_hub
+        ),
+        ("[::1]", "acme", "widgets", false)
+    );
 }

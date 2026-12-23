@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Replays fixtures/diff_repo_activity.json (from diff/cases_repo_activity.ts, the original
-// harness/brief/repo_activity.ts) through the Rust port.
+// Replays fixtures/diff_repo_activity.json (from diff/cases_repo_activity.ts, the source PORTING.md
+// names for harness/brief/repo_activity.ts) through the Rust port.
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 mod common;
 
@@ -48,7 +48,21 @@ fn raw(v: &Value) -> RepoRaw {
         name_status: text(&v["nameStatus"]),
         pr_json: v["prJson"].as_str().map(str::to_owned),
         pr_status: status(&v["prStatus"]),
-        unread: Vec::new(),
+        not_read: v["notRead"].as_str().map(str::to_owned),
+        gaps: v["gaps"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|g| RepoGap {
+                what: match g["what"].as_str().expect("what") {
+                    "branches" => GapKind::Branches,
+                    "log" => GapKind::Log,
+                    _ => GapKind::Diff,
+                },
+                text: text(&g["text"]),
+            })
+            .collect(),
     }
 }
 
@@ -107,5 +121,16 @@ fn diff_repo_activity_build_render_and_fold() {
         update.upcoming_decisions = items("upcomingDecisions");
         let per_repo = usize::try_from(i["perRepo"].as_u64().expect("n")).expect("n");
         json!(fold_activity(&update, &built(&i["raws"]), 7, per_repo))
+    });
+}
+
+#[test]
+fn diff_repo_activity_shown_address_and_reason() {
+    replay(FIXTURE, "addresses", 500, |i| {
+        let (shown, address) = remote_address(i.as_str().expect("url"));
+        json!({ "shown": shown, "address": address })
+    });
+    replay(FIXTURE, "reasons", 500, |i| {
+        json!(plain_reason(&text(&i["err"]), &text(&i["shown"])))
     });
 }

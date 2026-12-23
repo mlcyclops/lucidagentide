@@ -8,6 +8,7 @@
 //! is not read, `core.worktree`, `GIT_DIR` and `.git/remotes` files are ignored, and a reftable repo
 //! reports no branch or head. The calls block on file I/O.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -341,10 +342,15 @@ pub fn push_config_z(entries: &[GitConfigEntry]) -> String {
     out
 }
 
-/// Rewrites `url` by the longest matching prefix among `url.<base>.<variable>` entries. On a tie the
-/// first one read wins, as in git's `remote.c`.
-fn alias_url(url: &str, entries: &[GitConfigEntry], variable: &str) -> Option<String> {
-    let mut best: Option<(&str, &str)> = None;
+/// The `url.<base>.<variable>` entry git applies to `url`: the base and the length of the prefix it
+/// replaces. The longest matching prefix wins, and on a tie the first one read, as in git's
+/// `remote.c`.
+pub(crate) fn alias_rule<'a>(
+    url: &str,
+    entries: &'a [GitConfigEntry],
+    variable: &str,
+) -> Option<(&'a str, usize)> {
+    let mut best: Option<(&str, usize)> = None;
     for e in entries {
         if e.section != "url" || e.name != variable {
             continue;
@@ -352,13 +358,17 @@ fn alias_url(url: &str, entries: &[GitConfigEntry], variable: &str) -> Option<St
         let (Some(base), Some(prefix)) = (&e.sub, &e.value) else {
             continue;
         };
-        if let Some(rest) = url.strip_prefix(prefix.as_str())
-            && best.is_none_or(|(_, r)| rest.len() < r.len())
-        {
-            best = Some((base, rest));
+        if url.starts_with(prefix.as_str()) && best.is_none_or(|(_, len)| prefix.len() > len) {
+            best = Some((base, prefix.len()));
         }
     }
-    best.map(|(base, rest)| format!("{base}{rest}"))
+    best
+}
+
+/// `url` rewritten by [`alias_rule`].
+fn alias_url(url: &str, entries: &[GitConfigEntry], variable: &str) -> Option<String> {
+    alias_rule(url, entries, variable)
+        .and_then(|(base, len)| Some(format!("{base}{}", url.get(len..)?)))
 }
 
 /// The URL `git remote get-url --push <remote>` prints: the first pushurl (`insteadOf` applied);
@@ -458,11 +468,131 @@ fn resolve_ref(git_dir: &Path, common: &Path, name: &str) -> String {
     String::new()
 }
 
+// ---------------------------------------------------------------------------------------- origin
+
+/// What the Reports panel and the report read of a repository's settings without starting git.
+/// `Debug` prints no address.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS record")]
+pub struct RepoOrigin {
+    /// The common git dir.
+    pub common: PathBuf,
+    /// The `remote.origin.url` git fetches from (an empty value drops those before it), as the
+    /// repository writes it; "" without one.
+    pub raw_url: String,
+    /// `raw_url` with the user's own `insteadOf` applied, included files left out. One of the
+    /// repository's is never applied.
+    pub url: String,
+    /// SHA-256 object ids.
+    pub sha256: bool,
+    /// The branches are kept in the reftable format, which [`branch_tips`] does not read.
+    pub reftable: bool,
+    /// A partial clone: some of its objects are only at its remote.
+    pub partial: bool,
+}
+
+impl fmt::Debug for RepoOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RepoOrigin")
+            .field("sha256", &self.sha256)
+            .field("reftable", &self.reftable)
+            .field("partial", &self.partial)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The origin of the repository at `root` (its own `.git`, never a parent's), or `None` when there
+/// is none to read.
+pub fn read_repo_origin(root: &Path, global_configs: &[PathBuf]) -> Option<RepoOrigin> {
+    let git_dir = git_dir_of(root)?;
+    let common = read(&git_dir.join("commondir"))
+        .as_deref()
+        .map(js_trim)
+        .filter(|c| !c.is_empty())
+        .map_or_else(|| git_dir.clone(), |c| resolve(&git_dir, c));
+    let local = parse_git_config(&read(&common.join("config"))?);
+    let urls: Vec<&str> = local
+        .iter()
+        .filter(|e| e.section == "remote" && e.sub.as_deref() == Some("origin") && e.name == "url")
+        .filter_map(|e| e.value.as_deref())
+        .collect();
+    let first = urls.iter().rposition(|u| u.is_empty()).map_or(0, |i| i + 1);
+    let raw_url = urls.get(first).copied().unwrap_or_default().to_owned();
+    let extension = |name: &str| {
+        local
+            .iter()
+            .rfind(|e| e.section == "extensions" && e.sub.is_none() && e.name == name)
+            .and_then(|e| e.value.as_deref())
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    let globals: Vec<GitConfigEntry> = global_configs
+        .iter()
+        .filter_map(|p| read(p))
+        .flat_map(|t| parse_git_config(&t))
+        .collect();
+    let url = alias_url(&raw_url, &globals, "insteadof").unwrap_or_else(|| raw_url.clone());
+    let sha256 = extension("objectformat") == "sha256";
+    let reftable = extension("refstorage") == "reftable";
+    let partial = local.iter().any(|e| {
+        (e.section == "extensions" && e.name == "partialclone")
+            || (e.section == "remote" && e.name == "promisor")
+    });
+    Some(RepoOrigin {
+        common,
+        raw_url,
+        url,
+        sha256,
+        reftable,
+        partial,
+    })
+}
+
+/// The commit of every local and remote-tracking branch, from the loose ref files and
+/// `packed-refs` (not for a reftable repository). Only regular files are read, and only object ids
+/// are returned.
+pub fn branch_tips(common: &Path) -> Vec<String> {
+    let mut tips = BTreeMap::new();
+    let packed = read(&common.join("packed-refs")).unwrap_or_default();
+    for line in packed.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some((id, name)) = line.split_once(' ')
+            && is_sha(id)
+            && (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/"))
+        {
+            tips.insert(name.to_owned(), id.to_owned());
+        }
+    }
+    let mut folders = vec![common.join("refs/heads"), common.join("refs/remotes")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file()
+                && let Some(text) = read(&path)
+                && is_sha(js_trim(&text))
+                && let Ok(name) = path.strip_prefix(common)
+            {
+                let name = name.to_string_lossy().replace('\\', "/");
+                tips.insert(name, js_trim(&text).to_owned());
+            }
+        }
+    }
+    let mut ids: Vec<String> = tips.into_values().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 // ---------------------------------------------------------------------------------------- view
 
 /// The git dir for a work tree root: the `.git` folder, or the target of a `.git` file's `gitdir:`
 /// line (a relative path resolves against the folder holding the file).
-fn git_dir_of(root: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir_of(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.metadata().ok()?.is_dir() {
         return Some(dot_git);

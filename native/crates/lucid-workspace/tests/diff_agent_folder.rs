@@ -70,6 +70,7 @@ fn diff_agent_folder_is_agent_file_and_tree_diff() {
             .expect("tree")
             .iter()
             .map(|e| TreeEntry {
+                node: Node::default(),
                 rel: text(&e["rel"]).to_owned(),
                 kind: match text(&e["kind"]) {
                     "dir" => EntryKind::Dir,
@@ -134,6 +135,7 @@ fn diff_agent_folder_repoint_state() {
             mode,
             origin,
             PathRules::Windows,
+            &|_| None,
         );
         json!({
             "settings": out.settings,

@@ -296,19 +296,25 @@ fn char_git_sweep_debug_does_not_print_the_command_line() {
 }
 
 #[test]
-fn char_git_sweep_the_refusal_quotes_only_plain_commands() {
+fn ts_git_sweep_names_git_and_the_subcommand_never_the_rest_of_the_command_line() {
     let refusal =
         |cmd: &str| sweep_decision(&git_sweeps(cmd), &me(), &[dirty("a.ts", Some(a()))]).unwrap();
-    for cmd in [
-        "TOKEN=s3cret git add -A",
-        "git -c http.extraHeader='Authorization: s3cret' add -A",
-        "git commit -am \"s3cret\"",
+    for (cmd, named) in [
+        (
+            "git commit -am \"note tok-123\" -- src/x.ts",
+            "git commit -a",
+        ),
+        ("TOKEN=tok-123 git add -A", "git add -A"),
+        (
+            "git -c http.extraHeader='Authorization: tok-123' add -u",
+            "git add -u",
+        ),
+        ("git -C /tok-123 stash", "git stash"),
     ] {
         let text = refusal(cmd);
-        assert!(!text.contains("s3cret"), "{text}");
-        assert!(text.starts_with("Refused: `git "), "{text}");
+        assert!(!text.contains("tok-123"), "{text}");
+        assert!(text.starts_with(&format!("Refused: `{named}` ")), "{text}");
     }
-    assert!(refusal("git -C /repo add --all").starts_with("Refused: `git -C /repo add --all`"));
 }
 
 fn kinds_of(sweeps: &[GitSweep]) -> Vec<SweepKind> {

@@ -5,6 +5,13 @@
 // tests of `rekeySessions` and `relocateLaneLedger` belong to modules that are not ported.
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 #![expect(clippy::unwrap_used, reason = "test helpers")]
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::field_reassign_with_default,
+        reason = "a test host sets the one thing its case is about"
+    )
+)]
 mod common;
 
 use std::ffi::OsString;
@@ -269,6 +276,16 @@ impl FolderHost for Fake {
     }
     fn audit(&self, event: &FolderAudit) {
         self.seen().audits.push((event.ok, event.reason.clone()));
+    }
+    fn job_folders(&self) -> io::Result<Vec<String>> {
+        if self.has(Fault::SettingsUnreadable) {
+            return Err(denied());
+        }
+        Ok(self.seen().jobs.iter().map(|j| j.cwd.clone()).collect())
+    }
+    fn set_journal_aside(&self) -> io::Result<()> {
+        self.seen().phases.push("aside".to_owned());
+        Ok(())
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.rename
@@ -1084,6 +1101,7 @@ fn repointed(mode: FolderMode, origin: Origin) -> Repointed<Job> {
         mode,
         origin,
         Windows,
+        &|_| None,
     )
 }
 
@@ -1379,6 +1397,7 @@ fn char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told() {
 
 fn entry(rel: &str, kind: EntryKind, size: u64) -> TreeEntry {
     TreeEntry {
+        node: Node::default(),
         rel: rel.to_owned(),
         kind,
         size,
@@ -1921,4 +1940,592 @@ fn char_agent_folder_recovery_leaves_a_stage_beside_an_owned_folder_alone() {
     restart(&host);
     assert_eq!(read(&stage, "keep.txt"), "mine");
     assert_eq!(host.seen().journal, None);
+}
+
+// ── desktop/agent_folder_paths.test.ts ────────────────────────────────────
+
+#[cfg(unix)]
+fn posix_places(temp: &str, protect: &[&str]) -> Places {
+    Places {
+        rules: Posix,
+        home: "/home/me".to_owned(),
+        temp: temp.to_owned(),
+        clones: "/home/me/.omp/lucid-workspaces".to_owned(),
+        protect: protect.iter().map(|p| (*p).to_owned()).collect(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_temp_folder_inside_a_protected_folder_of_the_home_does_not_open_it() {
+    let places = posix_places("/home/me/.omp", &["/home/me", "/home/me/.omp"]);
+    assert!(unsafe_folder("/home/me/.omp/x", &places).is_some());
+    let inside = posix_places("/home/me/.omp/tmp", &["/home/me", "/home/me/.omp"]);
+    assert!(unsafe_folder("/home/me/.omp/tmp/x", &inside).is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_windows_temp_folder_under_appdata_stays_the_temp_folder() {
+    let mut places = posix_places(
+        "/home/me/AppData/Local/Temp",
+        &["/home/me", "/home/me/AppData", "/home/me/.omp"],
+    );
+    places.rules = Windows;
+    assert_eq!(
+        unsafe_folder("/home/me/AppData/Local/Temp/work", &places),
+        None
+    );
+    assert!(unsafe_folder("/home/me/AppData/Roaming/x", &places).is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_folder_under_private_tmp_is_the_users_as_one_under_tmp_is() {
+    let places = posix_places("/home/me/t", &["/private"]);
+    assert_eq!(unsafe_folder("/private/tmp/work", &places), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_the_rest_of_private_and_private_tmp_themselves_stay_refused() {
+    let places = posix_places("/home/me/t", &["/private"]);
+    for p in [
+        "/private/etc/work",
+        "/private",
+        "/private/tmp",
+        "/private/tmpx",
+    ] {
+        assert!(unsafe_folder(p, &places).is_some(), "{p}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_temp_folder_that_is_a_protected_folders_top_opens_nothing() {
+    let places = posix_places("/srv/owned", &["/srv/owned"]);
+    assert!(unsafe_folder("/srv/owned/x", &places).is_some());
+    let below = posix_places("/srv/owned/tmp", &["/srv/owned"]);
+    assert_eq!(unsafe_folder("/srv/owned/tmp/x", &below), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_mount_point_below_the_folder_is_found_in_the_mount_table() {
+    let table = "36 35 98:0 / /data rw - ext4 /dev/a rw\n\
+                 37 36 98:0 /x /data/app/bound rw shared:1 - ext4 /dev/a rw\n\
+                 38 36 0:5 / /data/app/with\\040space rw - tmpfs tmpfs rw\n";
+    assert_eq!(
+        mount_below("/data/app", table).as_deref(),
+        Some("/data/app/bound")
+    );
+    assert_eq!(
+        mount_below("/data/app/with space/..", table),
+        None,
+        "not normalised"
+    );
+    assert_eq!(mount_below("/data/app/bound", table), None, "itself");
+    let spaced = "38 36 0:5 / /data/app/with\\040space rw - tmpfs tmpfs rw\n";
+    assert_eq!(
+        mount_below("/data/app", spaced).as_deref(),
+        Some("/data/app/with space")
+    );
+    assert_eq!(mount_below("/data/ap", table), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_link_whose_target_is_gone_can_still_be_pointed_elsewhere() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let moved = join(&r, "moved-by-hand");
+    put(&moved, "AGENTS.md", "x");
+    link(&join(&r, "gone"), &join(&r, "app"));
+    let host = Fake::default();
+    let done = run(&join(&r, "app"), &moved, FolderMode::Point, &host).unwrap();
+    assert_eq!(done.path, moved);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_linked_home_keeps_the_tilde_spelling() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    fs::create_dir_all(join(&r, "data/me")).unwrap();
+    link(&join(&r, "data/me"), &join(&r, "me"));
+    let pairs = path_spellings(
+        &join(&r, "data/me/app"),
+        &join(&r, "data/me/app2"),
+        &join(&r, "me"),
+        Posix,
+    );
+    assert!(
+        pairs.iter().any(|p| p.find == "~/app" && p.put == "~/app2"),
+        "{pairs:?}"
+    );
+}
+
+/// `{r}/work/app` with an instruction file naming the folder through the link `{r}/via`.
+#[cfg(unix)]
+fn linked_project(r: &str) -> (String, String) {
+    let real = join(r, "work/app");
+    put(&real, "AGENTS.md", format!("cd {r}/via/app\n"));
+    link(&join(r, "work"), &join(r, "via"));
+    (real, join(r, "via/app"))
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_files_and_settings_that_name_the_folders_through_a_link_keep_that_spelling()
+ {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (_, via) = linked_project(&r);
+    let to = join(&r, "via/app2");
+    let host = Fake::default().main_in(&via);
+    run(&via, &to, FolderMode::Move, &host).unwrap();
+    assert_eq!(
+        read(&join(&r, "work/app2"), "AGENTS.md"),
+        format!("cd {to}\n")
+    );
+    assert_eq!(host.seen().settings.workspace.as_deref(), Some(to.as_str()));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_lucids_state_recorded_under_the_linked_spelling_follows_the_folder() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let host = Fake::default()
+        .main_in(&real)
+        .jobs(vec![job("j", &via, "j", None)]);
+    run(&via, &join(&r, "moved"), FolderMode::Move, &host).unwrap();
+    let seen = host.seen();
+    assert_eq!(seen.settings.workspace, Some(join(&r, "moved")));
+    assert_eq!(seen.jobs[0].cwd, join(&r, "moved"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_mains_folder_saved_through_a_link_follows_a_move_named_by_the_real_path() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let host = Fake::default()
+        .main_in(&via)
+        .jobs(vec![job("j", &via, "j", None)]);
+    run(&real, &join(&r, "moved"), FolderMode::Move, &host).unwrap();
+    let seen = host.seen();
+    assert_eq!(seen.settings.workspace, Some(join(&r, "moved")));
+    assert_eq!(seen.jobs[0].cwd, join(&r, "moved"));
+    assert_eq!(seen.holds, 1, "Main is stopped before its folder is moved");
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_mains_folder_saved_as_a_link_to_the_folder_itself_follows_a_move_by_rename()
+ {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let real = join(&r, "app");
+    put(&real, "AGENTS.md", "x");
+    let itself = join(&r, "shortcut");
+    link(&real, &itself);
+    let host = Fake::default()
+        .main_in(&itself)
+        .jobs(vec![job("j", &itself, "j", None)]);
+    run(&real, &join(&r, "moved"), FolderMode::Move, &host).unwrap();
+    let seen = host.seen();
+    assert_eq!(seen.settings.workspace, Some(join(&r, "moved")));
+    assert_eq!(seen.jobs[0].cwd, join(&r, "moved"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_the_progress_carries_the_spelling_the_change_was_asked_with() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    let changes = Arc::new(FolderChanges::default());
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let mut host = Fake::default();
+    let (asked, seen) = (Arc::clone(&changes), Arc::clone(&shown));
+    host.on_journal = Some(Box::new(move |_| {
+        seen.lock().unwrap().extend(asked.progress());
+    }));
+    changes
+        .run(&req(&via, &join(&r, "moved"), FolderMode::Move), &host)
+        .unwrap();
+    let shown = shown.lock().unwrap();
+    assert!(!shown.is_empty());
+    assert!(
+        shown.iter().all(|p| p.typed == via && p.from == real),
+        "{shown:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_agent_folder_a_link_that_leads_elsewhere_after_the_checks_changes_nothing() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (real, via) = linked_project(&r);
+    fs::create_dir_all(join(&r, "other/app")).unwrap();
+    let mut host = Fake::default();
+    let (at, elsewhere) = (join(&r, "via"), join(&r, "other"));
+    host.lanes = Some(Box::new(move || {
+        fs::remove_file(&at)?;
+        link(&elsewhere, &at);
+        Ok(Vec::new())
+    }));
+    let refused = run(&via, &join(&r, "moved"), FolderMode::Move, &host);
+    matches(refused.err(), "moved while it was being checked");
+    assert!(exists(&real) && !exists(&join(&r, "moved")));
+}
+
+/// A move across volumes, with `meddle` run on the old folder once LUCID uses the new one.
+#[cfg(unix)]
+fn moved_by_copy(meddle: impl Fn(&str) + Send + Sync + 'static) -> (Tmp, String, FolderChangeView) {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let from = join(&r, "app");
+    put(&from, "note.txt", "aaaa");
+    let mut host = Fake::default();
+    host.rename = Some(across_volumes());
+    let old = from.clone();
+    host.on_journal = Some(Box::new(move |j| {
+        if j.is_some_and(|j| j.phase == JournalPhase::Committed) {
+            meddle(&old);
+        }
+    }));
+    let done = run(&from, &join(&r, "vol/app"), FolderMode::Move, &host).unwrap();
+    (t, from, done)
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_file_changed_with_its_size_and_time_put_back_keeps_the_old_folder() {
+    let (_t, from, done) = moved_by_copy(|old| {
+        let file = join(old, "note.txt");
+        let was = fs::metadata(&file).unwrap().modified().unwrap();
+        // The metadata's own change time moves on; wait for a clock that can show it.
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&file, "bbbb").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(was)
+            .unwrap();
+    });
+    assert_eq!(read(&from, "note.txt"), "bbbb");
+    matches(done.leftover, "changed while it was copied");
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_file_newer_than_the_copy_is_said_to_be_only_in_the_old_folder() {
+    let (_t, from, done) =
+        moved_by_copy(|old| fs::write(join(old, "note.txt"), "newer text").unwrap());
+    matches(done.leftover, &format!("only in {from}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_file_with_two_names_is_deleted_whole_by_a_move_by_copy() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let from = join(&r, "app");
+    put(&from, "a.txt", "once");
+    fs::hard_link(join(&from, "a.txt"), join(&from, "b.txt")).unwrap();
+    let mut host = Fake::default();
+    host.rename = Some(across_volumes());
+    let done = run(&from, &join(&r, "vol/app"), FolderMode::Move, &host).unwrap();
+    assert_eq!(done.leftover, None);
+    assert!(!exists(&from));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_an_undone_move_by_rename_gives_back_the_empty_folder_the_user_chose() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (from, to) = (join(&r, "app"), join(&r, "empty"));
+    put(&from, "AGENTS.md", "x");
+    fs::create_dir(&to).unwrap();
+    let mut host = Fake::default();
+    host.faults = vec![Fault::StateWrite];
+    assert!(run(&from, &to, FolderMode::Move, &host).is_err());
+    assert!(Path::new(&to).is_dir() && exists(&join(&from, "AGENTS.md")));
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_folder_holding_a_file_with_lucids_mark_name_copies_it() {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (from, to) = (join(&r, "app"), join(&r, "copy"));
+    put(&from, ".lucid-folder-change", "mine");
+    run(&from, &to, FolderMode::Copy, &Fake::default()).unwrap();
+    assert_eq!(read(&to, ".lucid-folder-change"), "mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_file_lucid_cannot_read_is_reported_with_its_reason_not_as_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let from = join(&r, "app");
+    put(&from, "locked.txt", "x");
+    fs::set_permissions(join(&from, "locked.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(join(&from, "locked.txt")).is_ok() {
+        return; // root reads anything
+    }
+    let why =
+        run(&from, &join(&r, "copy"), FolderMode::Copy, &Fake::default()).expect_err("refused");
+    assert!(why.contains("EACCES"), "{why}");
+    assert!(!why.contains("changed while"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_link_or_a_pipe_in_the_journals_place_is_not_read() {
+    let t = tmp();
+    let r = s(t.path());
+    let real = join(&r, "real.json");
+    write_folder_journal(
+        Some(&journal("/a", "/b", FolderMode::Move, JournalPhase::Commit)),
+        Path::new(&real),
+    )
+    .unwrap();
+    link(&real, &join(&r, "j.json"));
+    let pipe = join(&r, "p.json");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    for file in [join(&r, "j.json"), pipe] {
+        assert!(read_folder_journal(Path::new(&file)).is_err(), "{file}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_writing_the_journal_never_follows_a_link_at_its_temp_name() {
+    let t = tmp();
+    let r = s(t.path());
+    let file = join(&r, "j.json");
+    put(&r, "other.txt", "keep");
+    link(&join(&r, "other.txt"), &format!("{file}.lucid-tmp"));
+    let j = journal("/a", "/b", FolderMode::Move, JournalPhase::Commit);
+    write_folder_journal(Some(&j), Path::new(&file)).unwrap();
+    assert_eq!(read(&r, "other.txt"), "keep");
+    assert_eq!(
+        read_folder_journal(Path::new(&file)).unwrap().unwrap().from,
+        "/a"
+    );
+}
+
+#[test]
+fn ts_agent_folder_paths_an_unreadable_journal_is_kept_beside_itself() {
+    let t = tmp();
+    let file = join(&s(t.path()), "folder-change.json");
+    fs::write(&file, "{\"v\":2}").unwrap();
+    let aside = set_folder_journal_aside(Path::new(&file)).unwrap();
+    assert!(!exists(&file));
+    assert_eq!(fs::read_to_string(&aside).unwrap(), "{\"v\":2}");
+    assert!(s(&aside).starts_with(&format!("{file}.unread-")));
+}
+
+#[cfg(unix)]
+fn now_ms() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    u64::try_from(since.as_millis()).unwrap()
+}
+
+/// An unfinished move of `{r}/old` to `{r}/new`: only the new folder is there.
+#[cfg(unix)]
+fn unfinished_move(tmp: &Tmp) -> (String, String, FolderJournal) {
+    let r = real_dir(&s(tmp.path()));
+    let (old, new) = (join(&r, "old"), join(&r, "new"));
+    put(&new, "AGENTS.md", "x");
+    let j = journal(&old, &new, FolderMode::Move, JournalPhase::Renaming);
+    (old, new, j)
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_point_at_the_folder_the_agent_uses_settles_the_record() {
+    let t = tmp();
+    let (_, new, j) = unfinished_move(&t);
+    let host = Fake::default().journal(j);
+    let done = run(&new, &new, FolderMode::Point, &host).unwrap();
+    assert_eq!(done.path, new);
+    assert_eq!(host.seen().journal, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_point_at_on_that_agent_settles_an_unfinished_change_and_later_changes_run()
+{
+    let t = tmp();
+    let (old, new, j) = unfinished_move(&t);
+    let host = Fake::default().journal(j);
+    let other = join(&real_dir(&s(t.path())), "other");
+    put(&other, "AGENTS.md", "x");
+    let refused = run(&other, &format!("{other}-2"), FolderMode::Move, &host);
+    matches(refused.err(), "is not finished yet");
+    let refused = run(&other, &new, FolderMode::Point, &host);
+    matches(refused.err(), "choose Point at on that Agent");
+    assert!(host.seen().journal.is_some());
+    run(&old, &new, FolderMode::Point, &host).unwrap();
+    assert_eq!(host.seen().journal, None);
+    run(&other, &format!("{other}-2"), FolderMode::Move, &host).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_point_at_that_is_refused_leaves_the_record() {
+    let t = tmp();
+    let (old, new, j) = unfinished_move(&t);
+    let host = Fake::default().journal(j.clone());
+    assert!(run(&old, &format!("{new}-gone"), FolderMode::Point, &host).is_err());
+    assert_eq!(host.seen().journal, Some(j.clone()));
+    // The Agent's own folder that is gone settles nothing either.
+    assert!(run(&old, &old, FolderMode::Point, &host).is_err());
+    assert_eq!(host.seen().journal, Some(j));
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_change_another_lucid_still_runs_is_not_settled_from_here() {
+    let t = tmp();
+    let (old, new, mut j) = unfinished_move(&t);
+    // A running process, and no start time: the pid alone counts.
+    let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+    j.pid = Some(other.id());
+    j.at = now_ms();
+    let host = Fake::default().journal(j.clone());
+    matches(
+        run(&new, &new, FolderMode::Point, &host).err(),
+        "Another LUCID",
+    );
+    matches(
+        run(&old, &new, FolderMode::Point, &host).err(),
+        "Another LUCID",
+    );
+    assert_eq!(host.seen().journal, Some(j));
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_point_at_is_the_way_out_of_a_journal_lucid_cannot_read() {
+    let t = tmp();
+    let (old, new, _) = unfinished_move(&t);
+    let mut host = Fake::default();
+    host.faults = vec![Fault::JournalUnreadable];
+    let refused = run(&new, &format!("{new}-2"), FolderMode::Copy, &host);
+    matches(refused.err(), "Choose Point at");
+    assert_eq!(host.seen().phases, Vec::<String>::new());
+    run(&old, &new, FolderMode::Point, &host).unwrap();
+    assert_eq!(host.seen().phases, ["aside"]);
+    run(&new, &new, FolderMode::Point, &host).unwrap();
+    assert_eq!(host.seen().phases, ["aside", "aside"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ts_agent_folder_paths_a_journal_from_before_this_machine_started_has_no_running_owner() {
+    let t = tmp();
+    let (old, new, mut j) = unfinished_move(&t);
+    // Pid 1 runs; the record is from before it did.
+    (j.pid, j.at) = (Some(1), 1);
+    let host = Fake::default().journal(j.clone());
+    let answer = restart(&host).expect("answered");
+    assert!(
+        !format!("{answer:?}").contains("left that change alone"),
+        "{answer:?}"
+    );
+    assert_eq!(host.seen().journal, None);
+    // With a start time, that decides: another one is another process.
+    let mut reused = j.clone();
+    reused.pid_started_at = Some(5);
+    reused.at = now_ms();
+    let host = Fake::default().journal(reused);
+    let answer = restart(&host).expect("answered");
+    assert!(
+        !format!("{answer:?}").contains("another LUCID"),
+        "{answer:?}"
+    );
+    assert_eq!(host.seen().journal, None);
+    // Written after the start, the same pid owns it.
+    j.at = now_ms();
+    let host = Fake::default().journal(j.clone());
+    run(&old, &new, FolderMode::Point, &host).expect_err("owned");
+    assert_eq!(host.seen().journal, Some(j));
+}
+
+#[test]
+fn ts_agent_folder_paths_the_journal_lives_in_the_data_root_and_an_old_one_is_only_named() {
+    let t = tmp();
+    let home = s(t.path());
+    let data = join(&home, "data");
+    assert_eq!(
+        folder_journal_path(Path::new(&data)),
+        Path::new(&data).join("folder-change.json")
+    );
+    assert_eq!(old_journal_notice(Path::new(&home)), None);
+    put(&home, ".omp/lucid-folder-change.json", "{}");
+    matches(
+        old_journal_notice(Path::new(&home)),
+        "LUCID did not act on it",
+    );
+    assert_eq!(read(&home, ".omp/lucid-folder-change.json"), "{}");
+}
+
+/// A copy stopped by a kill, with `stage` set up beside `{r}/new`.
+#[cfg(unix)]
+fn recovered_with_stage(set_up: impl Fn(&str, &str)) -> (Tmp, String, String) {
+    let t = tmp();
+    let r = real_dir(&s(t.path()));
+    let (from, to) = (join(&r, "app"), join(&r, "new"));
+    put(&from, "a.txt", "a");
+    let stage = stage_for(&to);
+    set_up(&r, &stage);
+    let mut j = journal(&from, &to, FolderMode::Copy, JournalPhase::Copying);
+    (j.stage, j.id) = (Some(stage.clone()), Some("c1".to_owned()));
+    let host = Fake::default().journal(j);
+    let answer = restart(&host).expect("answered");
+    (t, stage, answer.done)
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_stage_that_is_a_link_to_a_marked_folder_is_not_touched() {
+    let (t, stage, done) = recovered_with_stage(|r, stage| {
+        put(r, "elsewhere/.lucid-folder-change", "c1");
+        put(r, "elsewhere/keep.txt", "k");
+        link(&join(r, "elsewhere"), stage);
+    });
+    assert!(done.contains(&stage), "{done}");
+    assert_eq!(read(&s(t.path()), "elsewhere/keep.txt"), "k");
+}
+
+#[cfg(unix)]
+#[test]
+fn ts_agent_folder_paths_a_mark_that_is_a_pipe_does_not_hold_recovery() {
+    let (_t, stage, done) = recovered_with_stage(|_, stage| {
+        fs::create_dir(stage).unwrap();
+        let mark = format!("{stage}/.lucid-folder-change");
+        assert!(Command::new("mkfifo").arg(mark).status().unwrap().success());
+    });
+    assert!(done.contains(&stage), "{done}");
 }
