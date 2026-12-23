@@ -23,9 +23,11 @@
 // commit c2d8cf9 exists solely because the broker resolved a DIFFERENT omp than the model list. One
 // resolver means that class of bug cannot come back.
 
-import { closeSync, existsSync, openSync, readSync, realpathSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, posix, win32 } from "node:path";
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { repoAsset } from "./repo_root.ts";
+import { headLength, startBunfig, StartFolderError, startTsconfig } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 /** Can this candidate actually be executed?
  *
@@ -88,6 +90,8 @@ export interface OmpResolution {
   /** Every candidate that was probed and REJECTED (ran and failed, or threw), in order. A timed-out
    *  candidate is deliberately NOT in here: it was never shown to be broken. */
   rejected: string[];
+  /** Why no candidate was tried at all: LUCID's start folder could not be made (ADR-0858). `bin` is then empty. */
+  reason?: string;
   /** Candidates that did not answer in time, in order. Reported so a slow machine is diagnosable. */
   timedOut: string[];
 }
@@ -210,8 +214,10 @@ export function isOmpSpawnFailure(e: unknown): boolean {
  *  engine prints `detail` at boot. NAMES every path tried, because the field report for the v2.0.0 EPERM
  *  bug lacked exactly that and cost a diagnosis cycle. */
 export function ompUnavailableReport(r: OmpResolution): { title: string; detail: string } {
+  const title = "LUCID cannot start its agent";
+  if (r.reason) return { title, detail: `${r.reason}\n\nCheck that you own this folder and can write to it, then restart LUCID.` };
   return {
-    title: "LUCID cannot start its agent",
+    title,
     detail: [
       "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one",
       "missing piece.",
@@ -238,11 +244,31 @@ export interface OmpLaunchDeps {
   /** The resolved target of a link, or null. */
   realpath(p: string): string | null;
   exists(p: string): boolean;
+  /** LUCID's empty bunfig.toml (start_folder.ts startBunfig). */
+  config: string;
+  /** Further flags for Bun, after the isolation flags. */
+  flags?: readonly string[];
 }
 
-/** Bun's flags that keep a process from reading the working folder's bunfig.toml and dotenv files. Bun does not parse
- *  quotes in BUN_OPTIONS, and the null device has no spaces in its name, so the same words work in either place. */
-export const OMP_BUN_ISOLATION = (platform: string): string[] => [`--config=${platform === "win32" ? "NUL" : "/dev/null"}`, "--no-env-file"];
+/** Bun's flags that keep a process from reading the working folder's bunfig.toml and dotenv files. `config`: LUCID's
+ *  empty bunfig.toml (start_folder.ts startBunfig). Bun does not start when that file is missing. */
+export const bunIsolation = (config: string): string[] => [`--config=${config}`, "--no-env-file"];
+
+/** P-SEC.STARTFOLDER1 (ADR-0858): Bun's flags for a LUCID script that starts in the user's folder: none of that folder's
+ *  bunfig.toml, dotenv files and tsconfig.json is read. */
+export const bunFlags = (): string[] => [...bunIsolation(startBunfig()), `--tsconfig-override=${startTsconfig()}`];
+
+/** P-SEC.STARTFOLDER1 (ADR-0858): from now on, a bun this process starts on `script` (a program re-entering itself) gets `flags`. */
+export function flagStartsOf(script: string, flags: readonly string[]): void {
+  const real = (p: unknown): unknown => { try { return typeof p === "string" ? realpathSync(p) : p; } catch { return p; } };
+  const entry = real(script);
+  const flagged = (cmd: unknown): unknown => Array.isArray(cmd) && cmd[0] === process.execPath && real(cmd[1]) === entry ? [cmd[0], ...flags, ...cmd.slice(1)] : cmd;
+  for (const name of ["spawn", "spawnSync"] as const) {
+    const start = Bun[name] as (...a: unknown[]) => unknown;
+    Object.assign(Bun, { [name]: (first: unknown, ...rest: unknown[]) => Array.isArray(first) ? start(flagged(first), ...rest)
+      : start(first && typeof first === "object" && "cmd" in first ? { ...first, cmd: flagged(first.cmd) } : first, ...rest) });
+  }
+}
 
 /** The script a Bun shim for omp runs, or null. Windows: `<dir>\bin\omp.exe` beside `omp.bunx`, whose UTF-16LE text
  *  starts with the script's path relative to `<dir>`, a closing quote, a NUL, then the runtime's name (`bun`). POSIX:
@@ -265,7 +291,8 @@ function ompShimScript(bin: string, d: OmpLaunchDeps): string | null {
 /** ompLaunchArgv on this machine. `bun` defaults to LUCID's bundled Bun (LUCID_BUN_BIN), else the Bun running this
  *  process. */
 export function ompLaunch(bin: string, bun: string | undefined = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined)): string[] {
-  return ompLaunchArgv(bin, {
+  const preload = repoAsset("harness", "omp", "start_preload.ts");
+  const argv = ompLaunchArgv(bin, {
     bun,
     platform: process.platform,
     readHead: (p) => {
@@ -278,7 +305,14 @@ export function ompLaunch(bin: string, bun: string | undefined = process.env.LUC
     },
     realpath: (p) => { try { return realpathSync(p); } catch { return null; } },
     exists: existsSync,
+    config: startBunfig(),
+    // ADR-0858: no tsconfig.json of the workspace in omp's worker threads; start_preload.ts covers what omp starts of itself.
+    flags: [`--tsconfig-override=${startTsconfig()}`, "--preload", preload],
   });
+  if (argv.length > 1) for (const [file, mode] of [[preload, constants.R_OK], ...(process.platform === "win32" ? [] : [[repoAsset("harness", "omp", "omp_bun"), constants.X_OK]])] as [string, number][]) {
+    try { accessSync(file, mode); } catch { throw new StartFolderError(`omp was not started. Install LUCID again: its file ${file} is missing or cannot be used.`); }
+  }
+  return argv;
 }
 
 /**
@@ -286,7 +320,7 @@ export function ompLaunch(bin: string, bun: string | undefined = process.env.LUC
  * omp's working folder, the agent's workspace, and Bun then loads that folder's `bunfig.toml` (a `preload` runs the
  * workspace's code inside omp, before any LUCID extension and with the session's secrets in its environment) and its
  * dotenv files. A shim cannot pass Bun flags, and BUN_OPTIONS would reach every program the agent starts (omp keeps
- * the other BUN_OPTIONS flags for its tool children), so LUCID runs `<bun> --config=<null device> --no-env-file
+ * the other BUN_OPTIONS flags for its tool children), so LUCID runs `<bun> --config=<LUCID's empty bunfig.toml> --no-env-file
  * <cli.js>` itself. omp still reads the workspace's `.env` on purpose (it fills only unset names); with
  * `--no-env-file` omp knows its launch environment and strips those values from its tool shells exactly.
  * A launcher it cannot read this way (no bundled Bun, not a Bun shim, a test double) starts as before: `[bin]`. Pure.
@@ -295,17 +329,16 @@ export function ompLaunchArgv(bin: string, d: OmpLaunchDeps): string[] {
   const p = d.platform === "win32" ? win32 : posix;
   if (!d.bun || !p.isAbsolute(d.bun) || !d.exists(d.bun)) return [bin];
   const script = ompShimScript(bin, d);
-  return script ? [d.bun, ...OMP_BUN_ISOLATION(d.platform), script] : [bin];
+  return script ? [d.bun, ...bunIsolation(d.config), ...(d.flags ?? []), script] : [bin];
 }
 
-/** The omp entry in a launch argv (the script after Bun's isolation flags, else the launcher itself): what the
- *  sandbox grants read access for, and what a lane runtime copy maps. */
-export function ompEntryOf(argv: readonly string[], platform: string): string {
-  const flags = OMP_BUN_ISOLATION(platform);
-  return argv[1] === flags[0] && argv[2] === flags[1] && argv[3] ? argv[3] : argv[0]!;
+/** The omp entry in a launch argv (the script after Bun's flags, else the launcher itself): what the sandbox grants
+ *  read access for, and what a lane runtime copy maps. */
+export function ompEntryOf(argv: readonly string[]): string {
+  return argv[ompHeadLength(argv) - 1]!;
 }
 
-/** How many leading argv entries start omp: 4 for a Bun launch, 1 for a launcher run as is. */
-export function ompHeadLength(argv: readonly string[], platform: string): number {
-  return ompEntryOf(argv, platform) === argv[0] ? 1 : 4;
+/** How many leading argv entries start omp: Bun, its flags and the script, or 1 for a launcher run as is. */
+export function ompHeadLength(argv: readonly string[]): number {
+  return 1 + headLength(argv.slice(1));
 }
