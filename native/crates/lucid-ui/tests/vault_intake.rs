@@ -13,8 +13,8 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::vault::intake::RequestDialog;
-use lucid_ui::shell::Shell;
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineReply, Requests};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{Palette, apply, palette};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
@@ -675,7 +675,8 @@ fn the_request_opens_over_the_conversation_and_over_settings() {
         let engine = FakeEngine::default();
         let mut h = shell("lucid-dark", WIDE, &engine, open);
         assert!(
-            h.query_by_label(lucid_ui::areas::vault::intake_view::TITLE).is_some(),
+            h.query_by_label(lucid_ui::areas::vault::intake_view::TITLE)
+                .is_some(),
             "dialog over {open:?}: {:?}",
             engine.calls()
         );

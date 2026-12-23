@@ -16,7 +16,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{AreaId, Method};
+use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastOpts;
 use support::{FakeEngine, NARROW, St, WIDE, fixture, harness, panel, show_card};

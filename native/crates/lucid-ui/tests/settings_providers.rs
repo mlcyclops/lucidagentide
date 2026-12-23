@@ -274,27 +274,88 @@ fn full() -> FakeEngine {
 #[test]
 fn every_provider_card_opens_in_settings_with_its_controls() {
     const CARDS: &[(&str, &str, &[&str])] = &[
-        ("providers", "OpenAI \u{b7} ChatGPT", &["OPENAI_API_KEY", "Connect via OAuth", "Connect with a device code", "Save"]),
-        ("providers", "Google \u{b7} Gemini", &["GEMINI_API_KEY", "Save"]),
-        ("providers", "Google \u{b7} Antigravity (AI Pro / Ultra)", &["Sign in with Antigravity CLI"]),
-        ("providers", "Google \u{b7} AI Ultra plan (pilot)", &["Sign in with Google (AI Ultra)"]),
-        ("providers", "Anthropic \u{b7} Claude", &["ANTHROPIC_API_KEY", "Connect via OAuth"]),
+        (
+            "providers",
+            "OpenAI \u{b7} ChatGPT",
+            &[
+                "OPENAI_API_KEY",
+                "Connect via OAuth",
+                "Connect with a device code",
+                "Save",
+            ],
+        ),
+        (
+            "providers",
+            "Google \u{b7} Gemini",
+            &["GEMINI_API_KEY", "Save"],
+        ),
+        (
+            "providers",
+            "Google \u{b7} Antigravity (AI Pro / Ultra)",
+            &["Sign in with Antigravity CLI"],
+        ),
+        (
+            "providers",
+            "Google \u{b7} AI Ultra plan (pilot)",
+            &["Sign in with Google (AI Ultra)"],
+        ),
+        (
+            "providers",
+            "Anthropic \u{b7} Claude",
+            &["ANTHROPIC_API_KEY", "Connect via OAuth"],
+        ),
         ("providers", "GitHub \u{b7} Copilot", &["Connect via OAuth"]),
-        ("providers", "Azure \u{b7} OpenAI", &[
-            "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_AUTH_MODE", "AZURE_OPENAI_CLIENT_ID",
-            "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_API_VERSION",
-            "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
-        ]),
-        ("providers", "Google Cloud \u{b7} Gemini Enterprise", &[
-            "GOOGLE_CLOUD_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
-            "GOOGLE_APPLICATION_CREDENTIALS", "NODE_EXTRA_CA_CERTS",
-        ]),
-        ("providers", "Perplexity \u{b7} Sonar", &["PERPLEXITY_API_KEY"]),
-        ("providers", "Amazon \u{b7} Bedrock", &["AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"]),
-        ("others", "OpenRouter", &["OPENROUTER_API_KEY", "Connect via OAuth"]),
+        (
+            "providers",
+            "Azure \u{b7} OpenAI",
+            &[
+                "AZURE_OPENAI_API_KEY",
+                "AZURE_OPENAI_AUTH_MODE",
+                "AZURE_OPENAI_CLIENT_ID",
+                "AZURE_OPENAI_RESOURCE_NAME",
+                "AZURE_OPENAI_BASE_URL",
+                "AZURE_OPENAI_API_VERSION",
+                "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+            ],
+        ),
+        (
+            "providers",
+            "Google Cloud \u{b7} Gemini Enterprise",
+            &[
+                "GOOGLE_CLOUD_API_KEY",
+                "GOOGLE_CLOUD_PROJECT",
+                "GOOGLE_CLOUD_LOCATION",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "NODE_EXTRA_CA_CERTS",
+            ],
+        ),
+        (
+            "providers",
+            "Perplexity \u{b7} Sonar",
+            &["PERPLEXITY_API_KEY"],
+        ),
+        (
+            "providers",
+            "Amazon \u{b7} Bedrock",
+            &[
+                "AWS_BEARER_TOKEN_BEDROCK",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_REGION",
+            ],
+        ),
+        (
+            "others",
+            "OpenRouter",
+            &["OPENROUTER_API_KEY", "Connect via OAuth"],
+        ),
         ("others", "DeepSeek", &["DEEPSEEK_API_KEY"]),
         ("others", "Moonshot \u{b7} Kimi", &["MOONSHOT_API_KEY"]),
-        ("others", "Alibaba \u{b7} Qwen", &["QWEN_PORTAL_API_KEY", "Connect via OAuth"]),
+        (
+            "others",
+            "Alibaba \u{b7} Qwen",
+            &["QWEN_PORTAL_API_KEY", "Connect via OAuth"],
+        ),
         ("others", "Z.AI \u{b7} GLM", &["ZAI_API_KEY"]),
         ("others", "MiniMax", &["MINIMAX_API_KEY"]),
         ("others", "Groq", &["GROQ_API_KEY"]),
@@ -338,7 +399,11 @@ fn open_shots(card: &str, tile: &str, name: &str) {
 
 #[test]
 fn evidence_provider_card_open() {
-    open_shots("providers", "OpenAI \u{b7} ChatGPT", "SETTINGS-003-openai-card");
+    open_shots(
+        "providers",
+        "OpenAI \u{b7} ChatGPT",
+        "SETTINGS-003-openai-card",
+    );
 }
 
 #[test]
