@@ -4,21 +4,18 @@
 //! The `others` card (`secOthers` in `desktop/renderer/app.ts`): "More providers", the
 //! third-party / non-U.S. list hidden behind a typed ACKNOWLEDGE gate. The flag lives in the
 //! engine (`/api/thirdparty-ack`, `desktop/settings_store.ts`), so it stays in step with the
-//! Provider Hub. Each provider is one summary line; its config body is the providers area's
-//! `provCard`.
+//! Provider Hub. The provider cards are the providers area's (`provCard`).
 
 use egui::{Color32, RichText, Ui};
 use lucid_ui_kit::widgets::{ToastOpts, button, one_line_label, text_field};
 use serde_json::json;
 
-use super::providers::{data, summary_row};
+use super::providers::data;
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, ready, s};
+use crate::areas::providers::hub::HubSectionKey;
+use crate::areas::providers::hub_ui::HubUi;
+use crate::areas::settings::fetch::{Call, Fetch, b, ready};
 use crate::areas::{AreaCtx, EngineCall};
-
-/// Voice and judgment providers ride the `others` plumbing but have their own cards
-/// (`HUB_NON_MODEL_EXCLUDE`).
-const NON_MODEL: [&str; 2] = ["elevenlabs", "typesafe"];
 
 /// The typed gate (`.china-unlock`): the prompt line, the field and the button, enabled only for
 /// the exact word (trimmed, as the original reads it). True when the button was clicked.
@@ -42,7 +39,7 @@ const PATH: &str = "/api/thirdparty-ack";
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Others {
         ack: Fetch::new(PATH),
-        auth: Fetch::new("/api/auth"),
+        hub: HubUi::new(),
         set: Call::default(),
         typed: String::new(),
         acked: None,
@@ -52,7 +49,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 #[derive(Debug)]
 struct Others {
     ack: Fetch,
-    auth: Fetch,
+    hub: HubUi,
     set: Call,
     typed: String,
     /// The flag after the last set (the set reply), ahead of a reload of `ack`.
@@ -119,21 +116,6 @@ impl Card for Others {
             }
         });
         ui.add_space(6.0);
-        let auth = self.auth.poll(ctx).clone();
-        if let Load::Ready(a) = &auth {
-            let list: Vec<_> = data(a)
-                .map_or(&[][..], |d| arr(d, "others"))
-                .iter()
-                .filter(|p| !NON_MODEL.contains(&s(p, "id")))
-                .collect();
-            if list.is_empty() {
-                one_line_label(ui, "none");
-            }
-            for p in list {
-                summary_row(ui, ctx, p);
-            }
-        } else {
-            ready(ui, &auth);
-        }
+        self.hub.embed(ui, ctx, HubSectionKey::Open);
     }
 }

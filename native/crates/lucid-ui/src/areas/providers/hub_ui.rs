@@ -1059,8 +1059,9 @@ impl HubUi {
         }
     }
 
-    /// Draws the hub.
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// What every frame of the hub does, drawn whole or embedded: lands replies, loads, runs
+    /// the sign-in poll and takes Escape. Returns the egui time.
+    fn tick(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> f64 {
         let now = ui.input(|i| i.time);
         let pass = ui.ctx().cumulative_pass_nr();
         // Drawn for the first time, or again after the user was elsewhere: what changed there
@@ -1096,6 +1097,12 @@ impl HubUi {
                 self.close_tile();
             }
         }
+        now
+    }
+
+    /// Draws the hub.
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = self.tick(ui, ctx);
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
 
@@ -1106,35 +1113,8 @@ impl HubUi {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                match &self.auth {
-                    Load::Idle | Load::Loading => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            one_line_label(ui, "Loading providers");
-                        });
-                        return;
-                    }
-                    Load::NotRunning => {
-                        one_line_label(ui, "The engine is not running, so providers cannot load.");
-                        if button(ui, "Retry").clicked() {
-                            self.auth = Load::Loading;
-                            self.load(ctx);
-                        }
-                        return;
-                    }
-                    Load::Failed(why) => {
-                        let why = why.clone();
-                        ui.label(
-                            RichText::new(format!("Couldn't load providers: {why}"))
-                                .color(col("red")),
-                        );
-                        if button(ui, "Retry").clicked() {
-                            self.auth = Load::Loading;
-                            self.load(ctx);
-                        }
-                        return;
-                    }
-                    Load::Ready(_) => {}
+                if !self.load_gate(ui, ctx) {
+                    return;
                 }
                 let Load::Ready(auth) = &self.auth else {
                     return;
@@ -1159,6 +1139,70 @@ impl HubUi {
                     self.act(ctx, a, now);
                 }
             });
+    }
+
+    /// The loading, not-running and failed states; true once the status is here.
+    fn load_gate(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        let p = ctx.palette();
+        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        let why = match &self.auth {
+            Load::Ready(_) => return true,
+            Load::Idle | Load::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    one_line_label(ui, "Loading providers");
+                });
+                return false;
+            }
+            Load::NotRunning => None,
+            Load::Failed(why) => Some(why.clone()),
+        };
+        match why {
+            None => {
+                one_line_label(ui, "The engine is not running, so providers cannot load.");
+            }
+            Some(why) => {
+                ui.label(
+                    RichText::new(format!("Couldn't load providers: {why}")).color(col("red")),
+                );
+            }
+        }
+        if button(ui, "Retry").clicked() {
+            self.auth = Load::Loading;
+            self.load(ctx);
+        }
+        false
+    }
+
+    /// The provider cards of one section, for the Settings cards that embed the hub
+    /// (`secProviders`, `secOthers`). The card owns the third-party gate: it asks for the Open
+    /// section only once acknowledged.
+    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, key: HubSectionKey) {
+        let now = self.tick(ui, ctx);
+        if !self.load_gate(ui, ctx) {
+            return;
+        }
+        let Load::Ready(auth) = &self.auth else {
+            return;
+        };
+        let sections = build_hub_sections(
+            Some(auth),
+            HubOpts {
+                third_party_ack: true,
+            },
+        );
+        let mut act = None;
+        if let Some(sec) = sections.iter().find(|s| s.key == key) {
+            self.tiles(ui, ctx, sec, &mut act);
+        }
+        if let Some(a) = act {
+            self.act(ctx, a, now);
+        }
+    }
+
+    /// Something outside the hub changed what it shows: read the engine again on the next frame.
+    pub(crate) fn invalidate(&mut self) {
+        self.last_pass = None;
     }
 
     /// The onboarding block (`openProviderHub` `onboardHtml`).
@@ -1376,8 +1420,19 @@ impl HubUi {
             });
             return;
         }
+        self.tiles(ui, ctx, sec, act);
+    }
+
+    fn tiles(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        sec: &HubSection,
+        act: &mut Option<Action>,
+    ) {
         if sec.providers.is_empty() {
-            ui.label(RichText::new("none available").color(col("txt-3")));
+            let c = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
+            ui.label(RichText::new("none available").color(c));
             return;
         }
         let avail = ui.available_width();

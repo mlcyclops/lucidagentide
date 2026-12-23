@@ -59,14 +59,16 @@ fn providers_lists_majors_with_status_and_custody() {
     h.run();
     for t in [
         "OpenAI \u{b7} ChatGPT",
-        "key \u{2022}\u{2022}9xQz",
-        "OAuth active",
-        "configured",
-        "not set",
         "Keys are encrypted by the OS vault (Linux Secret Service).",
     ] {
         assert!(has(&h, t), "{t}");
     }
+    // The card is the hub's collapsible provider card: its boxes are inside.
+    assert!(!has(&h, "OPENAI_API_KEY"), "collapsed by default");
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    assert!(has(&h, "OPENAI_API_KEY"));
+    assert!(h.query_by_label("Save").is_some());
     h.get_by_label("Open the Provider Hub").click();
     h.run();
     assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
@@ -136,10 +138,8 @@ fn more_providers_reveal_needs_the_exact_word() {
     h.run();
     h.run();
     let calls = h.state().engine.calls_to("/api/thirdparty-ack");
-    assert_eq!(
-        calls.last().and_then(|c| c.body.as_deref()),
-        Some(r#"{"acknowledge":true}"#)
-    );
+    let posted: Vec<&str> = calls.iter().filter_map(|c| c.body.as_deref()).collect();
+    assert_eq!(posted, [r#"{"acknowledge":true}"#]);
     assert!(is(&h, "OpenRouter"));
     assert!(is(&h, "DeepSeek"));
     assert!(!has(&h, "ElevenLabs"), "voice has its own card");
@@ -262,4 +262,86 @@ fn a_failed_relock_does_not_say_relocked() {
         .collect();
     assert_eq!(titles, ["Restricted-origin models not changed"]);
     assert!(has(&h, "3 China-origin model(s) are unlocked"));
+}
+
+/// The engine's whole provider table (`desktop/auth_status.ts` MAJORS and OTHERS, nothing set).
+fn full() -> FakeEngine {
+    engine("ack-open").get("/api/auth", &fixture("providers/auth-status-full.json"))
+}
+
+/// Every provider card of the Settings "Providers" and "More providers" cards, with the boxes and
+/// buttons it shows once opened (SETTINGS-003 to -034).
+#[test]
+fn every_provider_card_opens_in_settings_with_its_controls() {
+    const CARDS: &[(&str, &str, &[&str])] = &[
+        ("providers", "OpenAI \u{b7} ChatGPT", &["OPENAI_API_KEY", "Connect via OAuth", "Connect with a device code", "Save"]),
+        ("providers", "Google \u{b7} Gemini", &["GEMINI_API_KEY", "Save"]),
+        ("providers", "Google \u{b7} Antigravity (AI Pro / Ultra)", &["Sign in with Antigravity CLI"]),
+        ("providers", "Google \u{b7} AI Ultra plan (pilot)", &["Sign in with Google (AI Ultra)"]),
+        ("providers", "Anthropic \u{b7} Claude", &["ANTHROPIC_API_KEY", "Connect via OAuth"]),
+        ("providers", "GitHub \u{b7} Copilot", &["Connect via OAuth"]),
+        ("providers", "Azure \u{b7} OpenAI", &[
+            "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_AUTH_MODE", "AZURE_OPENAI_CLIENT_ID",
+            "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_API_VERSION",
+            "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+        ]),
+        ("providers", "Google Cloud \u{b7} Gemini Enterprise", &[
+            "GOOGLE_CLOUD_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+            "GOOGLE_APPLICATION_CREDENTIALS", "NODE_EXTRA_CA_CERTS",
+        ]),
+        ("providers", "Perplexity \u{b7} Sonar", &["PERPLEXITY_API_KEY"]),
+        ("providers", "Amazon \u{b7} Bedrock", &["AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"]),
+        ("others", "OpenRouter", &["OPENROUTER_API_KEY", "Connect via OAuth"]),
+        ("others", "DeepSeek", &["DEEPSEEK_API_KEY"]),
+        ("others", "Moonshot \u{b7} Kimi", &["MOONSHOT_API_KEY"]),
+        ("others", "Alibaba \u{b7} Qwen", &["QWEN_PORTAL_API_KEY", "Connect via OAuth"]),
+        ("others", "Z.AI \u{b7} GLM", &["ZAI_API_KEY"]),
+        ("others", "MiniMax", &["MINIMAX_API_KEY"]),
+        ("others", "Groq", &["GROQ_API_KEY"]),
+    ];
+    for &(card, name, controls) in CARDS {
+        let mut h = harness(lucid_dark(), WIDE, full(), |a| show_card(a, "models", card));
+        // The Azure resource placeholder has a U+2192 the current font lacks (tofu until the
+        // visual track's fonts land).
+        h.ctx
+            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        h.run();
+        h.get_by_label(name).click();
+        h.run();
+        for c in controls {
+            assert!(h.query_all_by_label(c).next().is_some(), "{name}: {c}");
+        }
+        assert!(!has(&h, "ElevenLabs"), "voice has its own card");
+    }
+}
+
+/// The open cards of the Settings lists, for the stills of rows SETTINGS-003 to -034.
+fn open_shots(card: &str, tile: &str, name: &str) {
+    let mut all = egui_kittest::SnapshotResults::default();
+    let themes: [(&'static Palette, &str); 2] = [(lucid_dark(), "dark"), (lucid_light(), "light")];
+    for (pal, tn) in themes {
+        for (size, wn) in [(WIDE, "wide"), (NARROW, "narrow")] {
+            let mut h = harness(pal, size, full(), |a| {
+                if wn == "narrow" {
+                    panel(a);
+                }
+                show_card(a, "models", card);
+            });
+            h.run();
+            h.get_by_label(tile).click();
+            h.run();
+            evidence(&mut h, &format!("{name}-lucid-{tn}-{wn}-after"));
+            all.extend(h.take_snapshot_results());
+        }
+    }
+}
+
+#[test]
+fn evidence_provider_card_open() {
+    open_shots("providers", "OpenAI \u{b7} ChatGPT", "SETTINGS-003-openai-card");
+}
+
+#[test]
+fn evidence_other_card_open() {
+    open_shots("others", "OpenRouter", "SETTINGS-028-openrouter-card");
 }
