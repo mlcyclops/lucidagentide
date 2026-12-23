@@ -768,6 +768,12 @@ impl Area for VaultArea {
             self.dest.ui(ui, ctx);
         });
         self.rotate_popover(&ectx, ctx);
+    }
+
+    /// The agent's secret request opens over whatever area is active (`secret_intake.ts`), so
+    /// it runs from the one slot the shell draws every frame. The dialog is a modal of its own:
+    /// nothing is laid out in the title bar.
+    fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.requests.ui(ui, ctx);
     }
 }

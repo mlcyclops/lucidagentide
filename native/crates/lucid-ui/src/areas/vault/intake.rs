@@ -558,9 +558,13 @@ impl RequestDialog {
 
     fn draw(&mut self, ectx: &Context, actx: &AreaCtx<'_>) -> Option<Act> {
         let o = self.open.as_mut()?;
+        let pass = ectx.cumulative_pass_nr();
+        ectx.data_mut(|d| d.insert_temp(open_mark(), pass));
         let fresh = std::mem::take(&mut o.fresh);
         // Esc closes an open select first, not the dialog.
-        let esc = ectx.input(|i| i.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ectx);
+        // Consumed: the cards under the dialog read the same key later in the frame.
+        let esc = !egui::Popup::is_any_open(ectx)
+            && ectx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         let mut act = esc.then_some(Act::Cancel);
         let muted = color(actx, "txt-3", ectx.global_style().visuals.weak_text_color());
         let red = color(actx, "red-txt", ectx.global_style().visuals.error_fg_color);
@@ -619,6 +623,15 @@ impl RequestDialog {
         // A key pressed before this dialog was ever on screen answers nothing.
         act.filter(|_| !fresh)
     }
+}
+
+fn open_mark() -> Id {
+    Id::unique("lucid-secret-intake-open")
+}
+
+/// Whether the dialog was drawn in this pass, so it covers the main area.
+pub(crate) fn request_open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(open_mark())) == Some(ctx.cumulative_pass_nr())
 }
 
 fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut Option<Act>) {

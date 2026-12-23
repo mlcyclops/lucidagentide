@@ -32,6 +32,20 @@ pub(crate) struct FakeEngine {
     pub(crate) calls: RefCell<Vec<EngineCall>>,
     /// `(method, path)` that are recorded and never answered, as a call still under way.
     pub(crate) silent: Vec<(Method, String)>,
+    /// `(method, path)` whose replies wait for [`FakeEngine::release`].
+    pub(crate) held: Vec<(Method, String)>,
+    /// The waiting replies.
+    pub(crate) waiting: Waiting,
+}
+
+/// Replies kept back by a held route.
+#[derive(Default)]
+pub(crate) struct Waiting(RefCell<Vec<(EngineReply, Result<String, EngineError>)>>);
+
+impl std::fmt::Debug for Waiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} waiting", self.0.borrow().len())
+    }
 }
 
 impl FakeEngine {
@@ -69,6 +83,20 @@ impl FakeEngine {
         self
     }
 
+    /// Keeps back the reply of `method path` until [`FakeEngine::release`].
+    #[must_use]
+    pub(crate) fn hold(mut self, method: Method, path: &str) -> Self {
+        self.held.push((method, path.to_owned()));
+        self
+    }
+
+    /// Answers every held call.
+    pub(crate) fn release(&self) {
+        for (reply, r) in self.waiting.0.take() {
+            reply(r);
+        }
+    }
+
     /// The calls made to `path`, in order.
     pub(crate) fn calls_to(&self, path: &str) -> Vec<EngineCall> {
         self.calls
@@ -95,8 +123,14 @@ impl Engine for FakeEngine {
             .silent
             .iter()
             .any(|(m, p)| *m == call.method && *p == call.path);
+        let held = self
+            .held
+            .iter()
+            .any(|(m, p)| *m == call.method && *p == call.path);
         self.calls.borrow_mut().push(call);
-        if !silent {
+        if held {
+            self.waiting.0.borrow_mut().push((reply, r));
+        } else if !silent {
             reply(r);
         }
     }
@@ -139,7 +173,8 @@ pub(crate) fn harness(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
-            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
+            let time = ui.input(|i| i.time);
+            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine).with_time(time);
             st.area.background(&ctx);
             if st.closed {
                 return;

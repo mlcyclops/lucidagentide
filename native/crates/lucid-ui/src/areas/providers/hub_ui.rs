@@ -6,6 +6,7 @@
 //! its key field (Save, Clear) and OAuth Connect / Log out. Engine replies land in an inbox behind
 //! an `Arc<Mutex<_>>` and are read on the next frame.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,7 +25,8 @@ use super::hub::{
     prov_hint, tile_badge,
 };
 use super::hub_accounts::{
-    Accounts, AcctAction, AcctEdit, accounts_block, accounts_from_json, field_hint, status_badges,
+    Accounts, AcctAction, AcctEdit, account_pill, accounts_block, accounts_from_json, field_hint,
+    status_badges,
 };
 use super::hub_signin::{
     ASKSAGE_ACTIVE, ASKSAGE_ADD_KEY, Baseline, Flow, FlowAction, POLL_EVERY_S, POLL_TRIES,
@@ -196,19 +198,23 @@ pub struct HubUi {
     ack: bool,
     ack_text: String,
     open_tile: Option<String>,
-    key_text: String,
+    /// Provider ids of the open rows of [`HubUi::embed`]; any number at once.
+    rows: BTreeSet<String>,
     inbox: Inbox,
     accounts: Accounts,
-    acct_edit: AcctEdit,
+    /// Account editor state, by provider id.
+    acct_edit: BTreeMap<String, AcctEdit>,
     asksage: Option<bool>,
     asksage_stale: bool,
     tokens: Option<Usage>,
     flow: Option<Flow>,
+    /// The sign-in id `flow` was started for; its provider's card draws the box.
+    flow_oauth: String,
     flow_text: String,
     poll: Option<Poll>,
     confirm_sign_out: bool,
-    /// Typed values of the open card's extra fields, by env; dropped once posted.
-    field_text: std::collections::BTreeMap<String, String>,
+    /// Typed values of the open cards' key and extra fields, by env; dropped once posted.
+    field_text: BTreeMap<String, String>,
     /// Sign-in attempt number. Bumped by every new sign-in and when the card closes, so a late
     /// reply of an older attempt (or of another provider's card) is dropped.
     attempt: u64,
@@ -224,7 +230,7 @@ impl std::fmt::Debug for HubUi {
             .field("auth", &self.auth)
             .field("ack", &self.ack)
             .field("open_tile", &self.open_tile)
-            .field("key_text", &Redacted(self.key_text.len()))
+            .field("rows", &self.rows)
             .field("acct_edit", &self.acct_edit)
             .field("flow", &self.flow)
             .field("flow_text", &Redacted(self.flow_text.len()))
@@ -280,18 +286,19 @@ impl HubUi {
             ack: false,
             ack_text: String::new(),
             open_tile: None,
-            key_text: String::new(),
+            rows: BTreeSet::new(),
             inbox: Arc::default(),
             accounts: Accounts::default(),
-            acct_edit: AcctEdit::default(),
+            acct_edit: BTreeMap::new(),
             asksage: None,
             asksage_stale: true,
             tokens: None,
             flow: None,
+            flow_oauth: String::new(),
             flow_text: String::new(),
             poll: None,
             confirm_sign_out: false,
-            field_text: std::collections::BTreeMap::new(),
+            field_text: BTreeMap::new(),
             attempt: 0,
             ack_seq: 0,
             last_pass: None,
@@ -507,6 +514,7 @@ impl HubUi {
         let gated = matches!(&self.auth, Load::Ready(a) if a.all().any(|p| p.risk_gated
             && (p.oauth_id == oauth_id || p.device_oauth_id.as_deref() == Some(oauth_id))));
         self.flow_text.clear();
+        oauth_id.clone_into(&mut self.flow_oauth);
         self.attempt += 1;
         let attempt = self.attempt;
         if gated {
@@ -669,7 +677,7 @@ impl HubUi {
                             old.all()
                                 .flat_map(|p| &p.fields)
                                 .find(|f| f.env == *env)
-                                .is_some_and(|f| f.secret || field_seed(f) != *text)
+                                .is_none_or(|f| f.secret || field_seed(f) != *text)
                         });
                     }
                     self.auth = Load::Ready(a);
@@ -1059,33 +1067,27 @@ impl HubUi {
         }
     }
 
-    /// Draws the hub.
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// What every frame of the hub does, drawn whole or embedded: lands replies, loads, runs
+    /// the sign-in poll and takes Escape. Returns the egui time.
+    fn tick(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> f64 {
         let now = ui.input(|i| i.time);
         let pass = ui.ctx().cumulative_pass_nr();
         // Drawn for the first time, or again after the user was elsewhere: what changed there
         // (a key, an account) shows now, as app.ts re-renders the hub on every open.
-        let back = self.last_pass.is_none_or(|p| pass > p + 1);
+        let back = if self.last_pass.is_none_or(|p| pass > p + 1) {
+            Back::Yes
+        } else {
+            Back::No
+        };
         self.last_pass = Some(pass);
-        if self.drain(ctx) || back {
-            self.load(ctx);
-        }
-        if let Some(p) = &mut self.poll {
-            if now >= p.next_at {
-                p.tries += 1;
-                p.next_at = now + POLL_EVERY_S;
-                if p.tries > POLL_TRIES {
-                    self.poll = None;
-                } else {
-                    self.poll_fetch(ctx);
-                }
-            }
+        self.step(ctx, now, back);
+        if self.poll.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) {
-            if self.acct_edit.has_open() {
-                self.acct_edit.close_open();
+            if self.acct_edit.values().any(AcctEdit::has_open) {
+                self.acct_edit.values_mut().for_each(AcctEdit::close_open);
             } else if self.flow.is_some() {
                 self.flow = None;
                 self.flow_text.clear();
@@ -1096,6 +1098,54 @@ impl HubUi {
                 self.close_tile();
             }
         }
+        now
+    }
+
+    /// Lands replies, reloads and runs the sign-in poll, drawn or not.
+    fn step(&mut self, ctx: &AreaCtx<'_>, now: f64, back: Back) {
+        if self.drain(ctx) || back == Back::Yes {
+            self.load(ctx);
+        }
+        let Some(p) = &mut self.poll else { return };
+        if now >= p.next_at {
+            p.tries += 1;
+            p.next_at = now + POLL_EVERY_S;
+            if p.tries > POLL_TRIES {
+                self.poll = None;
+            } else {
+                self.poll_fetch(ctx);
+            }
+        }
+    }
+
+    /// [`HubUi::step`] for a frame the hub is not drawn in (`Card::background`).
+    pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.step(ctx, ctx.time(), Back::No);
+    }
+
+    /// Whether a call, a sign-in poll or a sign-in box is still under way. Each call in flight
+    /// holds the inbox.
+    pub(crate) fn pending(&self) -> bool {
+        self.poll.is_some()
+            || self.flow.is_some()
+            || Arc::strong_count(&self.inbox) > 1
+            || !self
+                .inbox
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+    }
+
+    /// Drops what the user typed and did not send.
+    pub(crate) fn forget_typed(&mut self) {
+        self.field_text.clear();
+        self.acct_edit.clear();
+        self.ack_text.clear();
+    }
+
+    /// Draws the hub.
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = self.tick(ui, ctx);
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
 
@@ -1106,35 +1156,8 @@ impl HubUi {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                match &self.auth {
-                    Load::Idle | Load::Loading => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            one_line_label(ui, "Loading providers");
-                        });
-                        return;
-                    }
-                    Load::NotRunning => {
-                        one_line_label(ui, "The engine is not running, so providers cannot load.");
-                        if button(ui, "Retry").clicked() {
-                            self.auth = Load::Loading;
-                            self.load(ctx);
-                        }
-                        return;
-                    }
-                    Load::Failed(why) => {
-                        let why = why.clone();
-                        ui.label(
-                            RichText::new(format!("Couldn't load providers: {why}"))
-                                .color(col("red")),
-                        );
-                        if button(ui, "Retry").clicked() {
-                            self.auth = Load::Loading;
-                            self.load(ctx);
-                        }
-                        return;
-                    }
-                    Load::Ready(_) => {}
+                if !self.load_gate(ui, ctx) {
+                    return;
                 }
                 let Load::Ready(auth) = &self.auth else {
                     return;
@@ -1159,6 +1182,124 @@ impl HubUi {
                     self.act(ctx, a, now);
                 }
             });
+    }
+
+    /// The loading, not-running and failed states; true once the status is here.
+    fn load_gate(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        let p = ctx.palette();
+        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        let why = match &self.auth {
+            Load::Ready(_) => return true,
+            Load::Idle | Load::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    one_line_label(ui, "Loading providers");
+                });
+                return false;
+            }
+            Load::NotRunning => None,
+            Load::Failed(why) => Some(why.clone()),
+        };
+        match why {
+            None => {
+                one_line_label(ui, "The engine is not running, so providers cannot load.");
+            }
+            Some(why) => {
+                ui.label(
+                    RichText::new(format!("Couldn't load providers: {why}")).color(col("red")),
+                );
+            }
+        }
+        if button(ui, "Retry").clicked() {
+            self.auth = Load::Loading;
+            self.load(ctx);
+        }
+        false
+    }
+
+    /// One section's providers as full-width rows, several open at once, for the Settings cards
+    /// that show them (`secProviders`, `secOthers` and `provAccordion`). `head` draws what
+    /// stands above the rows, from the same status. The card owns the third-party gate: it asks
+    /// for the Open section only once acknowledged.
+    pub(crate) fn embed(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        key: HubSectionKey,
+        head: impl FnOnce(&mut Ui, &AuthStatus),
+    ) {
+        let now = self.tick(ui, ctx);
+        if !self.load_gate(ui, ctx) {
+            return;
+        }
+        let Load::Ready(auth) = &self.auth else {
+            return;
+        };
+        head(ui, auth);
+        let sections = build_hub_sections(
+            Some(auth),
+            HubOpts {
+                third_party_ack: true,
+            },
+        );
+        let mut act = None;
+        if let Some(sec) = sections.iter().find(|s| s.key == key) {
+            for hp in &sec.providers {
+                self.row(ui, ctx, hp, &mut act);
+                ui.add_space(GAP);
+            }
+        }
+        if let Some(a) = act {
+            self.act(ctx, a, now);
+        }
+    }
+
+    /// One row of [`HubUi::embed`]: the head with its status words, and the card when open.
+    fn row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, hp: &HubProvider, act: &mut Option<Action>) {
+        let Some(pa) = self.provider(&hp.id) else {
+            return;
+        };
+        let p = ctx.palette();
+        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        let open = if self.rows.contains(&hp.id) {
+            Open::Yes
+        } else {
+            Open::No
+        };
+        let pill = self.accounts.get(&hp.id).and_then(|a| account_pill(a));
+        Frame::new()
+            .fill(col("bg-2"))
+            .stroke(Stroke::new(1.0, col("line")))
+            .corner_radius(CornerRadius::same(11))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if row_head(ui, ctx, &pa, open, pill.as_deref()).clicked() {
+                    if open == Open::Yes {
+                        self.rows.remove(&hp.id);
+                    } else {
+                        self.rows.insert(hp.id.clone());
+                    }
+                }
+                if open == Open::Yes {
+                    // A text field reaches 3px above its row; keep it clear of the head.
+                    ui.add_space(4.0);
+                    ui.push_id(&hp.id, |ui| {
+                        self.card_body(ui, ctx, &pa, Badges::InHead, act);
+                    });
+                }
+            });
+    }
+
+    fn provider(&self, id: &str) -> Option<ProviderAuth> {
+        match &self.auth {
+            Load::Ready(a) => a.all().find(|x| x.id == id).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Something outside the hub changed what it shows: read the engine again on the next frame.
+    pub(crate) fn invalidate(&mut self) {
+        self.last_pass = None;
     }
 
     /// The onboarding block (`openProviderHub` `onboardHtml`).
@@ -1219,7 +1360,6 @@ impl HubUi {
 
     fn close_tile(&mut self) {
         self.open_tile = None;
-        self.key_text.clear();
         self.acct_edit.clear();
         self.flow = None;
         self.flow_text.clear();
@@ -1251,10 +1391,8 @@ impl HubUi {
             }
             Action::Relock => self.set_ack(ctx, Ack::Off),
             Action::Save(env) => {
-                let key = match self.field_text.remove(&env) {
-                    Some(v) => v.trim().to_owned(),
-                    None => std::mem::take(&mut self.key_text).trim().to_owned(),
-                };
+                let typed = self.field_text.remove(&env).unwrap_or_default();
+                let key = typed.trim().to_owned();
                 if key.is_empty() {
                     ctx.toast(
                         ToastOpts::new("Nothing to save", "Paste a key first.")
@@ -1376,8 +1514,19 @@ impl HubUi {
             });
             return;
         }
+        self.tiles(ui, ctx, sec, act);
+    }
+
+    fn tiles(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        sec: &HubSection,
+        act: &mut Option<Action>,
+    ) {
         if sec.providers.is_empty() {
-            ui.label(RichText::new("none available").color(col("txt-3")));
+            let c = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
+            ui.label(RichText::new("none available").color(c));
             return;
         }
         let avail = ui.available_width();
@@ -1421,7 +1570,6 @@ impl HubUi {
         flush(ui, &mut row, act);
     }
 
-    #[expect(clippy::too_many_lines, reason = "the card body, as provCard")]
     fn open_item(
         &mut self,
         ui: &mut Ui,
@@ -1432,36 +1580,58 @@ impl HubUi {
     ) {
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-        let Load::Ready(auth) = &self.auth else {
+        let Some(pa) = self.provider(&hp.id) else {
             return;
         };
-        let Some(pa): Option<ProviderAuth> = auth.all().find(|x| x.id == hp.id).cloned() else {
-            return;
-        };
-        let accts = self.accounts.get(&pa.id).cloned().unwrap_or_default();
-        let n_oauth = accts.iter().filter(|a| a.oauth).count();
+        let n_accts = self.accounts.get(&pa.id).map_or(0, Vec::len);
         Frame::new()
             .fill(col("bg-2"))
             .stroke(Stroke::new(1.0, col("accent")))
             .corner_radius(CornerRadius::same(11))
             .show(ui, |ui| {
                 ui.set_width(w);
-                if tile(ui, ctx, hp, w, Open::Yes, accts.len()).clicked() {
+                if tile(ui, ctx, hp, w, Open::Yes, n_accts).clicked() {
                     *act = Some(Action::Toggle(hp.id.clone()));
                 }
-                Frame::new()
+                self.card_body(ui, ctx, &pa, Badges::InBody, act);
+            });
+    }
+
+    /// The open card of one provider (`accountsBlock` and `provCard`).
+    #[expect(clippy::too_many_lines, reason = "the card body, as provCard")]
+    fn card_body(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        pa: &ProviderAuth,
+        badges: Badges,
+        act: &mut Option<Action>,
+    ) {
+        let p = ctx.palette();
+        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        let accts = self.accounts.get(&pa.id).cloned().unwrap_or_default();
+        let n_oauth = accts.iter().filter(|a| a.oauth).count();
+        Frame::new()
                     .inner_margin(Margin::symmetric(11, 8))
                     .show(ui, |ui| {
                         if let Some(h) = prov_hint(&pa.id) {
                             ui.add(egui::Label::new(RichText::new(h).size(12.0).color(col("txt-2"))).wrap());
                         }
-                        ui.horizontal(|ui| {
-                            for (text, ok) in status_badges(&pa) {
-                                let c = col(if ok { "green-txt" } else { "txt-3" });
-                                ui.label(RichText::new(text.to_uppercase()).size(9.5).color(c));
-                            }
-                        });
-                        if let Some(a) = accounts_block(ui, ctx, &pa, &accts, &mut self.acct_edit) {
+                        if badges == Badges::InBody {
+                            ui.horizontal(|ui| {
+                                for (text, ok) in status_badges(pa) {
+                                    let c = col(if ok { "green-txt" } else { "txt-3" });
+                                    ui.label(RichText::new(text.to_uppercase()).size(9.5).color(c));
+                                }
+                            });
+                        }
+                        if let Some(a) = accounts_block(
+                            ui,
+                            ctx,
+                            pa,
+                            &accts,
+                            self.acct_edit.entry(pa.id.clone()).or_default(),
+                        ) {
                             *act = Some(Action::Acct(pa.id.clone(), a));
                         }
                         if pa.id == "asksage" {
@@ -1492,7 +1662,7 @@ impl HubUi {
                                         *act = Some(Action::Logout(pa.oauth_id.clone()));
                                     }
                                 } else {
-                                    if button(ui, &connect_label(&pa)).clicked() {
+                                    if button(ui, &connect_label(pa)).clicked() {
                                         *act = Some(Action::Connect(pa.oauth_id.clone()));
                                     }
                                     if let Some(d) = &pa.device_oauth_id {
@@ -1503,15 +1673,17 @@ impl HubUi {
                                     }
                                 }
                             });
-                            if let Some(note) = failure_note(&pa, now_ms()) {
+                            if let Some(note) = failure_note(pa, now_ms()) {
                                 ui.add(egui::Label::new(RichText::new(note).size(12.0).color(col("red"))).wrap());
                             }
-                            if let Some(flow) = &mut self.flow {
+                            let mine = self.flow_oauth == pa.oauth_id
+                                || pa.device_oauth_id.as_ref() == Some(&self.flow_oauth);
+                            if let Some(flow) = self.flow.as_mut().filter(|_| mine) {
                                 let id = match flow {
                                     Flow::ShowCode { .. } => pa.device_oauth_id.clone().unwrap_or_default(),
                                     _ => pa.oauth_id.clone(),
                                 };
-                                if let Some(f) = flow_ui(ui, ctx, &pa, flow, &mut self.flow_text) {
+                                if let Some(f) = flow_ui(ui, ctx, pa, flow, &mut self.flow_text) {
                                     *act = Some(Action::Flow(id, f));
                                 }
                             }
@@ -1528,11 +1700,12 @@ impl HubUi {
                             } else {
                                 format!("Paste {}\u{2026}", pa.env)
                             };
+                            let draft = self.field_text.entry(pa.env.clone()).or_default();
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().text_edit_width =
                                     (ui.available_width() - 130.0).max(120.0);
-                                let r = secret_field(ui, &mut self.key_text, &pa.env);
-                                if self.key_text.is_empty() {
+                                let r = secret_field(ui, draft, &pa.env);
+                                if draft.is_empty() {
                                     ui.painter().text(
                                         r.rect.left_center() + vec2(6.0, 0.0),
                                         egui::Align2::LEFT_CENTER,
@@ -1595,7 +1768,6 @@ impl HubUi {
                             });
                         }
                     });
-            });
     }
 }
 
@@ -1620,6 +1792,20 @@ enum AckFrom {
 enum Open {
     Yes,
     No,
+}
+
+/// Whether this frame is the first after the hub was away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Back {
+    Yes,
+    No,
+}
+
+/// Where a card's status words are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Badges {
+    InBody,
+    InHead,
 }
 
 /// The acknowledgment to post.
@@ -1759,6 +1945,77 @@ fn tile(
     );
     if elided {
         resp.on_hover_text(hp.name.clone())
+    } else {
+        resp
+    }
+}
+
+/// Height of a Settings provider row's head.
+const ROW_H: f32 = 40.0;
+
+/// The head of a Settings provider row (`.prov-acc > summary`): chevron, the name on one
+/// ellipsized line, then the status words and the account pill. A button named after the
+/// provider; the words are labels of their own, which do not take the click.
+fn row_head(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    pa: &ProviderAuth,
+    open: Open,
+    pill: Option<&str>,
+) -> egui::Response {
+    let p = ctx.palette();
+    let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let enabled = resp.enabled();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &pa.name));
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(11), col("bg-3"));
+    }
+    let pad = 12.0;
+    let cy = rect.center().y;
+    ui.painter().text(
+        egui::pos2(rect.left() + pad, cy),
+        egui::Align2::LEFT_CENTER,
+        if open == Open::Yes { "v" } else { ">" },
+        FontId::proportional(14.0),
+        col("txt-3"),
+    );
+    let mut words: Vec<(String, &str)> = status_badges(pa)
+        .into_iter()
+        .map(|(t, ok)| (t, if ok { "green-txt" } else { "txt-3" }))
+        .collect();
+    words.extend(pill.map(|t| (t.to_owned(), "accent-2")));
+    let mut right = rect.right() - pad;
+    for (text, tone) in words.into_iter().rev() {
+        let job = RichText::new(text).size(11.0).color(col(tone));
+        let galley = egui::WidgetText::from(job.clone()).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        );
+        let at = egui::Rect::from_min_size(
+            egui::pos2(right - galley.size().x, cy - galley.size().y / 2.0),
+            galley.size(),
+        );
+        ui.put(at, egui::Label::new(job).selectable(false));
+        right = at.left() - 10.0;
+    }
+    let left = rect.left() + pad + 18.0;
+    let mut job = LayoutJob::single_section(
+        pa.name.clone(),
+        TextFormat::simple(FontId::proportional(13.5), col("txt")),
+    );
+    job.wrap.max_width = (right - left).max(10.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let name = ui.painter().layout_job(job);
+    let elided = name.elided;
+    ui.painter()
+        .galley(egui::pos2(left, cy - name.size().y / 2.0), name, col("txt"));
+    if elided {
+        resp.on_hover_text(pa.name.clone())
     } else {
         resp
     }

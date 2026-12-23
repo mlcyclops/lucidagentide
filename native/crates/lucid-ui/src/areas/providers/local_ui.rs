@@ -136,6 +136,8 @@ pub struct LocalScreen {
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
+    /// The egui pass the embedded card was last drawn in; a gap reads the engine again.
+    last_pass: Option<u64>,
 }
 
 impl Default for LocalScreen {
@@ -245,6 +247,7 @@ impl LocalScreen {
             confirms: Vec::new(),
             reconfirm: None,
             busy: None,
+            last_pass: None,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -977,18 +980,9 @@ impl LocalScreen {
         self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Add(def.clone()));
     }
 
-    /// Draws the card.
+    /// Draws the screen: its title over the scrolling card.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if self.list == Load::Idle {
-            self.load(ctx);
-        }
-        self.background(ctx);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.rekey = None;
-            self.rekey_text.0.clear();
-            self.confirms.clear();
-            self.reset_add();
-        }
+        self.tick(ui, ctx);
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
         ui.horizontal(|ui| {
@@ -1001,42 +995,76 @@ impl LocalScreen {
         let mut act = None;
         ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                match &self.list {
-                    Load::Idle | Load::Loading => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            one_line_label(ui, "Loading local providers");
-                        });
-                        return;
-                    }
-                    Load::NotRunning => {
-                        one_line_label(
-                            ui,
-                            "The engine is not running, so local providers cannot load.",
-                        );
-                        if button(ui, "Retry").clicked() {
-                            act = Some(Action::Retry);
-                        }
-                        return;
-                    }
-                    Load::Failed(why) => {
-                        ui.label(
-                            RichText::new(format!("Couldn't load local providers: {why}"))
-                                .color(col("red")),
-                        );
-                        if button(ui, "Retry").clicked() {
-                            act = Some(Action::Retry);
-                        }
-                        return;
-                    }
-                    Load::Ready(_) => {}
-                }
-                self.body(ui, ctx, &mut act);
-            });
+            .show(ui, |ui| self.content(ui, ctx, &mut act));
         if let Some(a) = act {
             self.act(ctx, a);
         }
+    }
+
+    /// The card without its title and scroll area, for the Settings "Local Providers" card
+    /// (`hydrateLocalProviders`). Drawn again after being away, it reads the engine again.
+    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self.last_pass.is_some_and(|p| pass > p + 1) {
+            self.load(ctx);
+        }
+        self.last_pass = Some(pass);
+        self.tick(ui, ctx);
+        let mut act = None;
+        self.content(ui, ctx, &mut act);
+        if let Some(a) = act {
+            self.act(ctx, a);
+        }
+    }
+
+    /// The first load, landed replies and Escape.
+    fn tick(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.list == Load::Idle {
+            self.load(ctx);
+        }
+        self.background(ctx);
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.rekey = None;
+            self.rekey_text.0.clear();
+            self.confirms.clear();
+            self.reset_add();
+        }
+    }
+
+    fn content(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {
+        let p = ctx.palette();
+        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        match &self.list {
+            Load::Idle | Load::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    one_line_label(ui, "Loading local providers");
+                });
+                return;
+            }
+            Load::NotRunning => {
+                one_line_label(
+                    ui,
+                    "The engine is not running, so local providers cannot load.",
+                );
+                if button(ui, "Retry").clicked() {
+                    *act = Some(Action::Retry);
+                }
+                return;
+            }
+            Load::Failed(why) => {
+                ui.label(
+                    RichText::new(format!("Couldn't load local providers: {why}"))
+                        .color(col("red")),
+                );
+                if button(ui, "Retry").clicked() {
+                    *act = Some(Action::Retry);
+                }
+                return;
+            }
+            Load::Ready(_) => {}
+        }
+        self.body(ui, ctx, act);
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {

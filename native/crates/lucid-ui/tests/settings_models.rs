@@ -16,7 +16,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{AreaId, Method};
+use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastOpts;
 use support::{FakeEngine, NARROW, St, WIDE, fixture, harness, panel, show_card};
@@ -376,12 +376,17 @@ fn subagents_select_and_clamp() {
 }
 
 #[test]
-fn local_providers_mount_opens_providers() {
+fn local_providers_card_lists_and_adds() {
     let mut h = open("localProviders", engine(), WIDE);
-    h.get_by_role_and_label(Role::Button, "Open Providers")
-        .click();
     h.run();
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
+    assert!(
+        h.query_by_label(lucid_ui::areas::providers::local_ui::INTRO)
+            .is_some(),
+        "the list is in the card"
+    );
+    h.get_by_label("Add a local provider").click();
+    h.run();
+    assert!(h.query_by_label("Add provider").is_some(), "add form open");
 }
 
 #[test]

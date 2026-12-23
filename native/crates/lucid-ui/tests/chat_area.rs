@@ -80,6 +80,8 @@ impl Engine for FakeEngine {
             "/api/sessions",
             "/api/session/busy",
             "/api/workspace",
+            // The vault area asks for a waiting secret request on every screen.
+            "/api/secret/pending",
         ]
         .contains(&call.path.as_str())
             || call.path.starts_with("/api/net-status")

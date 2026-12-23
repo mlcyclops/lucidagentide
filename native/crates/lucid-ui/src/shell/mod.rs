@@ -411,7 +411,8 @@ impl Shell {
             || self.floating.is_some()
             || self.prompt.is_some()
             || self.frame.search.is_open()
-            || self.mounts.about.is_open();
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
         // In front first, as Ask Lucid reads them.
