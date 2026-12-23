@@ -8,17 +8,31 @@ publish.workspace = true
 description = "Rust port of the LUCID desktop vault modules: credential vault and env plan, secret file fallback, Meeting Hub client, account switching, and the auth helpers."
 
 [dependencies]
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 getrandom.workspace = true
 hmac = "0.12"
 lucid-base.workspace = true
 lucid-policy.workspace = true
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 regex = "1"
 rusqlite.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
 url.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libloading = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+] }
 
 [lints]
 workspace = true
