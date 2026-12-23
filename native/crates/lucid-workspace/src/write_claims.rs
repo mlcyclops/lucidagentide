@@ -50,14 +50,15 @@ impl PathRules {
 /// [`PathRules::Windows`].
 // Belongs to desktop/checkout_owners.ts (`normalizeCheckoutPath`), which is not ported yet.
 pub fn normalize_checkout_path(p: &str, rules: PathRules) -> String {
-    let unc = p.starts_with(['/', '\\']) && p[1..].starts_with(['/', '\\']);
+    let is_sep = |c: char| c == '/' || c == '\\';
+    let unc = p.chars().take(2).filter(|&c| is_sep(c)).count() == 2;
     let mut s = String::with_capacity(p.len() + 1);
     if unc {
         s.push('/');
     }
     let mut after_sep = false;
     for c in p.chars() {
-        let sep = c == '/' || c == '\\';
+        let sep = is_sep(c);
         if !(sep && after_sep) {
             s.push(if sep { '/' } else { c });
         }
@@ -172,7 +173,8 @@ pub struct Held {
 #[must_use = "a held verdict must block the write"]
 #[expect(clippy::exhaustive_enums, reason = "held or not")]
 pub enum WriteVerdict {
-    /// Every file is claimed for the caller.
+    /// The write may run: every file is claimed for the caller, unless the caller's own turn ended
+    /// meanwhile, which leaves nothing claimed.
     Claimed,
     /// Another session holds one of them; nothing was claimed.
     Held(Held),

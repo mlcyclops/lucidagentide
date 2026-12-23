@@ -267,9 +267,8 @@ struct Invocation<'a> {
 }
 
 static MENTIONS_GIT: LazyLock<Regex> = LazyLock::new(|| {
-    let ws = &WS_CLASS[1..WS_CLASS.len() - 1];
     Regex::new(&format!(
-        r"(?:^|[{ws}/\\])(?i-u:git)(?-u:\.(?i:exe))?(?:{WS_CLASS}|$)"
+        r"(?:^|{WS_CLASS}|[/\\])(?i-u:git)(?-u:\.(?i:exe))?(?:{WS_CLASS}|$)"
     ))
     .expect("static pattern compiles")
 });
