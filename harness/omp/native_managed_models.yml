@@ -1,0 +1,8 @@
+# harness/omp/native_managed_models.yml - for a session whose models the organization or the AskSage lock decides (Rust
+# engine): omp sends text to no other model than the one LUCID set.
+retry:
+  modelFallback: false
+memory:
+  backend: "off"
+advisor:
+  enabled: false

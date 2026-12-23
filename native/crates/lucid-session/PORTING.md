@@ -241,7 +241,7 @@ The cases are a table, `diff/agent_turn_cases.json`, which both versions run aga
 
 | TS | Rust |
 | --- | --- |
-| `backend.prompt(text, onEvent)` | blocking `Turns::run(&client, Prompt, observer) -> TurnEnd`; events on the calling thread, in wire order |
+| `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
 | `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
 | `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
 | `cancel()` | `Turns::stop()` |
@@ -266,4 +266,4 @@ What holds:
 - An emoji cut between two pieces is held back until it is whole.
 - `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
 
-Left out: starting omp and opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
+Left out: opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.

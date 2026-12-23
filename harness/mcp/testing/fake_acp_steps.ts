@@ -64,7 +64,7 @@ function put(data: string | Uint8Array): void {
 
 export function stepsAgent(): (msg: Message) => Promise<void> {
   const script = JSON.parse(readFileSync(process.env.FAKE_ACP_STEPS!, "utf8")) as StepScript;
-  const side = !process.argv.includes("--append-system-prompt");
+  const side = !process.argv.some((a) => a.startsWith("--append-system-prompt"));
   const agent = side ? script.agent ?? {} : {};
   const trace = (o: object): void => appendFileSync(process.env.FAKE_ACP_TRACE!, JSON.stringify({ pid: process.pid, side, ...o }) + "\n");
   const env = Object.fromEntries(["LUCID_MODEL", "LUCID_IDENTITY", "LUCID_IDENTITY_SOURCE", "LUCID_REPO", "LUCID_JUDGE_LOCAL_PROVIDERS", "LUCID_JUDGE_BANS", "LUCID_VAULT_REDACT_NAMES"].map((k) => [k, process.env[k] ?? null]));

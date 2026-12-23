@@ -64,27 +64,31 @@ pub struct AcpSpawn {
     pub args: Vec<String>,
     /// Its working folder.
     pub cwd: PathBuf,
-    /// Variables added to this process's environment, for this child only.
+    /// Variables for this child only.
     pub env: Vec<(String, String)>,
+    /// Whether the child also gets this process's environment, under `env`. False: `env` is all.
+    pub inherit_env: bool,
     /// Windows: start the child without a console window.
     pub windows_hide: bool,
 }
 
 impl AcpSpawn {
-    /// A spawn with no extra environment and no console window.
+    /// A spawn with this process's environment and no console window.
     pub fn new(cmd: impl Into<String>, args: Vec<String>, cwd: impl Into<PathBuf>) -> Self {
         Self {
             cmd: cmd.into(),
             args,
             cwd: cwd.into(),
             env: Vec::new(),
+            inherit_env: true,
             windows_hide: true,
         }
     }
 
     /// The child's whole environment.
     fn full_env(&self) -> Vec<(OsString, OsString)> {
-        let mut env: HashMap<OsString, OsString> = std::env::vars_os().collect();
+        let inherited = self.inherit_env.then(std::env::vars_os);
+        let mut env: HashMap<OsString, OsString> = inherited.into_iter().flatten().collect();
         env.extend(
             self.env
                 .iter()
@@ -101,6 +105,7 @@ impl fmt::Debug for AcpSpawn {
             .field("args", &self.args.len())
             .field("cwd", &self.cwd)
             .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("inherit_env", &self.inherit_env)
             .field("windows_hide", &self.windows_hide)
             .finish()
     }

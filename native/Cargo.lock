@@ -2477,6 +2477,7 @@ dependencies = [
  "jiff",
  "lucid-base",
  "lucid-policy",
+ "lucid-vault",
  "regex",
  "serde_json",
  "url",
