@@ -6,6 +6,7 @@
 //! model reply is untrusted and an unknown or broken input is refused (AGENTS.md invariant 3).
 
 pub mod color;
+pub mod geom;
 mod jsnum;
 pub mod limits;
 pub mod types;
