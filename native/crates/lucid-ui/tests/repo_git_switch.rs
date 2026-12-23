@@ -49,6 +49,8 @@ struct World {
     recovery: Option<String>,
     /// Replies of these paths stay in `held`.
     hold: &'static [&'static str],
+    /// The body of `/api/recovery/resume`; `None` is no answer.
+    resume: Option<&'static str>,
 }
 
 struct Held(EngineReply);
@@ -76,6 +78,7 @@ impl Default for World {
             down: false,
             recovery: None,
             hold: &[],
+            resume: None,
         }
     }
 }
@@ -175,6 +178,7 @@ impl Engine for Fake {
                 "/api/fleet/spawn" => Some(w.spawn.to_owned()),
                 "/api/workspace" => Some(r#"{"ok":true,"data":{"current":"/work"}}"#.into()),
                 "/api/chat/status" => Some(w.chat_status.to_owned()),
+                "/api/recovery/resume" => w.resume.map(str::to_owned),
                 "/api/recovery/state" => w
                     .recovery
                     .as_ref()
@@ -191,7 +195,37 @@ impl Engine for Fake {
     }
 }
 
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 type Window = Harness<'static, Shell>;
+
+fn composer(h: &Window) -> String {
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .value()
+        .unwrap_or_default()
+}
+
+fn type_and_enter(h: &mut Window, text: &str) {
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    settle(h);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text(text);
+    settle(h);
+    h.key_press(Key::Enter);
+    settle(h);
+}
 
 fn window_at(fake: &Fake, theme: &str, size: Vec2) -> Window {
     let mut shell = Shell::new(Box::new(fake.clone()));
@@ -690,7 +724,59 @@ fn security_216_a_switch_already_out_keeps_its_hold_and_stops_the_restore() {
 fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
     let fake = Fake::with(|w| {
         w.recovery = Some(unclean());
+        w.resume = Some(r#"{"ok":true,"data":{"ok":true,"sessionId":"c"}}"#);
         w.down = true;
+    });
+    let mut h = window(&fake);
+    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    settle(&mut h);
+    let shot = std::env::temp_dir().join(format!("lucid-fixsec-{}.png", std::process::id()));
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\nabc").expect("temp image");
+    h.input_mut().dropped_files.push(Arc::new(Dropped(shot)));
+    settle(&mut h);
+    type_and_enter(&mut h, "hello");
+    assert!(has(&h, "the engine is not running"), "the send was refused");
+    lock(&fake.0).down = false;
+    settle(&mut h);
+    assert_eq!(fake.calls(RESUME).len(), 1);
+    settle(&mut h);
+    assert!(has(&h, "Answer of c"), "the restore succeeded");
+    assert_eq!(composer(&h), "hello", "the prompt is back in the composer");
+    assert!(h.query_by_label("Remove image").is_some(), "and its image");
+}
+
+#[test]
+fn security_216_a_prompt_typed_during_the_restore_stays_whether_it_succeeds_or_fails() {
+    for answer in [
+        r#"{"ok":true,"data":{"ok":true,"sessionId":"c"}}"#,
+        r#"{"ok":false,"data":null}"#,
+    ] {
+        let fake = Fake::with(|w| {
+            w.recovery = Some(unclean());
+            w.hold = &[RESUME];
+        });
+        let mut h = window(&fake);
+        h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+        settle(&mut h);
+        type_and_enter(&mut h, "hello");
+        assert_eq!(
+            fake.calls("/api/chat")
+                .iter()
+                .filter(|c| c.0 == "/api/chat")
+                .count(),
+            0
+        );
+        answer_held(&fake, answer);
+        settle(&mut h);
+        assert_eq!(composer(&h), "hello", "{answer}");
+    }
+}
+
+#[test]
+fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
+    let fake = Fake::with(|w| {
+        w.recovery = Some(unclean());
+        w.hold = &[RESUME];
     });
     let mut h = window(&fake);
     h.state_mut().set_nav(Nav::Main(AreaId::Chat));
@@ -701,10 +787,63 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
         .type_text("hello");
     settle(&mut h);
-    h.key_press(Key::Enter);
+    h.state_mut().set_nav(Nav::Main(AreaId::Settings));
     settle(&mut h);
-    assert!(has(&h, "the engine is not running"), "the send was refused");
-    lock(&fake.0).down = false;
+    h.get_by_label_contains("Workspace & profile").click();
     settle(&mut h);
-    assert_eq!(fake.calls(RESUME).len(), 1);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Workspace")
+        .click();
+    settle(&mut h);
+    for (field, button) in [("Folder path", "Open"), ("Clone a git repo", "Clone")] {
+        let input = |h: &Window| {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, field)
+                .focus();
+        };
+        input(&h);
+        settle(&mut h);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, field)
+            .type_text("/tmp/other");
+        settle(&mut h);
+        click(&mut h, button);
+    }
+    assert!(has(&h, RESTORING));
+    let posts: Vec<_> = fake
+        .calls("/api/workspace")
+        .into_iter()
+        .filter(|(_, body)| !body.is_empty())
+        .collect();
+    assert_eq!(posts, [], "no folder change");
+    answer_held(&fake, r#"{"ok":true,"data":{"ok":true,"sessionId":"c"}}"#);
+    settle(&mut h);
+    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    settle(&mut h);
+    assert_eq!(composer(&h), "hello");
+}
+
+#[test]
+fn security_216_no_session_is_deleted_while_the_previous_one_is_restored() {
+    let fake = Fake::with(|w| {
+        w.recovery = Some(unclean());
+        w.hold = &[RESUME];
+    });
+    let mut h = window(&fake);
+    h.get_by_label("Session: Review the release notes").hover();
+    settle(&mut h);
+    click(&mut h, "Delete session");
+    assert!(has(&h, RESTORING));
+    assert!(!has(&h, "Delete session?"));
+}
+
+#[test]
+fn a_transcript_page_that_is_never_answered_frees_send_and_offers_retry() {
+    let fake = Fake::with(|w| w.hold = &["/api/session?id=c&limit=400"]);
+    let mut h = window(&fake);
+    open(&mut h, "Port the sidebar");
+    assert!(has(&h, "Loading session"));
+    h.run_steps(200);
+    assert!(has(&h, "Couldn't load this session's transcript."));
+    h.get_by_label("Retry");
+    // The fake opens no stream, so the send ends at once: its notice shows it left the composer.
+    type_and_enter(&mut h, "hello");
+    assert!(has(&h, "the engine is not running"), "Send is free");
 }

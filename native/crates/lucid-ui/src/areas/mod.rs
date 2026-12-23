@@ -636,6 +636,19 @@ impl<'a> AreaCtx<'a> {
             .push(RecoveryMsg::Trigger(trigger, opts));
     }
 
+    /// Whether the startup recovery is restoring the previous session: nothing may then change
+    /// the folder or delete a session.
+    #[must_use]
+    pub fn restoring(&self) -> bool {
+        self.requests.restoring.get()
+    }
+
+    /// Starts or ends that hold (the startup recovery only).
+    #[expect(clippy::fn_params_excessive_bools, reason = "a flag being set")]
+    pub(crate) fn hold_restore(&self, on: bool) {
+        self.requests.restoring.set(on);
+    }
+
     /// The turn a recovery run served is no longer the one on screen (`hooks.alive()` false).
     pub fn recovery_moved_on(&self) {
         self.requests
@@ -946,6 +959,8 @@ pub struct Requests {
     dialogs: RefCell<Vec<(DialogTicket, FileDialog)>>,
     dialog_results: RefCell<BTreeMap<DialogTicket, FileDialogResult>>,
     recovery: RefCell<Vec<RecoveryMsg>>,
+    /// The startup recovery is restoring the previous session.
+    restoring: Cell<bool>,
 }
 
 impl Requests {

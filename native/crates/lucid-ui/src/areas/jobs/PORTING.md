@@ -141,3 +141,9 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
   output (`fixtures/lucid-ui/jobs/recovery/incidents.json`, from `export_incidents.ts`) in the dialog and copies it.
 - Up to five notices stack above the composer (the startup one, three others and "Some incident reports could
   not be read."), one line each, ellipsized with the whole text on hover.
+
+Holds and unsent prompts (stricter than the original, each with its test):
+
+- While the restore runs, Open and Clone in the Workspace card and Delete in the session list are refused with a toast (`security_216_the_folder_stays_while_the_previous_session_is_restored`, `security_216_no_session_is_deleted_while_the_previous_one_is_restored`).
+- A prompt that was not sent (engine not up, or refused) returns to the composer with its images, also when the thread changes before the status check answers (`security_216_a_prompt_that_never_left_does_not_cancel_the_restore`, `a_refused_prompt_survives_a_folder_change`).
+- A transcript page not answered in 30 s counts as failed: Retry shows and Send is free (`a_transcript_page_that_is_never_answered_frees_send_and_offers_retry`).

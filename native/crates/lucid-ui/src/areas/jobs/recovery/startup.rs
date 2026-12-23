@@ -105,7 +105,7 @@ impl Job {
 
 /// `data` of an answer the engine marked `ok`; `None` for a refusal, an error or any other shape.
 fn answer(r: Result<String, EngineError>) -> Option<Json> {
-    let mut j = lucid_api::parse_json(&r.ok()?).ok()?;
+    let mut j = lucid_base::json::parse(&r.ok()?).ok()?;
     if j.get("ok").and_then(Json::as_bool) != Some(true) {
         return None;
     }
@@ -114,7 +114,7 @@ fn answer(r: Result<String, EngineError>) -> Option<Json> {
 
 /// `data` of `/api/chat/status`, the one route here that answers without an `ok` (`dev.ts`).
 fn status_answer(r: Result<String, EngineError>) -> Option<Json> {
-    let mut j = lucid_api::parse_json(&r.ok()?).ok()?;
+    let mut j = lucid_base::json::parse(&r.ok()?).ok()?;
     if j.get("ok").is_some_and(|ok| ok != &Json::Bool(true)) {
         return None;
     }
@@ -286,6 +286,7 @@ impl RecoverySupervisor {
                 // Held from here: a prompt sent after the status was read would be stopped by the
                 // resume. One sent before says so itself ([`Thread::Used`]).
                 ctx.raise(ShellEvent::SessionSwitching);
+                ctx.hold_restore(true);
                 Startup::Turn {
                     slot: send(ctx, EngineCall::get("/api/chat/status")),
                     deadline: now + READ_TIMEOUT_MS,
@@ -325,6 +326,7 @@ impl RecoverySupervisor {
             None => None,
         };
         if running != Some(false) || self.thread == Thread::Used {
+            ctx.hold_restore(false);
             ctx.raise(ShellEvent::SessionKept);
         }
         match running {
@@ -367,6 +369,7 @@ impl RecoverySupervisor {
         {
             mark_seen(ctx, id);
         }
+        ctx.hold_restore(false);
         if d.get("ok").and_then(Json::as_bool) == Some(true) {
             let id = d
                 .get("sessionId")

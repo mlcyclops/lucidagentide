@@ -56,7 +56,7 @@ fn ack_refusal(reply: Result<String, EngineError>) -> Option<String> {
         Ok(body) => body,
         Err(e) => return Some(e.to_string()),
     };
-    let ok = lucid_api::parse_json(&body)
+    let ok = lucid_base::json::parse(&body)
         .ok()
         .and_then(|j| j.get("ok").and_then(Json::as_bool));
     (ok != Some(true)).then(|| "The engine's reply could not be read".to_owned())

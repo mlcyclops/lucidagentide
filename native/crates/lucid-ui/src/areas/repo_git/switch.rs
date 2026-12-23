@@ -157,7 +157,7 @@ enum Dialog {
     CannotCheck { id: String },
 }
 
-fn restoring_toast(ctx: &AreaCtx<'_>) {
+pub(super) fn restoring_toast(ctx: &AreaCtx<'_>) {
     ctx.toast(
         ToastOpts::new(
             "Sessions are busy",
