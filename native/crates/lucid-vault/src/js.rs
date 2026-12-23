@@ -86,7 +86,7 @@ fn fix_lone_surrogates(s: &str) -> String {
             Some(0xD800..=0xDBFF)
                 if matches!(rest.get(6..).and_then(escape_unit), Some(0xDC00..=0xDFFF)) =>
             {
-                (&rest[..12], 11)
+                (rest.get(..12).unwrap_or(rest), 11)
             }
             Some(0xD800..=0xDFFF) => ("\\ufffd", 5),
             _ => {

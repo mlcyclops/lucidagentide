@@ -672,6 +672,8 @@ fn char_auth_vault_debug_never_prints_a_token_blob() {
     s.rewrite(A, "sk-fake-PRINTME", 1.0);
     let shown = format!("{:?}", s.row(P).expect("row"));
     assert!(!shown.contains("PRINTME"), "{shown}");
+    let print = format!("{:?}", credential_snapshot(P, &s));
+    assert!(!print.contains("data_hash"), "{print}");
 }
 
 #[test]

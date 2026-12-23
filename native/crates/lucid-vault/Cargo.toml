@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Rust port of the LUCID desktop vault helpers (device code, market token, oauth failure, os_crypt seed, secret intake, vault hint)."
+description = "Rust port of the LUCID desktop vault modules: credential vault and env plan, secret file fallback, Meeting Hub client, account switching, and the auth helpers."
 
 [dependencies]
 base64 = "0.22"

@@ -470,7 +470,7 @@ pub fn enforce_one_active_oauth(
 }
 
 /// Enough of one OAuth row to tell which identity a later login wrote. No token, only a hash of it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
 pub struct OauthRowPrint {
     /// Primary key.
@@ -483,6 +483,17 @@ pub struct OauthRowPrint {
     pub data_hash: u64,
     /// `disabled_cause` is null.
     pub active: bool,
+}
+
+impl fmt::Debug for OauthRowPrint {
+    /// The hash of a token is never logged.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OauthRowPrint")
+            .field("id", &self.id)
+            .field("updated_at", &self.updated_at)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Every OAuth row of a provider, disabled or not. Empty on any failure.
