@@ -817,3 +817,31 @@ fn debug_output_does_not_print_prompts_commands_or_results() {
     let shown = format!("{g:?} {dispatch:?}");
     assert!(!shown.contains("SECRET"), "{shown}");
 }
+
+#[test]
+fn a_verdict_that_is_json_but_cannot_be_held_fails_every_check() {
+    let pass = r#"{"checks":[{"id":"k1","pass":true},{"id":"k2","pass":true}]}"#;
+    let inner = format!(r#"{{"checks":[{{"id":"k1","pass":false,"detail":{pass},"n":1e999}}]}}"#);
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let deep = inner.replace("1e999", &deep);
+    let first = format!(r#"{{"checks":[{{"id":"k1","pass":false,"n":1e999}}]}} then {pass}"#);
+    let surrogate = first.replace(r#""n":1e999"#, r#""n":1e999,"detail":"\ud83d""#);
+    for reply in [first, inner, deep, surrogate] {
+        for (id, verdict) in parse_check_verdict(&reply, &["k1", "k2"]) {
+            assert!(!verdict.passed, "{id}: {reply}");
+        }
+    }
+}
+
+#[test]
+fn debug_output_does_not_print_goal_text() {
+    let input = validate_goal_input(&json!({
+        "title": "SECRET", "criteria": ["SECRET"], "maxUsd": 20, "maxHours": 8
+    }))
+    .unwrap();
+    let shown = format!("{input:?}");
+    let mut goal = new_goal(input, "goal-1".to_owned(), &[], T0);
+    goal.blocked_reason = Some("SECRET".to_owned());
+    let shown = format!("{shown} {goal:?} {:?}", goal.criteria);
+    assert!(!shown.contains("SECRET"), "{shown}");
+}

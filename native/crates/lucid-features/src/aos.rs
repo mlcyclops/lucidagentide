@@ -23,6 +23,7 @@ use lucid_session::util::{
     collapse_ws, js_num, js_number, js_string, js_trim, len_utf16, slice_utf16, tail_utf16,
 };
 use serde::Serialize;
+use serde::de::IgnoredAny;
 use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
 
@@ -332,8 +333,8 @@ impl fmt::Debug for AosDispatch {
 /// How a dispatched turn ended: the reply, or why there is none.
 pub type AosTurnOutcome = Result<String, String>;
 
-/// One success criterion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One success criterion. `Debug` prints the text's length.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct AosCriterion {
     /// `c1`, `c2`, ...
     pub id: String,
@@ -341,6 +342,16 @@ pub struct AosCriterion {
     pub text: String,
     /// A person said it is met.
     pub met: bool,
+}
+
+impl fmt::Debug for AosCriterion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AosCriterion")
+            .field("id", &self.id)
+            .field("text_len", &self.text.len())
+            .field("met", &self.met)
+            .finish()
+    }
 }
 
 /// Both caps are required and positive.
@@ -401,8 +412,9 @@ impl Serialize for SpendLedger {
     }
 }
 
-/// The standing goal. Serializes to the file and wire shape; [`parse_goal`] is the way back.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The standing goal. Serializes to the file and wire shape; [`parse_goal`] is the way back. `Debug`
+/// prints no title or blocked reason.
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AosGoal {
     /// Its id.
@@ -427,6 +439,19 @@ pub struct AosGoal {
     /// When it last changed.
     #[serde(serialize_with = "number")]
     pub updated_at: f64,
+}
+
+impl fmt::Debug for AosGoal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AosGoal")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("criteria", &self.criteria)
+            .field("budget", &self.budget)
+            .field("spend", &self.spend)
+            .field("tasks", &self.tasks)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The engine's pulse.
@@ -529,8 +554,8 @@ pub fn agent_status(lane: &AosLaneInput, now: f64) -> AosAgentStatus {
     }
 }
 
-/// A validated goal request.
-#[derive(Debug, Clone, PartialEq)]
+/// A validated goal request. `Debug` prints no title or criterion.
+#[derive(Clone, PartialEq)]
 pub struct AosGoalInput {
     /// Title.
     pub title: String,
@@ -538,6 +563,15 @@ pub struct AosGoalInput {
     pub criteria: Vec<String>,
     /// Caps.
     pub budget: AosBudget,
+}
+
+impl fmt::Debug for AosGoalInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AosGoalInput")
+            .field("criteria", &self.criteria.len())
+            .field("budget", &self.budget)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `v.replace(/\s+/g, " ").trim()`, "" for anything but a string.
@@ -1241,7 +1275,8 @@ pub fn verify_prompt(task: &AosTask) -> String {
     )
 }
 
-/// The `checks` array of the first balanced JSON object in `text` that has one.
+/// The `checks` array of the first balanced JSON object in `text` that has one. `None` also when an
+/// object before it is JSON that cannot be held here.
 fn checks_array(text: &str) -> Option<Vec<Value>> {
     let mut budget = VERDICT_SCAN_BUDGET;
     for (i, _) in text.match_indices('{') {
@@ -1267,10 +1302,18 @@ fn checks_array(text: &str) -> Option<Vec<Value>> {
                         continue;
                     }
                     budget = budget.checked_sub(j - i)?;
-                    if let Some(Value::Object(mut o)) = parse_json(&text[i..=j])
-                        && let Some(Value::Array(checks)) = o.remove("checks")
-                    {
-                        return Some(checks);
+                    let object = &text[i..=j];
+                    match parse_json(object) {
+                        Some(mut o) => {
+                            if let Some(Value::Array(checks)) = o.get_mut("checks").map(Value::take)
+                            {
+                                return Some(checks);
+                            }
+                        }
+                        // JSON that `serde_json` cannot hold (a number beyond f64, nesting over 128).
+                        // TS may read a failing verdict here, so nothing later may answer for it.
+                        None if serde_json::from_str::<IgnoredAny>(object).is_ok() => return None,
+                        None => {}
                     }
                     break;
                 }
