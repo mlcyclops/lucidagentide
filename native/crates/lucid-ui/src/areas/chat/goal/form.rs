@@ -13,6 +13,7 @@ use lucid_jobs::loop_estimate::{
 };
 use lucid_models::model_pricing::{LedgerLike, PriceSource, assumed_cache_rate, price_for};
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, PANEL_TITLE, ROW_TITLE, SMALL, TITLE};
@@ -193,6 +194,10 @@ struct RunWith {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the form"
+)]
 pub(super) struct Form {
     pub(super) ask: Asker,
     guided: bool,
@@ -219,6 +224,20 @@ pub(super) struct Form {
     apply: Option<Apply>,
     focus: bool,
     closing: bool,
+}
+
+/// A dialog's title with its accent icon (`.goal-h-title`).
+pub(super) fn title(ui: &mut Ui, icon: &str, text: &str) {
+    let l = look(ui.ctx());
+    ui.spacing_mut().item_spacing.x = 8.0;
+    let (at, _) = ui.allocate_exact_size(egui::vec2(15.0, 20.0), egui::Sense::hover());
+    paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(at.center(), egui::Vec2::splat(15.0)),
+        icon,
+        l.accent_2,
+    );
+    TITLE.line_label(ui, text, l.txt);
 }
 
 /// The iteration cap of the field (`Math.min(20, Math.max(1, Number(v) || 6))`).
@@ -319,7 +338,7 @@ impl Form {
             focus: true,
             closing: false,
         };
-        f.history.load(&f.ask, ctx);
+        History::load(&f.ask, ctx);
         f.read_config(ctx);
         f.ask
             .data(ctx, EngineCall::get("/api/checker-model"), |f, d, _| {
@@ -483,8 +502,10 @@ impl Form {
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Launch> {
         let l = look(ui.ctx());
         ui.spacing_mut().item_spacing.y = 7.0;
+        // A focused field's edge is the accent, as `.prov-key:focus`.
+        ui.visuals_mut().selection.stroke.color = l.accent;
         ui.horizontal(|ui| {
-            TITLE.line_label(ui, "Run a goal loop", l.txt);
+            title(ui, "bolt", "Run a goal loop");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (label, tip) = if self.guided {
                     ("Advanced", "Advanced mode|Show every option on one screen, for power users. You can switch back to the guided walkthrough anytime.")
@@ -546,6 +567,7 @@ impl Form {
         );
         let b = Button::new("Pre-Flight Audit \u{b7} optional design & readiness check")
             .icon("shield")
+            .width(ui.available_width())
             .tip("Pre-Flight Audit|Pause and design the loop first: pick a scope, answer a few prompt-engineering questions, fold in user/engineer feedback and past-run history, and get a readiness-scored Loop Design you can adopt as the goal.");
         if ui.add(b).clicked() {
             self.preflight = Some(Preflight::open(&self.goal, &self.command, &self.ask, ctx));
@@ -554,6 +576,7 @@ impl Form {
         let r = ui.add(
             TextEdit::multiline(&mut self.goal)
                 .desired_rows(3)
+                .min_size(egui::vec2(0.0, 66.0))
                 .desired_width(f32::INFINITY)
                 .hint_text("e.g. Make all auth tests pass and fix any lint errors"),
         );
@@ -752,7 +775,6 @@ impl Form {
             ui,
             "Cap how many rounds it may take, and pick who grades each round. A cheaper checker keeps cost low.",
         );
-        let l = look(ui.ctx());
         ui.horizontal(|ui| {
             section(ui, "Max iterations");
             let r = ui.add(TextInput::new(&mut self.max, "Max iterations").width(80.0));
@@ -814,6 +836,12 @@ impl Form {
                 }
             }
         }
+        self.dial_ui(ui, ctx);
+    }
+
+    /// The per-command-type Speed/Risk dial (P-GOAL.13).
+    fn dial_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
         egui::CollapsingHeader::new("Speed vs risk \u{b7} per-command auto-run ceiling")
             .id_salt("goal-dial")
             .show(ui, |ui| {
@@ -930,7 +958,11 @@ impl Form {
                         ui.ctx().request_repaint();
                     }
                 }
-                if !last && ui.add(Button::new("Next").kind(ButtonKind::Ok)).clicked() {
+                if !last
+                    && ui
+                        .add(Button::new("Next").icon("chevron").kind(ButtonKind::Ok))
+                        .clicked()
+                {
                     if self.step == 1 && self.goal.trim().is_empty() {
                         warn(
                             ctx,
@@ -963,7 +995,8 @@ impl Form {
     }
 
     fn estimate(&self, ui: &mut Ui) {
-        let Some(maker) = self.maker() else { return };
+        // With no model known yet the list price of an unknown model stands in, as in the original.
+        let maker = self.maker().unwrap_or_default();
         #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "1..=20")]
         let max = iterations(&self.max) as f64;
         let checker = self.checker.ready().map_or(maker, |c| {
@@ -1015,7 +1048,11 @@ impl Form {
             &format!(
                 "Estimated run cost|Up to ~{} and ~{tokens} tokens: maker {} (~{per_maker}/iter), checker {} (~{per_checker}/iter). Priced with {priced}, after ~{:.0}% prompt-cache savings (about {} saved). This is a ceiling; a loop usually stops earlier the moment its condition holds.",
                 format_usd(cost.net),
-                wire::model_name(maker, ""),
+                if maker.is_empty() {
+                    "your model".to_owned()
+                } else {
+                    wire::model_name(maker, "")
+                },
                 wire::model_name(checker, ""),
                 rate * 100.0,
                 format_usd(cost.savings),
@@ -1134,7 +1171,7 @@ impl Form {
                 ),
                 Err(why) => warn(ctx, "Could not save", why),
             }
-            f.history.load_automations(&f.ask, ctx);
+            History::load_automations(&f.ask, ctx);
         });
     }
 }
@@ -1182,7 +1219,8 @@ fn persona_title(desc: &str, id: &str) -> String {
         return format!("Persona {id}");
     }
     if t.chars().count() > 36 {
-        t = t.chars().take(35).collect::<String>().trim_end().to_owned() + "\u{2026}";
+        let cut: String = t.chars().take(35).collect();
+        t = format!("{}\u{2026}", cut.trim_end());
     }
     let mut c = t.chars();
     c.next()

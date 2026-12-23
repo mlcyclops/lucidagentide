@@ -16,6 +16,7 @@ use lucid_ui::areas::{
     Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
 };
 use lucid_ui::shell::Shell;
+use serde_json::json;
 
 const SIZE: Vec2 = Vec2::new(1320.0, 860.0);
 
@@ -37,40 +38,40 @@ impl Fake {
     fn answer(self, path: &str, body: &str) -> Self {
         self.answers
             .lock()
-            .unwrap()
+            .expect("lock")
             .insert(path.to_owned(), body.to_owned());
         self
     }
 
     fn paths(&self) -> Vec<String> {
-        let calls = self.calls.lock().unwrap();
+        let calls = self.calls.lock().expect("lock");
         calls.iter().map(|c| c.path.clone()).collect()
     }
 
     fn body_of(&self, path: &str) -> serde_json::Value {
-        let calls = self.calls.lock().unwrap();
+        let calls = self.calls.lock().expect("lock");
         let call = calls
             .iter()
             .rev()
             .find(|c| c.path == path && c.body.is_some())
             .unwrap_or_else(|| panic!("no call to {path}"));
-        serde_json::from_str(call.body.as_deref().unwrap()).unwrap()
+        serde_json::from_str(call.body.as_deref().expect("a body")).expect("JSON")
     }
 
     fn stream_count(&self) -> usize {
-        self.streams.lock().unwrap().len()
+        self.streams.lock().expect("lock").len()
     }
 
     fn stream_at(&self, n: usize) -> (String, serde_json::Value, StreamSink) {
-        let (path, body, sink) = self.streams.lock().unwrap()[n].clone();
-        (path, serde_json::from_str(&body).unwrap(), sink)
+        let (path, body, sink) = self.streams.lock().expect("lock")[n].clone();
+        (path, serde_json::from_str(&body).expect("JSON"), sink)
     }
 }
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
-        let body = self.answers.lock().unwrap().get(&call.path).cloned();
-        self.calls.lock().unwrap().push(call);
+        let body = self.answers.lock().expect("lock").get(&call.path).cloned();
+        self.calls.lock().expect("lock").push(call);
         reply(body.ok_or(EngineError::NotStarted));
     }
 
@@ -82,7 +83,7 @@ impl Engine for Fake {
         let (stream, sink) = EngineStream::new();
         match call {
             StreamCall::Lines { path, body } => {
-                self.streams.lock().unwrap().push((path, body, sink));
+                self.streams.lock().expect("lock").push((path, body, sink));
             }
             _ => sink.finish(Err(EngineError::NotStarted)),
         }
@@ -129,7 +130,7 @@ fn open_advanced(h: &mut Harness<'static, Shell>) {
     press(h, "Advanced");
 }
 
-fn line(sink: &StreamSink, value: serde_json::Value) {
+fn line(sink: &StreamSink, value: &serde_json::Value) {
     sink.line(value.to_string());
 }
 
@@ -164,19 +165,18 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
     assert!(h.query_by_label("Run loop").is_none(), "the form closed");
     assert!(has(&h, "up to 6 iterations"));
 
-    use serde_json::json;
     line(
         &sink,
-        json!({"type":"goal-memory","path":".omp/loops/1-fix.md"}),
+        &json!({"type":"goal-memory","path":".omp/loops/1-fix.md"}),
     );
-    line(&sink, json!({"type":"goal-iter","n":1,"max":6}));
+    line(&sink, &json!({"type":"goal-iter","n":1,"max":6}));
     line(
         &sink,
-        json!({"type":"token","text":"Looking at the failure."}),
+        &json!({"type":"token","text":"Looking at the failure."}),
     );
     line(
         &sink,
-        json!({"type":"goal-check","n":1,"done":false,"reason":"2 tests fail"}),
+        &json!({"type":"goal-check","n":1,"done":false,"reason":"2 tests fail"}),
     );
     settle(&mut h);
     assert!(has(&h, "loop memory: .omp/loops/1-fix.md"));
@@ -190,11 +190,11 @@ fn a_run_streams_into_the_thread_in_order_and_settles() {
 
     line(
         &sink,
-        json!({"type":"goal-done","iters":1,"reason":"exit 0"}),
+        &json!({"type":"goal-done","iters":1,"reason":"exit 0"}),
     );
     line(
         &sink,
-        json!({"type":"goal-report","path":"r.md","summary":"1 iter","markdown":"Scoreboard text"}),
+        &json!({"type":"goal-report","path":"r.md","summary":"1 iter","markdown":"Scoreboard text"}),
     );
     sink.finish(Ok(()));
     settle(&mut h);

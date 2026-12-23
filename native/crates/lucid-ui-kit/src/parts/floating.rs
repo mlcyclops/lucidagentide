@@ -103,8 +103,12 @@ impl<'a> Dialog<'a> {
             .show(ctx, |ui| {
                 surface(ui, part, &part.rest, |ui| {
                     ui.set_width(width - part.margin().sum().x);
+                    let max = (window.height() * 0.86 - part.margin().sum().y).max(0.0);
+                    // Both bounds: a dialog that grew after its first frame (a read answered)
+                    // would otherwise stay as small as it opened and scroll.
                     ScrollArea::vertical()
-                        .max_height((window.height() * 0.86 - part.margin().sum().y).max(0.0))
+                        .max_height(max)
+                        .min_scrolled_height(max)
                         .auto_shrink([false, true])
                         .show(ui, add)
                         .inner

@@ -120,7 +120,7 @@ impl RunView {
                 }
             }
             ChatEvent::Tool { name, detail, .. } => {
-                self.line(Line::Act(phase_icon(&name), phase_for_tool(&name, &detail)))
+                self.line(Line::Act(phase_icon(&name), phase_for_tool(&name, &detail)));
             }
             ChatEvent::Subagent { agent, .. } => {
                 self.line(Line::Act("bolt", format!("Delegated to {agent}")));

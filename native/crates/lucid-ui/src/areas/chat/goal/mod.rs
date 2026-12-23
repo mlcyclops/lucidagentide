@@ -36,6 +36,7 @@ struct Launch {
 }
 
 /// The user's message of a loop (`addMessage("user", ...)` in `runGoalLoop`).
+#[expect(clippy::fn_params_excessive_bools, reason = "the TS `resume` flag")]
 fn user_line(verb: &str, resume: bool, goal: &str, command: &str, max: u64) -> String {
     let resume = if resume { " (resume)" } else { "" };
     let verify = if command.is_empty() {
@@ -119,11 +120,11 @@ impl Part {
                 continue;
             };
             match item {
-                StreamItem::Line(line) => match ChatEvent::parse(&line) {
+                StreamItem::Line(text) => match ChatEvent::parse(&text) {
                     Ok(e) => view.apply(e),
                     // A refusal answers with `{ ok: false, error }` instead of events.
                     Err(_) => {
-                        if let Some(why) = serde_json::from_str::<Json>(&line)
+                        if let Some(why) = serde_json::from_str::<Json>(&text)
                             .ok()
                             .and_then(|v| v["error"].as_str().map(str::to_owned))
                         {

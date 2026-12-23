@@ -9,12 +9,12 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::markdown::{self, Doc, prose::Ends};
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, IconButton, ListRow};
-use lucid_ui_kit::type_scale::{CAPTION, ROW_TITLE, SMALL, TITLE};
+use lucid_ui_kit::type_scale::{CAPTION, ROW_TITLE, SMALL};
 use lucid_ui_kit::widgets::format::age_str;
 use serde_json::{Value as Json, json};
 
 use super::super::transcript::prose;
-use super::form::{Asker, Fetch};
+use super::form::{Asker, Fetch, title};
 use super::wire::{self, ReportRow, Resumable, Stats};
 use super::{Launch, user_line, warn};
 use crate::areas::fleet::shots::automations::{Automation, list_label, parse_list};
@@ -75,7 +75,7 @@ fn failed(ui: &mut Ui, what: &str, why: &str) {
 }
 
 impl History {
-    pub(super) fn load(&mut self, ask: &Asker, ctx: &AreaCtx<'_>) {
+    pub(super) fn load(ask: &Asker, ctx: &AreaCtx<'_>) {
         ask.data(ctx, EngineCall::get("/api/goal/stats"), |f, d, _| {
             f.history.stats = Fetch::of(d, wire::stats);
         });
@@ -85,10 +85,10 @@ impl History {
         ask.data(ctx, EngineCall::get("/api/goal/resumable"), |f, d, _| {
             f.history.resumable = Fetch::of(d, wire::resumable);
         });
-        self.load_automations(ask, ctx);
+        Self::load_automations(ask, ctx);
     }
 
-    pub(super) fn load_automations(&self, ask: &Asker, ctx: &AreaCtx<'_>) {
+    pub(super) fn load_automations(ask: &Asker, ctx: &AreaCtx<'_>) {
         ask.send(ctx, EngineCall::get("/api/automations"), |r| {
             let saved = r.ok().and_then(|body| {
                 let list = parse_list(&body)?;
@@ -117,6 +117,10 @@ impl History {
     }
 
     /// Draws the sections; a loop to start when Resume or Run now was pressed.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether the history folds"
+    )]
     pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
@@ -134,6 +138,10 @@ impl History {
         launch
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether the history folds"
+    )]
     fn stats_ui(&mut self, ui: &mut Ui, folded: bool) {
         let s = match &self.stats {
             Fetch::Ready(s) if s.runs > 0 => s,
@@ -246,7 +254,7 @@ impl History {
                                     });
                                 }
                                 None => {
-                                    warn(ctx, "Could not open", "The report file wasn't found.")
+                                    warn(ctx, "Could not open", "The report file wasn't found.");
                                 }
                             }
                         });
@@ -313,7 +321,7 @@ impl History {
                 if let Err(why) = d {
                     warn(ctx, "Automation not changed", why);
                 }
-                f.history.load_automations(&f.ask, ctx);
+                History::load_automations(&f.ask, ctx);
             });
         };
         let mut out = None;
@@ -362,7 +370,7 @@ impl History {
             .show(egui, &mut open, |ui| {
                 let l = look(ui.ctx());
                 ui.horizontal(|ui| {
-                    TITLE.line_label(ui, "After-Action Report", l.txt);
+                    title(ui, "graph", "After-Action Report");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = ui.add(Button::new("Close")).clicked();
                     });

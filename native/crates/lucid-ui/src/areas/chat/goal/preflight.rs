@@ -9,11 +9,11 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::markdown::{self, Doc, prose::Ends};
 use lucid_ui_kit::parts::Dialog;
 use lucid_ui_kit::parts::{Button, ButtonKind};
-use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW_TITLE, TITLE};
+use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW_TITLE};
 use serde_json::json;
 
 use super::super::transcript::prose;
-use super::form::{Asker, Fetch, select};
+use super::form::{Asker, Fetch, select, title};
 use super::warn;
 use super::wire::{self, Audit, Choice};
 use crate::areas::{AreaCtx, EngineCall};
@@ -144,7 +144,7 @@ impl Preflight {
         Dialog::new(Id::unique("goal-preflight"), "Pre-Flight Audit")
             .width(640.0)
             .show(egui, &mut open, |ui| {
-                step = self.body(ui, max_budget, ask, ctx)
+                step = self.body(ui, max_budget, ask, ctx);
             });
         if open { step } else { Step::Closed }
     }
@@ -160,7 +160,7 @@ impl Preflight {
         let mut step = Step::Open;
         ui.spacing_mut().item_spacing.y = 7.0;
         ui.horizontal(|ui| {
-            TITLE.line_label(ui, "Pre-Flight Audit", l.txt);
+            title(ui, "shield", "Pre-Flight Audit");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(Button::new("Close")).clicked() {
                     step = Step::Closed;

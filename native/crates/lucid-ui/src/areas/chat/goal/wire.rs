@@ -146,7 +146,7 @@ pub(super) fn stats(v: &Json) -> Option<Stats> {
         .flatten()
         .map(|(k, n)| (k.clone(), n.as_u64().unwrap_or(0)))
         .collect();
-    by_type.sort_by(|a, b| b.1.cmp(&a.1));
+    by_type.sort_by_key(|a| std::cmp::Reverse(a.1));
     by_type.truncate(4);
     Some(Stats {
         runs: s["runs"].as_u64()?,
