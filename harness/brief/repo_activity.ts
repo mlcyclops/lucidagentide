@@ -107,7 +107,7 @@ export function plainReason(err: string, shown: string): string {
   if (/returned error: 30[12378]\b/.test(err)) return "the address redirects to another one, which LUCID does not follow";
   if (/^fatal: unable to get password from user/m.test(err)) return "the host asks for a login, and your git settings give none for it";
   const lines = err.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(remote|warning|hint):/i.test(l));
-  const line = lines.find((l) => /^(fatal|error|ssh):|permission denied|host key verification/i.test(l)) ?? lines[0] ?? "git gave no answer";
+  const line = lines.find((l) => /^(?:(?:fatal|error|ssh):|.*(?:permission denied|host key verification))/i.test(l)) ?? lines[0] ?? "git gave no answer";
   return line.replace(/^(?:fatal|error): (?:unable to access '\S*': )?/, "")
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+?(?=['"]?[:,.]?(?:\s|$))/gi, shown || "(address not shown)")
     .replace(/[^\s'"]*@(?=\S)/g, "").trim().slice(0, 160);

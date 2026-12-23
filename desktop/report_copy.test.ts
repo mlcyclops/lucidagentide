@@ -423,11 +423,11 @@ describe("files that are not regular files", () => {
     git(root, "init", "-q", d);
     git(d, "remote", "add", "origin", `${base}/w.git`);
     pipe(join(d, ".git", "shallow"));
-    const code = `let n = 0; setInterval(() => n++, 50); const m = await import(${JSON.stringify(join(import.meta.dir, "repo_collect.ts"))});
+    const code = `let n = 0; setInterval(() => n++, 50); const m = await import(process.env.TICK_MODULE);
       const t = performance.now(); let gap = 0, last = t; setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; }, 20);
-      await m.collectRepoActivity([{ path: ${JSON.stringify(d)} }], { fetch: true, prs: false, sinceDays: 7 }, () => {}); console.log("GAP", Math.round(gap)); process.exit(0);`;
+      await m.collectRepoActivity([{ path: process.env.TICK_REPO }], { fetch: true, prs: false, sinceDays: 7 }, () => {}); console.log("GAP", Math.round(gap)); process.exit(0);`;
     writeFileSync(join(root, "tick.ts"), code);
-    const p = Bun.spawn([process.execPath, join(root, "tick.ts")], { cwd: root, env, stdout: "pipe", stderr: "ignore", timeout: 50_000 });
+    const p = Bun.spawn([process.execPath, join(root, "tick.ts")], { cwd: root, env: { ...env, TICK_MODULE: join(import.meta.dir, "repo_collect.ts"), TICK_REPO: d }, stdout: "pipe", stderr: "ignore", timeout: 50_000 });
     const gap = Number(/GAP (\d+)/.exec(await new Response(p.stdout).text())?.[1]);
     expect(gap).toBeLessThan(3000);
   }, 60_000);

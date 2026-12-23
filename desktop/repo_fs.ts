@@ -45,7 +45,7 @@ const MAX_REPO_FILE = 64 * 1024 * 1024; // a packed-refs with half a million bra
  *  over MAX_REPO_FILE. Never waits for a pipe or a device. */
 export async function readRepoFile(p: string): Promise<string | null> {
   try {
-    const f = await open(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const f = await open(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0), 0o600);
     try {
       const st = await f.stat();
       return st.isFile() && st.size <= MAX_REPO_FILE ? await f.readFile("utf8") : null;

@@ -13,7 +13,7 @@
 // one written here, and fake `gh` and `ssh` programs on its PATH record how they were started.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderRepoActivityAnnex, type RepoActivity } from "../harness/brief/repo_activity.ts";
@@ -227,7 +227,8 @@ describe("report fetch over https", () => {
       const st = lstatSync(p);
       if (st.isSymbolicLink()) return `${rel} link ${readlinkSync(p)}`;
       if (st.isDirectory()) return `${rel} dir ${st.mode.toString(8)}`;
-      return `${rel} file ${st.mode.toString(8)} ${Bun.hash(readFileSync(p)).toString(16)}`;
+      const fd = openSync(p, "r");
+      try { return `${rel} file ${fstatSync(fd).mode.toString(8)} ${Bun.hash(readFileSync(fd)).toString(16)}`; } finally { closeSync(fd); }
     });
     const refs = git(work, "for-each-ref", "--format=%(refname) %(objectname)");
     const before = snap(join(work, ".git"));
