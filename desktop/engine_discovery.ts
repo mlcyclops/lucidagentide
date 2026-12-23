@@ -59,28 +59,15 @@ export function discoveryDir(env: Readonly<Record<string, string | undefined>>):
   return env.LUCID_DATA_ROOT || join(homedir(), ".omp");
 }
 
-/** The port the engine gives out when a program in front of it listens there and passes requests on to the engine's
- *  own (private) port, or null when nothing names one. The value is `handed` (given to the engine some other way),
- *  else LUCID_PUBLIC_PORT. With one, PORT must name a different port, the private one. A value that is no port and a
- *  PORT that does not fit throw. `env` loses the variable and its PORT names the public port. */
-export function takePublicPort(env: Record<string, string | undefined>, handed?: string): { publicPort: number; privatePort: number } | null {
-  const raw = handed ?? env.LUCID_PUBLIC_PORT;
-  delete env.LUCID_PUBLIC_PORT;
-  if (!raw) return null;
-  const publicPort = Number(raw);
-  if (!/^[0-9]+$/.test(raw) || publicPort < 1 || publicPort > 65535) throw new Error(`[engine] LUCID_PUBLIC_PORT is not a port: ${JSON.stringify(raw)}`);
-  if (!env.PORT) throw new Error("[engine] LUCID_PUBLIC_PORT needs PORT, the engine's own port");
-  const privatePort = Number(env.PORT);
-  if (privatePort === publicPort) throw new Error(`[engine] PORT and LUCID_PUBLIC_PORT are both ${publicPort}; the engine's own port must differ`);
+/** The engine's own port when a program in front of it listens on `publicPort`: the one PORT names (0 lets the system
+ *  pick one), which must differ; null when it listens on a socket file. `env` then names the public port, for the
+ *  programs the engine starts. */
+export function takeOwnPort(env: Record<string, string | undefined>, publicPort: number, onSocket: boolean): number | null {
+  const own = onSocket ? null : Number(env.PORT);
+  if (!onSocket && !env.PORT) throw new Error("[engine] a public port needs PORT, the engine's own port");
+  if (own === publicPort) throw new Error(`[engine] PORT and the public port are both ${publicPort}; the engine's own port must differ`);
   env.PORT = String(publicPort);
-  return { publicPort, privatePort };
-}
-
-/** The environment for an engine a launcher starts. The public port belongs to the program in front, which sets it
- *  itself, so a launcher does not pass one on. */
-export function engineStartEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
-  const { LUCID_PUBLIC_PORT: _, ...rest } = env;
-  return rest;
+  return own;
 }
 
 /** One file per given-out port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */

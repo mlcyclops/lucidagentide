@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The REAL engine (desktop/dev.ts) on a private port behind a plain TCP forwarder on the public one: everything it
-// gives out (child environment, discovery and endpoint files, the last-session file, the page's own address) must name
+// The REAL engine (desktop/dev.ts), told by its start line to listen on a socket file or on a private port, behind a
+// plain TCP forwarder on the public port: everything it gives out (child environment, discovery and endpoint files, the last-session file, the page's own address) must name
 // the public port, and calls back must arrive through the forwarder. The agent is the house fake ACP agent; its
 // "[drain]" prompt calls the engine back exactly as a lane's extension does. Home, data root and workspace are
 // temporary folders. The held-lane test needs lucid-holder (`bun run build-holder` in desktop/).
@@ -16,7 +16,9 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { readEnginePort } from "../harness/omp/engine_endpoint.ts";
 import { readDiscovery, readNonceRecord } from "./engine_discovery.ts";
+import { type EngineHandoff, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { holderBinary, type HeldLaneRecord } from "./lane_holder.ts";
+import { SETTINGS_CHANGE_ROUTE, SETTINGS_TOKEN_HEADER } from "./settings_path.ts";
 import { serverManifest } from "./plugins/fixtures.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
@@ -36,13 +38,15 @@ async function until<T>(what: string, probe: () => T | null | undefined | false 
   throw new Error(`timed out waiting for ${what}`);
 }
 
-interface Forwarder { port: number; target: number; seen: string }
+/** Where an engine listens: a port or a socket file. */
+type Place = number | string;
+interface Forwarder { port: number; target: Place; seen: string }
 /** A TCP forwarder that knows nothing of HTTP. `seen` is every byte clients sent through it. */
 async function forwarder(): Promise<Forwarder> {
   const f: Forwarder = { port: 0, target: 0, seen: "" };
   const open = new Set<Socket>();
   const srv = createServer((client) => {
-    const engine = connect(f.target, "127.0.0.1");
+    const engine = typeof f.target === "string" ? connect(f.target) : connect(f.target, "127.0.0.1");
     for (const [from, to] of [[client, engine], [engine, client]] as const) {
       open.add(from);
       from.on("error", () => to.destroy());
@@ -82,7 +86,7 @@ function newHome(settingsExtra: Record<string, unknown> = {}): Home {
   Object.assign(env, isolatedHome(home), {
     LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     // As the app starts it, and as LUCID Creator: every address the engine can hand to an agent is there.
-    LUCID_BUILD_FLAVOR: "creator", LUCID_MAIN_TOKEN: randomBytes(32).toString("hex"), LUCID_MAIN_PID: String(process.pid),
+    LUCID_BUILD_FLAVOR: "creator", LUCID_MAIN_PID: String(process.pid),
     // Without a built holder any file will do: the engine then writes the lane endpoint file, and no test without one
     // starts a lane.
     LUCID_HOLDER_BIN: HOLDER ?? join(bin, "bwrap"),
@@ -92,23 +96,35 @@ function newHome(settingsExtra: Record<string, unknown> = {}): Home {
   return { root, data, home, ws, env };
 }
 
-interface Engine { proc: Bun.Subprocess<"ignore", "pipe", "pipe">; bound: number; given: number; token: string; err: () => string }
-/** Start an engine on a port the OS picks and wait for the line it prints once it is up. */
-async function boot(h: Home, publicPort: number | null): Promise<Engine> {
-  const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: { ...h.env, PORT: "0", ...(publicPort === null ? {} : { LUCID_PUBLIC_PORT: String(publicPort) }) }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const token = (): string => randomBytes(32).toString("hex");
+/** Start the engine with this start line, or without one. */
+const spawnEngine = (env: Record<string, string>, line: EngineHandoff | null) => Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {
+  cwd: REPO, env: line ? { ...env, [HANDOFF_ENV]: "stdin" } : env, stdin: line ? Buffer.from(handoffLine(line)) : "ignore", stdout: "pipe", stderr: "pipe",
+});
+interface Engine { proc: ReturnType<typeof spawnEngine>; bound: Place; given: number; token: string; err: () => string }
+let sockets = 0;
+/** Start an engine and wait until it is up: behind a public port on a new socket file or, `on` "port", on a port the OS
+ *  picks. Without a public port it starts without a line. */
+async function boot(h: Home, publicPort: number | null, on: "socket" | "port" = "socket", more: Partial<EngineHandoff> = {}): Promise<Engine> {
+  const socket = publicPort !== null && on === "socket" ? join(h.root, `${++sockets}.sock`) : null;
+  const env = { ...h.env, PORT: "0" };
+  const line = publicPort === null ? null : { mainToken: token(), publicPort, ...(socket ? { engineSocket: socket } : {}), ...more };
+  const proc = spawnEngine(line ? env : { ...env, LUCID_MAIN_TOKEN: token() }, line);
   cleanup.push(async () => { proc.kill("SIGKILL"); await proc.exited; });
   let out = "";
   let err = "";
   const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
   void drain(proc.stdout, (t) => { out += t; });
   void drain(proc.stderr, (t) => { err += t; });
-  const up = publicPort === null ? /→ http:\/\/localhost:(\d+)\n/ : /listening on private port (\d+), given out as \d+\n/;
-  const bound = await until("the engine", () => { if (proc.exitCode !== null) throw new Error(`the engine exited: ${err}`); return Number(up.exec(out)?.[1]); }, BOOT_MS);
-  const given = publicPort ?? bound;
+  const up = publicPort === null || socket ? /→ http:\/\/localhost:(\d+)\n/ : /listening on private port (\d+), given out as \d+\n/;
+  const port = await until("the engine", () => { if (proc.exitCode !== null) throw new Error(`the engine exited: ${err}`); return Number(up.exec(out)?.[1]); }, BOOT_MS);
+  const bound = socket ?? port;
+  const given = publicPort ?? port;
   if (publicPort !== null) expect(out).toContain(`→ http://localhost:${given}\n`);
-  const token = readDiscovery(join(h.data, `engine-discovery-${given}.json`))?.token;
-  if (!token) throw new Error(`no discovery file for port ${given}`);
-  return { proc, bound, given, token, err: () => err };
+  const found = readDiscovery(join(h.data, `engine-discovery-${given}.json`))?.token;
+  if (!found) throw new Error(`no discovery file for port ${given}`);
+  if (line) expect(found).toBe(line.mainToken);
+  return { proc, bound, given, token: found, err: () => err };
 }
 
 async function api(e: Engine, path: string, body?: unknown): Promise<any> {
@@ -147,7 +163,6 @@ function expectEverythingNames(h: Home, port: number): void {
   expect(urls.filter(([, v]) => new URL(v).port !== String(port))).toEqual([]);
   expect(env.LUCID_DEV_URL).toBe(`http://127.0.0.1:${port}`);
   expect(env.LUCID_SECRET_REQUEST_URL).toBe(`http://127.0.0.1:${port}/api/secret/request`);
-  expect(env.LUCID_PUBLIC_PORT).toBeUndefined();
   expect(readDiscovery(join(h.data, `engine-discovery-${port}.json`))?.port).toBe(port);
   expect(readNonceRecord(join(h.data, `engine-nonce-${port}.json`))?.port).toBe(port);
   expect(readEnginePort(join(holderFiles(h), "engine-endpoint.json"))).toBe(port);
@@ -162,35 +177,37 @@ const status = (port: number, headers: Record<string, string>, method = "GET"): 
 });
 
 describe("an engine behind a public port", () => {
-  test("a chat and its agent's call back go through it, and nothing given out names the private port", async () => {
+  test.each(["socket", "port"] as const)("a chat and its agent's call back go through it, and nothing given out names the engine's own %s", async (on) => {
     const h = newHome();
     const f = await forwarder();
-    const e = await boot(h, f.port);
+    const e = await boot(h, f.port, on);
     f.target = e.bound;
     expect(e.bound).not.toBe(f.port);
+    const names = (text: string): boolean => (typeof e.bound === "string" ? text.includes(e.bound) : loopbackPorts(text).includes(e.bound) || new RegExp(`"port":\\s*${e.bound}\\b`).test(text));
 
     expect(await chat(e, "[drain] hello")).toContain("(engine callback: 200)");
     expect(f.seen).toContain("GET /api/interject/pending?");
     expectEverythingNames(h, f.port);
     expect(agentEnv(h).PORT).toBe(String(f.port));
-    expect(Object.values(agentEnv(h)).flatMap(loopbackPorts)).not.toContain(e.bound);
+    expect(Object.values(agentEnv(h)).filter((v) => names(v) || v === e.token)).toEqual([]);
+    expect(agentEnv(h)[HANDOFF_ENV]).toBeUndefined();
     expect(existsSync(join(h.home, ".omp", `lucid-last-session-${f.port}.json`))).toBe(true);
     const build = await api(e, "/api/build-info");
     expect(build.port).toBe(f.port);
     expect(build.portRolledFrom ?? null).toBeNull();
 
     const left = [...files(h.data), ...files(h.home)];
-    expect(left.filter((x) => x.path.includes(`-${e.bound}.`) || new RegExp(`"port":\\s*${e.bound}\\b`).test(x.text) || loopbackPorts(x.text).includes(e.bound)).map((x) => x.path)).toEqual([]);
+    expect(left.filter((x) => x.path.includes(`-${e.bound}.`) || names(x.text)).map((x) => x.path)).toEqual([]);
   }, 120_000);
 
   test("Host and Origin are checked against the public port, also on the private one", async () => {
     const f = await forwarder();
-    const e = await boot(newHome(), f.port);
+    const e = await boot(newHome(), f.port, "port");
     f.target = e.bound;
     const pub = `127.0.0.1:${f.port}`;
     const priv = `127.0.0.1:${e.bound}`;
     const json = { "content-type": "application/json" };
-    for (const port of [f.port, e.bound]) {
+    for (const port of [f.port, Number(e.bound)]) {
       expect(await status(port, { host: pub })).toBe(200);
       expect(await status(port, { host: `localhost:${f.port}` })).toBe(200);
       expect(await status(port, { host: priv })).toBe(403);
@@ -202,7 +219,7 @@ describe("an engine behind a public port", () => {
     }
   }, 120_000);
 
-  test.skipIf(!HOLDER)("a held lane comes back after a restart on another private port, and its signed calls still arrive", async () => {
+  test.skipIf(!HOLDER)("a held lane comes back after a restart on another socket file, and its signed calls still arrive", async () => {
     const h = newHome();
     const f = await forwarder();
     const holders = holderFiles(h);
@@ -276,17 +293,17 @@ async function everyChild(): Promise<{ port: number; seen: Child[] }> {
 // A script stands in for headroom here, which Windows cannot start under the name headroom.exe.
 describe.skipIf(process.platform === "win32")("the children of an engine behind a public port", () => {
   const expectPublic = (port: number, list: Child[]): void => {
-    const of = (c: Child) => ({ program: c.program, argv: c.argv, PORT: c.env.PORT, setting: c.env.LUCID_PUBLIC_PORT });
-    expect(list.map(of)).toEqual(list.map((c) => ({ ...of(c), PORT: String(port), setting: undefined })));
+    const of = (c: Child) => ({ program: c.program, argv: c.argv, PORT: c.env.PORT, announced: c.env[HANDOFF_ENV] });
+    expect(list.map(of)).toEqual(list.map((c) => ({ ...of(c), PORT: String(port), announced: undefined })));
   };
 
-  test("headroom, started with the engine, and the agent get the public port as PORT, never the setting", async () => {
+  test("headroom, started with the engine, and the agent get the public port as PORT, and no start line is announced to them", async () => {
     const { port, seen } = await everyChild();
     for (const kind of [headroom, proxy, agent]) expect(seen.some(kind)).toBe(true);
     expectPublic(port, seen.filter((c) => headroom(c) || agent(c)));
   }, 120_000);
 
-  test.skip("every recorded child gets the public port as PORT, never the setting (waits for the shared spawn change)", async () => {
+  test.skip("every recorded child gets the public port as PORT, and no start line is announced to them (waits for the shared spawn change)", async () => {
     const { port, seen } = await everyChild();
     for (const kind of [headroom, proxy, version, signIn, agent]) expect(seen.some(kind)).toBe(true);
     expectPublic(port, seen);
@@ -328,7 +345,7 @@ test("an engine whose watched parent did not start it uses the public port for t
   parent.kill("SIGKILL");
   await e.proc.exited;
   await until("the engine's last words", () => e.err().includes("is gone"));
-  expect(e.err()).toContain(`exiting so port ${e.bound} and`);
+  expect(e.err()).toContain(`exiting so ${e.bound} and`);
 }, 120_000);
 
 test("with its own port taken the engine exits and names the variable that moves it", async () => {
@@ -338,7 +355,7 @@ test("with its own port taken the engine exits and names the variable that moves
   cleanup.push(() => { taken.close(); });
   const own = (taken.address() as AddressInfo).port;
   const f = await forwarder();
-  const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: { ...h.env, PORT: String(own), LUCID_PUBLIC_PORT: String(f.port) }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const proc = spawnEngine({ ...h.env, PORT: String(own) }, { mainToken: token(), publicPort: f.port });
   cleanup.push(() => proc.kill("SIGKILL"));
   const err = await new Response(proc.stderr).text();
   expect(await proc.exited).toBe(48);
@@ -385,7 +402,51 @@ test("without a public port the engine gives out the port it is bound to", async
   const h = newHome();
   const e = await boot(h, null);
   expect(await chat(e, "[drain] hello")).toContain("(engine callback: 200)");
-  expectEverythingNames(h, e.bound);
+  expectEverythingNames(h, e.given);
   expect(agentEnv(h).PORT).toBe("0");
-  expect(await status(e.bound, { host: `127.0.0.1:${e.bound}` })).toBe(200);
+  expect(await status(e.given, { host: `127.0.0.1:${e.given}` })).toBe(200);
 }, 120_000);
+
+/** The status of a settings change sent to the engine with this token. */
+const change = (e: Engine, internal: string): Promise<number> => fetch(`http://127.0.0.1:${e.given}${SETTINGS_CHANGE_ROUTE}`, { method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: internal, "content-type": "application/json" }, body: "{}" }).then((r) => r.status);
+
+test("the owner of the settings takes its token from the start line, not from the environment", async () => {
+  const h = newHome();
+  const [named, handed] = [token(), token()];
+  Object.assign(h.env, { LUCID_SETTINGS_ROLE: "owner", LUCID_SETTINGS_TOKEN: named });
+  const f = await forwarder();
+  const e = await boot(h, f.port, "socket", { settingsToken: handed });
+  f.target = e.bound;
+  const [right, wrong] = [await change(e, handed), await change(e, named)];
+  expect(wrong).toBe(403);
+  expect(right).not.toBe(403); // the empty message itself is refused
+  expect((await api(e, "/api/settings", undefined)).ok).not.toBe(false);
+}, 120_000);
+
+describe("an engine that does not start", () => {
+  const ends = async (proc: ReturnType<typeof spawnEngine>): Promise<string> => {
+    cleanup.push(() => proc.kill("SIGKILL"));
+    const err = await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(1);
+    return err;
+  };
+
+  test("says that the announced line did not come", async () => {
+    const h = newHome();
+    expect(await ends(spawnEngine({ ...h.env, PORT: "0", [HANDOFF_ENV]: "stdin" }, null))).toContain("[engine] error: not started: the program that started it announced a line on standard input and none came");
+  }, 120_000);
+
+  test("says that the settings token is missing from the line", async () => {
+    const h = newHome();
+    const mine = token();
+    const err = await ends(spawnEngine({ ...h.env, PORT: "0", LUCID_SETTINGS_ROLE: "owner", LUCID_SETTINGS_TOKEN: token() }, { mainToken: mine }));
+    expect(err).toContain("LUCID_SETTINGS_TOKEN is missing");
+    expect(err).not.toContain(mine);
+  }, 120_000);
+
+  test("names a socket file that it cannot listen on", async () => {
+    const h = newHome();
+    const socket = join(h.root, "no-such-folder", "e.sock");
+    expect(await ends(spawnEngine({ ...h.env, PORT: "0" }, { mainToken: token(), publicPort: 5319, engineSocket: socket }))).toContain(socket);
+  }, 120_000);
+});

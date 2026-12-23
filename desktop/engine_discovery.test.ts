@@ -13,7 +13,7 @@ import { join } from "node:path";
 import {
   discoveryDir, discoveryPath, listDiscoveries, listNonceRecords, nonceDir, noncePath, parseDiscovery,
   parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery, removeOwnDiscovery,
-  engineStartEnv, resolveNonceGroup, takePublicPort, verifyDiscovery, writeDiscovery, writeNonceRecord,
+  resolveNonceGroup, takeOwnPort, verifyDiscovery, writeDiscovery, writeNonceRecord,
 } from "./engine_discovery.ts";
 import type { EngineDiscovery } from "./engine_discovery.ts";
 
@@ -220,43 +220,25 @@ describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.
   });
 });
 
-describe("the port an engine behind another program gives out", () => {
-  test("unset or empty: none, and PORT is left alone", () => {
-    for (const raw of [undefined, ""]) {
-      const env: Record<string, string | undefined> = { PORT: "41000", LUCID_PUBLIC_PORT: raw };
-      expect(takePublicPort(env)).toBeNull();
-      expect(env.PORT).toBe("41000");
-    }
-  });
-
-  test("set: both ports are returned, children get the public one as PORT, and never the setting itself", () => {
+describe("the own port of an engine behind a public one", () => {
+  test("is the one PORT names, and children get the public one as PORT", () => {
     for (const own of ["41000", "0"]) {
-      const env: Record<string, string | undefined> = { PORT: own, LUCID_PUBLIC_PORT: "5319" };
-      expect(takePublicPort(env)).toEqual({ publicPort: 5319, privatePort: Number(own) });
+      const env: Record<string, string | undefined> = { PORT: own };
+      expect(takeOwnPort(env, 5319, false)).toBe(Number(own));
       expect(env).toEqual({ PORT: "5319" });
     }
   });
 
-  test("a value handed to the engine another way counts before the variable, which still goes", () => {
-    const env: Record<string, string | undefined> = { PORT: "41000", LUCID_PUBLIC_PORT: "1111" };
-    expect(takePublicPort(env, "5319")).toEqual({ publicPort: 5319, privatePort: 41000 });
-    expect(env).toEqual({ PORT: "5319" });
-    expect(takePublicPort({ PORT: "0" }, "5320")).toEqual({ publicPort: 5320, privatePort: 0 });
+  test("on a socket file there is none, and children get the public one all the same", () => {
+    for (const env of [{ PORT: "0" }, {}] as Record<string, string | undefined>[]) {
+      expect(takeOwnPort(env, 5319, true)).toBeNull();
+      expect(env).toEqual({ PORT: "5319" });
+    }
   });
 
-  test("anything that is no port stops the start instead of giving out the private one", () => {
-    for (const raw of ["0", "65536", "-1", "5319.5", "0x14c7", " 5319", "port"]) expect(() => takePublicPort({ PORT: "0", LUCID_PUBLIC_PORT: raw })).toThrow("LUCID_PUBLIC_PORT is not a port");
-  });
-
-  test("without a PORT of its own, or with the same one, the start stops", () => {
-    for (const own of [undefined, ""]) expect(() => takePublicPort({ PORT: own, LUCID_PUBLIC_PORT: "5319" })).toThrow("needs PORT");
-    for (const own of ["5319", "05319"]) expect(() => takePublicPort({ PORT: own, LUCID_PUBLIC_PORT: "5319" })).toThrow("must differ");
-  });
-
-  test("a launcher starts an engine without the setting and with everything else", () => {
-    const env = { PORT: "41000", LUCID_PUBLIC_PORT: "5319", LUCID_DATA_ROOT: "d" };
-    expect(engineStartEnv(env)).toEqual({ PORT: "41000", LUCID_DATA_ROOT: "d" });
-    expect(env.LUCID_PUBLIC_PORT).toBe("5319");
+  test("without one, or with the public one, the start stops", () => {
+    for (const own of [undefined, ""]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("needs PORT");
+    for (const own of ["5319", "05319"]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("must differ");
   });
 });
 

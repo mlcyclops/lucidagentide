@@ -28,7 +28,6 @@ import { listCredentials, readCredential, type SafeStorageLike, type VaultIo } f
 import { credDeleteEverywhere, credListMerged, credRotateEngine, credStoreEngine, engineCredClient, migrateCredVault, type LegacyCredVault, type StoreInput } from "./cred_engine_client.ts"; // P-VAULT-V2.1 (ADR-0474)
 import { credEnvPlan } from "./cred_env.ts"; // P-VAULT-V2.1 (ADR-0474): the one credential -> env plan
 import { bestEngineLine, classifyEngineFailure, isProtectedInstallRoot, probeDirWritable, type WriteProbe } from "./engine_boot.ts";
-import { engineStartEnv } from "./engine_discovery.ts";
 import { resolveEngineSpawn } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260): prefer the compiled engine binary
 import { crashDumpDirFor, MAIN_PIDS_FILE, nextMainPids, pruneCrashDumps } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { materializeLocalProviders, registerLocalProviderEgress } from "./local_providers_runtime.ts";
@@ -549,7 +548,7 @@ function startDevServer(): void {
     // P-BROWSER.1 (wave 2): LUCID_MAIN_TOKEN is the per-launch capability token, minted HERE (below)
     // and adopted by dev.ts as THE token - the only channel that lets this parent process authenticate
     // its agent-browser poll loop against the child's /api/browser routes.
-    env: engineStartEnv({ ...process.env, ...runtimeEnv, ...lpEnv, ...credEnv, ...flavorEnv, LUCID_RESOURCES: app.isPackaged ? process.resourcesPath : "", PORT: String(PORT), LUCID_IDENTITY_PORT: String(IDENTITY_PORT) /* ADR-0458: the resume file follows identity, not a rolled bind */, LUCID_PORT_ROLL_HOLDER: portRoll?.holder ?? "", LUCID_MAIN_TOKEN: MAIN_TOKEN, LUCID_VAULT_MAIN_TOKEN: VAULT_MAIN_TOKEN /* P-VAULT-V2.1: main-only vault routes */, LUCID_ENGINE_NONCE: ENGINE_NONCE, LUCID_MAIN_PID: String(process.pid), LUCID_HOST_EXE: basename(process.execPath) /* P-LEGIBLE.1: the manifest's relatedProcess */, LUCID_ELECTRON_EXE: process.execPath /* P-PLUGINS.2 (ADR-0462): server plugins run under this binary with ELECTRON_RUN_AS_NODE */ }),
+    env: { ...process.env, ...runtimeEnv, ...lpEnv, ...credEnv, ...flavorEnv, LUCID_RESOURCES: app.isPackaged ? process.resourcesPath : "", PORT: String(PORT), LUCID_IDENTITY_PORT: String(IDENTITY_PORT) /* ADR-0458: the resume file follows identity, not a rolled bind */, LUCID_PORT_ROLL_HOLDER: portRoll?.holder ?? "", LUCID_MAIN_TOKEN: MAIN_TOKEN, LUCID_VAULT_MAIN_TOKEN: VAULT_MAIN_TOKEN /* P-VAULT-V2.1: main-only vault routes */, LUCID_ENGINE_NONCE: ENGINE_NONCE, LUCID_MAIN_PID: String(process.pid), LUCID_HOST_EXE: basename(process.execPath) /* P-LEGIBLE.1: the manifest's relatedProcess */, LUCID_ELECTRON_EXE: process.execPath /* P-PLUGINS.2 (ADR-0462): server plugins run under this binary with ELECTRON_RUN_AS_NODE */ },
     // NOT "inherit": in a packaged GUI app the Electron main has no console, so inheriting
     // makes the console-subsystem Bun allocate its OWN console window (the black pop-up).
     // Pipe instead + windowsHide so no window ever appears; forward output for dev runs.

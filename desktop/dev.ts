@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takePublicPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -187,8 +187,10 @@ import { injectPreviewBridge, injectPreviewShim, injectPreviewZoom } from "./pre
 import { InspectRelay } from "./preview_inspect_relay.ts"; // P-PREVIEW.6b: agent preview_inspect ↔ renderer relay
 import { parseFigmaFileKey, collectTopFrames, figmaBoardHtml, FIGMA_API, type BoardFrame } from "./figma_client.ts"; // P-FIGMA.1 (ADR-0154)
 import { designDocPath, DESIGN_DOC_NAME } from "./design_doc.ts"; // P-FIGMA.2 / P-DESIGN.1 (ADR-0154)
-import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
-import { handleVaultRoutes } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
+import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF, setMeetingHubToken } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
+import { handleVaultRoutes, setMainVaultToken } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
+import { MEETING_HUB_ENV } from "./cred_env.ts";
+import { HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
 import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 (ADR-0474): engine-side credential env; security review: a lane's redaction names
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
@@ -204,7 +206,7 @@ import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -699,9 +701,25 @@ import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
-// Read before anything is started: with it, PORT in this process's environment becomes the public port.
-const BEHIND = takePublicPort(process.env);
-const PUBLIC_PORT = BEHIND?.publicPort ?? null;
+// The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
+// announced; the tokens then come from the environment.
+const HANDOFF = await takeHandoff().then((h) => {
+  if (!h) return null;
+  setMainVaultToken(h.vaultToken ?? "");
+  const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
+  if (hub) setMeetingHubToken(hub);
+  Object.assign(process.env, credentials);
+  takeSettingsToken(h.settingsToken);
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket };
+}, (e: unknown) => {
+  console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
+  process.exit(1);
+});
+// With a public port, another program listens on it and passes requests on to the engine: over a socket file, or on
+// PORT. PORT in this process's environment then names the public one.
+const PUBLIC_PORT = HANDOFF?.publicPort ?? null;
+const SOCKET = HANDOFF?.engineSocket ?? null;
+const OWN_PORT = PUBLIC_PORT === null ? null : takeOwnPort(process.env, PUBLIC_PORT, SOCKET !== null);
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 // What the routes below do after the same change, for one that another program made (settings-path.md, "The settings").
 onSettingsChanged((effects) => {
@@ -786,7 +804,7 @@ if (parentWatch) {
   const watchdog = setInterval(() => {
     if (parentAlive(parentWatch.pid, (pid) => process.kill(pid, 0))) return;
     clearInterval(watchdog);
-    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so port ${server.port ?? PORT} and the managed children are released`);
+    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so ${SOCKET ?? `port ${server.port ?? PORT}`} and the managed children are released`);
     process.exit(0);
   }, parentWatch.intervalMs);
   watchdog.unref?.(); // diagnostic, never a reason to keep the loop alive
@@ -1821,9 +1839,8 @@ const ROOT = join(DESKTOP_DIR, "renderer");
 // CREATOR-0 (ADR-0279): the engine serves on its FLAVOR's native port (Agent 5319, Creator 5320) unless
 // PORT overrides it, so both products can run side by side with no launcher gymnastics.
 const BUILD = flavorInfo(resolveBuildFlavor(process.env));
-// With LUCID_PUBLIC_PORT, another program listens on PUBLIC_PORT and passes requests through: PORT here is the private
-// port it connects to, and the addresses the engine hands out name the public one. null (the default): PORT only.
-const PORT = BEHIND?.privatePort ?? Number(process.env.PORT ?? BUILD.defaultPort);
+// Behind a public port this is the engine's own one, and the addresses the engine hands out name the public one.
+const PORT = OWN_PORT ?? Number(process.env.PORT ?? BUILD.defaultPort);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
@@ -1835,11 +1852,11 @@ const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA
 // /api/browser/commands + /api/browser/result calls with the standard x-lucid-token header (there is
 // no other channel from this child back up to its parent). Still one random value per launch; a
 // standalone `bun run desktop/dev.ts` has no main and mints its own exactly as before.
-const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
+const TOKEN = HANDOFF?.mainToken || process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // P-SANDBOX.15 (ADR-0396): whether an Electron main launched us (it delivers TOKEN to its window over IPC,
 // so the served HTML must not carry it). Captured, then the variable is REMOVED from process.env so no omp
 // child or fleet lane (they inherit process.env) ever holds the UI token.
-const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
+const HAS_MAIN = !!(HANDOFF || process.env.LUCID_MAIN_TOKEN);
 // P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
 // the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
 const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
@@ -3101,12 +3118,15 @@ enforceOneActiveAccounts();
 // The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
 const server = startEngineServer();
 function startEngineServer() {
+// Bun reads idleTimeout with a socket file too; its types leave it out, hence the cast.
+const where = (SOCKET ? { unix: SOCKET } : { port: PORT, hostname: "127.0.0.1" }) as { port: number; hostname: string };
 try {
 return Bun.serve({
-  port: PORT,
-  hostname: "127.0.0.1", // H1 (ADR-0022): loopback only — this control plane handles keys/passphrases.
+  ...where, // H1 (ADR-0022): loopback only, as this control plane handles keys/passphrases.
   // ADR-0305 invariant: the window only renders the nonce-verified LOOPBACK engine; this bind is load-bearing.
-  idleTimeout: 60,
+  // On a socket file there is none: Bun 1.4.4 ignores srv.timeout() there, which routes below use to answer late. The
+  // program in front, the only client there, has limits of its own.
+  idleTimeout: SOCKET ? 0 : 60,
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
@@ -8522,7 +8542,7 @@ return Bun.serve({
 });
 } catch (err) {
   const e = err as NodeJS.ErrnoException;
-  if (e?.code !== "EADDRINUSE" && !/is port \d+ in use/i.test(e?.message ?? "")) throw err; // not ours to explain
+  if (SOCKET || e?.code !== "EADDRINUSE" && !/is port \d+ in use/i.test(e?.message ?? "")) throw err; // not ours to explain
   console.error(
     `[engine] FATAL: cannot start - port ${PORT} is already in use (EADDRINUSE). Another process is ` +
     `listening on 127.0.0.1:${PORT}; most often that is a leftover ${basename(process.execPath)} from a ` +
@@ -8726,7 +8746,7 @@ void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
 console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${ENGINE_PORT}\n`);
-if (PUBLIC_PORT !== null) console.log(`[engine] listening on private port ${server.port}, given out as ${PUBLIC_PORT}`);
+if (PUBLIC_PORT !== null && !SOCKET) console.log(`[engine] listening on private port ${server.port}, given out as ${PUBLIC_PORT}`);
 
 /** P-SANDBOX.12 (ADR-0390): the facts the panel's sandbox switch is drawn from (see sandbox_control.ts). */
 function sandboxControlNow(): SandboxControlView {

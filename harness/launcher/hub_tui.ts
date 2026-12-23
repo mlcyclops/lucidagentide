@@ -46,7 +46,7 @@
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { matchesKey, parseSgrMouse, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
-import { discoveryDir, engineStartEnv, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
+import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
 import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
 import { createHubExecutor } from "./hub_control.ts";
 import { buildPaletteItems, filterPalette, type PaletteItem } from "./hub_palette.ts";
@@ -2037,7 +2037,6 @@ export async function attachOrSpawnEngine(env: Readonly<Record<string, string | 
   const running = await findEngine(env);
   if (running) return { engine: running, spawned: false, child: null };
   if (repo === null) return null;
-  env = engineStartEnv(env);
   const child = Bun.spawn(spawn?.cmd ?? [process.execPath, join(repo, "desktop", "dev.ts")], {
     cwd: spawn?.cwd ?? repo,
     env: { ...env } as Record<string, string | undefined>,
