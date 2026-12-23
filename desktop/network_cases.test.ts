@@ -91,7 +91,7 @@ console.log("RESULT " + JSON.stringify(out ?? null));`;
 }
 
 interface Loaded { whitelist: Record<string, unknown>; egress: Record<string, unknown>; asks: boolean }
-const LOAD = `const w = wl.loadWhitelist(); const g = eg.loadEgress();
+const LOAD = `const w = wl.loadWhitelist(); const g = eg.loadEgress() ?? {};
 return { whitelist: { allowAll: w.posture.allowAll, allowWebSearch: w.posture.allowWebSearch, entries: w.entries.length },
   egress: { dangerMode: g.dangerMode ?? false, allowHosts: (g.allowHosts ?? []).length },
   asks: eg.egressDecide({ url: "https://example.org/", whitelist: w, egress: g }).verdict === "prompt" };`;
