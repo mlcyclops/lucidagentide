@@ -7,6 +7,8 @@
 mod creator_blender;
 #[path = "differential/creator_editor.rs"]
 mod creator_editor;
+#[path = "differential/creator_hyperframes.rs"]
+mod creator_hyperframes;
 #[path = "differential/creator_image.rs"]
 mod creator_image;
 #[path = "differential/creator_jobs.rs"]
@@ -133,4 +135,8 @@ fn differential_creator_blender() {
 #[test]
 fn differential_creator_image() {
     creator_image::run(&load());
+}
+#[test]
+fn differential_creator_hyperframes() {
+    creator_hyperframes::run(&load());
 }

@@ -798,6 +798,19 @@ Differences:
 - A ledger row's missing or mistyped fields fold as empty or 0.
 - A reply or ledger row with an unpaired `\uD800`-`\uDFFF` escape is not read. Use `lucid_base::json` when it lands.
 
+## creator_hyperframes
+
+TS: `desktop/creator_hyperframes.ts`, blob `02ef204ddef988fdd71a2c2cacb95916b37895a9`. Rust: `src/creator_hyperframes.rs`.
+
+Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and plan functions and `preflightHyperframes` return `Result` with the TS message. `HyperframesSpawn` is a trait; the file calls of `HyperframesDeps` are the `RenderFiles` trait; the env is `vars_os` pairs filtered to `ChildEnv`, whose keys come from the allowlist. `ensureDir` is not carried: the runner never calls it.
+
+Differences:
+- Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed (Windows ignores them); `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
+- A URL or an error tail cut inside a surrogate pair drops the dangling half.
+- `format` and `quality` are text, checked by the planner as in TS.
+
+Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests); differential: plan, version argv, external refs, env and preflight.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

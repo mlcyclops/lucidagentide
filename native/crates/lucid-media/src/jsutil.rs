@@ -36,6 +36,18 @@ pub(crate) fn prefix_utf16(s: &str, max: usize) -> &str {
     s
 }
 
+/// JS `s.slice(-max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
+pub(crate) fn tail_utf16(s: &str, max: usize) -> &str {
+    let mut n = 0;
+    for (i, c) in s.char_indices().rev() {
+        n += c.len_utf16();
+        if n > max {
+            return &s[i + c.len_utf8()..];
+        }
+    }
+    s
+}
+
 /// JS `Math.round`: ties go towards positive infinity.
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()

@@ -6073,6 +6073,2120 @@
    }
   ]
  },
+ "creator_hyperframes": {
+  "plan": [
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "No HyperFrames executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": " ﻿ ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "No HyperFrames executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": "a\u0001b",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The HyperFrames executable path carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.CMD",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "x.CMD is a shell launcher. Declare the native hyperframes binary, or node plus the package's CLI entry (node_modules/hyperframes/...) as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.sh ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "x.sh is a shell launcher. Declare the native hyperframes binary, or node plus the package's CLI entry (node_modules/hyperframes/...) as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.cmdx",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "x.cmdx",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "x.cmdx",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": " /n ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/n",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/n",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "Publish"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"Publish\" subcommand, which LUCID never runs: nothing renders off this machine."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "ok",
+      " auth\t"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared HyperFrames arg carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      " login "
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"login\" subcommand, which LUCID never runs: nothing renders off this machine."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "x"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared HyperFrames arg carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "clouds"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "clouds",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "clouds",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "webm",
+     "quality": "high"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "webm",
+       "--quality",
+       "high",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "webm",
+      "mime": "video/webm"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "MP4"
+    },
+    "output": {
+     "ok": false,
+     "error": "format must be one of mp4, webm, mov."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "quality": ""
+    },
+    "output": {
+     "ok": false,
+     "error": "quality must be one of draft, standard, high."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "mov"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mov",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mov",
+      "mime": "video/quicktime"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "Name the HyperFrames project folder (the one holding index.html)."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "  ",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "Name the HyperFrames project folder (the one holding index.html)."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": " /p/x ",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/x"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/x",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/x",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "rel",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must be an absolute path."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "C:x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must be an absolute path."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "C:\\w\\p\\",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "C:\\w\\p\\"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "C:\\w\\p\\",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "C:\\w\\p\\",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "c:/",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "c:/"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "c:/",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "c:/",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "\\\\srv\\share",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "\\\\srv\\share"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "\\\\srv\\share",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "\\\\srv\\share",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/../x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must not climb with `..`."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/..x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/..x"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/..x",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/..x",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "-p",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must be an absolute path."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/a\u001fb",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "That project path carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/pp",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "That project folder is outside the workspace roots your organization allows."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p/"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/P/Q",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/P/Q"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/P/Q",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/P/Q",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "",
+      "/"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/q"
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "That project folder is outside the workspace roots your organization allows."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      ""
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/r.mp4"
+      ],
+      "projectDir": "/p",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": ""
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/../r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "lintArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "lint",
+       "/p/promo"
+      ],
+      "renderArgv": [
+       "/usr/bin/node",
+       "/hf/cli.js",
+       "render",
+       "/p/promo",
+       "--format",
+       "mp4",
+       "--quality",
+       "standard",
+       "--workers",
+       "1",
+       "--output",
+       "/o/../r.mp4"
+      ],
+      "projectDir": "/p/promo",
+      "outPath": "/o/../r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   }
+  ],
+  "version": [
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "No HyperFrames executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": " ﻿ ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "No HyperFrames executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": "a\u0001b",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The HyperFrames executable path carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.CMD",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "x.CMD is a shell launcher. Declare the native hyperframes binary, or node plus the package's CLI entry (node_modules/hyperframes/...) as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.sh ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "x.sh is a shell launcher. Declare the native hyperframes binary, or node plus the package's CLI entry (node_modules/hyperframes/...) as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "x.cmdx",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "x.cmdx",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": " /n ",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/n",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "Publish"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"Publish\" subcommand, which LUCID never runs: nothing renders off this machine."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "ok",
+      " auth\t"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared HyperFrames arg carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      " login "
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"login\" subcommand, which LUCID never runs: nothing renders off this machine."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "x"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared HyperFrames arg carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "clouds"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "clouds",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "webm",
+     "quality": "high"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "MP4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "quality": ""
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "format": "mov"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "  ",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": " /p/x ",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "rel",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "C:x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "C:\\w\\p\\",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "c:/",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "\\\\srv\\share",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/../x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/..x",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "-p",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/a\u001fb",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/pp",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p/"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/P/Q",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/p"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "",
+      "/"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      "/q"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p",
+     "outPath": "/o/r.mp4",
+     "roots": [
+      ""
+     ]
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": ""
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/hf/cli.js"
+     ],
+     "projectDir": "/p/promo",
+     "outPath": "/o/../r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/hf/cli.js",
+      "--version"
+     ]
+    }
+   }
+  ],
+  "refs": [
+   {
+    "input": "",
+    "output": []
+   },
+   {
+    "input": "<img src=\"https://a/x.png\">",
+    "output": [
+     "https://a/x.png"
+    ]
+   },
+   {
+    "input": "<a HREF = 'HTTP://B/'>",
+    "output": [
+     "HTTP://B/"
+    ]
+   },
+   {
+    "input": "<img src=//c/d>",
+    "output": [
+     "//c/d"
+    ]
+   },
+   {
+    "input": "<img src= \" https://e/f \">",
+    "output": [
+     "https://e/f"
+    ]
+   },
+   {
+    "input": "<x srcset=\"https://a/1 1x, https://a/2 2x\">",
+    "output": [
+     "https://a/1"
+    ]
+   },
+   {
+    "input": "<use xlink:href=\"https://g/h\">",
+    "output": [
+     "https://g/h"
+    ]
+   },
+   {
+    "input": "<div data-src=https://i></div>",
+    "output": [
+     "https://i"
+    ]
+   },
+   {
+    "input": "<form action=\"//j\">",
+    "output": [
+     "//j"
+    ]
+   },
+   {
+    "input": "<img datasrc=\"https://no\">",
+    "output": []
+   },
+   {
+    "input": "<img xsrc=\"https://no\">",
+    "output": []
+   },
+   {
+    "input": "<img éSRC=\"https://k\">",
+    "output": [
+     "https://k"
+    ]
+   },
+   {
+    "input": "url( \"https://l/m\" )",
+    "output": [
+     "https://l/m"
+    ]
+   },
+   {
+    "input": "URL(//n)",
+    "output": [
+     "//n"
+    ]
+   },
+   {
+    "input": "@import 'https://o/p';",
+    "output": [
+     "https://o/p"
+    ]
+   },
+   {
+    "input": "@IMPORT \"//q\"",
+    "output": [
+     "//q"
+    ]
+   },
+   {
+    "input": "import(\"https://r/s.js\")",
+    "output": [
+     "https://r/s.js"
+    ]
+   },
+   {
+    "input": "import x from \"https://no-match\"",
+    "output": []
+   },
+   {
+    "input": "import\"https://t\"",
+    "output": [
+     "https://t"
+    ]
+   },
+   {
+    "input": "reimport(\"https://no\")",
+    "output": []
+   },
+   {
+    "input": "<img src=\"https://dup\"><img src=\"https://dup\">",
+    "output": [
+     "https://dup"
+    ]
+   },
+   {
+    "input": "<img src=\"https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\">",
+    "output": [
+     "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   {
+    "input": "<img src=\"https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀😀\">",
+    "output": [
+     "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+    ]
+   },
+   {
+    "input": "<img src=\"logo.png\"><img src=\"data:image/png;base64,AA==\">",
+    "output": []
+   },
+   {
+    "input": "<img src=\"ftp://no\">",
+    "output": []
+   },
+   {
+    "input": "<img src=\"https://u rest\">",
+    "output": [
+     "https://u"
+    ]
+   },
+   {
+    "input": "<img src=\"https://vrest\">",
+    "output": [
+     "https://vrest"
+    ]
+   },
+   {
+    "input": "<a href=\"//\">",
+    "output": []
+   }
+  ],
+  "env": [
+   {
+    "input": {
+     "PATH": "/b",
+     "HOME": "/h",
+     "LANG": "",
+     "SECRET_TOKEN": "s",
+     "HYPERFRAMES_NO_TELEMETRY": "0",
+     "DO_NOT_TRACK": "0",
+     "DISPLAY": ":0",
+     "TZ": "UTC",
+     "HOMEDRIVE": "C:",
+     "PUPPETEER_CACHE_DIR": "/c"
+    },
+    "output": {
+     "PATH": "/b",
+     "HOME": "/h",
+     "DISPLAY": ":0",
+     "PUPPETEER_CACHE_DIR": "/c",
+     "HYPERFRAMES_NO_TELEMETRY": "1",
+     "DO_NOT_TRACK": "1"
+    }
+   }
+  ],
+  "preflight": [
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": ""
+     },
+     "locked": true
+    },
+    "output": {
+     "ok": false,
+     "stage": "missing-project",
+     "error": "There is no index.html in /p/promo. Nothing was started."
+    }
+   },
+   {
+    "input": {
+     "files": {},
+     "locked": true
+    },
+    "output": {
+     "ok": false,
+     "stage": "missing-exe",
+     "error": "The HyperFrames executable is not there: /usr/bin/node."
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<p>ok</p>"
+     },
+     "locked": true
+    },
+    "output": {
+     "ok": true,
+     "note": ""
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<img src=\"https://1\"><img src=\"https://2\"><img src=\"https://3\"><img src=\"https://4\">"
+     },
+     "locked": true
+    },
+    "output": {
+     "ok": false,
+     "stage": "external-refs",
+     "error": "CUI lockdown: index.html references 4 external URLs (https://1, https://2, https://3). Headless Chrome would fetch them during the render; vendor the assets into the project first."
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<img src=\"https://1\">"
+     },
+     "locked": true
+    },
+    "output": {
+     "ok": false,
+     "stage": "external-refs",
+     "error": "CUI lockdown: index.html references 1 external URL (https://1). Headless Chrome would fetch them during the render; vendor the assets into the project first."
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": ""
+     },
+     "locked": false
+    },
+    "output": {
+     "ok": false,
+     "stage": "missing-project",
+     "error": "There is no index.html in /p/promo. Nothing was started."
+    }
+   },
+   {
+    "input": {
+     "files": {},
+     "locked": false
+    },
+    "output": {
+     "ok": false,
+     "stage": "missing-exe",
+     "error": "The HyperFrames executable is not there: /usr/bin/node."
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<p>ok</p>"
+     },
+     "locked": false
+    },
+    "output": {
+     "ok": true,
+     "note": ""
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<img src=\"https://1\"><img src=\"https://2\"><img src=\"https://3\"><img src=\"https://4\">"
+     },
+     "locked": false
+    },
+    "output": {
+     "ok": true,
+     "note": "index.html references external URLs (https://1, https://2, https://3); the render is not offline and not deterministic until they are vendored."
+    }
+   },
+   {
+    "input": {
+     "files": {
+      "/usr/bin/node": "",
+      "/p/promo/index.html": "<img src=\"https://1\">"
+     },
+     "locked": false
+    },
+    "output": {
+     "ok": true,
+     "note": "index.html references external URLs (https://1); the render is not offline and not deterministic until they are vendored."
+    }
+   }
+  ]
+ },
  "creator_image": {
   "parseObjectInfoModels": [
    {
