@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 use crate::change::{Change, Found, Message, Object, carries_secret, diff, read_message};
 use crate::clock::Clock;
 use crate::registry::{Effect, UNLISTED, effects};
-use crate::secrets::{
+use crate::settings::{SaveError, Settings};
+use crate::vault_names::{
     Vault, fill_in, has_plain, keep_plain, may_have_secret, names, take_plain, without_plain,
 };
-use crate::settings::{SaveError, Settings};
 use crate::{FileError, Log, file, json};
 
 pub use crate::change::MAX_BODY;
@@ -376,7 +376,7 @@ impl Owner {
         }
     }
 
-    fn try_vault(&self, changes: &[(String, Option<crate::secrets::Secret>)]) {
+    fn try_vault(&self, changes: &[(String, Option<crate::vault_names::Secret>)]) {
         if let Err(e) = self.vault.write(changes) {
             (self.log)(&format!("an unused secret stays in the vault: {e}"));
         }

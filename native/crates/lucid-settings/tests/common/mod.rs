@@ -15,8 +15,8 @@ use lucid_settings::change::Change;
 use lucid_settings::clock::Clock;
 use lucid_settings::owner::{FollowUp, Owner, Request, Response};
 use lucid_settings::registry::Effect;
-use lucid_settings::secrets::{Secret, Vault, VaultError};
 use lucid_settings::sender::{Delivery, Sender, Transport};
+use lucid_settings::vault_names::{Secret, Vault, VaultError};
 use serde_json::{Value, json};
 
 pub(crate) const TOKEN: &str = "a token for the tests";

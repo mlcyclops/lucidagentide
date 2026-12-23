@@ -20,7 +20,7 @@ to the modules that use them.
 | The start | `src/role.rs` | unit tests |
 | The owner, the file | `src/owner.rs`, `src/file.rs` | `tests/owner.rs` |
 | The sender, the reader | `src/sender.rs` | `tests/sender.rs` |
-| Secrets | `src/secrets.rs` | `tests/owner.rs`, `tests/sender.rs` |
+| Secrets | `src/vault_names.rs` | `tests/owner.rs`, `tests/sender.rs` |
 | Two processes, two languages | | `tests/two_languages.rs`, `tests/peer.ts` |
 
 `cargo test -p lucid-settings` runs everything that needs no `bun`. With `bun install` done in the repository and in

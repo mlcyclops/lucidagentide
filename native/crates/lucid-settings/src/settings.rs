@@ -6,7 +6,7 @@
 use std::fmt;
 
 use crate::change::{Object, diff};
-use crate::secrets::{TakenOut, VaultError, has_plain, take_out, without_names};
+use crate::vault_names::{TakenOut, VaultError, has_plain, take_out, without_names};
 use crate::{FileError, json};
 
 /// The settings with their secrets filled in (`keys`, `accounts.*[].key`, `mcpServers[].token`,

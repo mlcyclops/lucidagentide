@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::change::Object;
 use crate::json::{JsonError, parse, to_line, to_text};
-use crate::secrets::{Secret, has_plain, take_plain};
+use crate::vault_names::{Secret, has_plain, take_plain};
 
 /// Why the settings file could not be used.
 #[derive(Debug, thiserror::Error)]

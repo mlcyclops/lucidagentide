@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::json::{double, parse, same, same_or_missing, to_line};
 use crate::registry::MAPS;
-use crate::secrets;
+use crate::vault_names;
 
 /// The settings as an object of JSON values.
 pub type Object = Map<String, Value>;
@@ -323,8 +323,8 @@ pub(crate) fn carries_secret(change: &Change) -> bool {
     [&change.from, &change.to]
         .into_iter()
         .flatten()
-        .any(|value| secrets::is_secret(&change.key, change.entry.as_deref(), value))
-        || secrets::is_secret_key(&change.key)
+        .any(|value| vault_names::is_secret(&change.key, change.entry.as_deref(), value))
+        || vault_names::is_secret_key(&change.key)
 }
 
 #[cfg(test)]

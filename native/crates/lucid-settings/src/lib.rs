@@ -8,7 +8,7 @@
 //! - [`owner`]: writes the file and answers `POST /internal/settings/change`.
 //! - [`sender`]: reads the file itself and sends its changes to the owner. [`sender::Reader`] only reads.
 //! - [`registry`]: the two lists of settings and what the owner does after each change.
-//! - [`secrets`]: how an entry names its secret in the vault.
+//! - [`vault_names`]: how an entry names its secret in the vault.
 //!
 //! Clock, transport, vault and the owner's follow-up work are passed in. Nothing calls this crate yet and no part is
 //! switched on. The calls block: an async engine runs them on its blocking threads.
@@ -20,9 +20,9 @@ pub mod json;
 pub mod owner;
 pub mod registry;
 pub mod role;
-pub mod secrets;
 pub mod sender;
 pub mod settings;
+pub mod vault_names;
 
 pub use file::FileError;
 

@@ -16,8 +16,8 @@ use crate::change::{Change, MAX_BODY, Object, carries_secret, diff, message_body
 use crate::clock::Clock;
 use crate::file::{Found, read, read_as_it_is};
 use crate::registry::{Effect, NOTES, effects, is_security};
-use crate::secrets::{Vault, fill_in, names, without_plain};
 use crate::settings::{SaveError, Settings};
+use crate::vault_names::{Vault, fill_in, names, without_plain};
 use crate::{FileError, Log};
 
 /// How long a change the user waits for is tried.
