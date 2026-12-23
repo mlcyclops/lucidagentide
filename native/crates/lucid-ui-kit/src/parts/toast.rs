@@ -103,10 +103,10 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
     let label = |ui: &Ui, at: egui::Pos2, size: Vec2, name: &'static str, text: &str| {
         ui.interact(
             Rect::from_min_size(at, size),
-            ui.id().with(name),
+            ui.scope_id().with(name),
             egui::Sense::hover(),
         )
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     };
     let x = art_box.right() + part.gap;
     let mut y = art_box.top();
