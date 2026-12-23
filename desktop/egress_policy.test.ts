@@ -5,7 +5,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { applyEgressChoice, clampEgress, clampPosture, egressAllowAllVerdict, egressVerdict, extractHost, isForeignTld, isLocalFileTarget, isPrivateOrLanHost, type EgressStore } from "./egress_policy.ts";
-import type { EgressPosture } from "./network_whitelist.ts";
+import * as egress from "./egress_policy.ts";
+import { DEFAULT_POSTURE, type EgressPosture, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
 
 describe("P-NETWL.5 (ADR-0108): allow-all classifier + posture clamp", () => {
   test("LAN / private / loopback / intranet hosts auto-allow", () => {
@@ -167,5 +168,48 @@ describe("clampEgress (managed ceiling, tighten-only)", () => {
   test("hosts on the org allow-list the user never approved still prompt (ceiling, not pre-approval)", () => {
     const c = clampEgress({ allowHosts: [] }, { allowedHosts: ["org.test"] });
     expect(egressVerdict(c, "https://org.test")).toBe("prompt");
+  });
+});
+
+describe("host lists apply in every posture", () => {
+  // Resolved at call time so the older tests in this file still run before egressDecide exists.
+  const decide = (input: { url: string; whitelist: WhitelistStore | null | undefined; egress: EgressStore; managed?: { deniedHosts?: string[] } }) =>
+    (egress as unknown as { egressDecide: (i: typeof input) => egress.EgressDecision }).egressDecide(input);
+  const allowAll = (...entries: WhitelistEntry[]): WhitelistStore => ({ version: 1, entries, posture: { ...DEFAULT_POSTURE, allowAll: true } });
+  const entry = (pattern: string): WhitelistEntry => ({ id: `e-${pattern}`, kind: "domain", pattern, zone: "external", scope: "always" } as WhitelistEntry);
+
+  test("G1: a managed denied host prompts in allow-all posture, saved or default", () => {
+    for (const [whitelist, denied] of [
+      [allowAll(), "github.com"], [null, "github.com"], [undefined, "github.com"],
+      [allowAll(), "  GitHub.COM "], [null, "\tGITHUB.com"],
+    ] as const) {
+      const d = decide({ url: "https://github.com/x", whitelist, egress: {}, managed: { deniedHosts: [denied] } });
+      expect([denied, d.verdict]).toEqual([denied, "prompt"]);
+    }
+  });
+  test("G2: a host on the user's always-ask list prompts in allow-all posture", () => {
+    for (const whitelist of [allowAll(), null]) {
+      const d = decide({ url: "https://github.com/x", whitelist, egress: { alwaysAskHosts: ["github.com"] } });
+      expect(d.verdict).toBe("prompt");
+    }
+  });
+  test("G3: a host on neither list still allows via allow-all", () => {
+    for (const whitelist of [allowAll(), null]) {
+      const d = decide({ url: "https://github.com/x", whitelist, egress: { alwaysAskHosts: ["example.com"] }, managed: { deniedHosts: ["example.org"] } });
+      expect([d.verdict, d.via]).toEqual(["allow", "allow-all"]);
+    }
+  });
+  test("G4: a whitelist entry still allows and is returned, always-ask host included", () => {
+    const e = entry("github.com");
+    for (const eg of [{}, { alwaysAskHosts: ["github.com"] }] as EgressStore[]) {
+      const d = decide({ url: "https://github.com/x", whitelist: allowAll(e), egress: eg, managed: { deniedHosts: ["example.org"] } });
+      expect([d.verdict, d.via, d.entry?.id]).toEqual(["allow", "whitelist", e.id]);
+    }
+  });
+  test("G5: a private or LAN host that is managed denied prompts", () => {
+    for (const [url, host] of [["http://10.1.2.3/", "10.1.2.3"], ["http://localhost:3000", "localhost"], ["http://printer.local", "printer.local"], ["http://192.168.0.5:8080", "192.168.0.5"]]) {
+      const d = decide({ url, whitelist: allowAll(), egress: {}, managed: { deniedHosts: [host] } });
+      expect([url, d.verdict]).toEqual([url, "prompt"]);
+    }
   });
 });
