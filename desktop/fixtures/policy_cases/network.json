@@ -174,7 +174,7 @@
     "localhost:3000": "localhost",
     "example.com?x=example.org": "example.com",
     "example.com#example.org": "example.com",
-    "example.com\\example.org": "example.com",
+    "example.com\\example.org": null,
     "user@example.com/x": "example.com",
     "https://user:pass@example.com:8080/x": "example.com",
     "https://example.com@example.org/": "example.org",
