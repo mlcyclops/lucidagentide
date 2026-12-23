@@ -186,6 +186,8 @@ describe("host lists apply in every posture", () => {
       const d = decide({ url: "https://github.com/x", whitelist, egress: {}, managed: { deniedHosts: [denied] } });
       expect([denied, d.verdict]).toEqual([denied, "prompt"]);
     }
+    const listed = decide({ url: "https://github.com/x", whitelist: allowAll(entry("github.com")), egress: {}, managed: { deniedHosts: ["github.com"] } });
+    expect(listed.verdict).toBe("prompt");
   });
   test("G2: a host on the user's always-ask list prompts in allow-all posture", () => {
     for (const whitelist of [allowAll(), null]) {

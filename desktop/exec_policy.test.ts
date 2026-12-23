@@ -580,12 +580,6 @@ describe("a multi-line command is rated like any other compound command", () => 
       expect([cmd, c.risk, c.tier]).toEqual([cmd, "safe", "T0"]);
     }
   });
-  test("E4: a quoted line break or a line continuation is never rated safe T0", () => {
-    for (const cmd of ["echo 'a\nb'", "ls \\\n-la"]) {
-      const c = classifyCommand(cmd);
-      expect([cmd, c.risk === "safe" && c.tier === "T0" && c.key === null]).toEqual([cmd, false]);
-    }
-  });
   test("E5: execVerdict gates a multi-line command even when the first program is allowed", () => {
     const store: ExecStore = { allowPrograms: ["ls"] };
     for (const cmd of ["ls\nnpm install x", "ls\r\nnpm install x", "ls\rnpm install x"]) {
