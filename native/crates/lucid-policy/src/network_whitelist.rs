@@ -8,7 +8,7 @@ use crate::jsutil::{Json, WS_CLASS, js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_scheme_host};
 use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// On-disk schema version written by `save_whitelist`.
 pub const WHITELIST_SCHEMA_VERSION: u32 = 1;
@@ -536,7 +536,9 @@ pub fn default_whitelist_path() -> Option<PathBuf> {
 
 /// Load and sanitize the store at `path`; missing or invalid files yield an empty store.
 pub fn load_whitelist(path: &Path) -> WhitelistStore {
-    let Ok(bytes) = std::fs::read(path) else {
+    // Windows refuses the read for a moment while the file is being replaced; that must not read
+    // as an empty list.
+    let Ok(bytes) = lucid_base::atomic_file::with_retry(|| std::fs::read(path)) else {
         return empty_store();
     };
     match Value::parse(&String::from_utf8_lossy(&bytes)) {
@@ -596,8 +598,27 @@ fn store_json(store: &WhitelistStore) -> Json {
     ])
 }
 
-/// Best-effort write (JSON, 2-space indent) then chmod 0600 where supported; errors are swallowed.
+/// Held across every write, and by [`update_whitelist`] from its load on, or two updates at once
+/// each drop the other's entries. Another process is not kept out, as in TS.
+static ONE_WRITER: Mutex<()> = Mutex::new(());
+
+/// Load the store at `path`, change it and save it as one step within this process. `change` must
+/// not write a whitelist itself: that would wait for this call for ever.
+pub fn update_whitelist(path: &Path, change: impl FnOnce(WhitelistStore) -> WhitelistStore) {
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    write_whitelist(path, &change(load_whitelist(path)));
+}
+
+/// Best-effort write (JSON, 2-space indent), mode 0600 where supported; errors are swallowed. To
+/// change what is there, use [`update_whitelist`].
 pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    write_whitelist(path, store);
+}
+
+/// Through a temp file and a rename, so a reader sees the old list or the new one. A symlink is
+/// followed to its target. The caller holds [`ONE_WRITER`].
+fn write_whitelist(path: &Path, store: &WhitelistStore) {
     let clean = WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
         entries: store
@@ -607,5 +628,6 @@ pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
             .collect(),
         posture: store.posture,
     };
-    let _ = crate::jsutil::write_private(path, store_json(&clean).pretty().as_bytes());
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let _ = lucid_base::atomic_file::write_atomic(&target, store_json(&clean).pretty().as_bytes());
 }

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use lucid_policy::network_whitelist::{
-    AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, load_whitelist,
-    save_whitelist, upsert_entry,
+    AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, update_whitelist,
+    upsert_entry,
 };
 use serde_json::{Map, Value};
 
@@ -295,23 +295,20 @@ pub fn local_provider_egress_entry(def: &LocalProviderDef, now: f64) -> Option<W
 }
 
 /// Upsert each enabled provider's endpoint into the whitelist at `whitelist` (idempotent); returns
-/// how many. The save is best-effort, as `network_whitelist::save_whitelist` is.
+/// how many. One step within this process; the save is best-effort.
 pub fn register_local_provider_egress(
     defs: &[LocalProviderDef],
     now: f64,
     whitelist: &Path,
 ) -> usize {
-    let mut store = load_whitelist(whitelist);
-    let mut n = 0;
-    for entry in defs
+    let entries: Vec<_> = defs
         .iter()
         .filter_map(|d| local_provider_egress_entry(d, now))
-    {
-        store = upsert_entry(&store, &entry);
-        n += 1;
+        .collect();
+    if !entries.is_empty() {
+        update_whitelist(whitelist, |store| {
+            entries.iter().fold(store, |s, e| upsert_entry(&s, e))
+        });
     }
-    if n > 0 {
-        save_whitelist(whitelist, &store);
-    }
-    n
+    entries.len()
 }

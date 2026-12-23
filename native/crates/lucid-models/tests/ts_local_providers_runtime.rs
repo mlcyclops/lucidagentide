@@ -398,3 +398,36 @@ fn local_providers_runtime_two_launches_at_once_both_write_and_the_id_list_names
     let left = fs::read_dir(&dir.0).expect("folder").count();
     assert_eq!(left, 2, "no temp file is left");
 }
+
+#[test]
+fn local_providers_runtime_two_launches_at_once_both_keep_their_whitelist_entries() {
+    let dir = Dir::new();
+    let file = dir.0.join("lucid-whitelist.json");
+    let named = |id: &str| LocalProviderDef {
+        id: id.into(),
+        ..def()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        let _ = fs::remove_file(&file);
+        register_local_provider_egress(&[named("mine")], 1.0, &file);
+        std::thread::scope(|scope| {
+            for id in ["one", "two"] {
+                let (def, file) = (named(id), &file);
+                scope.spawn(move || register_local_provider_egress(&[def], 1.0, file));
+            }
+        });
+        let mut ids: Vec<String> = load_whitelist(&file)
+            .entries
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["lp_mine", "lp_one", "lp_two"]);
+    }
+    assert_eq!(
+        fs::read_dir(&dir.0).expect("folder").count(),
+        1,
+        "no temp file is left"
+    );
+}
