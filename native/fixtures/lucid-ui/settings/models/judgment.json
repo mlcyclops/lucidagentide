@@ -1,0 +1,1 @@
+{"ok":true,"data":{"stored":"auto","effective":"auto","clamped":false,"locked":false,"configured":false,"chain":["lucid-lp-dgx/gpt-oss-120b","anthropic/claude-sonnet-4-6"],"bans":[{"label":"lucid-lp-dgx/qwen3-32b","failures":2,"lastError":"timeout after 30s","lastAt":1766300000000}]}}

@@ -1,0 +1,1 @@
+{"ok":true,"data":{"gateway":[{"id":"asksage","name":"AskSage · Gov gateway","env":"ASKSAGE_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":true,"keyLast4":"a1b2"}],"majors":[],"others":[{"id":"typesafe","name":"TypeSafe · Jev judgment","env":"TYPESAFE_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":false}]}}

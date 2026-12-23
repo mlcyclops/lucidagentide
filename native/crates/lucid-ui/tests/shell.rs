@@ -67,7 +67,7 @@ fn settings_overlay_covers_main_and_esc_closes() {
     let report = audit_harness(&h);
     assert!(report.is_clean(), "overlay: {report:?}");
     h.snapshot_options(
-        "SHELL-skeleton-settings-overlay",
+        "SHELL-settings-overlay",
         &SnapshotOptions::new().output_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../docs/parity/evidence"

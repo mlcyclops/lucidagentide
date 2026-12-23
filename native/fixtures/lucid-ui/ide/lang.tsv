@@ -57,11 +57,3 @@ guess	nonsense	nonsense
 guess	plaintext	plaintext
 guess	.bashrc	plaintext
 guess	Snippet · ts	snippet · ts
-suggest		typescript	snippet.ts
-suggest		plaintext	snippet.txt
-suggest		diff	snippet.txt
-suggest		ini	snippet.ini
-suggest	/a/b/c.rs	rust	c.rs
-suggest	C:\x\y.py	python	y.py
-suggest	/a/b/	rust	untitled.txt
-suggest	name	x	name

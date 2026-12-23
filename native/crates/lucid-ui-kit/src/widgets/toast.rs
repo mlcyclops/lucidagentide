@@ -6,12 +6,15 @@
 //! and a fading toast the pointer reaches stays until dismissed. Layout and life rules are
 //! [`super::toast_stack`].
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use egui::{
     Area, Color32, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind,
     pos2, vec2,
 };
 
-use super::controls::icon_button;
+use super::controls::{CONTROL_H, icon_button};
 use super::toast_stack::{CLOSE_MS, Life, Phase, collapsed_slots, expanded_slots, overflow};
 use crate::theme::Palette;
 
@@ -46,6 +49,58 @@ impl ToastTone {
     }
 }
 
+/// A button under a toast's text (`ui.ts` `ToastAction`). Pressing it closes the toast. Clones
+/// share the press, so whoever pushed the toast keeps one and asks it [`ToastAction::take_press`].
+#[derive(Clone, Debug, Default)]
+pub struct ToastAction {
+    label: String,
+    danger: bool,
+    pressed: Arc<AtomicBool>,
+}
+
+impl ToastAction {
+    /// A button reading `label`.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Color it as destructive.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Its text.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Press it, as a click on it does.
+    pub fn press(&self) {
+        self.pressed.store(true, Ordering::Release);
+    }
+
+    /// Whether it was pressed since the last ask.
+    pub fn take_press(&self) -> bool {
+        self.pressed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether a toast, queued or on screen, still holds a clone of this action.
+    pub fn is_offered(&self) -> bool {
+        Arc::strong_count(&self.pressed) > 1
+    }
+}
+
+impl PartialEq for ToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pressed, &other.pressed)
+    }
+}
+
 /// What a toast says.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -60,6 +115,10 @@ pub struct ToastOpts {
     pub timeout_ms: Option<f64>,
     /// Its tone.
     pub tone: ToastTone,
+    /// A toast replaces the earlier one with the same key.
+    pub key: Option<&'static str>,
+    /// Buttons under the text, left to right.
+    pub actions: Vec<ToastAction>,
 }
 
 impl ToastOpts {
@@ -76,6 +135,20 @@ impl ToastOpts {
     #[must_use]
     pub fn timeout(mut self, ms: f64) -> Self {
         self.timeout_ms = Some(ms);
+        self
+    }
+
+    /// Set the replace key.
+    #[must_use]
+    pub fn key(mut self, key: &'static str) -> Self {
+        self.key = Some(key);
+        self
+    }
+
+    /// Add a button after the earlier ones.
+    #[must_use]
+    pub fn action(mut self, action: ToastAction) -> Self {
+        self.actions.push(action);
         self
     }
 
@@ -110,6 +183,9 @@ pub struct ToastStack {
 impl ToastStack {
     /// Show a toast; returns its id for [`ToastStack::dismiss`]. Past the cap the oldest goes.
     pub fn push(&mut self, opts: ToastOpts) -> u64 {
+        if let Some(key) = opts.key {
+            self.dismiss_key(key);
+        }
         let id = self.next_id;
         self.next_id += 1;
         let life = Life::start(opts.timeout_ms);
@@ -134,6 +210,13 @@ impl ToastStack {
             t.life = t.life.close();
         }
         id
+    }
+
+    /// Dismiss every toast shown under `key`.
+    pub fn dismiss_key(&mut self, key: &str) {
+        for t in self.toasts.iter_mut().filter(|t| t.opts.key == Some(key)) {
+            t.life = t.life.close();
+        }
     }
 
     /// Dismiss a toast (it fades out over `CLOSE_MS`).
@@ -215,7 +298,7 @@ impl ToastStack {
                 );
                 let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
                 let visuals = &ctx.global_style().visuals;
-                ctx.layer_painter(LayerId::new(Order::Foreground, toast_id(t.id)))
+                ctx.layer_painter(LayerId::new(Order::Tooltip, toast_id(t.id)))
                     .rect(
                         card,
                         visuals.window_corner_radius,
@@ -264,7 +347,8 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
     let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
     let mut closed = false;
     let area = Area::new(toast_id(t.id))
-        .order(Order::Foreground)
+        // Above floats and the Editor drawer (`.toast` sits over every panel).
+        .order(Order::Tooltip)
         .fixed_pos(at)
         .show(ctx, |ui| {
             ui.multiply_opacity(opacity);
@@ -287,12 +371,28 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&t.opts.title).strong().color(accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        closed = icon_button(ui, "x", "Dismiss notification").clicked();
+                        closed |= icon_button(ui, "x", "Dismiss notification").clicked();
                     });
                 });
                 ui.label(&t.opts.desc);
                 if let Some(meta) = &t.opts.meta {
                     ui.label(RichText::new(meta).small().weak());
+                }
+                if !t.opts.actions.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for action in &t.opts.actions {
+                            let mut label = RichText::new(&action.label);
+                            if action.danger {
+                                label = label.color(palette.color("red").unwrap_or(Color32::RED));
+                            }
+                            let button = egui::Button::new(label).min_size(vec2(0.0, CONTROL_H));
+                            if ui.add(button).clicked() {
+                                action.press();
+                                closed = true;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
                 }
                 if t.life.ticking() && t.life.phase == Phase::Live {
                     let (r, _) = ui
@@ -306,4 +406,24 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
             });
         });
     (area.response.rect, closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyed_toast_replaces_the_one_before_it() {
+        let mut s = ToastStack::default();
+        s.push(ToastOpts::new("a", "").key("k"));
+        s.push(ToastOpts::new("other", ""));
+        s.push(ToastOpts::new("b", "").key("k"));
+        let open: Vec<&str> = s
+            .toasts
+            .iter()
+            .filter(|t| t.life.phase != Phase::Closing)
+            .map(|t| t.opts.title.as_str())
+            .collect();
+        assert_eq!(open, ["other", "b"]);
+    }
 }

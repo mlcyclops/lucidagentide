@@ -278,7 +278,9 @@ impl EnvKeys {
         }
     }
 
-    fn same(self, a: &str, b: &str) -> bool {
+    /// Whether `a` and `b` name the same variable.
+    #[must_use]
+    pub fn same(self, a: &str, b: &str) -> bool {
         match self {
             Self::CaseSensitive => a == b,
             Self::AsciiCaseInsensitive => a.eq_ignore_ascii_case(b),

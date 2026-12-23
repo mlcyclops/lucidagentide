@@ -6,9 +6,13 @@ everything the Electron app does.
 
 ## The rule
 
-The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity` or
-`retired`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one commit of
-`staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
+`retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
+commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
+
+After the merge users get both apps: the Rust app, and the Electron app, which keeps shipping next to it until
+every `deferred` row is ported or retired (ADR-R004). Both apps must be able to run at the same time before the
+merge (ADR-R004 item 8).
 
 ## Files
 
@@ -43,8 +47,8 @@ Status meanings:
 - `missing`: nothing in the Rust app yet.
 - `retired`: an ADR removes the function. The row names the ADR.
 - `deferred`: the function stays in the product but its port waits until after this merge, written
-  `deferred (ADR-R00N)`. An ADR names the areas it covers (planned: Agent Worlds, visualizations, games and
-  trainer, owner 2026-12-22). Deferred rows do not count against the gate; the Electron app keeps serving them
+  `deferred (ADR-R00N)`. An ADR names the areas it covers (ADR-R004: Agent Worlds and the purchase of them,
+  visualizations, games and trainer, owner 2026-12-22; the provider plan guides stay in the gate). Deferred rows do not count against the gate; the Electron app keeps serving them
   until a later port moves them back to `missing`.
 
 `untested` is not `yes`. A row with code and no CI run on an OS does not count toward the gate on that OS.
@@ -70,6 +74,6 @@ updates the rows the change touches, so a feature that shipped during the port c
 
 ## What the gate does not cover
 
-The engine (`desktop/dev.ts` and the modules that import omp or the harness) stays TypeScript on Bun and is not
-a row. The Rust app talks to it over the same loopback HTTP API as the Electron renderer. Herd, the relay and
+The engine (`desktop/dev.ts` and the modules listed under "Stays in TypeScript" in `modules.md`, by ADR-R001
+amendment 1) stays TypeScript on Bun and is not a row. The Rust app talks to it over the same loopback HTTP API as the Electron renderer. Herd, the relay and
 the lane holder are separate programs and are out of scope.

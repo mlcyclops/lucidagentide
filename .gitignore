@@ -117,6 +117,8 @@ tools/seed_personal_facts.ts
 /native/lucid-holder/target/
 # ADR-0540: the Rust relay's build output.
 /native/lucid-relay/target/
+# The native/ workspace build output (lucid-app and crates); #1046 untracked it.
+/native/target/
 netwatch.log
 
 # Machine-generated memory/fact extraction scratch (local analysis artifacts, never source)

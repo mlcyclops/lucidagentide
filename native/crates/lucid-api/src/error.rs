@@ -42,6 +42,13 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// A request named a value this client only knows as `Unknown`; nothing was sent.
+    pub(crate) fn unknown_value() -> Self {
+        Self::Decode(serde::ser::Error::custom(
+            "an unknown value cannot be sent to the engine",
+        ))
+    }
+
     pub(crate) fn from_reqwest(e: reqwest::Error) -> Self {
         if e.is_timeout() {
             Self::Timeout

@@ -8,7 +8,7 @@ use egui::{Button, Label, Response, RichText, Role, Ui, WidgetInfo, vec2};
 use super::tip_text::{Tip, parse_tip, tip_name};
 
 /// Height of a standard control.
-const CONTROL_H: f32 = 28.0;
+pub(super) const CONTROL_H: f32 = 28.0;
 /// Widest a tooltip card grows before wrapping.
 const TIP_MAX_W: f32 = 340.0;
 

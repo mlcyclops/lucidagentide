@@ -3,8 +3,8 @@
 
 // tools/parity_inventory_check.ts: validates docs/parity/inventory.md, the Electron to Rust parity inventory,
 // against the row format docs/parity/README.md fixes. Every area section must keep the table shape, unique
-// ascending ids, the four status words, the OS values, and file references that exist at this commit, and the
-// totals line must match the rows. The gate itself (counts per status and OS) is `cargo xtask parity`.
+// ascending ids, the four status words, the OS values, and file references that exist at this commit, and no
+// totals line may be stored (every two changes would conflict on it). The gate itself (counts per status and OS) is `cargo xtask parity`.
 // Usage: bun tools/parity_inventory_check.ts [file] [repo root]
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -40,7 +40,7 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
     const s = STATUS.exec(status)?.[1] as keyof Counts | undefined;
     if (!s) errors.push(`${at}: status "${status}"`); else counts[s]++;
     if (s === "partial" && !/^partial: \S/.test(status)) errors.push(`${at}: partial must say what is missing`);
-    if (s === "deferred" && !/^deferred \(\S[^)]*\)$/.test(status)) errors.push(`${at}: deferred must name the decision, as deferred (ADR-R00N)`);
+    if (s === "deferred" && !/^deferred \([^)]*ADR-R\d[^)]*\)$/i.test(status)) errors.push(`${at}: deferred needs a numbered ADR-R reference`);
     if (s === "missing" ? rust !== "" : s && s !== "retired" && s !== "deferred" && rust === "") errors.push(`${at}: Rust equivalent is empty for missing rows and filled for parity and partial rows`);
     for (const o of os) if (!OS.has(o)) errors.push(`${at}: OS value "${o}"`);
     if (s === "missing" && os.some((o) => o === "yes")) errors.push(`${at}: a missing row cannot be yes on an OS`);
@@ -77,14 +77,15 @@ export function checkInventory(text: string, root: string): { errors: string[]; 
   }
   const rows = perArea.reduce((n, [, c]) => n + c, 0);
   const totals = totalsLine(rows, counts);
-  if (!(parts[0] ?? "").includes(totals)) errors.push(`totals line must read "${totals}"`);
+  if (/^Rows: \d+\. Parity:/m.test(parts[0] ?? "")) errors.push("remove the stored totals line: this check counts the rows");
   return { errors, rows, perArea, totals };
 }
 
 if (import.meta.main) {
   const [file = "docs/parity/inventory.md", root = "."] = process.argv.slice(2);
-  const { errors, rows, perArea } = checkInventory(readFileSync(file, "utf8"), root);
+  const { errors, rows, perArea, totals } = checkInventory(readFileSync(file, "utf8"), root);
   for (const e of errors.slice(0, 80)) console.log("FAIL " + e);
   console.log(errors.length ? `${errors.length} errors` : `OK ${rows} rows: ${perArea.map(([a, n]) => `${a} ${n}`).join(", ")}`);
+  console.log(totals);
   process.exit(errors.length ? 1 : 0);
 }

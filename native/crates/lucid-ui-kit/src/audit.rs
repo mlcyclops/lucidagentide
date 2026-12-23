@@ -15,7 +15,7 @@
 
 use core::fmt;
 
-use egui::accesskit::Role;
+use egui::accesskit::{NodeId, Role};
 use egui::{Context, Id, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
@@ -291,6 +291,9 @@ fn registry_id() -> Id {
 
 /// Reports a card drawn this pass so [`audit_harness`] can see it.
 ///
+/// ponytail: a card carries no layer, so it is audited even under a modal; take the `Ui` here
+/// once a real card sits there.
+///
 /// `group` names the container the card is a direct child of; `collapsed_header` is the header
 /// height when the card is collapsed. Cheap enough to call unconditionally.
 pub fn report_card(
@@ -332,6 +335,9 @@ fn kind_of(role: Role) -> Option<BoxKind> {
 /// Collects the boxes of the harness's last frame: accesskit text inputs, buttons and combo boxes,
 /// plus the cards reported through [`report_card`].
 ///
+/// While a modal is open, the controls under it are left out: they take no clicks or focus, so
+/// nothing drawn over them collides with them. The modal and every layer above it are kept.
+///
 /// Nesting comes from the accesskit tree between nodes, and from geometry between a card and
 /// anything inside its rect (cards have no accesskit node of their own).
 pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
@@ -341,6 +347,13 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
         .map(|r| r.cards)
         .unwrap_or_default();
     let cards = boxes.len();
+    // Root node ids of the modal layer and the layers above it; `None` without a modal.
+    let reachable: Option<Vec<NodeId>> = harness.ctx.memory(|m| {
+        m.top_modal_layer()?;
+        let above = m.layer_ids().filter(|&l| m.is_above_modal_layer(l));
+        Some(above.map(|l| l.id.accesskit_id()).collect())
+    });
+    let clips = crate::clip::reported(&harness.ctx);
     let mut ids = Vec::new();
     let mut parents = Vec::new();
     for node in harness.root().children_recursive() {
@@ -358,15 +371,27 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
         };
         let mut up = Vec::new();
         let mut at = ak.parent();
+        let mut covered = reachable.is_some();
+        let mut rect = node.rect();
         while let Some(p) = at {
+            if let Some((_, clip)) = clips.iter().find(|(id, _)| *id == p.locate().0) {
+                rect = rect.intersect(*clip);
+            }
             up.push(p.id());
+            covered &= !reachable
+                .as_ref()
+                .is_some_and(|r| r.contains(&p.locate().0));
             at = p.parent();
+        }
+        // Scrolled wholly out of its viewport: nothing to collide with.
+        if covered || !rect.is_positive() {
+            continue;
         }
         ids.push(ak.id());
         parents.push(up);
         boxes.push(AuditBox {
             name,
-            rect: node.rect(),
+            rect,
             kind,
             parent: None,
         });
@@ -529,6 +554,52 @@ mod tests {
     fn audit_good_layout_is_clean() {
         let report = run(Layout::Good);
         assert!(report.is_clean(), "{report}");
+    }
+
+    /// A "Send" button mid-screen with an "Inspect" button drawn over it, on a modal or on a
+    /// plain foreground area.
+    #[derive(Clone, Copy)]
+    enum Over {
+        Modal,
+        Area,
+    }
+
+    fn overlap(over: Over) -> AuditReport {
+        let mut h = Harness::builder()
+            .with_size(vec2(400.0, 400.0))
+            .build_ui(move |ui| {
+                let mid = ui.ctx().content_rect().center();
+                let under = Rect::from_center_size(mid, vec2(200.0, 80.0));
+                let _send = ui.put(under, egui::Button::new("Send"));
+                let id = Id::unique("over");
+                let inspect = |ui: &mut egui::Ui| {
+                    let _inspect = ui.button("Inspect");
+                };
+                match over {
+                    Over::Modal => {
+                        egui::Modal::new(id).show(ui.ctx(), inspect);
+                    }
+                    Over::Area => {
+                        egui::Area::new(id)
+                            .order(egui::Order::Foreground)
+                            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                            .show(ui.ctx(), inspect);
+                    }
+                }
+            });
+        h.run_steps(3);
+        audit_harness(&h)
+    }
+
+    #[test]
+    fn audit_skips_controls_under_a_modal() {
+        let report = overlap(Over::Modal);
+        assert!(report.is_clean(), "{report}");
+        let report = overlap(Over::Area);
+        assert!(
+            report.has(Rule::Touch),
+            "no modal, so a collision:\n{report}"
+        );
     }
 
     #[test]
