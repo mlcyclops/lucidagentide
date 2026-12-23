@@ -4,6 +4,7 @@
 //! The `preview` area: the Yours, Agent and Ask Lucid tabs, each holding a local markdown, text or
 //! image file, with zoom. Pages, drawings and PDFs wait for the web view. See `PORTING.md`.
 
+mod device;
 mod doc;
 mod tabs;
 mod view;
@@ -14,6 +15,7 @@ use egui::{Event, Id, MouseWheelUnit, Rect, Ui};
 use lucid_ui_kit::markdown;
 use lucid_ui_kit::widgets::ToastOpts;
 
+use self::device::Device;
 use self::doc::{Loaded, Target};
 use self::tabs::{Strip, StripPress};
 use self::view::{Page, Picture, Zoom};
@@ -168,6 +170,9 @@ pub struct PreviewArea {
     /// The shown tab took another file, so the path field has to follow.
     sync_field: bool,
     max_side: usize,
+    /// The viewport every tab is shown at.
+    device: Device,
+    device_menu: bool,
 }
 
 impl Default for PreviewArea {
@@ -186,6 +191,8 @@ impl Default for PreviewArea {
             reveal: None,
             sync_field: false,
             max_side: MIN_TEXTURE_SIDE,
+            device: Device::default(),
+            device_menu: false,
         }
     }
 }
@@ -302,10 +309,50 @@ impl PreviewArea {
     }
 
     /// The zoom on screen. No native document reports a size of its own, so "Fit" is what
-    /// [`preview_layout`] picks without one.
+    /// [`preview_layout`] picks without one. A device frame shows the picked zoom on top of its
+    /// own fit (`shownPreviewZoom`).
     fn zoom(&self, ui: &Ui) -> f64 {
+        let mode = self.doc().mode;
+        if self.device != Device::Desktop {
+            return match mode {
+                ZoomMode::Manual(zoom) => zoom,
+                _ => 1.0,
+            };
+        }
         let size = ui.available_size();
-        preview_layout(f64::from(size.x), f64::from(size.y), None, self.doc().mode).zoom
+        preview_layout(f64::from(size.x), f64::from(size.y), None, mode).zoom
+    }
+
+    /// The shown document, in a device's frame when one is picked.
+    fn body(&self, ui: &mut Ui) {
+        let zoom = self.zoom(ui);
+        let doc = self.doc();
+        let loading;
+        let page = match &doc.shown {
+            Shown::Note(note) => Page::Note(note),
+            Shown::Loading(_) => {
+                loading = format!("Loading {}\u{2026}", doc.name);
+                Page::Note(&loading)
+            }
+            Shown::Markdown(markdown) => Page::Markdown(markdown),
+            Shown::Text(text) => Page::Text(text),
+            Shown::Image(picture) => Page::Image(picture),
+        };
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a zoom between 0.25 and 4"
+        )]
+        let zoom = zoom as f32;
+        match self.device.size() {
+            Some(size) if !matches!(page, Page::Note(_)) => {
+                let scale = device::scale(ui.available_size(), size, zoom);
+                device::frame(ui, size, scale, |ui| {
+                    view::body(ui, &page, scale, doc.load, Some(size.x));
+                });
+            }
+            _ => view::body(ui, &page, zoom, doc.load, None),
+        }
     }
 
     fn press(&mut self, press: Zoom, shown: f64) {
@@ -408,7 +455,17 @@ impl Area for PreviewArea {
         self.sync_field = false;
         self.doc_mut().land(ui);
         let shown = self.zoom(ui);
-        let (press, group) = view::header(ui, &self.doc().name, self.doc().mode, shown);
+        let mut picked = self.device;
+        let menu = &mut self.device_menu;
+        let doc = match self.tab {
+            Tab::Yours => &self.yours,
+            Tab::Agent => &self.agent,
+            Tab::AskLucid => &self.ask,
+        };
+        let (press, group) = view::header(ui, &doc.name, doc.mode, shown, |ui| {
+            device::button(ui, &mut picked, menu);
+        });
+        self.device = picked;
         if let Some(press) = press {
             self.press(press, shown);
         }
@@ -428,24 +485,6 @@ impl Area for PreviewArea {
         }
         self.doc_mut().land(ui);
         ui.separator();
-        let zoom = self.zoom(ui);
-        let doc = self.doc();
-        let loading;
-        let page = match &doc.shown {
-            Shown::Note(note) => Page::Note(note),
-            Shown::Loading(_) => {
-                loading = format!("Loading {}\u{2026}", doc.name);
-                Page::Note(&loading)
-            }
-            Shown::Markdown(markdown) => Page::Markdown(markdown),
-            Shown::Text(text) => Page::Text(text),
-            Shown::Image(picture) => Page::Image(picture),
-        };
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "a zoom between 0.25 and 4"
-        )]
-        view::body(ui, &page, zoom as f32, doc.load);
+        self.body(ui);
     }
 }

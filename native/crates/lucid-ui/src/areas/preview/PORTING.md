@@ -7,7 +7,8 @@ Sources: `desktop/renderer/app.ts` (preview panel), `desktop/preview_file.ts`, `
 Ported: the path field and Open (and Enter), markdown, text and raster images from
 `GET /api/preview/file`, the engine's refusal reasons, the 1 MB text cut, the zoom group and
 Ctrl/Meta+wheel; the Yours, Agent and Ask Lucid tabs (badge, close, Copy path menu, the tab picked on
-open, the Agent tab dropped with a new conversation).
+open, the Agent tab dropped with a new conversation); the Device menu and its phone and tablet frames, on
+every tab.
 
 ## Not wired yet
 
@@ -33,6 +34,8 @@ Intended differences:
 - Tabs have no kind icon; the Ask Lucid tab's kind is in its tooltip. Its tooltip does not promise "save it
   somewhere else": only Copy path is ported.
 - Copy path is on the Ask Lucid tab's right-click menu, not on the image and not as a header button.
+- The Device button and its menu rows have no device glyphs and no chevron. A frame wraps the markdown,
+  text and images this build draws; HTML pages wait for the web view. An empty tab shows no frame.
 - One document per tab is drawn; there is no hidden frame to keep loaded, so switching tabs does not keep
   the scroll position of the tab left.
 
@@ -42,7 +45,7 @@ Not ported:
 - Markdown images show their alt text.
 - Animated GIF and WebP show the first frame.
 - Remote URLs, fleet lane and plugin tabs, Save image as and Show in folder on the Ask Lucid image, the
-  rail badge, Browse, Reload, device viewports, pan, pick and screenshot. A lane tab only opens for HTML,
+  rail badge, Browse, Reload, pan, pick and screenshot. A lane tab only opens for HTML,
   SVG and PDF, none of which this build can draw.
 - "Fit" has nothing oversized to shrink: text wraps and pictures are at most the panel's width, as
   in the original's image page. Pages that report their own size need the web view.

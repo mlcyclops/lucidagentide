@@ -189,10 +189,8 @@ pub fn stills(row: &str, set_up: impl Fn(&mut Harness<'static, State>)) {
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
             let name = format!("{row}-after-{theme_id}-{tag}");
             let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
-            h.snapshot_options(
-                &name,
-                &egui_kittest::SnapshotOptions::new().output_path(out),
-            );
+            let to = egui_kittest::SnapshotOptions::new().output_path(out);
+            h.snapshot_options(&name, &to);
             results.extend(h.take_snapshot_results());
         }
     }

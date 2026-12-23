@@ -73,14 +73,21 @@ pub(super) enum Zoom {
     In,
 }
 
-/// The header: the title, the file's name and the zoom group. Returns the press and the group's
-/// rect (the wheel zooms there without Ctrl).
-pub(super) fn header(ui: &mut Ui, name: &str, mode: ZoomMode, zoom: f64) -> (Option<Zoom>, Rect) {
+/// The header: the title, the file's name, the zoom group and, at the right edge, what `tools` adds
+/// (right to left). Returns the press and the group's rect (the wheel zooms there without Ctrl).
+pub(super) fn header(
+    ui: &mut Ui,
+    name: &str,
+    mode: ZoomMode,
+    zoom: f64,
+    tools: impl FnOnce(&mut Ui),
+) -> (Option<Zoom>, Rect) {
     let mut press = None;
     let mut over = Rect::NOTHING;
     ui.horizontal(|ui| {
         ui.heading("Preview");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            tools(ui);
             let group = ui.scope(|ui| {
                 if ui.button("+").clicked() {
                     press = Some(Zoom::In);
@@ -114,7 +121,8 @@ pub(super) fn header(ui: &mut Ui, name: &str, mode: ZoomMode, zoom: f64) -> (Opt
 }
 
 /// Draws the document at `zoom`. `load` numbers the opened files, so each starts at the top.
-pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64) {
+/// `device` is the width a device viewport lays the page out at, in its own pixels.
+pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64, device: Option<f32>) {
     // A document is a dark page and a picture a white one, whatever the app theme.
     let paper = match page {
         Page::Markdown(_) | Page::Text(_) => Some(PAGE),
@@ -133,7 +141,7 @@ pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64) {
             if let Page::Image(Picture(texture)) = page {
                 // `img{max-width:100%}`, then the zoom.
                 let natural = texture.resolution_vec2();
-                let base = natural * (width / natural.x.max(1.0)).min(1.0);
+                let base = natural * (device.unwrap_or(width) / natural.x.max(1.0)).min(1.0);
                 ui.add(Image::from_texture(texture).fit_to_exact_size(base * zoom))
                     .on_hover_text(format!("{} \u{d7} {}", natural.x, natural.y));
                 return;
@@ -152,11 +160,12 @@ pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64) {
                 *font = FontId::new(font.size * zoom, font.family.clone());
             }
             style.spacing.item_spacing *= zoom;
-            // `.md{padding:28px 24px}` and `pre{padding:16px 20px}`.
-            let padded = |x, y| Frame::new().inner_margin(Margin::symmetric(x, y));
+            // `.md{padding:28px 24px}` and `pre{padding:16px 20px}`, scaled with a device's page.
+            let scale = if device.is_some() { zoom } else { 1.0 };
+            let padded = |x, y| Frame::new().inner_margin(Margin::from(vec2(x, y) * scale));
             match page {
                 Page::Markdown(doc) => {
-                    padded(24, 28).show(ui, |ui| {
+                    padded(24.0, 28.0).show(ui, |ui| {
                         let width = ui.available_width();
                         let column = (COLUMN * zoom).min(width);
                         ui.horizontal_top(|ui| {
@@ -169,7 +178,7 @@ pub(super) fn body(ui: &mut Ui, page: &Page<'_>, zoom: f32, load: u64) {
                     });
                 }
                 Page::Text(pieces) => {
-                    padded(20, 16).show(ui, |ui| source(ui, pieces, load));
+                    padded(20.0, 16.0).show(ui, |ui| source(ui, pieces, load));
                 }
                 Page::Note(note) => {
                     ui.add_space(24.0);
