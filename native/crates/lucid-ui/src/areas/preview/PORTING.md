@@ -2,13 +2,13 @@
 
 Sources: `desktop/renderer/app.ts` (preview panel, pan, Browse, the overflow menu, the markup canvas), `desktop/preview_file.ts`, `desktop/preview_inline.ts`,
 `desktop/preview_resolve.ts`, `desktop/renderer/preview_zoom.ts`, `desktop/renderer/preview_tabs.ts`,
-`desktop/renderer/preview_session.ts`.
+`desktop/renderer/preview_session.ts`, `desktop/renderer/preview_curtain.ts`.
 
 Ported: the path field and Open (and Enter), markdown, text and raster images from
 `GET /api/preview/file`, the engine's refusal reasons, the 1 MB text cut, the zoom group and
 Ctrl/Meta+wheel; the Yours, Agent and Ask Lucid tabs (badge, close, Copy path menu, the tab picked on
 open, the Agent tab dropped with a new conversation); the Device menu and its phone and tablet frames, on
-every tab; pan mode (drag, arrow keys, Escape, window blur) and the overflow menu with Browse; the markup layer (pen, rectangle, text, five colours, cursor, clear).
+every tab; pan mode (drag, arrow keys, Escape, window blur) and the overflow menu with Browse; the markup layer (pen, rectangle, text, five colours, cursor, clear); the curtain in front of the agent's files, with its retries and "Preview unavailable".
 
 ## Not wired yet
 
@@ -48,6 +48,11 @@ Intended differences:
   markup". The text is the app's regular face, not semibold. Without Screenshot to chat the drawing stays
   in the panel.
 - The layer covers a loaded page only; an empty tab or a message takes no drawing.
+- The curtain asks `/api/preview/probe` and nothing else: there is no probe frame and no paint look, so
+  HTML, SVG and PDF are turned away ("it needs the web view"), and a web address is turned away without
+  the egress check. No chip, thumbnail or swing-out: an unrequested file that gets through lands on the
+  Agent tab with its dot. Verdict reasons are not logged. A retry's repaint comes from
+  `titlebar_chip_ui`, which draws nothing.
 - One document per tab is drawn; there is no hidden frame to keep loaded, so switching tabs does not keep
   the scroll position of the tab left.
 

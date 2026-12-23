@@ -4,9 +4,7 @@
 //! Device viewports (`PREV_DEVICES`, `applyDeviceScale`, `openDeviceMenu`): the button, its menu and
 //! the frame a document is laid out in.
 
-use egui::{
-    Button, Color32, CornerRadius, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, Vec2, vec2,
-};
+use egui::{Button, CornerRadius, Rect, ScrollArea, StrokeKind, Ui, UiBuilder, Vec2, vec2};
 use lucid_ui_kit::widgets::{Popover, tooltip};
 
 use super::menu::Menu;
@@ -125,18 +123,11 @@ pub(super) fn frame(ui: &mut Ui, page: Vec2, scale: f32, pan: Pan, add: impl FnO
             let mut child = ui.new_child(inside);
             child.shrink_clip_rect(at);
             add(&mut child);
-            let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
+            let line = ui.visuals().widgets.noninteractive.bg_stroke;
             ui.painter().rect_stroke(
                 at,
                 CornerRadius::from(RADIUS * scale),
-                Stroke::new(
-                    1.0,
-                    if line == Color32::TRANSPARENT {
-                        Color32::GRAY
-                    } else {
-                        line
-                    },
-                ),
+                line,
                 StrokeKind::Outside,
             );
             if pan == Pan::On {

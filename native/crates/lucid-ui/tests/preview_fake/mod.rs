@@ -40,7 +40,8 @@ fn png() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
 }
 
-/// Answers `/api/preview/file` by the file name asked for, and records every path.
+/// Answers `/api/preview/file` and `/api/preview/probe` by the file name asked for, and records
+/// every path. `late.md` is missing for its first two probes.
 #[derive(Debug, Clone, Default)]
 pub struct Fake {
     pub calls: Arc<Mutex<Vec<String>>>,
@@ -50,6 +51,7 @@ impl Fake {
     fn file(name: &str) -> serde_json::Value {
         let ok = |kind: &str, html: &str| json!({"ok": true, "data": {"kind": kind, "label": name, "html": html, "mime": "x"}});
         match name {
+            "late.md" => ok("markdown", "# Late\n\nIt landed after all.\n"),
             "mine.md" => ok("markdown", "# My notes\n\nKept on the Yours tab.\n"),
             "agent.md" => ok("markdown", "# Agent report\n\nWritten by the agent.\n"),
             "wide.md" => ok(
@@ -64,6 +66,33 @@ impl Fake {
     }
 }
 
+impl Fake {
+    fn probe(&self, name: &str) -> serde_json::Value {
+        let found =
+            |kind: &str, bytes: u64| json!({"resolves": true, "kind": kind, "bytes": bytes});
+        let missing = |why: &str| json!({"resolves": false, "error": why});
+        let probes = self
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|path| path.contains("/probe?") && path.ends_with(name))
+            .count();
+        let data = match name {
+            "mine.md" | "agent.md" | "wide.md" => found("markdown", 40),
+            "chart.png" => found("image", 900),
+            "blank.md" => found("markdown", 0),
+            "page.html" => found("html", 120),
+            "logo.svg" => found("svg", 120),
+            "report.pdf" => found("pdf", 120),
+            "late.md" if probes > 2 => found("markdown", 40),
+            "tool.ts" => missing("not a previewable file type"),
+            _ => missing("file not found or unreadable"),
+        };
+        json!({"ok": true, "data": data})
+    }
+}
+
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls
@@ -71,7 +100,12 @@ impl Engine for Fake {
             .unwrap_or_else(PoisonError::into_inner)
             .push(call.path.clone());
         let name = call.path.rsplit("%2F").next().unwrap_or_default();
-        reply(Ok(Self::file(name).to_string()));
+        let body = if call.path.starts_with("/api/preview/probe?") {
+            self.probe(name)
+        } else {
+            Self::file(name)
+        };
+        reply(Ok(body.to_string()));
     }
 
     fn is_running(&self) -> bool {
@@ -108,6 +142,7 @@ pub fn harness_at(theme_id: &str, size: Vec2) -> Harness<'static, State> {
             let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine).with_time(time);
             s.area.background(&ctx);
             egui::CentralPanel::default().show(ui, |ui| {
+                s.area.titlebar_chip_ui(ui, &ctx);
                 if s.drawn {
                     s.area.ui(ui, &ctx);
                 }

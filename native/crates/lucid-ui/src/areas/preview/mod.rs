@@ -6,6 +6,7 @@
 
 mod device;
 mod doc;
+mod gate;
 mod markup;
 mod menu;
 mod pan;
@@ -20,6 +21,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
 use self::device::Device;
 use self::doc::{Loaded, Target};
+use self::gate::{Gate, Step};
 use self::markup::{Markup, Tool};
 use self::menu::{Menu, MenuPress};
 use self::pan::Pan;
@@ -43,12 +45,13 @@ pub fn area() -> Box<dyn Area> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Offer {
-    /// A file the agent wrote or opened (the chat stream's `preview-available`). It lands on the
-    /// Agent tab and never moves the user off another tab.
+    /// A file the agent wrote or opened (the chat stream's `preview-available`). It passes the
+    /// curtain first, lands on the Agent tab and never moves the user off another tab.
     Agent {
         /// The file.
         path: String,
-        /// The user asked for it (a Figma import): the panel opens on the Agent tab.
+        /// The user asked for it (a Figma import): the panel opens on the Agent tab once it
+        /// renders, and a toast says why when it does not.
         requested: bool,
     },
     /// The image Ask Lucid just edited: its own tab, opened and shown (`showAskLucidImage`).
@@ -193,6 +196,8 @@ pub struct PreviewArea {
     pan: Pan,
     /// The drawing over the shown tab.
     markup: Markup,
+    /// The agent's file behind the curtain; a newer one takes its place.
+    gate: Option<Gate>,
 }
 
 impl Default for PreviewArea {
@@ -216,6 +221,7 @@ impl Default for PreviewArea {
             browse: None,
             pan: Pan::Off,
             markup: Markup::default(),
+            gate: None,
         }
     }
 }
@@ -229,10 +235,9 @@ impl PreviewArea {
                 if target.is_empty() {
                     return;
                 }
-                self.load(Tab::Agent, target, ctx);
-                if requested {
-                    self.bring_up(Tab::Agent, ctx);
-                }
+                let mut gate = Gate::new(target, ctx);
+                gate.requested = requested;
+                self.gate = Some(gate);
             }
             Offer::AskLucid { path } => {
                 let target = unquote(&path);
@@ -243,6 +248,37 @@ impl PreviewArea {
                 self.load(Tab::AskLucid, target, ctx);
                 self.bring_up(Tab::AskLucid, ctx);
             }
+        }
+    }
+
+    /// Lets the agent's file through, or turns it away. Only one the user asked for is missed
+    /// out loud.
+    fn curtain(&mut self, ctx: &AreaCtx<'_>) {
+        let Some(gate) = &mut self.gate else {
+            return;
+        };
+        let step = gate.poll(ctx);
+        if matches!(step, Step::Wait) {
+            return;
+        }
+        let Some(Gate {
+            path, requested, ..
+        }) = self.gate.take()
+        else {
+            return;
+        };
+        match step {
+            Step::Through => {
+                self.load(Tab::Agent, path, ctx);
+                if requested {
+                    self.bring_up(Tab::Agent, ctx);
+                }
+            }
+            Step::Refused(why) if requested => {
+                let toast = ToastOpts::new("Preview unavailable", why).tone(ToastTone::Warn);
+                ctx.toast(toast.timeout(6000.0));
+            }
+            Step::Refused(_) | Step::Wait => {}
         }
     }
 
@@ -330,6 +366,7 @@ impl PreviewArea {
 
     /// The conversation ended: its Agent tab goes, the user's own stays (`resetAgentPreviewLane`).
     fn drop_agent(&mut self) {
+        self.gate = None;
         self.agent = Doc::default();
         self.agent_dot = false;
         if self.tab == Tab::Agent {
@@ -540,6 +577,17 @@ impl Area for PreviewArea {
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.picked(ctx);
+        self.curtain(ctx);
+    }
+
+    /// Draws nothing. The shell calls it every frame, shown or not, which is where a probe that
+    /// waits gets its repaint and a load learns the texture limit.
+    fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.max_side = ui.input(|i| i.max_texture_side);
+        if let Some(wait) = self.gate.as_ref().and_then(|g| g.due_in(ctx.time())) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
