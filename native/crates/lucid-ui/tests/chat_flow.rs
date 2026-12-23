@@ -423,3 +423,37 @@ fn the_dock_reopens_where_it_was_left() {
     let h = chat_with(&engine, &prefs, WIDE);
     assert!(!has(&h, "Refresh"), "stays closed");
 }
+
+#[test]
+fn tldr_explains_a_command_once_and_says_why_when_it_cannot() {
+    let ask = r#"{"type":"permission","id":"c","tool":"bash","exec":true,"detail":"rm -rf build","options":[{"optionId":"ok","name":"Run once","kind":"allow"}]}"#;
+    let engine = running(&[ask])
+        .on(
+            "/api/explain",
+            Ok(r#"{"ok":false,"data":{"ok":false,"error":"CUI lockdown: no."},"error":"CUI lockdown: no."}"#),
+        )
+        .on(
+            "/api/explain",
+            Ok(r#"{"ok":true,"data":{"ok":true,"text":"Deletes the build folder.","model":"haiku"}}"#),
+        );
+    let mut h = chat(&engine);
+    send(&mut h, "clean");
+    click(&mut h, "TLDR");
+    assert!(has(&h, "CUI lockdown: no."));
+    click(&mut h, "TLDR");
+    assert!(has(&h, "Deletes the build folder."));
+    assert!(has(&h, "explained by haiku"));
+    click(&mut h, "TLDR");
+    assert!(!has(&h, "Deletes the build folder."), "hidden");
+    click(&mut h, "TLDR");
+    assert!(has(&h, "Deletes the build folder."));
+    assert_eq!(
+        engine.bodies("/api/explain"),
+        [r#"{"command":"rm -rf build"}"#; 2]
+    );
+    assert_eq!(
+        engine.bodies("/api/chat/permission"),
+        [""; 0],
+        "asks nothing else"
+    );
+}
