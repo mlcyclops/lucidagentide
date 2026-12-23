@@ -68,7 +68,7 @@ type Inbox = Arc<Mutex<Vec<Landed>>>;
 
 /// `getData`/`post`: the reply's `data`, or nothing.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
-    let mut v: Value = lucid_api::from_json_slice(r.ok()?.as_bytes()).ok()?;
+    let mut v: Value = lucid_base::json::from_slice(r.ok()?.as_bytes()).ok()?;
     v.get_mut("data").map(Value::take).filter(|d| !d.is_null())
 }
 
@@ -84,7 +84,7 @@ fn store_result(r: Result<String, EngineError>) -> StoreResult {
         Err(EngineError::Failed(why)) => return Err((why, "refused".into())),
         Err(_) => return Err(unreachable()),
     };
-    let j: Value = lucid_api::from_json_slice(body.as_bytes()).map_err(|_| unreachable())?;
+    let j: Value = lucid_base::json::from_slice(body.as_bytes()).map_err(|_| unreachable())?;
     if j.get("ok") == Some(&Value::Bool(true))
         && let Some(s) = j.get("data").and_then(stored_from)
     {
@@ -104,7 +104,7 @@ fn fallback_result(r: Result<String, EngineError>) -> Result<String, String> {
         return Err(UNREACHABLE.into());
     };
     let j: Value =
-        lucid_api::from_json_slice(body.as_bytes()).map_err(|_| UNREACHABLE.to_owned())?;
+        lucid_base::json::from_slice(body.as_bytes()).map_err(|_| UNREACHABLE.to_owned())?;
     match j.get("data").and_then(|d| str_at(d, "path")) {
         Some(p) if !p.is_empty() => Ok(p),
         _ => Err(str_at(&j, "error").unwrap_or_else(|| FALLBACK_UNPREPARED.into())),
