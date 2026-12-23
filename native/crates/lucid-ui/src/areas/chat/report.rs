@@ -19,6 +19,7 @@ use super::answer::{ToolOutcome, tool_chip};
 use super::hud::Hud;
 use super::transcript::{AssistantTurn, ToolStep};
 use super::views::common::{PartSize, named, part_button, text_width};
+use crate::areas::reports::OpenReport;
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 const LABEL: &str = "Generate engineering report";
@@ -33,22 +34,14 @@ enum State {
     Writing,
     /// Saved under this name.
     Ready(String),
-    /// Being read for the editor.
-    Opening(String),
-}
-
-/// What an engine reply left for the next frame.
-#[derive(Debug)]
-enum Landed {
-    Saved(Option<String>),
-    Read(Option<String>),
 }
 
 /// The report of one turn.
 #[derive(Debug, Default)]
 pub(super) struct Report {
     state: State,
-    inbox: Arc<Mutex<Vec<Landed>>>,
+    /// The engine's answer to the request: the saved name, `None` when it was not saved.
+    inbox: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 /// A tool call of the turn that failed or did not run.
@@ -153,33 +146,19 @@ impl Report {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
-        for l in landed {
-            match (l, std::mem::take(&mut self.state)) {
-                (Landed::Saved(Some(rel)), _) => self.state = State::Ready(rel),
-                (Landed::Saved(None), _) => ctx.toast(
+        for saved in landed {
+            if let Some(rel) = saved {
+                self.state = State::Ready(rel);
+            } else {
+                self.state = State::Offered;
+                ctx.toast(
                     ToastOpts::new(
                         "Could not generate report",
                         "The Model-Evaluation report couldn't be saved.",
                     )
                     .tone(ToastTone::Warn)
                     .timeout(2800.0),
-                ),
-                (Landed::Read(text), State::Opening(rel) | State::Ready(rel)) => {
-                    self.state = State::Ready(rel);
-                    match text {
-                        Some(text) => ctx.raise(ShellEvent::OpenInIde {
-                            title: "Engineering report".to_owned(),
-                            code: text,
-                            language: "markdown".to_owned(),
-                        }),
-                        None => ctx.toast(
-                            ToastOpts::new("Could not open", "The report file wasn't found.")
-                                .tone(ToastTone::Warn)
-                                .timeout(2400.0),
-                        ),
-                    }
-                }
-                (Landed::Read(_), was) => self.state = was,
+                );
             }
         }
     }
@@ -196,23 +175,10 @@ impl Report {
                     .and_then(|b| serde_json::from_str::<Json>(&b).ok())
                     .and_then(|v| v["data"]["rel"].as_str().map(str::to_owned))
                     .filter(|r| !r.is_empty());
-                land(&inbox, Landed::Saved(rel));
-            }),
-        );
-    }
-
-    fn open(&mut self, rel: String, ctx: &AreaCtx<'_>) {
-        let query = format!("/api/report?kind=brief&rel={}", encoded(&rel));
-        self.state = State::Opening(rel);
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get(query),
-            Box::new(move |reply| {
-                let text = reply
-                    .ok()
-                    .and_then(|b| serde_json::from_str::<Json>(&b).ok())
-                    .and_then(|v| v["data"]["markdown"].as_str().map(str::to_owned));
-                land(&inbox, Landed::Read(text));
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(rel);
             }),
         );
     }
@@ -241,14 +207,13 @@ impl Report {
         let label = match &self.state {
             State::Offered => LABEL,
             State::Writing => "Generating\u{2026}",
-            State::Ready(_) => "Open report",
-            State::Opening(_) => "Opening\u{2026}",
+            State::Ready(_) => "Open in Reports",
         };
         let figures = text_width(ui, META, &meta);
         let button = text_width(ui, part.text, label) + part.margin().sum().x + 19.0;
         let ready = "Run report ready:";
         let ready_w = match &self.state {
-            State::Ready(_) | State::Opening(_) => text_width(ui, part.text, ready) + 10.0,
+            State::Ready(_) => text_width(ui, part.text, ready) + 10.0,
             _ => 0.0,
         };
         let both = figures + 10.0 + ready_w + button <= ui.available_width();
@@ -261,7 +226,7 @@ impl Report {
         };
         let mut pressed = false;
         let mut report = |ui: &mut Ui| {
-            let busy = matches!(self.state, State::Writing | State::Opening(_));
+            let busy = self.state == State::Writing;
             let icon = Some((if busy { "refresh" } else { "report" }, 13.0));
             ui.add_enabled_ui(!busy, |ui| {
                 pressed = part_button(ui, &part, icon, label, PartSize::Fit).clicked();
@@ -284,15 +249,14 @@ impl Report {
         if pressed {
             match self.state.clone() {
                 State::Offered => self.generate(turn, run, ctx),
-                State::Ready(rel) => self.open(rel, ctx),
-                State::Writing | State::Opening(_) => {}
+                State::Ready(rel) => ctx.raise(ShellEvent::of(OpenReport {
+                    rel,
+                    title: "Model Evaluation".to_owned(),
+                })),
+                State::Writing => {}
             }
         }
     }
-}
-
-fn land(inbox: &Mutex<Vec<Landed>>, l: Landed) {
-    inbox.lock().unwrap_or_else(PoisonError::into_inner).push(l);
 }
 
 fn words(ui: &mut Ui, style: TypeStyle, text: &str, color: Color32) {
@@ -300,20 +264,6 @@ fn words(ui: &mut Ui, style: TypeStyle, text: &str, color: Color32) {
     let (rect, r) = ui.allocate_exact_size(g.size(), Sense::hover());
     named(&r, Role::Label, text);
     ui.painter().galley(rect.min, g, color);
-}
-
-/// `encodeURIComponent` for a file name.
-fn encoded(s: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(char::from(b));
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -332,10 +282,5 @@ mod tests {
         });
         let read = ToolStep::new(None, "read", "b.ts", None, None);
         assert_eq!(meta(&[a.clone(), a, read]), "\u{b7} 3 steps \u{b7} 1 file");
-    }
-
-    #[test]
-    fn a_file_name_is_escaped_in_the_query() {
-        assert_eq!(encoded("a b/\u{e9}.md"), "a%20b%2F%C3%A9.md");
     }
 }

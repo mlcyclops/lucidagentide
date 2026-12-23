@@ -39,6 +39,7 @@ pub mod preview;
 pub mod providers;
 pub mod remote;
 pub mod repo_git;
+pub mod reports;
 pub mod settings;
 pub mod shell;
 pub mod skills_plugins;
@@ -76,6 +77,8 @@ pub enum AreaId {
     RepoGit,
     /// Remote agents, collaboration and meetings.
     Remote,
+    /// Engineering Reports, a dialog in the original.
+    Reports,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
     /// The Editor panel, read-only (ADR-R003).
@@ -98,7 +101,7 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
@@ -111,6 +114,7 @@ impl AreaId {
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
+        Self::Reports,
         Self::Design,
         Self::Mascot,
         Self::Onboarding,
@@ -137,6 +141,7 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Reports => "reports",
             Self::Preview => "preview",
             Self::Ide => "ide",
             Self::Onboarding => "onboarding",
@@ -164,6 +169,7 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Reports => "Engineering Reports",
             Self::Preview => "Preview",
             Self::Ide => "Editor",
             Self::Onboarding => "Tour",
@@ -191,6 +197,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Reports => "report",
             Self::Preview => "eye",
             Self::Ide => "terminal",
             Self::Onboarding => "info",
@@ -594,6 +601,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::SkillsPlugins => skills_plugins::area(),
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
+        AreaId::Reports => reports::area(),
         AreaId::Remote => remote::area(),
         AreaId::Preview => preview::area(),
         AreaId::Ide => ide::area(),

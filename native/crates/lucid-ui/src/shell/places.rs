@@ -45,6 +45,7 @@ pub(super) fn form(id: AreaId) -> Form {
         | AreaId::Providers
         | AreaId::Vault
         | AreaId::Jobs
+        | AreaId::Reports
         | AreaId::Design
         | AreaId::Mascot
         | AreaId::Onboarding => Form::Dialog,
@@ -76,6 +77,8 @@ pub(super) fn dialog_size(id: AreaId, window: Vec2) -> Vec2 {
         AreaId::Providers => (680.0, 0.92, window.y * 0.86),
         AreaId::Vault => (720.0, 0.92, window.y * 0.86),
         AreaId::Jobs => (760.0, 0.94, window.y * 0.86),
+        // `.reports-modal`: 94vw by 90vh.
+        AreaId::Reports => (f32::INFINITY, 0.94, window.y * 0.9),
         _ => (440.0, 0.90, 240.0),
     };
     vec2((window.x * share).min(w), h)
