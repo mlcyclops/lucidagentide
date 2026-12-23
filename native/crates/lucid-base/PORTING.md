@@ -874,6 +874,26 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
 
+### model_families
+
+Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integration, identical on master)
+
+**Test mapping**: `tests/ts_model_families.rs` carries all 95 `it` blocks of `model_families.test.ts`, one test each, named `ts_model_families_<TS test name in snake_case>`. Differential (`diff/cases/model_families.ts`, seeded): 900 ids through every predicate and the preference ladder, 300 special-variant names, about 1900 comparator pairs, 250 random lists through every list function, all restart hints.
+
+- The TS regexes are hand matchers (no regex dependency). `/i` checks fold ASCII only, `toLowerCase()` sites fold Unicode, `\b`, `\w`, `\d` are ASCII.
+- `DEFAULT_MODEL_PREFERENCE` entries are `Preference` values with `matches(bare_id)` (TS `RegExp.test`).
+- `ModelFamily` has no `match` field; the rules live in `family_of`.
+- `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
+- List functions return references into the input; only `pending_local_models` builds new options.
+- `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+
+**Intended differences**
+
+- `isUnconfiguredAmbientModel` looks the prefix up in a closed set. The TS indexes a plain object, so `constructor/x`, `toString/x` and `__proto__/x` read as unconfigured ambient models there.
+- `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
+
+**Not on this base**: open PR #912 (P-MODEL.13, targets master) replaces the Claude preference entries with line rules. `lucid-ui` `areas/providers/picker_families.rs` already follows #912; this module follows the TS on staging. When #912 reaches staging, `DEFAULT_MODEL_PREFERENCE` and its tests need the same change.
+
 ## Security review notes (parity kept)
 
 - atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).

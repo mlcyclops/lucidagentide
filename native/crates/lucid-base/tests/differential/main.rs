@@ -11,6 +11,7 @@ mod crash_dumps;
 mod exe_path;
 mod git_url;
 mod health_watch;
+mod model_families;
 mod origin_guard;
 mod parent_watch;
 mod path_guard;
