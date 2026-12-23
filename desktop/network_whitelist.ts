@@ -28,10 +28,11 @@
 // `ctx.loop` is true (inside a goal loop). The per-entry `callBudget` is a per-loop cap the loop RUNNER
 // enforces (it needs mutable per-loop counters), not this pure matcher - see acp_backend.ts.
 
-import { chmodSync, copyFileSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { errCode, writeAtomic } from "./atomic_file.ts";
+import { withFileLock } from "./engine_vault.ts";
 import type { ManagedEgressPolicy } from "./managed_config.ts";
 
 export const WHITELIST_FILE = join(homedir(), ".omp", "lucid-whitelist.json");
@@ -72,7 +73,15 @@ export interface WhitelistEntry {
   callBudget?: number | null;  // max calls to this host per loop (enforced by the loop, P-NETWL.3)
   auth?: AuthRef | null;
   addedAt?: number;
+  /** P-POLICY.7 (ADR-0857): the user allowed this exact name at an address on the local network, at this machine's
+   *  own address, or without LUCID being able to look it up. Kept when the entry is replaced by id. */
+  localAddress?: boolean;
+  loopbackAddress?: boolean;
+  noLookup?: boolean;
 }
+
+/** The answers about a name's address an entry keeps (WhitelistEntry). */
+const REMEMBERED = ["localAddress", "loopbackAddress", "noLookup"] as const;
 
 /** P-NETWL.5 (ADR-0108): the egress POSTURE - the two pre-checked toggles that decide whether the curated
  *  whitelist actually gates. `allowAll` (default true) = "allow all websites + local LAN" (permissive personal
@@ -91,6 +100,9 @@ export interface WhitelistStore {
   /** The file is present but could not be read: every host asks. Set on load and kept by the store edits, so the
    *  next save keeps a copy of the old text; never written to the file. */
   unreadable?: boolean;
+  /** P-POLICY.7: the patterns of entries left out on load (no id, or a scope or call budget that cannot be read), for
+   *  Settings to name; never written to the file. */
+  dropped?: string[];
 }
 
 /** Context for a verdict (the current project / whether we're inside a goal loop). Reserved for the
@@ -149,6 +161,23 @@ export function ipv4Of(host: string): string | null {
   return mapped || nat64 ? [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255].join(".") : null;
 }
 
+/** P-POLICY.7: the IPv4 address inside any IPv6 form that carries one: those of ipv4Of, and translated ::ffff:0:0:0/96,
+ *  the local-use prefix 64:ff9b:1::/48 (last 32 bits), 6to4 2002::/16 and compatible ::a.b.c.d. For the checks that
+ *  hold an address back (metadata, denied ranges, always-ask, this machine); allowing goes by ipv4Of. */
+export function embeddedIpv4(host: string): string | null {
+  const plain = ipv4Of(host);
+  if (plain) return plain;
+  const g = ipv6Groups(host);
+  if (!g) return null;
+  const v4 = (hi: number, lo: number) => [hi >> 8, hi & 255, lo >> 8, lo & 255].join(".");
+  const zero = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+  if (g[0] === 0x2002) return v4(g[1]!, g[2]!);
+  const translated = g[4] === 0xffff && g[5] === 0 && zero(0, 4);
+  const localNat64 = g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1;
+  const compatible = zero(0, 6) && g[6] !== 0;
+  return translated || localNat64 || compatible ? v4(g[6]!, g[7]!) : null;
+}
+
 /** The eight groups of an IPv6 host as normalizeHost spells it; null for any other host. */
 export function ipv6Groups(host: string): number[] | null {
   if (!host.includes(":")) return null;
@@ -165,6 +194,8 @@ const METADATA_HOSTS = new Set([
   "metadata.google.internal", "metadata.goog", "fd20:ce::254", // Google
   "fd00:c1::a9fe:a9fe", // Oracle
   "100.100.100.200", // Alibaba
+  "169.254.42.42", "fd00:42::42", // Scaleway
+  "metadata", // Google (the short name in its identity token guide)
 ]);
 
 /** A cloud metadata service: only an exact entry of the user allows it. */
@@ -230,7 +261,7 @@ export function parseHostEntry(raw: unknown): HostEntry | null {
       return !sub && matchIp(t, base) ? { host: "", sub: false, cidr: t } : null;
     }
   }
-  const host = normalizeHost(t) ?? (hasScheme ? null : normalizeHost(`https://${t}`)); // `build01:443`
+  const host = normalizeHost(t) ?? (/^[^:]+:\d+$/.test(t) ? normalizeHost(`https://${t}`) : null); // `build01:443`, only a port after the colon
   if (!host || !(host.includes(":") || /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/.test(host))) return null;
   return { host, sub };
 }
@@ -341,13 +372,18 @@ export function withinCallBudget(used: number, budget: number | null | undefined
 export function sanitizeStore(raw: unknown): WhitelistStore {
   const r = (raw ?? {}) as { entries?: unknown; posture?: unknown };
   const out: WhitelistEntry[] = [];
+  const dropped: string[] = [];
   if (Array.isArray(r.entries)) {
     for (const e of r.entries) {
       const v = sanitizeEntry(e);
       if (v) out.push(v);
+      else {
+        const pattern = e && typeof e === "object" ? (e as { pattern?: unknown }).pattern : undefined;
+        dropped.push(typeof pattern === "string" && pattern.trim() ? pattern.slice(0, 200) : "(no name)");
+      }
     }
   }
-  return { version: WHITELIST_SCHEMA_VERSION, entries: out, posture: sanitizePosture(r.posture) };
+  return { version: WHITELIST_SCHEMA_VERSION, entries: out, posture: sanitizePosture(r.posture), ...(dropped.length && { dropped }) };
 }
 
 /** Coerce a posture; a missing/partial posture defaults to the permissive personal default (both ON) - which
@@ -377,12 +413,16 @@ function sanitizeEntry(e: unknown): WhitelistEntry | null {
   const pattern = typeof o.pattern === "string" ? o.pattern.trim() : "";
   const kind: EntryKind = o.kind === "ip" ? "ip" : "domain";
   const zone: NetZone = o.zone === "internal" ? "internal" : "external";
-  const scope: TrustScope = (TRUST_SCOPES as readonly string[]).includes(o.scope as string) ? (o.scope as TrustScope) : "always";
+  // A scope or call budget that cannot be read leaves the entry out: it never grants more than was written.
+  if (o.scope !== undefined && !(TRUST_SCOPES as readonly string[]).includes(o.scope as string)) return null;
+  const scope: TrustScope = (o.scope as TrustScope | undefined) ?? "always";
+  if (o.callBudget != null && !(typeof o.callBudget === "number" && Number.isFinite(o.callBudget) && o.callBudget >= 0)) return null;
   if (!id || !pattern) return null;
   const entry: WhitelistEntry = { id, kind, pattern, zone, scope };
   if (typeof o.project === "string") entry.project = o.project;
   if (typeof o.callBudget === "number" && Number.isFinite(o.callBudget) && o.callBudget >= 0) entry.callBudget = Math.floor(o.callBudget);
   if (typeof o.addedAt === "number") entry.addedAt = o.addedAt;
+  for (const k of REMEMBERED) if (o[k] === true) entry[k] = true;
   const auth = sanitizeAuth(o.auth);
   if (auth) entry.auth = auth;
   return entry;
@@ -404,6 +444,9 @@ function sanitizeAuth(a: unknown): AuthRef | null {
 export function upsertEntry(store: WhitelistStore, entry: WhitelistEntry): WhitelistStore {
   const clean = sanitizeEntry(entry);
   if (!clean) return edited(store, [...(store.entries ?? [])]);
+  // The user's answers about the name's address stay for the same name, unless the new entry names the field.
+  const old = (store.entries ?? []).find((e) => e.id === clean.id && e.pattern.trim().toLowerCase() === clean.pattern.toLowerCase());
+  for (const k of REMEMBERED) if (old?.[k] === true && !(k in entry)) clean[k] = true;
   return edited(store, [...(store.entries ?? []).filter((e) => e.id !== clean.id), clean]);
 }
 
@@ -414,10 +457,22 @@ export function removeEntry(store: WhitelistStore, id: string): WhitelistStore {
 
 // ── thin persistence (machine-level, like egress_policy / settings) ──────────────────────────────────
 
+/** A store file larger than this cannot be read. */
+export const MAX_STORE_BYTES = 4 * 1024 * 1024;
+
 /** The object in a store file: undefined when the file is missing, null when it is present but cannot be read. */
 export function readStoreFile(path: string): Record<string, unknown> | null | undefined {
   try {
-    const v: unknown = JSON.parse(readFileSync(path, "utf8"));
+    // Opened without blocking, a regular file only, at most MAX_STORE_BYTES: a pipe or a device never stalls a turn.
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    let text: string;
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > MAX_STORE_BYTES) return null;
+      text = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+    if (text.length > MAX_STORE_BYTES) return null;
+    const v: unknown = JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch (e) {
     if (errCode(e) !== "ENOENT") return null;
@@ -439,11 +494,13 @@ function storeTarget(path: string): string {
 /** Replace a store file whole (atomic, user-only). When the store was loaded as `unreadable`, or the file cannot be
  *  read now, its old text is first copied beside it as `<name>.<time>.bad`; when that copy fails, the file stays as
  *  it is. `note` ends the log line of such a write. Throws on failure. */
-export function writeStoreFile(path: string, store: { unreadable?: boolean }, note = ""): void {
-  const { unreadable, ...value } = store;
+export function writeStoreFile(path: string, store: { unreadable?: boolean; dropped?: string[]; badPins?: string[] }, note = ""): void {
+  const { unreadable, dropped, badPins: _badPins, ...value } = store;
   const target = storeTarget(path);
   let kept = "";
-  if (unreadable || readStoreFile(path) === null) {
+  // Entries left out on load are not written again; the old text is kept beside the file, as for an unreadable one.
+  const whole = unreadable || readStoreFile(path) === null;
+  if (whole || dropped?.length) {
     const copy = `${path}.${Date.now()}.bad`;
     try {
       copyFileSync(target, copy);
@@ -455,16 +512,42 @@ export function writeStoreFile(path: string, store: { unreadable?: boolean }, no
     }
   }
   writeAtomic(target, JSON.stringify(value, null, 2));
-  if (kept) console.error(`[egress] ${path} could not be read and was written new; ${kept}${note}`);
+  if (kept) console.error(`[egress] ${path} ${whole ? "could not be read and was written new" : "had entries LUCID could not read and was written without them"}; ${kept}${note}`);
 }
 
-/** A missing file is the default store; an unreadable one has no entries, both toggles off, and is marked. */
+/** A posture that is there but not an object of booleans: the file it is in cannot be read. */
+function postureUnreadable(p: unknown): boolean {
+  if (p === undefined) return false;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return true;
+  const o = p as Record<string, unknown>;
+  return ["allowAll", "allowWebSearch"].some((k) => k in o && typeof o[k] !== "boolean");
+}
+
+/** A missing file is the default store; an unreadable one (also one with a posture value of the wrong type) has no
+ *  entries, both toggles off, and is marked. */
 export function loadWhitelist(): WhitelistStore {
   const raw = readStoreFile(WHITELIST_FILE);
-  return raw === null ? { ...emptyStore(), posture: { allowAll: false, allowWebSearch: false }, unreadable: true } : sanitizeStore(raw);
+  return raw === null || postureUnreadable(raw?.posture) ? { ...emptyStore(), posture: { allowAll: false, allowWebSearch: false }, unreadable: true } : sanitizeStore(raw);
 }
 
-/** Save a change the user made. Work nobody asked for must not save a store marked `unreadable`. */
-export function saveWhitelist(store: WhitelistStore): void {
-  try { writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable }); } catch { /* best-effort; never break a turn */ }
+/** Run `fn` holding the lock of a store file, so two LUCID processes do not change it at the same time. The work under
+ *  the lock takes milliseconds: a lock older than 5 s is taken over whoever holds it, the wait is at most 1.5 s, and a
+ *  folder that refuses the lock fails at once. Throws when the lock cannot be had. `fn` checks `stillOurs()` right
+ *  before it writes, and throws when the lock was taken over meanwhile. */
+export function withStoreLock<T>(path: string, fn: (stillOurs: () => boolean) => T): T {
+  mkdirSync(dirname(path), { recursive: true });
+  return withFileLock(`${path}.lock`, fn, { timeoutMs: 1500, staleMs: 5000, staleAnyOwner: true });
+}
+
+/** Load, change and save the whitelist under its lock: the one way to change it. `fn` returns the new store, or null
+ *  to leave the file as it is. Returns what was saved, or null. Throws when the change could not be saved. Work nobody
+ *  asked for must not save a store marked `unreadable` or with entries left out. */
+export function updateWhitelist(fn: (store: WhitelistStore) => WhitelistStore | null): WhitelistStore | null {
+  return withStoreLock(WHITELIST_FILE, (stillOurs) => {
+    const loaded = loadWhitelist();
+    const next = fn(loaded);
+    if (next && !stillOurs()) throw new Error("the lock of the whitelist was taken over");
+    if (next) writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(next), unreadable: next.unreadable, dropped: loaded.dropped });
+    return next;
+  });
 }

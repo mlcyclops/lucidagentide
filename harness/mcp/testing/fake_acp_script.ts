@@ -33,9 +33,9 @@ export type ScriptStep =
   | { type: "edit"; path: string; edits: ScriptEdit[]; i?: string; ms?: number }
   | { type: "create"; path: string; content: string; i?: string; ms?: number }
   | { type: "bash"; command: string; output: string; i?: string; ms?: number }
-  /** The session's one permission ask: a shell command the user approves or denies. Allowed, it runs and
+  /** The session's one permission ask: a shell command (with `url`, a page to open) the user approves or denies. Allowed, it runs and
    *  prints `output`; denied, the call fails and the `deny` steps replay instead, then the script goes on. */
-  | { type: "ask"; command: string; output: string; deny: ScriptStep[]; title?: string; i?: string; ms?: number }
+  | { type: "ask"; command: string; output: string; deny: ScriptStep[]; title?: string; i?: string; ms?: number; url?: string }
   | { type: "task"; context: string; tasks: SubTask[] }
   /** Wait for every background subagent started so far (omp's hub wait). */
   | { type: "join" }
@@ -141,7 +141,7 @@ function checkStep(s: unknown, at: string): void {
       case "create": return isStr(o.path) && isStr(o.content);
       case "bash": return isStr(o.command) && isStr(o.output);
       case "ask": {
-        if (!isStr(o.command) || !isStr(o.output) || !Array.isArray(o.deny)) return false;
+        if (!isStr(o.command) || !isStr(o.output) || !Array.isArray(o.deny) || (o.url !== undefined && !isStr(o.url))) return false;
         o.deny.forEach((d, i) => { if (rec(d).type === "ask") throw new Error(`${at}.deny[${i}]: a deny path cannot ask again`); checkStep(d, `${at}.deny[${i}]`); });
         return true;
       }
@@ -280,11 +280,13 @@ export async function replayScript(script: FleetScript, io: ReplayIo, opts: { id
         case "bash": await tool(`bash ${s.command}`, "execute", withIntent(s.i, { command: s.command, timeout: 120 }), s.ms ?? TOOL_MS.bash, s.output); break;
         case "ask": {
           const toolCallId = nextId();
-          const rawInput = withIntent(s.i, { command: s.command, timeout: 300 });
-          const title = s.title ?? `bash ${s.command}`;
+          // `url`: the ask is a browser open of that page (the website card) instead of a shell command.
+          const rawInput = s.url ? withIntent(s.i, { url: s.url }) : withIntent(s.i, { command: s.command, timeout: 300 });
+          const title = s.title ?? (s.url ? `browser ${s.url}` : `bash ${s.command}`);
+          const kind = s.url ? "fetch" : "execute";
           res.tools++;
-          io.emit({ sessionUpdate: "tool_call", toolCallId, title, kind: "execute", status: "pending", rawInput });
-          const allowed = await io.ask({ toolCallId, title, kind: "execute", rawInput });
+          io.emit({ sessionUpdate: "tool_call", toolCallId, title, kind, status: "pending", rawInput });
+          const allowed = await io.ask({ toolCallId, title, kind, rawInput });
           res.allowed = allowed;
           if (allowed) { await io.sleep(s.ms ?? TOOL_MS.ask); result(toolCallId, s.output); }
           else { result(toolCallId, "Permission denied by the user.", "failed"); await run(s.deny); }

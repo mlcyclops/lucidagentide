@@ -1734,7 +1734,8 @@ export interface LucidBridge {
   // P-NETWL.2 (ADR-0106): curated network-whitelist CRUD (persisted server-side; non-secret).
   whitelistList(): Promise<WhitelistEntryView[]>;
   whitelistUpsert(entry: Partial<WhitelistEntryView>): Promise<WhitelistEntryView | null>;
-  whitelistRemove(id: string): Promise<void>;
+  /** False when the entry could not be removed (the list could not be saved). */
+  whitelistRemove(id: string): Promise<boolean>;
   // P-NETWL.5 (ADR-0108): the egress posture (allow-all + web-search toggles; managedLocked when enterprise-forced).
   whitelistPosture(): Promise<EgressPostureView>;
   setWhitelistPosture(patch: { allowAll?: boolean; allowWebSearch?: boolean }): Promise<EgressPostureView | null>;
@@ -1912,7 +1913,7 @@ export interface EmbeddingsConfigView { enabled: boolean; baseUrl: string; model
 
 /** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles, whether an enterprise policy locks them, and
  *  `unreadable`: the network store files that could not be read, by path (while there is one, every site asks). */
-export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean; unreadable: string[] }
+export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean; unreadable: string[]; /** P-POLICY.7: list entries LUCID cannot read, in words. */ problems?: string[] }
 
 /** A curated network-whitelist entry (P-NETWL.2, ADR-0106). Non-secret: `auth` holds only an opaque
  *  `vaultRef` into the credential vault, never the secret itself. Mirrors network_whitelist.ts WhitelistEntry. */
@@ -2886,7 +2887,7 @@ export const bridge: LucidBridge = {
   },
   whitelistList: async () => (await getData("/api/whitelist")) ?? [], // P-NETWL.2
   whitelistUpsert: (entry) => post("/api/whitelist", entry), // P-NETWL.2
-  whitelistRemove: async (id) => { await post("/api/whitelist/remove", { id }); }, // P-NETWL.2
+  whitelistRemove: async (id) => (await postReply<boolean>("/api/whitelist/remove", { id })).ok, // P-NETWL.2
   whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] }, // P-NETWL.5
   setWhitelistPosture: (patch) => post("/api/whitelist/posture", patch), // P-NETWL.5
   capturePreview: (rect) => (shell?.capturePreview ? shell.capturePreview(rect) : Promise.resolve(null)), // P-PREVIEW.1

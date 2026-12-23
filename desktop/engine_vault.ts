@@ -39,7 +39,7 @@ import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdi
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { aesGcmDecrypt, aesGcmEncrypt, FipsRequiredError, hmacSha256, randomBytes, sha256 } from "../harness/crypto/fips_crypto.ts"; // P-FIPS.1 (ADR-0473)
-import { errCode, RETRYABLE, withRetry, writeAtomic } from "./atomic_file.ts";
+import { errCode, RETRYABLE, sleepSync, withRetry, writeAtomic } from "./atomic_file.ts";
 import { deriveLast4 } from "./cred_vault.ts";
 
 /** AAD for v1 sealed records and the DPAPI entropy (never changes: it binds every existing master key). */
@@ -459,9 +459,11 @@ function readLockFile(path: string): { raw: string; mtimeMs: number } {
 
 /** Run `fn` holding an exclusive owner-token lock file (`wx` create; body `{ pid, token, ts }`). A held lock
  *  is taken over only when it is older than `staleMs` AND its owner pid is gone; a lock still owned by a
- *  live process is waited for, up to `timeoutMs`, then this throws (it never proceeds without the lock).
- *  Release unlinks the file only while it still carries OUR token. */
-export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
+ *  live process is waited for, up to `timeoutMs`, then this throws (it never proceeds without the lock); a create
+ *  that fails for any other reason than "held" throws at once. `staleAnyOwner`: age alone decides (for locks no other
+ *  engine shares). `fn` may ask `stillOurs()` before it writes. Release unlinks the file only while it still carries
+ *  OUR token. */
+export function withFileLock<T>(path: string, fn: (stillOurs: () => boolean) => T, opts: { timeoutMs?: number; staleMs?: number; staleAnyOwner?: boolean } = {}): T {
   const timeoutMs = opts.timeoutMs ?? LOCK_WAIT_MS;
   const staleMs = opts.staleMs ?? LOCK_STALE_MS;
   const token = randomBytes(12).toString("hex");
@@ -472,12 +474,14 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
     try { fd = openSync(path, "wx", 0o600); } catch (e) {
       const code = errCode(e) ?? "";
       // EPERM/EACCES/EBUSY: Windows refuses the create while a released lock is still pending delete.
-      if (code !== "EEXIST" && !RETRYABLE.includes(code)) throw new Error(`lock ${path}: ${code || String(e).slice(0, 80)}`, { cause: e });
+      // Elsewhere they mean the folder refuses us: nothing to wait for.
+      if (code !== "EEXIST" && !(process.platform === "win32" && RETRYABLE.includes(code))) throw new Error(`lock ${path}: ${code || String(e).slice(0, 80)}`, { cause: e });
     }
     if (fd !== null) {
       try { writeFileSync(fd, JSON.stringify({ pid: process.pid, token, ts: Date.now() })); } finally { closeSync(fd); }
-      try { return fn(); } finally {
-        try { if (readLockFile(path).raw.includes(token)) unlinkSync(path); } catch { /* already gone */ }
+      const stillOurs = (): boolean => { try { return readLockFile(path).raw.includes(token); } catch { return false; } };
+      try { return fn(stillOurs); } finally {
+        if (stillOurs()) try { unlinkSync(path); } catch { /* already gone */ }
       }
     }
     let holder = "a lock being released";
@@ -488,7 +492,8 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
       const ts = typeof info.ts === "number" ? info.ts : mtimeMs;
       const pid = typeof info.pid === "number" ? info.pid : 0;
       holder = pid ? `pid ${pid}` : "an unknown process";
-      if (Date.now() - ts > staleMs && !(pid && pidAlive(pid))) {
+      // A time further than staleMs from now on either side is stale: a clock set back leaves a lock from the future.
+      if (Math.abs(Date.now() - ts) > staleMs && (opts.staleAnyOwner || !(pid && pidAlive(pid)))) {
         // Its owner died holding it. Take it over atomically (security review VAULT-LOCK-STALE-TAKEOVER): a
         // check-then-unlink could delete a lock another waiter created in between. Rename moves whatever
         // file is at `path` right now to a name only we know; only if that file is still the stale lock
@@ -507,7 +512,7 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
       }
     } catch { /* released (or pending delete on Windows) between our create and our read: back off, retry */ }
     if (Date.now() > deadline) throw new Error(`lock ${path} is held by ${holder}; gave up after ${timeoutMs} ms`);
-    Bun.sleepSync(pause);
+    sleepSync(pause);
     pause = Math.min(pause * 2, 200);
   }
 }
@@ -556,7 +561,7 @@ export function readVault(vaultDir: string): VaultRead {
   let fd: number;
   for (let attempt = 0; ; attempt++) { // withRetry inlined: fstat and read stay on a direct openSync handle
     try { fd = openSync(secretsPath(dir), "r"); break; } catch (e) {
-      if (attempt < 9 && RETRYABLE.includes(errCode(e) ?? "")) { Bun.sleepSync(15); continue; }
+      if (attempt < 9 && RETRYABLE.includes(errCode(e) ?? "")) { sleepSync(15); continue; }
       if (errCode(e) === "ENOENT") return { exists: false, secrets: EMPTY, entries: NO_ENTRIES };
       return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: `${SECRETS_FILE} cannot be read (${errCode(e) ?? String(e).slice(0, 80)})` };
     }

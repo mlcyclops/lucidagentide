@@ -1779,6 +1779,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    high-risk (catastrophic) red accent. */
 .perm-exec .perm-eg-head .ic{color:var(--cyan)}
 .perm-exec-why{margin:0 12px 8px;font-size:11.5px;color:var(--txt-3);line-height:1.45;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.perm-why-text{min-width:0;flex:1 1 auto;overflow-wrap:anywhere}
 .perm-prog{font-family:var(--mono);font-size:11px;color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line-soft);border-radius:6px;padding:1px 6px}
 .perm-exec-danger{border-left-color:var(--red)}
 .perm-exec-danger .perm-eg-head{color:var(--red)}

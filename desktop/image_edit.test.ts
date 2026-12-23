@@ -182,6 +182,26 @@ describe("reading the reply", () => {
     expect(r.ok && r.provider).toBe("google");
   });
 
+  test("a request goes to the checked address, with the name as Host and TLS server name", async () => {
+    const link = "https://imgen.x.ai/xai-imgen/abc.jpeg";
+    const { deps, calls } = harness([json({ data: [{ url: link }] }), new Response(JPEG, { status: 200 })], {
+      egress: async (url) => ({ allow: true, addresses: [url === link ? "93.184.215.14" : "2606:4700::1111"] }),
+    });
+    const r = await editImage({ modelId: "grok-imagine-image-2.0", prompt: "p", image: IMG }, deps);
+    expect(r.ok).toBe(true);
+    const sent = calls.map((c) => ({ host: new URL(c.url).hostname, header: headers(c.init).host, serverName: (c.init as { tls?: { serverName?: string } }).tls?.serverName, redirect: c.init.redirect }));
+    expect(sent).toEqual([
+      { host: "[2606:4700::1111]", header: new URL(IMAGE_EDIT_ENDPOINTS.xai).host, serverName: new URL(IMAGE_EDIT_ENDPOINTS.xai).hostname, redirect: "error" },
+      { host: "93.184.215.14", header: "imgen.x.ai", serverName: "imgen.x.ai", redirect: "error" },
+    ]);
+  });
+
+  test("a request sent by name does not follow redirects either", async () => {
+    const { deps, calls } = harness([json({ data: [{ b64_json: b64(PNG) }] })]);
+    await editImage({ modelId: "grok-imagine-image-2.0", prompt: "p", image: IMG }, deps);
+    expect(calls[0]!.init.redirect).toBe("error");
+  });
+
   test("xAI: b64_json when present", async () => {
     const { deps } = harness([json({ data: [{ b64_json: b64(PNG), url: "https://img.x.ai/ignored.png" }] })]);
     const r = await editImage({ modelId: "grok-imagine-image-2.0", prompt: "p", image: IMG }, deps);

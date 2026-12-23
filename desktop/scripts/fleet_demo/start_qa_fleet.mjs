@@ -29,7 +29,8 @@ if (typeof Bun === "undefined") {
 }
 
 const REPO = join(import.meta.dir, "..", "..", "..");
-const SCRIPT_DIR = join(import.meta.dir, "scripts");
+// QA_SCRIPT_DIR=<folder>: a demo's own scripts instead of the footage beside this file.
+const SCRIPT_DIR = process.env.QA_SCRIPT_DIR ?? join(import.meta.dir, "scripts");
 const args = process.argv.slice(2);
 const portArg = args.find((a) => a !== "--keep");
 const port = Number(portArg ?? 7811);

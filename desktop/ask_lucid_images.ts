@@ -78,6 +78,8 @@ export interface ImageEgressInput {
   exempt: boolean;
   /** The org-managed egress ceiling, when there is one. */
   managed?: { deniedHosts?: string[]; allowedHosts?: string[] } | null;
+  /** P-POLICY.7: an address the host resolved to that the policy refuses (addressVerdict without a question). */
+  refusedAddress?: string | null;
 }
 
 /** PURE: may one edit request leave? The lockdown and the org ceiling block. Otherwise "allow" passes, and
@@ -91,6 +93,7 @@ export function imageEgressVerdict(i: ImageEgressInput): { allow: boolean; reaso
   if (problem === "unreadable") return { allow: false, reason: "Your organization's network policy could not be read." };
   if (problem === "denied") return { allow: false, reason: `Your organization blocks ${host}.` };
   if (problem) return { allow: false, reason: `Your organization's network allow-list does not include ${host}.` };
+  if (i.refusedAddress) return { allow: false, reason: `Network policy does not allow ${host} at ${i.refusedAddress}.` };
   if (i.verdict === "allow" || i.verdict === "prompt") return { allow: true };
   return { allow: false, reason: `Network policy does not allow ${host}.` };
 }

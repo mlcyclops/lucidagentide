@@ -904,7 +904,7 @@ function prepareLocalProviders(): Record<string, string> {
       defs,
       readSecret: (ref) => { try { return readCredential(ELECTRON_SAFE_STORAGE, VAULT_IO, CRED_DIR(), ref); } catch { return null; } },
     });
-    try { registerLocalProviderEgress(defs, Date.now()); } catch { /* egress registration is best-effort */ }
+    void registerLocalProviderEgress(defs, Date.now()).catch(() => { /* egress registration is best-effort */ });
     // Tee the outcome into engine.log too: main's console is invisible in a packaged GUI app, and a
     // silently-skipped provider (vault miss) is exactly the failure that needs a trail to diagnose.
     const skippedNote = r.skipped.length ? `; skipped ${r.skipped.map((s) => `${s.id} (${s.reason})`).join(", ")}` : "";

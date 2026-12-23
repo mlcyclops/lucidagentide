@@ -15,7 +15,7 @@
 //   (5) folds in P-ENT.3: the no-live-listener egress block now emits a SecurityEvent, so a silent
 //       fail-closed block leaves an audit trail (verified here by the helper-level contract).
 
-import { isLocalFileTarget } from "../egress_policy.ts";
+import { isLocalFileTarget } from "../local_file_target.ts";
 
 const fail = (msg: string): never => { console.error(`FAIL: ${msg}`); process.exit(1); };
 const ok = (msg: string): void => console.log(`   ${msg} ✓`);

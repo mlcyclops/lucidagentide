@@ -1941,6 +1941,7 @@ function createPermissionCard(e: Extract<ChatEvent, { type: "permission" }>, onA
       win = el(`<div class="perm perm-egress" data-streaming="1">
         <div class="perm-eg-head">${icon("git", 13)}<span>The agent wants to visit a website</span></div>
         <div class="perm-egress-target"><code class="perm-url">${esc(url)}</code><button class="perm-copy" data-tip="Copy URL">${icon("copy", 12)}</button></div>
+        ${e.reason ? `<div class="perm-exec-why"><span class="perm-why-text">${esc(e.reason)}</span></div>` : ""}
         <button class="perm-radar" data-radar>${icon("search", 12)} Check it on Cloudflare Radar</button>
         <div class="perm-actions perm-actions-col">${btns}</div>
       </div>`);
@@ -6841,7 +6842,7 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
         <button class="btn-mini danger" data-wl-remove="${esc(e.id)}">${icon("close", 12)} Remove</button>
       </div></div></div>`;
   }).join("")
-    : posture.unreadable.length ? "" : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
+    : posture.unreadable.length || posture.problems?.length ? "" : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
   const form = `<div class="prov" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add to whitelist</span></div>
       <div class="prov-body">
@@ -6894,9 +6895,11 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
       : `<div class="set-note">${icon("info", 12)} The curated whitelist below is <b>enforced only when "Allow all" is off</b>. Even with allow-all on, the agent still asks before a public IP or a foreign-country site.</div>`}
   </div>`;
   // P-POLICY.4 (ADR-0843): a store file that could not be read makes every site ask, whatever the toggles say.
+  // P-POLICY.7 (ADR-0857): the entries that cannot be read are named.
+  const problems = (p.problems ?? []).map((t) => `<span class="wl-problem">${esc(t)}</span>`).join(" ");
   const unreadable = p.unreadable.length
-    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. ${p.unreadable.length > 1 ? "Files" : "File"}: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}</span></div>`
-    : "";
+    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. ${p.unreadable.length > 1 ? "Files" : "File"}: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}${problems ? `. ${problems}` : ""}</span></div>`
+    : problems ? `<div class="set-note warn" id="wlProblems">${icon("shield", 12)}<span>${problems}</span></div>` : "";
   const body = unreadable + (p.allowAll && !p.managedLocked
     ? toggles + `<div class="wl-standby">${rows + form}</div>` + note
     : toggles + rows + form + note);
@@ -6937,7 +6940,7 @@ function openWhitelistQuickAdd(anchor: HTMLElement, raw: string): void {
       const callBudget = budgetRaw ? Math.max(0, Math.floor(Number(budgetRaw))) : undefined;
       const saved = await bridge.whitelistUpsert({ kind, pattern: host, zone, scope, callBudget });
       close();
-      if (!saved) { showToast({ title: "Not added", desc: "That host was rejected - check it's a valid domain or IP.", actions: [{ label: "OK" }], timeout: 3500 }); return; }
+      if (!saved) { showToast({ title: "Not added", desc: "That host was not added: check it is a valid domain or IP, or try again in a moment.", actions: [{ label: "OK" }], timeout: 3500 }); return; }
       if (state.settingsOpen) hydrateWhitelist();
       showToast({ title: "Added to whitelist", desc: `${host} will auto-allow${scope === "always" ? "" : ` (${WL_SCOPE_LABEL[scope]!.toLowerCase()} scope)`}${callBudget != null ? ` · ${callBudget}/loop` : ""}.`, meta: "under the managed ceiling · fail-closed", timeout: 4200 });
     })();
@@ -12877,7 +12880,7 @@ async function approveConnectionFromRow(btn: HTMLElement): Promise<void> {
   if (!pattern) return;
   const r = await bridge.whitelistUpsert({ kind: "domain", pattern, zone: "external", scope: "project" });
   if (r) { showToast({ tone: "ok", title: "Connection approved", desc: `${pattern} added to this workspace's network whitelist.` }); void openAbSecretsPanel(); }
-  else showToast({ tone: "danger", title: "Couldn't approve", desc: `${pattern} was rejected (malformed host pattern?).` });
+  else showToast({ tone: "danger", title: "Couldn't approve", desc: `${pattern} was not added: check the host pattern, or try again in a moment.` });
 }
 // P-AGENT.8.5: doc-assisted setup — ask the agent to read the vendor's official docs and walk the user through
 // generating this credential (the value goes to the vault, never the chat — the AGENT_BUILDER_POLICY enforces).
@@ -20785,7 +20788,7 @@ function wire(): void {
         auth = { kind: authKind, vaultRef: ref, username: authUser };
       }
       const saved = await bridge.whitelistUpsert({ kind, pattern, zone, scope, callBudget, auth });
-      if (!saved) { showToast({ title: "Not added", desc: "That entry was rejected - check the pattern.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
+      if (!saved) { showToast({ title: "Not added", desc: "That entry was not added: check the pattern, or try again in a moment.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
       wlPendingCred = null;
       hydrateWhitelist();
       showToast({ title: "Added to whitelist", desc: `${pattern} will auto-allow${scope === "always" ? "" : ` (${WL_SCOPE_LABEL[scope]!.toLowerCase()} scope)`}${auth ? " · credential attached" : ""}.`, meta: "under the managed ceiling · fail-closed", timeout: 4200 });
@@ -20798,7 +20801,8 @@ function wire(): void {
     if (t.closest("#wlAllowSearch")) {
       const on = ($("#wlAllowSearch", $("#setBody")!) as HTMLInputElement)?.checked ?? true;
       const r = await bridge.setWhitelistPosture({ allowWebSearch: on });
-      if (r) state.posture = r;
+      if (!r) { showToast({ tone: "danger", title: "Not saved", desc: "The network setting could not be saved. Nothing changed; try again in a moment.", actions: [{ label: "OK" }], timeout: 5000 }); void hydrateWhitelist(); return; }
+      state.posture = r;
       fillSec("whitelist", secWhitelist(state.whitelist, state.creds, state.posture));
       showToast({ title: on ? "Web search on" : "Web search off", desc: on ? "The agent can search the web with the built-in providers, no prompt." : "The agent will ask before each web search.", timeout: 2600 });
       return;
@@ -20806,13 +20810,20 @@ function wire(): void {
     if (t.closest("#wlAllowAll")) {
       const on = ($("#wlAllowAll", $("#setBody")!) as HTMLInputElement)?.checked ?? true;
       const r = await bridge.setWhitelistPosture({ allowAll: on });
-      if (r) state.posture = r;
+      if (!r) { showToast({ tone: "danger", title: "Not saved", desc: "The network setting could not be saved. Nothing changed; try again in a moment.", actions: [{ label: "OK" }], timeout: 5000 }); void hydrateWhitelist(); return; }
+      state.posture = r;
       fillSec("whitelist", secWhitelist(state.whitelist, state.creds, state.posture));
       showToast({ title: on ? "Allow all on" : "Whitelist enforced", desc: on ? "The agent can reach any site + your LAN (it still asks for public IPs and foreign-country sites)." : "Only whitelisted sites auto-allow now - everything else asks first.", meta: "applies immediately, no restart", timeout: 3400 });
       return;
     }
     const wlRemove = t.closest("[data-wl-remove]") as HTMLElement | null;
-    if (wlRemove) { await bridge.whitelistRemove(wlRemove.dataset.wlRemove!); hydrateWhitelist(); showToast({ title: "Removed", desc: "The whitelist entry was removed.", timeout: 2600 }); return; }
+    if (wlRemove) {
+      const removed = await bridge.whitelistRemove(wlRemove.dataset.wlRemove!);
+      hydrateWhitelist();
+      showToast(removed ? { title: "Removed", desc: "The whitelist entry was removed.", timeout: 2600 }
+        : { tone: "danger", title: "Not saved", desc: "The entry could not be removed. Try again in a moment.", actions: [{ label: "OK" }], timeout: 5000 });
+      return;
+    }
     // ── Personalization (ADR-0010/0012) ──
     if (t.closest("#personalToggle")) {
       const enabled = ($("#personalToggle", $("#setBody")!) as HTMLInputElement)?.checked ?? false;

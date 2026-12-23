@@ -42,7 +42,7 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const deps = (over: Partial<InstallDeps> = {}): InstallDeps => ({ trusted: KEY.trusted, decide: async () => CLEAN, record: () => {}, managedEgress: {}, ...over });
+const deps = (over: Partial<InstallDeps> = {}): InstallDeps => ({ trusted: KEY.trusted, decide: async () => CLEAN, record: () => {}, managedEgress: {}, resolve: async () => ["93.184.215.14"], egress: {}, ...over });
 
 /** Rebuild a zip after editing its entries (the packer's output is the starting point). */
 function rezip(zip: Buffer, edit: (e: { name: string; data: Buffer }[]) => { name: string; data: Buffer }[]): Buffer {

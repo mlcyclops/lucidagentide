@@ -14,11 +14,14 @@ export const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoExc
 /** Windows briefly refuses an open or a rename while another handle (antivirus, OneDrive, a second
  *  reader) holds the file; retry a few times before treating the failure as real. */
 export const RETRYABLE = ["EPERM", "EBUSY", "EACCES"];
+/** Block this thread for `ms`, under Bun and under Node (Electron main has no Bun.sleepSync). */
+const pauseCell = new Int32Array(new SharedArrayBuffer(4));
+export function sleepSync(ms: number): void { Atomics.wait(pauseCell, 0, 0, ms); }
 export function withRetry<T>(op: () => T): T {
   for (let attempt = 0; ; attempt++) {
     try { return op(); } catch (e) {
       if (attempt >= 9 || !RETRYABLE.includes(errCode(e) ?? "")) throw e;
-      Bun.sleepSync(15);
+      sleepSync(15);
     }
   }
 }
