@@ -978,7 +978,7 @@ fn char_repo_collect_a_fetch_is_bounded_in_size() {
     };
     let activity = collect(&small, &work, Want::Fetch);
     let reason = activity.fetch.reason.unwrap();
-    assert!(reason.contains("more history"), "{reason}");
+    assert!(reason.contains("larger than LUCID fetches"), "{reason}");
     assert_eq!(activity.totals.commits, 2, "local history is still read");
     assert_eq!(
         std::fs::read_dir(small.scratch.path().join("own"))
@@ -1039,4 +1039,30 @@ fn char_repo_collect_two_adds_at_once_keep_both() {
     let mut tracked = host.tracked.lock().unwrap().clone();
     tracked.sort();
     assert_eq!(tracked, repos);
+}
+
+/// The user's own settings allow a helper program for one kind of URL: a report still starts none.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_url_runs_no_helper_program_whatever_the_users_settings_allow() {
+    let t = Tmp::new("ext");
+    let work = with_origin(&t);
+    let marker = s(&t.path().join("ran"));
+    t.write("global", "[protocol \"ext\"]\n\tallow = always\n");
+    let global = s(&t.path().join("global"));
+    let set = format!("GIT_CONFIG_GLOBAL={global}; export GIT_CONFIG_GLOBAL");
+    let host = Fake {
+        git: Some(git_after(&t, &set)),
+        ..Fake::default()
+    };
+    let url = format!("ext::sh -c touch% {marker}");
+    git(&work, &["config", "remote.origin.url", &url]);
+    let activity = collect(&host, &work, Want::Fetch);
+    assert!(!activity.fetch.ok);
+    assert!(!Path::new(&marker).exists());
+    // With the same settings an ordinary remote is fetched.
+    let bare = s(&t.path().join("bare"));
+    git(&work, &["config", "remote.origin.url", &bare]);
+    let activity = collect(&host, &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
 }

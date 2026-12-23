@@ -308,13 +308,6 @@ fn git_command(git: &Path, place: Place<'_>) -> Command {
         no_hooks,
         "core.fsmonitor=false",
         "log.showSignature=false",
-        // No helper program a URL names.
-        "protocol.allow=never",
-        "protocol.https.allow=always",
-        "protocol.http.allow=always",
-        "protocol.ssh.allow=always",
-        "protocol.git.allow=always",
-        "protocol.file.allow=always",
         "maintenance.auto=false",
         "gc.auto=0",
     ] {
@@ -324,7 +317,13 @@ fn git_command(git: &Path, place: Place<'_>) -> Command {
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
         command.env_remove(name);
     }
-    command.env("GIT_TERMINAL_PROMPT", "0");
+    command
+        // No helper program a URL names. Git reads no `protocol.*` setting, the user's included, once
+        // this is set.
+        .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file")
+        // A partial clone fetches nothing on its own. A local remote's git inherits both.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
     match place {
         Place::Listed(repo) => {
             command.current_dir(repo);
@@ -358,10 +357,7 @@ struct Unread;
 /// `None` is git's "no" (exit 1).
 fn read(git: &Path, place: Place<'_>, args: &[&str]) -> Result<Option<String>, Unread> {
     let mut command = git_command(git, place);
-    command
-        .args(args)
-        .env("GIT_ALLOW_PROTOCOL", "none")
-        .env("GIT_NO_LAZY_FETCH", "1");
+    command.args(args).env("GIT_ALLOW_PROTOCOL", "none");
     let done = run_bounded(command, GIT_TIMEOUT, MAX_OUTPUT).map_err(|_| Unread)?;
     match done.code {
         Some(0) => Ok(Some(text_of(done.stdout))),
@@ -440,8 +436,7 @@ fn size_of(folder: &Path) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// No file `command` writes may pass `max` bytes: a fetch writes one pack. Elsewhere than on unix only
-/// the time bound holds while it runs.
+/// No file `command` writes may pass `max` bytes: a fetch writes one pack.
 #[cfg(unix)]
 fn limit_files(command: &mut Command, max: u64) {
     use std::os::unix::process::CommandExt;
@@ -513,7 +508,7 @@ fn fetch<H: ReportHost>(
     limit_files(&mut command, max);
     let done = output_of(command, FETCH_TIMEOUT);
     if size_of(&own.0) >= max {
-        let why = "the remote has more history than LUCID fetches for a report";
+        let why = "the remote is larger than LUCID fetches for a report";
         return Err((true, why.to_owned()));
     }
     match done {
