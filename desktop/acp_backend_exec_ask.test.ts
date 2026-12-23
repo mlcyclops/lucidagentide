@@ -1,0 +1,87 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/acp_backend_exec_ask.test.ts: P-POLICY.2 (ADR-0841). The chat backend rates a permission ask by the
+// command it carries, never by the words of its title. The real Backend talks to the repo's fake ACP agent
+// (harness/mcp/testing/fake_acp_agent.ts), which asks for exactly the tool call the prompt names.
+//
+// It runs in its own process: the approval settings path is read from HOME when the module loads, so an in-process
+// run could read this machine's own settings. HOME, the settings and the managed policy all sit in a temp folder.
+
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const REPO = join(import.meta.dir, "..");
+const url = (...p: string[]): string => JSON.stringify(pathToFileURL(join(REPO, ...p)).href);
+const run = (command: string, title = command) => ({ kind: "execute", title, rawInput: { command } });
+
+// Standing allows in this run: "eval" and "npm". Anything else that is not read-only asks.
+const ASKS = {
+  "a command that always asks, with the word eval in its title": run("rm -rf build # eval"),
+  "a command that is not allowed yet, titled eval": run("make build", "eval"),
+  "an allowed program, with the word eval in its title": run("npm install x # eval"),
+  "code with no command": { kind: "execute", title: "eval", rawInput: { code: "1 + 1" } },
+};
+
+// Prints one line: for each ask, the program and the outcome the gate recorded, and whether a person was asked.
+const DRIVER = `
+const { backend } = await import(${url("desktop", "acp_backend.ts")});
+const asks = JSON.parse(process.env.TEST_ASKS);
+const out = {};
+for (const [name, toolCall] of Object.entries(asks)) {
+  let asked = false;
+  await backend.prompt("go [ask " + JSON.stringify(toolCall) + "]", (e) => {
+    if (e.type === "permission") { asked = true; backend.resolvePermission(e.id, null); }
+  });
+  const gate = backend.gateDiagnostics().filter((d) => d.kind === "exec").at(-1);
+  out[name] = { program: gate?.tool, decision: gate?.decision, asked };
+}
+console.log("RESULT " + JSON.stringify(out));
+backend.restart();
+process.exit(0);
+`;
+
+let root = "";
+let result: Record<string, { program: string; decision: string; asked: boolean }> = {};
+const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
+
+beforeAll(async () => {
+  if (onWindows) return;
+  root = mkdtempSync(join(tmpdir(), "lucid-exec-ask-"));
+  const home = join(root, "home"), ws = join(root, "ws"), omp = join(root, "omp");
+  mkdirSync(join(home, ".omp"), { recursive: true });
+  mkdirSync(ws);
+  writeFileSync(join(home, ".omp", "lucid-exec.json"), JSON.stringify({ allowPrograms: ["eval", "npm"] }));
+  writeFileSync(join(home, ".omp", "lucid-gui.json"), JSON.stringify({ workspace: ws }));
+  writeFileSync(join(root, "managed.json"), "{}", { mode: 0o600 });
+  writeFileSync(omp, `#!${process.execPath}\nif (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }\nawait import(${url("harness", "mcp", "testing", "fake_acp_agent.ts")});\n`);
+  chmodSync(omp, 0o755);
+  writeFileSync(join(root, "driver.ts"), DRIVER);
+  const child = Bun.spawn([process.execPath, join(root, "driver.ts")], {
+    cwd: ws, stdout: "pipe", stderr: "pipe",
+    env: {
+      PATH: process.env.PATH ?? "", HOME: home, TMPDIR: root, FAKE_ACP_MODE: "clean", LUCID_OMP_BIN: omp, TEST_ASKS: JSON.stringify(ASKS),
+      LUCID_GUI_SETTINGS_FILE: join(home, ".omp", "lucid-gui.json"), LUCID_MANAGED_CONFIG: join(root, "managed.json"),
+    },
+  });
+  const timer = setTimeout(() => child.kill(), 50_000);
+  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  clearTimeout(timer);
+  const line = stdout.split("\n").find((l) => l.startsWith("RESULT "));
+  if (!line) throw new Error(`the backend run gave no result:\n${stdout.slice(-2000)}\n${stderr.slice(-2000)}`);
+  result = JSON.parse(line.slice("RESULT ".length));
+}, 60_000);
+afterAll(() => { if (root) rmSync(root, { recursive: true, force: true }); });
+
+const expected: Record<keyof typeof ASKS, { program: string; decision: string; asked: boolean }> = {
+  "a command that always asks, with the word eval in its title": { program: "rm", decision: "prompt", asked: true },
+  "a command that is not allowed yet, titled eval": { program: "make", decision: "prompt", asked: true },
+  "an allowed program, with the word eval in its title": { program: "npm", decision: "allow", asked: false },
+  "code with no command": { program: "eval", decision: "allow", asked: false },
+};
+for (const [name, want] of Object.entries(expected)) {
+  test.skipIf(onWindows)(name, () => { expect(result[name]).toEqual(want); });
+}

@@ -7189,3 +7189,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-POLICY.1 (ADR-0840): a multi-line command is rated like any other compound command; host lists apply in every egress posture via the pure `egressDecide`.
 - **stubbed:** none.
 - **next:** the same two rules in the Rust policy port, on its own branch.
+- **shipped (2026-12-23):** P-POLICY.2 (ADR-0841): commands are rated by the words a shell passes, through one reader (`desktop/command_words.ts`) shared with the remote lanes; the ratings are plain data in `desktop/fixtures/policy_cases/`.
+- **stubbed:** none.
+- **next:** the Rust port reads the same case files.
