@@ -179,6 +179,16 @@ pub fn opened_area(h: &Harness<'static, State>) -> Option<AreaId> {
 
 /// Writes the four stills of the scene `set_up` builds, each passing the layout audit.
 pub fn stills(row: &str, set_up: impl Fn(&mut Harness<'static, State>)) {
+    stills_over(row, set_up, |_| {});
+}
+
+/// [`stills`] with a popup `over` opened after the audit: a popup covers what is beneath it by
+/// design, which the audit would read as boxes touching.
+pub fn stills_over(
+    row: &str,
+    set_up: impl Fn(&mut Harness<'static, State>),
+    over: impl Fn(&mut Harness<'static, State>),
+) {
     let mut results = egui_kittest::SnapshotResults::new();
     for theme_id in ["lucid-dark", "lucid-light"] {
         for (size, tag) in [(WIDE, "wide"), (vec2(NARROW.x, NARROW.y), "narrow")] {
@@ -187,6 +197,8 @@ pub fn stills(row: &str, set_up: impl Fn(&mut Harness<'static, State>)) {
             h.run_steps(5);
             let report = audit_harness(&h);
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
+            over(&mut h);
+            h.run_steps(5);
             let name = format!("{row}-after-{theme_id}-{tag}");
             let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
             let to = egui_kittest::SnapshotOptions::new().output_path(out);

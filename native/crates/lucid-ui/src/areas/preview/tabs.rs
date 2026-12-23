@@ -4,7 +4,7 @@
 //! The tab strip (`renderPrevTabs`): Yours and Agent, then the Ask Lucid tab once it exists.
 
 use egui::accesskit::Role;
-use egui::{Button, Sense, Ui, WidgetInfo, vec2};
+use egui::{Align, Button, Layout, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{icon_button, tooltip};
 
@@ -38,7 +38,13 @@ fn tab(ui: &mut Ui, strip: &Strip<'_>, which: Tab, label: &str, tip: &str) -> Op
     pressed.then_some(StripPress::Show(which))
 }
 
-pub(super) fn show(ui: &mut Ui, strip: &Strip<'_>, palette: &Palette) -> Option<StripPress> {
+/// The strip, with what `tools` adds at the right edge of its row.
+pub(super) fn show(
+    ui: &mut Ui,
+    strip: &Strip<'_>,
+    palette: &Palette,
+    tools: impl FnOnce(&mut Ui),
+) -> Option<StripPress> {
     ui.horizontal(|ui| {
         let mut press = tab(
             ui,
@@ -102,6 +108,7 @@ pub(super) fn show(ui: &mut Ui, strip: &Strip<'_>, palette: &Palette) -> Option<
                 press = Some(StripPress::CloseAsk);
             }
         }
+        ui.with_layout(Layout::right_to_left(Align::Center), tools);
         press
     })
     .inner

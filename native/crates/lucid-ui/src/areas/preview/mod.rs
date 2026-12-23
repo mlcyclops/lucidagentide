@@ -6,20 +6,27 @@
 
 mod device;
 mod doc;
+mod menu;
+mod pan;
 mod tabs;
 mod view;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Event, Id, MouseWheelUnit, Rect, Ui};
+use egui::{Button, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Ui};
 use lucid_ui_kit::markdown;
-use lucid_ui_kit::widgets::ToastOpts;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
 use self::device::Device;
 use self::doc::{Loaded, Target};
+use self::menu::{Menu, MenuPress};
+use self::pan::Pan;
 use self::tabs::{Strip, StripPress};
-use self::view::{Page, Picture, Zoom};
-use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
+use self::view::{At, Page, Picture, Zoom};
+use super::{
+    Area, AreaCtx, AreaId, DialogTicket, EngineCall, FileDialog, FileDialogResult, FileFilter,
+    ShellEvent,
+};
 use crate::preview_tabs::{PreviewTab, unquote, upsert_ask_lucid_tab};
 use crate::preview_zoom::{
     PreviewWheelSteps, ZoomMode, ZoomStep, preview_layout, step_preview_zoom,
@@ -101,7 +108,8 @@ impl Doc {
     fn open(&mut self, target: String, load: u64, max_side: usize, ctx: &AreaCtx<'_>) {
         self.load = load;
         self.name.clear();
-        self.shown = match doc::classify(&target) {
+        let kind = doc::classify(&target);
+        self.shown = match kind {
             Target::Blocked => Shown::Note(doc::BLOCKED.to_owned()),
             Target::Remote => Shown::Note(doc::REMOTE.to_owned()),
             Target::Local => {
@@ -121,7 +129,12 @@ impl Doc {
                 Shown::Loading(inbox)
             }
         };
-        self.path = target;
+        // A target this panel will not load is not held (`showEmpty` clears the tab's path).
+        self.path = if kind == Target::Local {
+            target
+        } else {
+            String::new()
+        };
     }
 
     fn land(&mut self, ui: &Ui) {
@@ -172,7 +185,10 @@ pub struct PreviewArea {
     max_side: usize,
     /// The viewport every tab is shown at.
     device: Device,
-    device_menu: bool,
+    menu: Option<Menu>,
+    /// The Browse dialog that is open.
+    browse: Option<DialogTicket>,
+    pan: Pan,
 }
 
 impl Default for PreviewArea {
@@ -192,7 +208,9 @@ impl Default for PreviewArea {
             sync_field: false,
             max_side: MIN_TEXTURE_SIDE,
             device: Device::default(),
-            device_menu: false,
+            menu: None,
+            browse: None,
+            pan: Pan::Off,
         }
     }
 }
@@ -250,6 +268,7 @@ impl PreviewArea {
         self.doc_of(tab).open(target, load, max_side, ctx);
         if tab == self.tab {
             self.sync_field = true;
+            self.pan = Pan::Off;
         } else if tab == Tab::Agent {
             // A background load badges the tab instead of taking the view.
             self.agent_dot = true;
@@ -275,6 +294,7 @@ impl PreviewArea {
 
     fn switch(&mut self, tab: Tab) {
         self.tab = tab;
+        self.pan = Pan::Off;
         if tab == Tab::Agent {
             self.agent_dot = false;
         }
@@ -347,11 +367,21 @@ impl PreviewArea {
         match self.device.size() {
             Some(size) if !matches!(page, Page::Note(_)) => {
                 let scale = device::scale(ui.available_size(), size, zoom);
-                device::frame(ui, size, scale, |ui| {
-                    view::body(ui, &page, scale, doc.load, Some(size.x));
+                let at = At {
+                    device: Some(size.x),
+                    pan: self.pan,
+                };
+                device::frame(ui, size, scale, self.pan, |ui| {
+                    view::body(ui, &page, scale, doc.load, at);
                 });
             }
-            _ => view::body(ui, &page, zoom, doc.load, None),
+            _ => {
+                let at = At {
+                    device: None,
+                    pan: self.pan,
+                };
+                view::body(ui, &page, zoom, doc.load, at);
+            }
         }
     }
 
@@ -403,6 +433,47 @@ impl PreviewArea {
         }
     }
 
+    /// Asks for the native file picker (`browsePreviewFile`).
+    fn browse(&mut self, ctx: &AreaCtx<'_>) {
+        if self.browse.is_some() {
+            return;
+        }
+        let previewable = [
+            "html", "htm", "svg", "md", "png", "jpg", "jpeg", "gif", "pdf",
+        ];
+        self.browse = Some(ctx.file_dialog(FileDialog::PickFile {
+            title: "Open a file to preview".to_owned(),
+            filters: vec![
+                FileFilter::new("Previewable", previewable),
+                FileFilter::new("All files", ["*"]),
+            ],
+        }));
+    }
+
+    /// Takes the answer of the file picker, whether or not the panel is still shown.
+    fn picked(&mut self, ctx: &AreaCtx<'_>) {
+        let Some(result) = self.browse.and_then(|t| ctx.dialog_result(t)) else {
+            return;
+        };
+        self.browse = None;
+        match result {
+            FileDialogResult::Picked(path) => {
+                // Your pick lands on your own tab (`openPreviewFile`).
+                self.bring_up(Tab::Yours, ctx);
+                self.load(Tab::Yours, path.to_string_lossy().into_owned(), ctx);
+            }
+            FileDialogResult::Failed(why) => ctx.toast(
+                ToastOpts::new(
+                    "Couldn't open the file picker",
+                    format!("{why}. Paste a path above instead."),
+                )
+                .tone(ToastTone::Warn)
+                .timeout(3400.0),
+            ),
+            FileDialogResult::Cancelled => {}
+        }
+    }
+
     /// The tab strip.
     fn strip(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let strip = Strip {
@@ -410,7 +481,27 @@ impl PreviewArea {
             agent_dot: self.agent_dot,
             ask: self.ask_tab.first(),
         };
-        match tabs::show(ui, &strip, ctx.palette()) {
+        let mut pan = self.pan;
+        let can_pan = !self.doc().path.is_empty();
+        let press = tabs::show(ui, &strip, ctx.palette(), |ui| {
+            let on = pan == Pan::On;
+            let label = if on { "Panning \u{b7} Esc" } else { "Pan" };
+            let button = ui.add_enabled(can_pan, Button::new(label).selected(on));
+            let button = tooltip(
+                button,
+                "Grab and drag the preview to pan a zoomed or oversized page. Escape returns to \
+                 page interaction; arrow keys also pan.",
+            );
+            if pan == Pan::Left {
+                button.request_focus();
+                pan = Pan::Off;
+            }
+            if button.clicked() {
+                pan = if on { Pan::Off } else { Pan::On };
+            }
+        });
+        self.pan = pan;
+        match press {
             Some(StripPress::Show(tab)) => self.switch(tab),
             Some(StripPress::CloseAsk) => self.close_ask(),
             Some(StripPress::CopyPath) => {
@@ -426,6 +517,10 @@ impl PreviewArea {
 impl Area for PreviewArea {
     fn id(&self) -> AreaId {
         AreaId::Preview
+    }
+
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.picked(ctx);
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
@@ -448,6 +543,16 @@ impl Area for PreviewArea {
                 ui.memory_mut(|m| m.request_focus(field_id));
             }
         }
+        if self.pan == Pan::On && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.pan = Pan::Left;
+        }
+        if ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, Event::WindowFocused(false)))
+        }) {
+            self.pan = Pan::Off;
+        }
         // An agent load never eats a path the user is typing.
         if self.sync_field && !ui.memory(|m| m.has_focus(field_id)) {
             self.follow();
@@ -456,16 +561,22 @@ impl Area for PreviewArea {
         self.doc_mut().land(ui);
         let shown = self.zoom(ui);
         let mut picked = self.device;
-        let menu = &mut self.device_menu;
+        let menu = &mut self.menu;
+        let mut chosen = None;
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
             Tab::AskLucid => &self.ask,
         };
         let (press, group) = view::header(ui, &doc.name, doc.mode, shown, |ui| {
+            chosen = menu::show(ui, menu);
             device::button(ui, &mut picked, menu);
         });
         self.device = picked;
+        match chosen {
+            Some(MenuPress::Browse) => self.browse(ctx),
+            None => {}
+        }
         if let Some(press) = press {
             self.press(press, shown);
         }

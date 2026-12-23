@@ -9,6 +9,9 @@ use egui::{
 };
 use lucid_ui_kit::widgets::{Popover, tooltip};
 
+use super::menu::Menu;
+use super::pan::{self, Pan};
+
 /// The space kept around the frame (`.preview-body.device .preview-viewport{padding:14px}`).
 const AROUND: f32 = 14.0;
 /// The smallest a frame is fitted to.
@@ -65,7 +68,8 @@ pub(super) fn scale(room: Vec2, device: Vec2, zoom: f32) -> f32 {
 }
 
 /// The toolbar button and its menu.
-pub(super) fn button(ui: &mut Ui, device: &mut Device, open: &mut bool) {
+pub(super) fn button(ui: &mut Ui, device: &mut Device, menu: &mut Option<Menu>) {
+    let mut open = *menu == Some(Menu::Device);
     let label = if *device == Device::Desktop {
         "Device"
     } else {
@@ -77,10 +81,10 @@ pub(super) fn button(ui: &mut Ui, device: &mut Device, open: &mut bool) {
          or a mobile / responsive layout.",
     );
     if anchor.clicked() {
-        *open = !*open;
+        open = !open;
     }
     let mut picked = None;
-    Popover::new("lucid-preview-device").show(ui.ctx(), anchor.rect, open, |ui| {
+    Popover::new("lucid-preview-device").show(ui.ctx(), anchor.rect, &mut open, |ui| {
         ui.set_min_width(210.0);
         for choice in Device::ALL {
             let mut row = Button::new(choice.label()).selected(*device == choice);
@@ -97,18 +101,23 @@ pub(super) fn button(ui: &mut Ui, device: &mut Device, open: &mut bool) {
     });
     if let Some(picked) = picked {
         *device = picked;
-        *open = false;
+        open = false;
+    }
+    if open {
+        *menu = Some(Menu::Device);
+    } else {
+        Menu::Device.close(menu);
     }
 }
 
 /// Lays out a `page`-sized frame at `scale` in the middle of the room left, scrolling when it does
 /// not fit, and hands `add` the frame.
-pub(super) fn frame(ui: &mut Ui, page: Vec2, scale: f32, add: impl FnOnce(&mut Ui)) {
+pub(super) fn frame(ui: &mut Ui, page: Vec2, scale: f32, pan: Pan, add: impl FnOnce(&mut Ui)) {
     let size = page * scale;
     ScrollArea::both()
         .id_salt("lucid-preview-device-frame")
         .auto_shrink(false)
-        .show(ui, |ui| {
+        .show_viewport(ui, |ui, viewport| {
             let room = ui.available_size().max(size + Vec2::splat(2.0 * AROUND));
             let (all, _) = ui.allocate_exact_size(room, egui::Sense::hover());
             let at = Rect::from_center_size(all.center(), size);
@@ -130,5 +139,8 @@ pub(super) fn frame(ui: &mut Ui, page: Vec2, scale: f32, add: impl FnOnce(&mut U
                 ),
                 StrokeKind::Outside,
             );
+            if pan == Pan::On {
+                pan::surface(ui, viewport);
+            }
         });
 }
