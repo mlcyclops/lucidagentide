@@ -1,0 +1,962 @@
+{
+ "cases": [
+  {
+   "in": {
+    "install": {
+     "version": "2.5.4-beta.4",
+     "files": {
+      "repo/package.json": 1,
+      "repo/bin/lucid-holder.exe": 2,
+      "repo/bin/lucid-holder": 3,
+      "repo/bin/lucid.exe": 4,
+      "repo/bin/lucid-appcontainer.exe": 5,
+      "repo/bin/lucid-appcontainer": 6,
+      "repo/bin/sub/deep.bin": 7,
+      "repo/binx/kept.txt": 8,
+      "repo/node_modules/.bin/omp.exe": 9,
+      "repo/node_modules/.bin/omp": 10,
+      "repo/harness/omp/security_extension.ts": 11,
+      "repo/a b/c.txt": 12,
+      "mxc/win32-x64/wxc-exec.exe": 13,
+      "mxc/win32-x64/other.exe": 14,
+      "runtimes/bun.exe": 15,
+      "runtimes/bun": 16,
+      "runtimes/uv": 17,
+      "runtimes/python-win32-x64/python.exe": 18,
+      "runtimes/python-linux-x64/bin/python3.12": 19,
+      "runtimes/python-linux-x64/bin/python": 20
+     },
+     "mtime": 1700000000,
+     "nanos": 499999
+    },
+    "platform": "win32"
+   },
+   "out": {
+    "key": "2.5.4-beta.4-afe233c280",
+    "dir": "data/lane-runtime/2.5.4-beta.4-afe233c280",
+    "files": [
+     "lane-python.yml",
+     "mxc/win32-x64/wxc-exec.exe",
+     "repo/a b/c.txt",
+     "repo/bin/lucid-appcontainer.exe",
+     "repo/bin/lucid-holder.exe",
+     "repo/binx/kept.txt",
+     "repo/desktop/package.json",
+     "repo/harness/omp/security_extension.ts",
+     "repo/node_modules/.bin/omp",
+     "repo/node_modules/.bin/omp.exe",
+     "repo/package.json",
+     "runtimes/bun.exe",
+     "runtimes/python-win32-x64/python.exe"
+    ],
+    "overlay": "# Written by LUCID with this lane runtime copy (P-HOLDER.3). Held lanes' Python kernels run on the copy.\npython:\n  interpreter: \"data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes/python-win32-x64/python.exe\"\n",
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-afe233c280/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-afe233c280/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-afe233c280"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/2.5.4-beta.4-afe233c280/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "data/lane-runtime/2.5.4-beta.4-afe233c280/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/2.5.4-beta.4-afe233c280/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-afe233c280/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "install": {
+     "version": "2.5.4-beta.4",
+     "files": {
+      "repo/package.json": 1,
+      "repo/bin/lucid-holder.exe": 2,
+      "repo/bin/lucid-holder": 3,
+      "repo/bin/lucid.exe": 4,
+      "repo/bin/lucid-appcontainer.exe": 5,
+      "repo/bin/lucid-appcontainer": 6,
+      "repo/bin/sub/deep.bin": 7,
+      "repo/binx/kept.txt": 8,
+      "repo/node_modules/.bin/omp.exe": 9,
+      "repo/node_modules/.bin/omp": 10,
+      "repo/harness/omp/security_extension.ts": 11,
+      "repo/a b/c.txt": 12,
+      "mxc/win32-x64/wxc-exec.exe": 13,
+      "mxc/win32-x64/other.exe": 14,
+      "runtimes/bun.exe": 15,
+      "runtimes/bun": 16,
+      "runtimes/uv": 17,
+      "runtimes/python-win32-x64/python.exe": 18,
+      "runtimes/python-linux-x64/bin/python3.12": 19,
+      "runtimes/python-linux-x64/bin/python": 20
+     },
+     "mtime": 1700000000,
+     "nanos": 499999
+    },
+    "platform": "linux"
+   },
+   "out": {
+    "key": "2.5.4-beta.4-6c1cf092d3",
+    "dir": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3",
+    "files": [
+     "lane-python.yml",
+     "repo/a b/c.txt",
+     "repo/bin/lucid-appcontainer",
+     "repo/bin/lucid-holder",
+     "repo/binx/kept.txt",
+     "repo/desktop/package.json",
+     "repo/harness/omp/security_extension.ts",
+     "repo/node_modules/.bin/omp",
+     "repo/node_modules/.bin/omp.exe",
+     "repo/package.json",
+     "runtimes/bun",
+     "runtimes/python-linux-x64/bin/python",
+     "runtimes/python-linux-x64/bin/python3.12"
+    ],
+    "overlay": "# Written by LUCID with this lane runtime copy (P-HOLDER.3). Held lanes' Python kernels run on the copy.\npython:\n  interpreter: \"data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/python-linux-x64/bin/python3.12\"\n",
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "APPS/LUCID/RESOURCES/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/2.5.4-beta.4-6c1cf092d3/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/2.5.4-beta.4-6c1cf092d3/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/2.5.4-beta.4-6c1cf092d3/runtimes/bun"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "install": {
+     "version": "1.0 é🙂/x+y",
+     "files": {
+      "repo/package.json": 100,
+      "repo/bin/lucid-holder.exe": 99,
+      "repo/bin/lucid-holder": 98,
+      "repo/bin/lucid.exe": 97,
+      "repo/bin/lucid-appcontainer.exe": 96,
+      "repo/bin/lucid-appcontainer": 95,
+      "repo/bin/sub/deep.bin": 94,
+      "repo/binx/kept.txt": 93,
+      "repo/node_modules/.bin/omp.exe": 92,
+      "repo/node_modules/.bin/omp": 91,
+      "repo/harness/omp/security_extension.ts": 90,
+      "repo/a b/c.txt": 89,
+      "mxc/win32-x64/wxc-exec.exe": 88,
+      "mxc/win32-x64/other.exe": 87,
+      "runtimes/bun.exe": 86,
+      "runtimes/bun": 85,
+      "runtimes/uv": 84,
+      "runtimes/python-win32-x64/python.exe": 83,
+      "runtimes/python-linux-x64/bin/python3.12": 82,
+      "runtimes/python-linux-x64/bin/python": 81
+     },
+     "mtime": 1712345678,
+     "nanos": 123456789
+    },
+    "platform": "win32"
+   },
+   "out": {
+    "key": "1.0_____x+y-9d61c06856",
+    "dir": "data/lane-runtime/1.0_____x+y-9d61c06856",
+    "files": [
+     "lane-python.yml",
+     "mxc/win32-x64/wxc-exec.exe",
+     "repo/a b/c.txt",
+     "repo/bin/lucid-appcontainer.exe",
+     "repo/bin/lucid-holder.exe",
+     "repo/binx/kept.txt",
+     "repo/desktop/package.json",
+     "repo/harness/omp/security_extension.ts",
+     "repo/node_modules/.bin/omp",
+     "repo/node_modules/.bin/omp.exe",
+     "repo/package.json",
+     "runtimes/bun.exe",
+     "runtimes/python-win32-x64/python.exe"
+    ],
+    "overlay": "# Written by LUCID with this lane runtime copy (P-HOLDER.3). Held lanes' Python kernels run on the copy.\npython:\n  interpreter: \"data/lane-runtime/1.0_____x+y-9d61c06856/runtimes/python-win32-x64/python.exe\"\n",
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "data/lane-runtime/1.0_____x+y-9d61c06856/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "data/lane-runtime/1.0_____x+y-9d61c06856/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/1.0_____x+y-9d61c06856"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/1.0_____x+y-9d61c06856/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "data/lane-runtime/1.0_____x+y-9d61c06856/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/1.0_____x+y-9d61c06856/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-9d61c06856/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "install": {
+     "version": "1.0 é🙂/x+y",
+     "files": {
+      "repo/package.json": 100,
+      "repo/bin/lucid-holder.exe": 99,
+      "repo/bin/lucid-holder": 98,
+      "repo/bin/lucid.exe": 97,
+      "repo/bin/lucid-appcontainer.exe": 96,
+      "repo/bin/lucid-appcontainer": 95,
+      "repo/bin/sub/deep.bin": 94,
+      "repo/binx/kept.txt": 93,
+      "repo/node_modules/.bin/omp.exe": 92,
+      "repo/node_modules/.bin/omp": 91,
+      "repo/harness/omp/security_extension.ts": 90,
+      "repo/a b/c.txt": 89,
+      "mxc/win32-x64/wxc-exec.exe": 88,
+      "mxc/win32-x64/other.exe": 87,
+      "runtimes/bun.exe": 86,
+      "runtimes/bun": 85,
+      "runtimes/uv": 84,
+      "runtimes/python-win32-x64/python.exe": 83,
+      "runtimes/python-linux-x64/bin/python3.12": 82,
+      "runtimes/python-linux-x64/bin/python": 81
+     },
+     "mtime": 1712345678,
+     "nanos": 123456789
+    },
+    "platform": "linux"
+   },
+   "out": {
+    "key": "1.0_____x+y-3d83cff3cf",
+    "dir": "data/lane-runtime/1.0_____x+y-3d83cff3cf",
+    "files": [
+     "lane-python.yml",
+     "repo/a b/c.txt",
+     "repo/bin/lucid-appcontainer",
+     "repo/bin/lucid-holder",
+     "repo/binx/kept.txt",
+     "repo/desktop/package.json",
+     "repo/harness/omp/security_extension.ts",
+     "repo/node_modules/.bin/omp",
+     "repo/node_modules/.bin/omp.exe",
+     "repo/package.json",
+     "runtimes/bun",
+     "runtimes/python-linux-x64/bin/python",
+     "runtimes/python-linux-x64/bin/python3.12"
+    ],
+    "overlay": "# Written by LUCID with this lane runtime copy (P-HOLDER.3). Held lanes' Python kernels run on the copy.\npython:\n  interpreter: \"data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/python-linux-x64/bin/python3.12\"\n",
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "data/lane-runtime/1.0_____x+y-3d83cff3cf/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "APPS/LUCID/RESOURCES/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/1.0_____x+y-3d83cff3cf"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/1.0_____x+y-3d83cff3cf/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "data/lane-runtime/1.0_____x+y-3d83cff3cf/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml:data/lane-runtime/1.0_____x+y-3d83cff3cf/lane-python.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/1.0_____x+y-3d83cff3cf/runtimes/bun"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "install": {
+     "version": null,
+     "files": {
+      "repo/bin/lucid.exe": 3,
+      "runtimes/bun": 0
+     },
+     "mtime": 1,
+     "nanos": 999999999
+    },
+    "platform": "win32"
+   },
+   "out": {
+    "key": "0-3a110465c5",
+    "dir": "data/lane-runtime/0-3a110465c5",
+    "files": [],
+    "overlay": null,
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "APPS/LUCID/RESOURCES/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "Apps/Lucid/resources//runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/0-3a110465c5"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "Apps/Lucid/resources/repo/../runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "Apps/Lucid/resources/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "Apps/Lucid/resources/runtimes/bun"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "install": {
+     "version": null,
+     "files": {
+      "repo/bin/lucid.exe": 3,
+      "runtimes/bun": 0
+     },
+     "mtime": 1,
+     "nanos": 999999999
+    },
+    "platform": "linux"
+   },
+   "out": {
+    "key": "0-450fb84538",
+    "dir": "data/lane-runtime/0-450fb84538",
+    "files": [
+     "runtimes/bun"
+    ],
+    "overlay": null,
+    "maps": [
+     {
+      "path": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe",
+      "mapped": "Apps/Lucid/resources/repo/node_modules/.bin/omp.exe"
+     },
+     {
+      "path": "APPS/LUCID/RESOURCES/repo/a b/c.txt",
+      "mapped": "APPS/LUCID/RESOURCES/repo/a b/c.txt"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/bin/lucid.exe",
+      "mapped": "Apps/Lucid/resources/repo/bin/lucid.exe"
+     },
+     {
+      "path": "Apps/Lucid/resources//runtimes/",
+      "mapped": "data/lane-runtime/0-450fb84538/runtimes/"
+     },
+     {
+      "path": "Apps/Lucid/resources/",
+      "mapped": "data/lane-runtime/0-450fb84538"
+     },
+     {
+      "path": "Apps/Lucid/resources",
+      "mapped": "Apps/Lucid/resources"
+     },
+     {
+      "path": "Apps/Lucid/resourcesx/runtimes",
+      "mapped": "Apps/Lucid/resourcesx/runtimes"
+     },
+     {
+      "path": "Apps/Lucid/resources/repo/../runtimes",
+      "mapped": "data/lane-runtime/0-450fb84538/runtimes"
+     },
+     {
+      "path": "/usr/bin",
+      "mapped": "/usr/bin"
+     },
+     {
+      "path": "",
+      "mapped": ""
+     },
+     {
+      "path": ".",
+      "mapped": "."
+     }
+    ],
+    "ownVenv": [
+     {
+      "cfg": null,
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home = Apps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home=/usr/bin\r\nx = 1\r\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "x\n  home   =   Apps/Lucid/resources/runtimes/python   \n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "nothome = /x\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "home =\n\nApps/Lucid/resources/runtimes\n",
+      "dirName": "venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "a.yml",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     },
+     {
+      "cfg": "HOME = Apps/Lucid/resources/runtimes\n",
+      "dirName": ".venv",
+      "out": {
+       "PATH": "data/lane-runtime/0-450fb84538/runtimes:/bin::",
+       "PI_CONFIG_FILES": "",
+       "CONDA_PREFIX": "",
+       "X": "data/lane-runtime/0-450fb84538/runtimes/bun"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -19,6 +19,8 @@ mod fsread;
 pub mod git_broker;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
+/// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
+pub mod lane_runtime;
 /// Stop what the previous run left behind (port of `desktop/leftover_reaper.ts`).
 pub mod leftover_reaper;
 /// A repo's identity read from its files (port of `desktop/repo_fs.ts`).

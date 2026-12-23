@@ -193,3 +193,13 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - Writes use `lucid_base::atomic_file` (temp file, fsync, rename, 0600).
 - The wire types of the same data for clients are in `lucid-api/src/fleet.rs`; the renderer rules in `lucid-ui/src/areas/fleet/model/boards.rs`. Neither is the engine store.
 - Differences: `update` holds a mutex (TS relies on its single thread). Read and write failures are `BoardsError::Io` where TS throws. The file is read non-blocking, regular files only, at most 16 MiB. A lone surrogate in the file becomes U+FFFD (TS keeps it).
+
+### lane_runtime (desktop/lane_runtime.ts)
+
+- 9 of 11 TS tests (one is Windows only and was not run). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 5.
+- Added dependency: `sha2` (already in the workspace through `lucid-relay-client`), for the build key.
+- API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
+- The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
+- **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
+- Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes.
+- Untested: every `cfg(windows)` path (the `icacls` grant, `win32` path joining, rename retry on a locked file).
