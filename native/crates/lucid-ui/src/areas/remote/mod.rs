@@ -3,7 +3,7 @@
 
 //! The `remote` area: sharing this session and joining another one. Both live in floating docks
 //! (`app.ts` `openSharePanel`, `openJoinPanel`) that stay while other places open; guests with an
-//! edit link reach this machine through [`inbox`]. See PORTING.md.
+//! edit link reach this machine through `inbox.rs`. See PORTING.md.
 
 mod dock;
 mod host;
