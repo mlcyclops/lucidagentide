@@ -647,7 +647,7 @@ TS: `harness/voice/resample.ts`, sha `45a5fd338f6e50638a0fb9834d00c53add6e2057`.
 TS tests: all 6 are `ts_resample_*`; 1 `char_` test. Differential: resampleLinearPcm 10 (compared within 1e-6), pcm16ToMonoFloat 4.
 
 Differences:
-- Stricter than the original: a ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`.
+- Stricter than the original: a ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge` before anything is allocated.
 - `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
 
 ## timeline
@@ -683,7 +683,7 @@ TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
 `Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 11 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language; on 4 kHz files of their own, `measureSeeds`), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
 
 Differences:
-- `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`); TS carries it into the document.
+- Stricter than the original: `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`).
 - Stricter than the original: a WAV with no channels, no sample rate or a sample rate above `i32::MAX` is `not a readable RIFF/WAVE file`.
 - Stricter than the original: `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames.
 - A save whose ledger append fails is an error (see creator_library).
@@ -726,6 +726,169 @@ Differences:
 - `decode_mix_graph` refuses a format that is not whole numbers in `u32`/`u16`, as the editor's gate does.
 - A source declaring 0 Hz, no channels, under 8 bits or a rate above `i32::MAX` is `not a readable RIFF/WAVE file`; TS names the rate, channel count or depth (`source "x" is 4-bit; only 16-bit PCM is supported`). A source with no channels or under 8 bits at another rate also loses the TS sample rate message.
 - A save whose ledger append fails is an error (see creator_library).
+
+## creator_monitor
+
+TS: `desktop/creator_monitor.ts`, sha `b3242159a7dbc1f9817b47849aef1fa6210a9616`.
+
+Every export is ported under its snake_case name; `ExecIo` is `trait GpuExec` (any `FnMut(&[&str]) -> io::Result<String>`), `ProfileIo`, `cpu_totals`, `busy_pct`, `fmt_mb` and `ProcGroup` come from `lucid_base::system_profile`, and `CreatorJobNeed` is a struct. TS default arguments (`linePct`, `sustainMs`, `delayMs`, `platform`) are plain arguments. The structs serialize with the TS names, and whole numbers without `.0`.
+
+TS tests: all 28 are `ts_creator_monitor_*`; 3 `char_` tests (refusal messages and the redacted `Debug`, the route's JSON, a scrape of many devices). Differential: every export is compared as JSON (`parseNvidiaSmi` 12, `parsePrometheusText` 9, `gpuFromDcgm` 7, `telemetryFromAgentJson` 11, `validateRemoteTarget` 12, `creatorAdmission` and the window functions).
+
+Differences:
+- `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
+- The secret pattern is `lucid_policy::creator_registry::looks_like_secret`, the one copy.
+- `parse_prometheus_text` is stricter than the original: only the wanted names are read (`ts_creator_monitor_prometheus_text_parsing_keeps_labels_and_drops_nan_and_inf`). It returns names in byte order, TS in first-seen order.
+- DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
+- The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.
+
+## blender_cli
+
+TS: `harness/creator/blender_cli.ts`, sha `d4807a3ddb578a4b9856e505578b156e6d58404a`.
+
+`blenderRenderArgv` is `blender_render_argv(&BlenderRenderInput) -> Result<BlenderArgv, String>` and `classifyBlenderOutput` is `classify_blender_output(Option<i64>, &str, &str) -> BlenderOutcome`; `MAX_BLENDER_FRAMES` and `ARGV_UNSAFE_CHARS` keep their names. `format` and `engine` stay strings so the refusal of an unknown one is the TS message.
+
+TS tests: all 45 are `ts_blender_cli_*`. Differential (in `creator_blender.ts`): argv 28, classify 15.
+
+Differences:
+- An exit code is an integer, so the TS refusal of a non-integer one has no Rust form.
+- Numbers of 1e21 and up print in full, in refusals and in the argv (`-f`), where TS writes `1e+21`.
+
+## creator_blender
+
+TS: `desktop/creator_blender.ts`, sha `458bb604156ddf2fa24f8034c6b40334724f2f67`.
+
+`SpawnLike` is `trait BlenderSpawn`, `runBlenderRender(deps, base, input)` is `run_blender_render(&mut BlenderDeps, base, &BlenderRunInput)`, synchronous like the crate's other injected deps; `blenderJobNeed` returns `creator_monitor::CreatorJobNeed`.
+
+TS tests: all 23 are `ts_creator_blender_*`; 2 `char_` tests (redacted `Debug`, `admission` in a body). Differential: blenderJobNeed 5, runBlenderRender 11 (result, spawn options, ledger lines).
+
+Differences:
+- A runner cannot "return nothing"; an empty error string gives that message.
+- A failed run's error text is the runner's string; TS writes `String(err)`, which puts `Error: ` before an `Error`'s message.
+- `SpawnResult`'s `Debug` shows only the output lengths.
+- `BlenderRunInput` does not deserialize `admission`: the engine sets it, as the TS route does.
+- The process, its kill on timeout and the output capture stay with the caller, as in TS (`dev.ts` `blenderSpawn`, not ported).
+
+## imaging
+
+TS: `harness/creator/imaging.ts`, sha `e74086dc8d61d5e41c87dda930dd6d1fd0606971`, and `imaging_core.ts`.
+
+`encodePng`, `quantize`, `encodeGif`, `spriteSheetLayout`, `composeSpriteSheet`, `spriteCss`, `sheetManifest` and `lzwEncode` under their snake_case names, over `RgbaFrame`; TS throws become `Err` with the same message. CRC-32 and deflate are `flate2`'s. The meme layout (`memeLayout`, `wrapLines`) is not ported: nothing in this crate uses it.
+
+TS tests: 19 of 23 are `ts_imaging_*`; the other 4 are the meme layout. Differential (in `creator_image.ts`): 6 frame sets compare the palette and indices, the GIF bytes, the layout, the PNG scanlines, the CSS and the manifest.
+
+Differences:
+- The PNG's compressed bytes differ from zlib's, so a sheet's `bytes` and `sha256` differ too.
+- A sheet too large to allocate is refused (`Those frames could not be composed.`).
+
+## comfy_stream
+
+TS: `harness/creator/comfy_stream.ts`, sha `2ccb8b42aace65714249981a4e000f0a7d0a7d44`. Only `parseHistoryOutputs` with `ComfyOutputRef` and `MediaKind`, which `creator_image` needs, and `sniffMime`, which `creator_drift` needs; the progress socket and `mimeMismatch` are not ported.
+
+TS tests: the 21 `parseHistoryOutputs` and 3 `sniffMime` tests of 88 are `ts_comfy_stream_*`.
+
+## creator_image
+
+TS: `desktop/creator_image.ts`, sha `f2b0fe2482543723c61f59cf7aae94175565cb12`.
+
+Every export is ported under its snake_case name. `ComfyClient` takes the HTTP through `trait ComfyTransport` (the upload form is `ComfyBody::Upload`) and its poll takes `trait Waiter`; it is synchronous like the crate's other injected deps. `Result<_, String>` stands for the TS `{ ok, error }`. A real transport is not in this crate.
+
+TS tests: all 26 are `ts_creator_image_*`; 6 `char_` tests. Differential: model discovery, templating, history parsing, `/view` URLs, request URLs, headers and bodies, the ledger fold, stores, wire frames, data URLs and both builders.
+
+Differences:
+- Stricter than the original: only `http` and `https` addresses without user info are contacted, and a note shows the address without it and does not repeat an address of another scheme that holds `@` (`char_creator_image_only_a_plain_http_address_is_contacted`, `char_creator_image_an_address_without_a_scheme_is_not_repeated`).
+- Stricter than the original: `ComfyTransport::send` never follows a redirect and returns the 3xx, which every client takes as a failure.
+- Stricter than the original: replies are capped at `MAX_JSON_BYTES` (32 MiB) and `MAX_MEDIA_BYTES` (512 MiB), and only the listed media types are stored.
+- A ledger append that fails is an error (`char_creator_image_a_failed_write_refuses_and_a_missing_sidecar_does_not`).
+- `is_prompt_finished` counts only keys the reply holds.
+- A ledger row's missing or mistyped fields fold as empty or 0.
+- Replies and ledger rows are read with `lucid_base::json`, so an unpaired surrogate escape reads as U+FFFD. A reply that cannot be held (`1e999`, nesting past 127) ends the call, the history poll too, with `that server sent a reply that cannot be read`. Such a ledger row is skipped.
+- Stricter than the original: a `prompt_id` that is empty, `.` or `..` is refused (`char_creator_image_a_prompt_id_that_names_no_prompt_is_refused`).
+- An inline `{{seed}}` of 1e21 and up prints in full, where TS writes `1e+21`.
+
+## creator_hyperframes
+
+TS: `desktop/creator_hyperframes.ts`, blob `02ef204ddef988fdd71a2c2cacb95916b37895a9`. Rust: `src/creator_hyperframes.rs`.
+
+Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and plan functions and `preflightHyperframes` return `Result` with the TS message. `HyperframesSpawn` is a trait; the file calls of `HyperframesDeps` are the `RenderFiles` trait; the env is `vars_os` pairs filtered to `ChildEnv`, whose keys come from the allowlist. `ensureDir` is not carried: the runner never calls it.
+
+Differences:
+- Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed; `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
+- A URL or an error tail cut inside a surrogate pair drops the dangling half.
+- Stricter than the original: under lockdown an external URL or an item that cannot be scanned anywhere in the project refuses the run, as `creator_openfilm` describes.
+- Stricter than the original: the spawn seam has a required answer, `HyperframesSpawn::network`. A locked run needs the child's network blocked by the caller (`HyperframesSpawnOptions::offline`, `HyperframesRunOptions::locked`), and any answer but `ChildNetwork::Blocked`, an error included, means the child does not start (`char_locked_a_render_starts_only_when_the_child_network_is_blocked`, `char_locked_a_run_starts_only_when_the_child_network_is_blocked`). `OpenFilm` runs through the same seam.
+- `format` and `quality` are text, checked by the planner as in TS.
+
+Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests and 1 `char_`); differential: plan, version argv, external refs, env and preflight.
+
+## creator_openfilm
+
+TS: `desktop/creator_openfilm.ts`, blob `0be31c83ff0fe4e30df69eeb04be31cf9e44bcad`. Rust: `src/creator_openfilm.rs`.
+
+Names are the TS names in snake case. `OpenfilmDeclared` is `HyperframesDeclared`, the format enum is `HyperframesFormat` and the spawn trait is `HyperframesSpawn` (TS `OpenfilmSpawn = HyperframesSpawn`). The file calls are `RenderFiles` plus `OpenfilmFiles` (`ensure_dir`, and `create_marker` for the TS `writeText(marker, "")`). `OPENFILM_SCAN_LIMITS` is three constants. `preflight_openfilm` takes the project folder, the only plan field it reads.
+
+Differences:
+- Stricter than the original: the locked scan of the project (both renderers use it) refuses external URLs and whatever it cannot follow, in more files and spellings (the `char_locked_*` tests of `tests/ts_creator_openfilm.rs`). It refuses early and readably; the block on the child's network is what the spawn seam asks for.
+- Stricter than the original: a launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
+- Text cut at a UTF-16 limit drops half a surrogate pair.
+- Unlocked behaviour and notes are as in TS.
+
+Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 5 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
+
+## creator_drift
+
+TS: `desktop/creator_drift.ts`, blob `3d6f9c38dc2af42e5391714995739dbe132fcf8e`. Rust: `src/creator_drift.rs`.
+
+Names are the TS names in snake case. `DriftFetch` is the crate's one HTTP seam, `ComfyTransport`; `DriftClient` methods take it. `DriftInitResult` is `Result<DriftInit, DriftRpcError>`. `DRIFT_LIBRARY_MIME` is the match in `plan_drift_library_import`. `CreatorEndpointDef` is `lucid_policy`'s.
+
+Differences:
+- Stricter than the original: a 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
+- A tool text that is JSON and cannot be held (`1e999`, nesting past 127) makes the call an error, since it may say the call failed. Text that is not JSON is a success without a payload, as in TS.
+- Stricter than the original: `ok` and `error` are read from the whole tool text, and the result keeps its first 4 MiB (`char_a_failed_call_stays_failed_when_its_text_is_cut`).
+- A session file or a reply with a BOM or a lone surrogate escape is read (the surrogate as U+FFFD); `JSON.parse` of the file refuses a BOM.
+- Kept: `latest(0)` gives every entry, as `slice(-0)` does.
+
+Tests: `tests/ts_creator_drift.rs` (12 of 12 TS tests and 3 `char_`); differential: session path, session parsing, executable paths, library import, tool call replies.
+
+## creator_dgx_avatar, creator_dgx_cad
+
+TS: `desktop/creator_dgx_avatar.ts` (blob `7aaf8b867f4b9ba7f04551f5766998a2f40b570a`) and `desktop/creator_dgx_cad.ts` (blob `fbd44165c1656c0389f45f249f6d94239edb472c`). Rust: `src/creator_dgx_avatar.rs`, `src/creator_dgx_cad.rs`, and `src/dgx_client.rs` for the request and error the clients share (TS repeats it in each).
+
+Names are the TS names in snake case. `ClientResult<T>` is `Result<T, ClientError>`. `FetchLike` is `ComfyTransport`, which gained `ComfyBody::Bytes`, `ComfyBody::Form` and the reply's `content-disposition`. `modelRunBody(req, true)` is `model_run_body(req, ExecApproved)`, and only it builds a `CadModelRunBody`. The TS input objects stay JSON values, so each wrong type gets its TS message.
+
+Differences:
+- Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused, from the caller and from the service that accepts a job; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
+- Stricter than the original: an avatar job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
+- A lone surrogate escape in a reply reads as U+FFFD.
+- An address holding `@` is not repeated in an error line.
+
+Tests: `tests/ts_creator_dgx_avatar.rs` and `tests/ts_creator_dgx_cad.rs` (11 of 11 TS tests of `creator_dgx_clients.test.ts`, and `char_` tests); differential: health, templates, job, spec, inspect name, model request and result, inspect result.
+
+## creator_dgx_vision
+
+TS: `desktop/creator_dgx_vision.ts`, blob `36ac941b8d19c6de6cdd32c12c87947ffbdd0d67`. Rust: `src/creator_dgx_vision.rs`.
+
+Names are the TS names in snake case. The limits, the image sniffer, the decode budget and the SVG check are `lucid_design`'s (the port of `harness/creator/design/`), so there is one copy; `lucid-media` depends on it. `isRecord` is `Value::is_object`. `VisionHealthCap` keys are the fields of `VisionCapabilities`. `run` takes a `VisionOp` and refuses the two job operations, which `submit` takes as `VisionJobOp`. `png_info` reads the header only; no codec is here.
+
+Differences:
+- Stricter than the original: no request to an address that is not `http(s)` without credentials; the sizes the box reports in a refusal line are stripped and capped.
+- An oversized reply is the transport's `FileTooLarge`, or a body over the limit; TS also reads the `content-length` header.
+- Stricter than the original: a job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
+- A lone surrogate escape reads as U+FFFD.
+
+Tests: `tests/ts_creator_dgx_vision.rs` (20 of 20 TS tests and 1 `char_`); differential: requests, results, health, job views, the ledger, untrusted text, input images, base64.
+
+## creator_probe
+
+TS: `desktop/creator_probe.ts`, blob `99e26e0316b5ae74f412921048a8b10072b56903`. Rust: `src/creator_probe.rs`.
+
+Names are the TS names in snake case. `ProbeDeps` is the trait `ProbeHost`, whose supertrait `ComfyTransport` is the TS `fetchImpl`. An absent `driftSession` or `whistle` is a method answering `None`. `probeDgxHealth`'s provider literal is `DgxService`. `probe_http_service` takes the paths and the attested list; the TS default paths are written at the two callers.
+
+Differences:
+- Stricter than the original: only a 2xx counts as an answer (a 3xx that reaches the probe attests nothing); no request to an address that is not `http(s)` without credentials; an address holding `@` is not repeated in a line; Drift's 2xx without a result is unreachable, as in `creator_drift`.
+- A provider added to the closed set later is skipped with "Nothing probes this provider."
+
+Tests: `tests/ts_creator_probe.rs` (44 of 44 TS tests and 1 `char_`); differential: every provider against scripted replies, `ComfyUI` and `ElevenLabs` attestation, freshness.
 
 ## Implementation notes
 
@@ -845,4 +1008,5 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
 - `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen (TS throws).
 - `join` and `slice_utf16` live once in `src/jsutil.rs`.
+- Stricter than the original: a `creator_library` ledger row whose `file` is not a plain file name is neither read nor deleted (`char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted`).
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).

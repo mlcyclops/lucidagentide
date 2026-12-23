@@ -30,6 +30,12 @@ import { cases as turn_journal } from "./turn_journal.ts";
 import { cases as pwa_history } from "./pwa_history.ts";
 import { cases as remote_entitlement } from "./remote_entitlement.ts";
 import { cases as fanout_host } from "./fanout_host.ts";
+import { cases as crypto } from "./crypto.ts";
+import { cases as guest } from "./guest.ts";
+import { cases as host } from "./host.ts";
+import { cases as prefer_p2p } from "./prefer_p2p.ts";
+import { cases as relay_client } from "./relay_client.ts";
+import { cases as relay_policy } from "./relay_policy.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -58,6 +64,12 @@ const modules = {
   pwa_history,
   remote_entitlement,
   fanout_host,
+  crypto,
+  guest,
+  host,
+  prefer_p2p,
+  relay_client,
+  relay_policy,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();
