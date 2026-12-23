@@ -199,11 +199,7 @@ impl<V: MarketVault> MarketAuthStore<V> {
         let flight = Arc::clone(lock(&self.flight).get_or_insert_default());
         // A panic in the leader leaves the cell empty, and the next caller renews.
         flight
-            .get_or_init(|| {
-                let reply = self.renew_once(options, fetch);
-                *lock(&self.flight) = None;
-                reply
-            })
+            .get_or_init(|| self.renew_once(options, fetch))
             .clone()
     }
 
@@ -212,16 +208,23 @@ impl<V: MarketVault> MarketAuthStore<V> {
         options: &RenewOptions,
         fetch: &mut dyn FnMut(&FetchRequest) -> Result<FetchResponse, FetchError>,
     ) -> RenewReply {
-        let Some(rec) = self.read_market_auth() else {
-            return signed_out();
-        };
-        let result = renew_record(&rec, options, fetch);
+        let renewed = self
+            .read_market_auth()
+            .map(|rec| (renew_record(&rec, options, fetch), rec));
         let _writes = lock(&self.writes);
-        // A sign-in that landed while Google answered is newer than this renewal: leave it and report it.
+        let reply = renewed.map_or_else(signed_out, |(result, rec)| self.commit(&rec, result));
+        // Retired under the write lock: a call made after a later sign-out starts a new renewal.
+        *lock(&self.flight) = None;
+        reply
+    }
+
+    /// Stores what the renewal of `rec` found. The caller holds the write lock.
+    fn commit(&self, rec: &TokenRecord, result: RenewResult) -> RenewReply {
         let ok = |rec: &TokenRecord| RenewReply {
             status: RenewStatus::Ok,
             view: Some(view_of(rec)),
         };
+        // A sign-in that landed while Google answered is newer than this renewal: leave it and report it.
         match self.read_market_auth() {
             None => return signed_out(),
             Some(current)
