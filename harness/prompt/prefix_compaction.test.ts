@@ -27,6 +27,7 @@ const joinBlocks = (blocks: readonly string[]): string => blocks.join("\u0000");
 
 // The omp version this regression is pinned to (R-02). A silent dependency bump trips the assertion
 // below; R-01's scheduled omp-compat CI reruns the suite against candidate versions before adopting.
+// Before raising it, run the gate probe on the new version: `make demo-P-OMPPROBE.1 OMP=x.y.z`.
 const SUPPORTED_OMP = "19.6.0";
 // pi-tui joined at 18.2.6 and still bumps in lockstep with the others (omp-compat.mjs enforces the
 // agreement). The terminal hub and Herd stay on the classic 18.21 TUI API through the separate

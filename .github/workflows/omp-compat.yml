@@ -123,6 +123,10 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun run harness/scripts/demo02_prefix_hash.ts
 
+      - name: "KEYSTONE 3: the gate sees every tool call (real omp acp on the candidate)"
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: bun run harness/omp/gate_probe/run.ts
+
       - name: Desktop install
         id: desktop_install
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
@@ -173,6 +177,7 @@ jobs:
           - full harness suite + desktop suite
           - KEYSTONE 1: fail-closed gate (sidecar killed mid-call → gate blocks)
           - KEYSTONE 2: byte-stable frozen prompt prefix
+          - KEYSTONE 3: gate probe (a forbidden tool call does not run, sub-agents included)
           - scanner sidecar pytest
           - exact-pin regression assertion and version-appropriate portable compaction configuration
 

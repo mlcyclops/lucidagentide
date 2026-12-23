@@ -204,8 +204,7 @@ describe("writeIndex across runs", () => {
   const e = (n: number, extra: any = {}) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: n, fps: 30, seconds: 1, bytes: 1, frame_stepped: true, ...extra });
   const mk = (name: string) => { const ev = join(dir, name); mkdirSync(ev, { recursive: true }); return ev; };
   const read = (ev: string) => JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
-  // Not on Windows: a contended symlink() can answer EPERM there instead of EEXIST, which the lock does not retry. The harness captures on Linux only.
-  testNeeding(["symlinks", "posix"], "runs writing at the same time lose no record", async () => {
+  testNeeding(["symlinks"], "runs writing at the same time lose no record", async () => {
     const ev = mk("ev-index-race");
     await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "OLD-1": e(9) } });
     await Promise.all(Array.from({ length: 14 }, (_, i) =>
@@ -236,6 +235,34 @@ describe("writeIndex across runs", () => {
     writeFileSync(join(ev, "index-before.json"), "{ not json");
     await expect(post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30) } })).rejects.toThrow(/index-before\.json/);
     expect(readFileSync(join(ev, "index-before.json"), "utf8")).toBe("{ not json");
+  });
+});
+
+describe("retryTransient", () => {
+  const failing = (code: string, times: number) => {
+    let calls = 0;
+    const rename = async () => { if (++calls <= times) throw Object.assign(new Error(code), { code }); return "renamed"; };
+    return { rename, calls: () => calls };
+  };
+
+  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+    test(`a rename that answers ${code} twice goes through on the third try`, async () => {
+      const f = failing(code, 2);
+      expect(await post.retryTransient(f.rename)).toBe("renamed");
+      expect(f.calls()).toBe(3);
+    });
+  }
+
+  test("a rename that never stops answering EPERM fails after a bounded number of tries", async () => {
+    const f = failing("EPERM", Infinity);
+    await expect(post.retryTransient(f.rename)).rejects.toMatchObject({ code: "EPERM" });
+    expect(f.calls()).toBe(51);
+  });
+
+  test("any other error fails on the first try", async () => {
+    const f = failing("ENOENT", Infinity);
+    await expect(post.retryTransient(f.rename)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(f.calls()).toBe(1);
   });
 });
 
