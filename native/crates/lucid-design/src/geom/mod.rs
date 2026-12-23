@@ -8,6 +8,7 @@ pub mod fit;
 pub mod freehand;
 pub mod mask;
 pub mod path;
+pub mod trace;
 
 /// `Math.max` of two numbers: NaN wins, where `f64::max` drops it.
 pub(crate) fn js_max(a: f64, b: f64) -> f64 {
