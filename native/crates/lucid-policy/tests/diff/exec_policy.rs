@@ -34,6 +34,7 @@ fn class_value(c: &ExecClass) -> Value {
         ("key", vopt(c.key.as_deref())),
         ("alwaysPrompt", vb(c.always_prompt)),
         ("reason", vs(&c.reason)),
+        ("programs", list(&c.programs)),
     ])
 }
 
@@ -55,17 +56,27 @@ fn parsed(v: &Value) -> Value {
 pub(crate) fn run(m: &Value) {
     for (i, c) in arr(get(m, "classify")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let got = class_value(&classify_command(s(get(input, "cmd")).expect("cmd")));
+        let cmd = s(get(input, "cmd")).expect("cmd");
+        let rated = |shell| class_value(&classify_command_in(cmd, shell));
+        let got = vobj(vec![
+            ("posix", rated(Shell::Posix)),
+            ("windows", rated(Shell::Windows)),
+        ]);
         check("exec_policy", "classify", i, input, &got, want);
+    }
+    for (i, c) in arr(get(m, "evals")).iter().enumerate() {
+        let (input, want) = (get(c, "input"), get(c, "output"));
+        let got = class_value(&classify_eval(s(get(input, "code")).expect("code")));
+        check("exec_policy", "evals", i, input, &got, want);
     }
     for (i, c) in arr(get(m, "verdicts")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
         let st = store(get(input, "store"));
         let cmd = s(get(input, "cmd")).expect("cmd");
         let cls = if cmd.is_empty() {
-            classify_eval()
+            classify_eval("")
         } else {
-            classify_command(cmd)
+            classify_command_in(cmd, Shell::Posix)
         };
         let opts = [(false, false), (true, false), (false, true)];
         let got = vobj(vec![

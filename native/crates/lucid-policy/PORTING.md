@@ -14,11 +14,12 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
 | managed_config | desktop/managed_config.ts | 886768a58237cd7ad472fb657a953aa204ce7706 |
 | egress_policy | desktop/egress_policy.ts | 955e8e9aa020ae7a11414f845ea85a63b7a4577f |
-| exec_policy | desktop/exec_policy.ts | f7fc136533e7ecd46a41437510b5921722ff91b3 |
+| exec_policy | desktop/exec_policy.ts | 74e11a5c12593d1c4165f6eefb07ebe1824870c9 |
+| command_words | desktop/command_words.ts | 7de16bd36b1af6edcedfa1ca89b67e5848cf739b |
 
 `network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843), not the copies under `desktop/` on this branch. Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
 
-`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way.
+`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841), with the denylist entry `*` of ADR-0844 on top.
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -83,32 +84,24 @@ Stricter than the original:
 
 ## exec_policy
 
-The regexes are the TS ones with JS classes spelled out; the `regex` crate has no lookahead, so the `rm -rf` pattern is split (`rm_force_delete`, each segment tested once). The base64 decoder for `powershell -enc` is std only. `ExecStore` fields are plain lists (TS optional keys); `denyPrograms` is written only when non-empty. `ExecClass`'s `Debug` omits key and reason, which quote the command.
+`classify_command_in` takes the kind of shell; `classify_command` uses this system's. `classify.rs` rates a command, `git.rs` a git call, `fatal.rs` finds what always asks, and `command_words.rs` (private) reads the words. `classify_exec_ask` is `classifyExecAsk`, `denied_program` is `deniedProgram`: a caller of `loop_verdict` checks it first. `Debug` of `ExecClass` and `ExecAsk` leaves out what quotes the command. The rules as data are in `native/fixtures/policy_cases/`; `command_cases.rs` runs them.
 
-Deliberate differences (all gate more):
+Stricter than the original:
 
-- Only a literal `true` in the store file turns danger mode on.
-- A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
+- A search in compressed files (`rg -z`) and the git options and formats that check a signature are T3, like every option that starts another program (`a_reading_program_that_starts_another_one_asks`).
+- Code of the eval tool may start any program, so any denylist entry covers it (`code_is_covered_by_an_allow_on_eval_only_and_by_every_denylist`).
+- Only a literal `true` in the store file turns danger mode on. A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store (`char_exec_policy_the_store_file_round_trips_and_an_unusable_one_prompts`).
 - The store file is written by temp file and rename, mode 0600.
-- A command over 64 KiB is not analysed: T4, always prompts, keyed by its program so the denylist still applies.
-- Past 64 pipes into an interpreter, a command is no longer checked for passing data only and is treated as passing code. Each such check reads on into the rest of the text, so this and the size bound keep the time linear.
-
-Other differences:
-
-- `officecli constructor`, `toString` and `__proto__` are rated T3, like any unknown subcommand.
-
-`denies` is the check a caller of `loop_verdict` makes first. The denylist entry `*` stands for every program (ADR-0844).
-
-Some classifications are kept as in the original, each with a test (`char_exec_policy_kept_as_in_the_original`).
 
 ## Not ported
 
 - `auth_vault` appliers tested next to account_policy (bun:sqlite).
+- `plainWords` and `notPlainlyNamed` of command_words: only the remote lanes (`desktop/controller/remote_policy.ts`) use them, and those are not ported yet.
 - `LUCID_DATA_ROOT`/`homedir()` argument defaults (see above).
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, policy_file 19, policy_file_cases 2 (the shared case file), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), policy_file 19, policy_file_cases 2 (the shared case file), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 

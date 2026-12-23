@@ -8,6 +8,23 @@ file is here and point the test at it.
 | --- | --- | --- | --- |
 | `network.json` | d107cf160c80ba38b1988cea72b0b92f2c2368c7 | 5ab0a6ee0329fb2f5237f31dba83d48f76d1a12c | `network_cases.rs` |
 | `policy_file.json` | fe31dcd8554ae877f1af1c09e25d1e9183830ea5 | 92ae10fd8d7b2f58e91714bc6760f2115b8d2b0e | `policy_file_cases.rs` |
+| `commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | e1cf9fd1c88f2d216f508e20587b1fa03b81c70b | `command_cases.rs` |
+| `commands_more.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 994be8ffcf1d3d7db4cd023639980e55fb6faaa1 | `command_cases.rs` |
+| `quoted_line_breaks.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | bec32d68e7335d134f952dd3d6e962f7dc6c4b0e | `command_cases.rs` |
+| `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
+| `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
+
+## commands.json, commands_more.json, quoted_line_breaks.json
+
+One entry per command line: `risk`, `tier` (T0 reads, T4 always asks), `key` (what a standing allow is stored under; null:
+nothing, absent: not part of the case), `alwaysPrompt`, and `shell` when the rating belongs to one kind of shell. `asks`
+holds permission asks: `floor` is true when the ask reaches a person even after a grant for the session, `class` says
+whether it is rated as a command, as code (`eval`) or not at all (`none`).
+
+## always_prompt_forms.json, ordinary_commands.json
+
+Every entry of `commands` in place of the `{}` of every entry of `frames` always asks. The everyday commands run without
+asking when they did `before`, unless the entry has a `reason`.
 
 ## network.json
 
