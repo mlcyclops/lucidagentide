@@ -38,7 +38,7 @@ The geometry modules (`geom`) and the resize, encode and import modules (`export
   `layers` sorted by id, TypeScript in insertion order.
 - An image buffer sized by the request (`read_rect`, `read_mask_rect`, `resample_lanczos3`) that does not
   fit in memory is `TileError::Memory` / `ExportError::Memory`, where TypeScript throws a `RangeError`.
-- The crate takes `serde_json::Value`, so callers parse. `lucid_api::json::parse_json` already turns lone
+- The crate takes `serde_json::Value`, so callers parse. `lucid_base::json::parse` already turns lone
   surrogate escapes into U+FFFD; a Rust string cannot hold one, so `clean_text` has no lone-surrogate branch.
 - `ByteWriter` methods take the Rust type of their width, so there is no masking or wrapping. `clamp`,
   `isFiniteNumber`, `nullRecord` and `concatBytes` are `f64::clamp`, `Value::as_f64`, `BTreeMap` and

@@ -24,7 +24,8 @@ pub type Clock = std::sync::Arc<dyn Fn() -> i64 + Send + Sync>;           // epo
 pub fn system_clock() -> Clock;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpRequest { pub method: String /* "GET" default via ::get */, pub url: String,
-    pub headers: Vec<(String, String)> /* names lowercase */, pub body: Option<String>, pub timeout_ms: Option<u64> }
+    pub headers: Vec<(String, String)> /* names lowercase */, pub body: Option<String>, pub timeout_ms: Option<u64>,
+    pub max_body_bytes: Option<usize> /* the implementation stops reading there and fails */ }
 impl HttpRequest { pub fn get(url: &str) -> Self; }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpResponse { pub status: u16, pub headers: Vec<(String, String)> /* names lowercase */, pub body: String }
@@ -317,7 +318,7 @@ Bun verifies in Rust and the reverse). The store file is `{"pairings":[...]}` pr
 trailing newline, mode 0o600 for the file and 0o700 for new directories (unix), written via `<file>.tmp-<pid>` then
 rename. JSON field names are the TS ones (`createdAt, readOnly, maxLanes, spokeNode, remote.approvalHours,
 remote.offTask, remote.crl.{version,serials,nextUpdate}, remote.presence: "required"`); optional fields are omitted when absent.
-Save failures: `pair` returns `Err(<fs message>)` (the TS would throw); the other mutators ignore a failed save. Noted in PORTING.md.
+Save failures: every mutator returns `Err(<fs message>)`. Noted in PORTING.md.
 
 ## headed_browser_reveal
 

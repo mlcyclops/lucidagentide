@@ -123,3 +123,18 @@ Differences from the Electron app:
 - Escape closes the left-out report first, then the export dialog.
 - A failed rule save says so (the original is silent).
 - The day fields clamp to 1..3650 while editing.
+
+## Workspace setup offer (WORKSPACE-392..406)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `maybeOfferWorkspaceSetup` | `setup.rs` (the shell's dialog slot, `Area::wants_float`) |
+| `agents_store.ts` `purposeOf` | `fleet::purpose_of` |
+| `workspace_setup.ts`, `dev.ts` setup routes | the engine, unchanged |
+
+Differences from the Electron app:
+
+- No icons yet (the visual kit brings them).
+- Opening another folder while the offer shows replaces it with that folder's offer.
+- Before either write the engine's current folder is read again: a clone switches folders without a click.
+- The offer waits while a session switch or an import result shows.

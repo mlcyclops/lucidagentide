@@ -335,6 +335,7 @@
         "ANY /api/per-call-model",
         "ANY /api/result-window",
         "ANY /api/settings",
+        "ANY /internal/settings/change",
         "ANY /api/thirdparty-ack",
         "ANY /api/ui/prefs",
         "ANY /api/vault/backup",

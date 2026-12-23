@@ -15,7 +15,7 @@ use std::fmt;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::js::{number, parse_json};
+use crate::js::number;
 
 /// The isolated-world id of the policy scripts.
 pub const BROWSER_POLICY_WORLD: u32 = 1187;
@@ -441,7 +441,7 @@ impl BrowserPage {
     /// [`BrowserPage::from_value`] of JSON text. A snapshot cuts text by UTF-16 units, so half an emoji
     /// does not fail it.
     pub fn parse(json: &str) -> Option<Self> {
-        Self::from_value(&parse_json(json)?)
+        Self::from_value(&lucid_base::json::parse(json).ok()?)
     }
 }
 

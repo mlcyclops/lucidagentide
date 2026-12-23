@@ -143,8 +143,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.
-- Windows env (`scrub_inherited_env`): the `LUCID_MAIN_PID` trigger ignores case (Node's `process.env.X` does)
-  but the drop filter is the case-sensitive `startsWith("LUCID_")` over `Object.keys`, so a `lucid_x` key survives.
+- Windows env (`scrub_inherited_env`): case handling of the `LUCID_MAIN_PID` trigger and of the `LUCID_` filter is kept as in the original.
 
 ### Deviations (flagged, not silent)
 
@@ -152,7 +151,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
   front of the TypeScript engine (crate `lucid-engine`). It holds the port clients know.
 - `process_list_spec` adds `TZ=UTC0` to the `ps` env. TS reads `lstart` as local time through `Date`; std Rust has
   no zone database, so ps prints UTC and Rust reads UTC: the same epoch ms.
-- Health polls are bounded at 3s per GET inside `wait_for_server` (TS `fetch` there has no timeout).
+- Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
 - Pids in `EngineRecord` and discovery records are `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
 - `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
@@ -296,7 +295,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 ### Deliberate differences
 
 - Run ledger pids must fit `u32` (TS accepts any positive integer); an OS pid always does.
-- Dialog filters from the renderer drop malformed entries; TS passed the array to Electron unchecked.
+- Stricter than the original: dialog filters from the renderer drop malformed entries.
 - Dialog `buttonLabel` is parsed but not shown: `rfd` has no accept-label option. No parent window is set.
 - `crash_dump_dir_for` on `win32` collapses separators but does not resolve `.` or `..` segments, unlike `path.win32.join`; real userData and LOCALAPPDATA paths carry none.
 - `is_dump` uses the file extension, so a file named exactly `.dmp` is not a dump (TS: it is).
