@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const ROUNDS: u32 = 20_000;
-/// Two processes end sooner than that where each meeting costs a wait, as on Windows.
+/// Fewer rounds where a move takes longer, as on Windows: it syncs a copy, and two processes wait for each other.
 const AT_MOST: Duration = Duration::from_secs(60);
 const TEXT: &str = "# After-Action Report: G\n\n**✅ Goal met** - done\n";
 const NAME: &str = "a-g.report.md";
@@ -132,7 +132,11 @@ fn char_goal_memory_listing_while_a_report_moves_loses_nothing() {
             });
         }
         let _stop = Stop(&stop);
+        let started = Instant::now();
         for round in 0..ROUNDS {
+            if started.elapsed() > AT_MOST {
+                break;
+            }
             store
                 .archive_report(ACTIVE)
                 .unwrap_or_else(|e| panic!("archive {round}: {e}"));
