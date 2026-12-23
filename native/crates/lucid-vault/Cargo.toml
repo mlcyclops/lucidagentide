@@ -10,7 +10,7 @@ description = "Rust port of the LUCID desktop vault helpers (device code, market
 [dependencies]
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [lints]
 workspace = true

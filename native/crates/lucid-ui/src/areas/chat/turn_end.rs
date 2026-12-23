@@ -6,6 +6,7 @@
 //! reconnect banner text (`showTurnReconnect`).
 
 use egui::{CollapsingHeader, Frame, RichText, ScrollArea, Ui};
+use lucid_base::number::to_fixed;
 use lucid_ui_kit::widgets::{icon_button, one_line_label};
 
 use super::events::ChatEvent;
@@ -34,7 +35,7 @@ pub fn thought_label(ms: Option<f64>) -> String {
         Some(ms) => {
             let s = ms / 1000.0;
             if s < 10.0 {
-                format!("Thought for {}s", super::jsnum::to_fixed(s, 1))
+                format!("Thought for {}s", to_fixed(s, 1))
             } else {
                 format!("Thought for {}s", s.round())
             }

@@ -19,6 +19,7 @@ use egui::{
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone, button, one_line_label};
 
+use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
@@ -81,6 +82,34 @@ pub const SHORTCUTS: &[Shortcut] = &[Shortcut {
     ),
     action: ShortcutAction::ToggleFloat(AreaId::AskLucid),
 }];
+
+/// The window's own regions as Ask Lucid names them, in the order it reads them. Ask Lucid as
+/// the main area is not something it reads.
+fn regions(
+    main: AreaId,
+    [chat, rail, inspector, titlebar, status]: [Rect; 5],
+) -> impl Iterator<Item = Surface> {
+    let body = [
+        (main != AreaId::AskLucid).then(|| surface(main.title(), "", chat)),
+        Some(surface("Navigation rail", "", rail)),
+        Some(surface("Inspector", "", inspector)),
+    ];
+    let bars = [("Title bar", titlebar), ("Status bar", status)].map(|(kind, rect)| Surface {
+        chrome: true,
+        ..surface(kind, "", rect)
+    });
+    body.into_iter().flatten().chain(bars)
+}
+
+/// A region of the window as Ask Lucid names it.
+fn surface(kind: &'static str, title: &'static str, rect: Rect) -> Surface {
+    Surface {
+        kind,
+        title,
+        rect,
+        chrome: false,
+    }
+}
 
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
@@ -244,33 +273,8 @@ impl Shell {
             }
         }
 
-        Panel::top("lucid-titlebar")
-            .exact_size(TITLEBAR_H)
-            .resizable(false)
-            .show(ui, |ui| self.titlebar(ui, palette));
-        Panel::bottom("lucid-status")
-            .exact_size(STATUS_H)
-            .resizable(false)
-            .show(ui, |ui| self.status(ui));
-        let rail = Panel::left("lucid-rail")
-            .exact_size(RAIL_W[wide])
-            .resizable(false)
-            .show(ui, |ui| self.rail(ui, palette))
-            .response
-            .rect;
+        let [rail, inspector, titlebar, status] = self.chrome_ui(ui, palette, wide);
         let mut avoid = vec![rail];
-        Panel::right("lucid-inspector")
-            .exact_size(INSPECTOR_W[wide])
-            .resizable(false)
-            .show(ui, |ui| {
-                ui.heading("Inspector");
-                one_line_label(ui, "Security, memory and metrics are not ported yet.");
-                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                    .with_prefs(self.prefs.as_ref());
-                for a in &mut self.areas {
-                    a.metrics_ui(ui, &ctx);
-                }
-            });
 
         let nav = self.nav;
         let Self {
@@ -288,18 +292,22 @@ impl Shell {
             area.background(&ctx);
         }
         let main = &mut areas[slot(nav.main())];
-        if nav.main() == AreaId::Chat {
-            let composer = Panel::bottom("lucid-composer")
+        let composer = (nav.main() == AreaId::Chat).then(|| {
+            Panel::bottom("lucid-composer")
                 .resizable(false)
-                .show(ui, |ui| main.composer_ui(ui, &ctx));
-            avoid.push(composer.response.rect);
-        }
+                .show(ui, |ui| main.composer_ui(ui, &ctx))
+                .response
+                .rect
+        });
+        avoid.extend(composer);
         // Recovery notices: the thread tail in the conversation, and visible from every area.
-        if mounts.recovery.has_ui() {
+        let recovery = mounts.recovery.has_ui().then(|| {
             Panel::bottom("lucid-recovery")
                 .resizable(false)
-                .show(ui, |ui| mounts.recovery.draw(ui, &ctx, now_ms));
-        }
+                .show(ui, |ui| mounts.recovery.draw(ui, &ctx, now_ms))
+                .response
+                .rect
+        });
         let rect = CentralPanel::default()
             .show(ui, |ui| main.ui(ui, &ctx))
             .response
@@ -311,18 +319,68 @@ impl Shell {
             || self.mounts.about.is_open();
         self.main_rect = (!covered).then_some(rect);
 
-        self.overlay_ui(ui, palette, rect);
+        let mut surfaces: Vec<Surface> = self.overlay_ui(ui, palette, rect).into_iter().collect();
+        let chat = composer.into_iter().chain(recovery).fold(rect, Rect::union);
+        surfaces.extend(regions(
+            nav.main(),
+            [chat, rail, inspector, titlebar, status],
+        ));
+
         avoid.extend(self.float_ui(ui, palette, window));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.frame_end(ui, palette);
+        screen::publish(
+            ui.ctx(),
+            screen::Layout {
+                surfaces,
+                skip: self.toasts.layer_ids().collect(),
+            },
+        );
     }
 
-    /// The overlay is an egui `Modal` over the main area (`rect`): Esc (when no popup is open) or
-    /// a press outside it, the rail included, closes it.
-    fn overlay_ui(&mut self, ui: &Ui, palette: &'static Palette, rect: Rect) {
-        let Some(top) = self.nav.overlay() else {
-            return;
-        };
+    /// Draws the bars around the main area. Returns rail, inspector, title bar and status bar.
+    fn chrome_ui(&mut self, ui: &mut Ui, palette: &'static Palette, wide: usize) -> [Rect; 4] {
+        let titlebar = Panel::top("lucid-titlebar")
+            .exact_size(TITLEBAR_H)
+            .resizable(false)
+            .show(ui, |ui| self.titlebar(ui, palette))
+            .response
+            .rect;
+        let status = Panel::bottom("lucid-status")
+            .exact_size(STATUS_H)
+            .resizable(false)
+            .show(ui, |ui| self.status(ui))
+            .response
+            .rect;
+        let rail = Panel::left("lucid-rail")
+            .exact_size(RAIL_W[wide])
+            .resizable(false)
+            .show(ui, |ui| self.rail(ui, palette))
+            .response
+            .rect;
+        let inspector = Panel::right("lucid-inspector")
+            .exact_size(INSPECTOR_W[wide])
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.heading("Inspector");
+                one_line_label(ui, "Security, memory and metrics are not ported yet.");
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                for a in &mut self.areas {
+                    a.metrics_ui(ui, &ctx);
+                }
+            })
+            .response
+            .rect;
+        [rail, inspector, titlebar, status]
+    }
+
+    /// Draws the overlay over the main area at `rect`, when one is open. Returns it as Ask
+    /// Lucid reads it.
+    fn overlay_ui(&mut self, ui: &Ui, palette: &'static Palette, rect: Rect) -> Option<Surface> {
+        // The overlay is an egui `Modal`: Esc (when no popup is open) or a press outside it,
+        // the rail included, closes it.
+        let top = self.nav.overlay()?;
         let width = (rect.width() * 0.8).max(MIN_SIZE[0] * 0.5);
         let resp = Modal::new(Id::unique("lucid-overlay")).show(ui.ctx(), |ui| {
             ui.set_width(width);
@@ -340,11 +398,13 @@ impl Shell {
             self.areas[slot(top)].ui(ui, &ctx);
             close
         });
+        let shown = surface("Dialog", top.title(), resp.response.rect);
         // Esc or a press outside belongs to a float or dialog drawn above the overlay.
         let on_top = self.floating.is_some() || self.prompt.is_some();
         if resp.inner || (resp.should_close() && !on_top) {
             self.nav = self.nav.back();
         }
+        Some(shown)
     }
 
     /// What the shell mounts itself, over every area: What's new, About, the update card and the
