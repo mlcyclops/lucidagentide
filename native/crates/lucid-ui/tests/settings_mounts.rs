@@ -9,9 +9,9 @@
 #[path = "settings_support.rs"]
 mod support;
 
+use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
-use egui::Vec2;
 use egui_kittest::{Harness, SnapshotResults};
 use lucid_ui::areas::{FileDialog, Method};
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
@@ -204,7 +204,12 @@ fn same_state_as_the_electron_pictures() {
     let rows: Vec<Value> = [
         ("GITHUB_TOKEN", "git-host", Some("github.com"), "gh01"),
         ("GITLAB_TOKEN", "git-host", Some("gitlab.com"), "gl02"),
-        ("AZURE_DEVOPS_EXT_PAT", "git-host", Some("dev.azure.com"), "az03"),
+        (
+            "AZURE_DEVOPS_EXT_PAT",
+            "git-host",
+            Some("dev.azure.com"),
+            "az03",
+        ),
         ("APP_DEBUG_FLAG", "workspace", None, "0004"),
     ]
     .iter()
@@ -214,9 +219,11 @@ fn same_state_as_the_electron_pictures() {
             "kind": "pat", "host": host, "last4": last4, "status": "new" })
     })
     .collect();
-    let scan = ok(json!({ "workspace": "/home/dev/synced-app", "file": ".env", "exists": true,
+    let scan = ok(
+        json!({ "workspace": "/home/dev/synced-app", "file": ".env", "exists": true,
         "isGit": true, "ignored": false, "committed": false, "tracked": false,
-        "problems": [], "rows": rows }));
+        "problems": [], "rows": rows }),
+    );
     let engine = FakeEngine::default().post("/api/vault/env/scan", &scan);
     let mut h = shot(engine, "security", "vaultEnv");
     press(&mut h, "Scan .env");
