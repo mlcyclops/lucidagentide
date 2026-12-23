@@ -5,5 +5,7 @@
 
 pub mod ask_lucid_actions;
 pub mod ask_lucid_briefing;
+pub mod ask_lucid_features;
+pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
 mod js;

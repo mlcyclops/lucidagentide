@@ -9,6 +9,10 @@ use serde_json::Value;
 
 #[path = "differential/ask_lucid_actions.rs"]
 mod ask_lucid_actions;
+#[path = "differential/ask_lucid_features.rs"]
+mod ask_lucid_features;
+#[path = "differential/ask_lucid_followups.rs"]
+mod ask_lucid_followups;
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let p = concat!(
@@ -38,4 +42,14 @@ fn check(module: &Value, name: &str, got: impl Fn(&Value) -> Value) {
 #[test]
 fn diff_ask_lucid_actions() {
     ask_lucid_actions::run(&FIXTURE["ask_lucid_actions"]);
+}
+
+#[test]
+fn diff_ask_lucid_features() {
+    ask_lucid_features::run(&FIXTURE["ask_lucid_features"]);
+}
+
+#[test]
+fn diff_ask_lucid_followups() {
+    ask_lucid_followups::run(&FIXTURE["ask_lucid_followups"]);
 }
