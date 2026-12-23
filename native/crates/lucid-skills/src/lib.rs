@@ -10,6 +10,7 @@ pub mod guides_manifest;
 mod js;
 pub mod kgw_assets;
 pub mod kgw_url_fetch;
+mod lock;
 pub mod mcp;
 mod real_file;
 mod registry_dir;

@@ -15,6 +15,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use std::{fmt, fs};
 
 use lucid_policy::json::Value;
@@ -22,18 +23,25 @@ use lucid_session::util::{cmp_utf16, home_dir, is_js_ws, len_utf16, slice_utf16}
 use serde::{Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
-use crate::{js, real_file};
+use crate::{js, lock, real_file};
 
-/// The largest image stored.
+/// The largest image.
 pub const IMAGE_BYTES: u64 = 12 * 1024 * 1024;
-/// The largest audio file stored.
+/// The largest audio file.
 pub const AUDIO_BYTES: u64 = 60 * 1024 * 1024;
-/// The largest store.
+/// The most asset bytes the store keeps.
 pub const TOTAL_BYTES: u64 = 3 * 512 * 1024 * 1024;
-/// The largest chat export uploaded.
+/// The largest chat export.
 pub const KGW_CHAT_FILE_MAX_BYTES: u64 = 120 * 1024 * 1024;
-/// The largest index read or written (some ten thousand assets).
-pub const MAX_INDEX_BYTES: usize = 2 * 1024 * 1024;
+/// The largest index read or written.
+pub const MAX_INDEX_BYTES: usize = 8 * 1024 * 1024;
+/// The most entries an index takes; one already longer still lists and removes.
+pub const MAX_INDEX_ENTRIES: usize = 20_000;
+/// The longest upload.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a store or removal waits for another engine's lock.
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+const LIST_FULL: &str = "The Knowledge World asset list is full. Remove some images or music first.";
 const INDEX: &str = "assets.json";
 const EXTS: [&str; 9] = [
     "png", "jpg", "webp", "gif", "mp3", "wav", "ogg", "flac", "m4a",
@@ -207,6 +215,12 @@ pub fn kgw_asset_root() -> Option<PathBuf> {
     Some(home_dir()?.join(".omp").join("kgw").join("assets"))
 }
 
+/// Where [`keep_unstored_asset`] keeps bytes, `~/.omp/kgw/unsaved`.
+#[must_use]
+pub fn kgw_unsaved_root() -> Option<PathBuf> {
+    Some(home_dir()?.join(".omp").join("kgw").join("unsaved"))
+}
+
 /// The default upload root, `~/.omp/kgw/imports`.
 #[must_use]
 pub fn kgw_imports_root() -> Option<PathBuf> {
@@ -252,31 +266,91 @@ fn valid_entry(v: &Value) -> Option<KgwAsset> {
     })
 }
 
-/// The index; a missing one is empty. One that exists and cannot be read (not a regular file, too
-/// large, not JSON, nested too deep) is an error, so that it is never overwritten.
-fn read_index(root: &Path) -> io::Result<Vec<KgwAsset>> {
-    let file = match real_file::open(&root.join(INDEX)) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let max = u64::try_from(MAX_INDEX_BYTES).unwrap_or(u64::MAX);
-    let bytes = real_file::read_capped(file, max)?;
-    let raw = Value::parse(&String::from_utf8_lossy(&bytes))
-        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-    let Some(Value::Array(list)) = raw.get("assets") else {
-        return Ok(Vec::new());
-    };
-    let mut seen = HashSet::new();
-    Ok(list
-        .iter()
-        .filter_map(valid_entry)
-        .filter(|a| seen.insert(a.id.clone()))
-        .collect())
+/// What the index on disk is.
+enum Listed {
+    /// Its entries; none when it is not there.
+    Entries(Vec<KgwAsset>),
+    /// Not a regular file, or not a list of assets.
+    Unreadable,
+    /// Over [`MAX_INDEX_BYTES`].
+    Full,
+    /// A regular file that cannot be opened just now.
+    Busy,
 }
 
-/// The words for an index [`read_index`] refuses.
-const UNREADABLE: &str = "the asset index could not be read.";
+fn read_index(root: &Path) -> Listed {
+    let path = root.join(INDEX);
+    let found = match path.symlink_metadata() {
+        Ok(found) => found,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Listed::Entries(Vec::new()),
+        Err(_) => return Listed::Busy,
+    };
+    if !found.is_file() {
+        return Listed::Unreadable;
+    }
+    let max = u64::try_from(MAX_INDEX_BYTES).unwrap_or(u64::MAX);
+    if found.len() > max {
+        return Listed::Full;
+    }
+    let Ok(bytes) = real_file::open(&path).and_then(|f| real_file::read_capped(f, max)) else {
+        return Listed::Busy;
+    };
+    let Ok(raw) = Value::parse(&String::from_utf8_lossy(&bytes)) else {
+        return Listed::Unreadable;
+    };
+    let Some(Value::Array(list)) = raw.get("assets") else {
+        return Listed::Unreadable;
+    };
+    let mut seen = HashSet::new();
+    Listed::Entries(
+        list.iter()
+            .filter_map(valid_entry)
+            .filter(|a| seen.insert(a.id.clone()))
+            .collect(),
+    )
+}
+
+/// The entries for a writer: an unreadable index is set aside under a new name, never overwritten as empty.
+fn entries_for_write(root: &Path, now_ms: i64) -> Result<Vec<KgwAsset>, String> {
+    match read_index(root) {
+        Listed::Entries(assets) => Ok(assets),
+        Listed::Full => Err(LIST_FULL.into()),
+        Listed::Busy => Err("The asset list could not be opened just now. Try again.".into()),
+        Listed::Unreadable => {
+            let tag = random_hex::<3>().map_err(|e| not_stored(&e.to_string()))?;
+            let aside = root.join(format!("{INDEX}.unreadable-{now_ms}-{tag}"));
+            fs::rename(root.join(INDEX), &aside).map_err(|e| not_stored(&e.to_string()))?;
+            eprintln!(
+                "[kgw-assets] the asset index could not be read; set aside as {}",
+                aside.display()
+            );
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn random_hex<const N: usize>() -> io::Result<String> {
+    let mut random = [0; N];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    Ok(js::hex(&random))
+}
+
+/// The bytes of every asset file in the folder but `except`, listed in the index or not.
+fn used_bytes(root: &Path, except: &str) -> io::Result<u64> {
+    let mut used = 0_u64;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let asset = name.to_str().is_some_and(|n| n != except && is_kgw_asset_id(n));
+        if asset
+            && let Ok(found) = entry.metadata()
+            && found.is_file()
+        {
+            used = used.saturating_add(found.len());
+        }
+    }
+    Ok(used)
+}
 
 #[derive(Serialize)]
 struct Index<'a> {
@@ -457,7 +531,8 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
     }
 
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut index = read_index(root).map_err(|_| not_stored(UNREADABLE))?;
+    let _lock = store_lock(root).map_err(|e| not_stored(&e.to_string()))?;
+    let mut index = entries_for_write(root, now_ms)?;
     if let Some(existing) = index.iter().find(|a| a.id == id)
         && real_entry(&file)
     {
@@ -468,20 +543,12 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
         return Ok(existing.clone());
     }
     index.retain(|a| a.id != id);
-    let used: f64 = index.iter().map(|a| a.bytes).sum();
-    let full = || {
-        format!(
+    let used = used_bytes(root, &id).map_err(|e| not_stored(&e.to_string()))?;
+    if used.saturating_add(len) > TOTAL_BYTES {
+        return Err(format!(
             "The Knowledge World asset store is full ({}). Remove some images or music first.",
             mb(TOTAL_BYTES)
-        )
-    };
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "sizes far below 2^53"
-    )]
-    if used + len as f64 > TOTAL_BYTES as f64 {
-        return Err(full());
+        ));
     }
     let name = sanitize_name(input.name)
         .unwrap_or_else(|| format!("{}.{}", sniff.kind.as_str(), sniff.ext));
@@ -499,10 +566,11 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
         created_at: js::iso_from_ms(now_ms),
         origin: input.origin,
     };
+    let room = index.len() < MAX_INDEX_ENTRIES;
     index.push(asset.clone());
     let json = index_json(&index).map_err(|e| not_stored(&e.to_string()))?;
-    if json.len() > MAX_INDEX_BYTES {
-        return Err(full());
+    if !room || json.len() > MAX_INDEX_BYTES {
+        return Err(LIST_FULL.into());
     }
     // Temp file and rename: a planted link at `file` is replaced, never written through.
     lucid_base::atomic_file::write_atomic(&file, data)
@@ -511,23 +579,20 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
     Ok(asset)
 }
 
-/// The stored assets (optionally one kind), newest first. Entries whose file is gone are left out.
-///
-/// # Errors
-/// The words for the user: the index exists and cannot be read.
-pub fn list_assets(kind: Option<AssetKind>, root: &Path) -> Result<Vec<KgwAsset>, String> {
+/// The stored assets (optionally one kind), newest first. Entries whose file is gone are left out, and an
+/// index that cannot be read lists nothing and is left as it is.
+#[must_use]
+pub fn list_assets(kind: Option<AssetKind>, root: &Path) -> Vec<KgwAsset> {
     if !real_dir(root) {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut assets = read_index(root).map_err(|_| not_listed())?;
+    let Listed::Entries(mut assets) = read_index(root) else {
+        return Vec::new();
+    };
     assets.retain(|a| kind.is_none_or(|k| a.kind == k) && real_entry(&root.join(&a.id)));
     assets.sort_by(|a, b| cmp_utf16(&b.created_at, &a.created_at));
-    Ok(assets)
-}
-
-fn not_listed() -> String {
-    "The asset index could not be read.".to_owned()
+    assets
 }
 
 /// One asset's bytes and the type they declare.
@@ -570,16 +635,22 @@ pub fn read_asset(id: &str, root: &Path) -> Option<AssetBytes> {
     })
 }
 
-/// Deletes one asset, its file and its index entry. False when the id is malformed or unknown.
+/// Deletes one asset, its file and its index entry. False when the id is malformed or unknown. An index
+/// that cannot be read is left as it is.
 ///
 /// # Errors
-/// The words for the user: the index exists and cannot be read. Nothing is deleted then.
+/// The words for the user: the store's lock could not be had. Nothing is deleted then.
 pub fn remove_asset(id: &str, root: &Path) -> Result<bool, String> {
     if !is_kgw_asset_id(id) || !real_dir(root) {
         return Ok(false);
     }
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let index = read_index(root).map_err(|_| not_listed())?;
+    let _lock =
+        store_lock(root).map_err(|e| format!("The asset could not be removed: {e}"))?;
+    let index = match read_index(root) {
+        Listed::Entries(assets) => assets,
+        Listed::Unreadable | Listed::Full | Listed::Busy => Vec::new(),
+    };
     let had = index.iter().any(|a| a.id == id);
     // Removing never follows a link.
     let removed_file = fs::remove_file(root.join(id)).is_ok();
@@ -595,18 +666,40 @@ pub fn remove_asset(id: &str, root: &Path) -> Result<bool, String> {
     Ok(had || removed_file)
 }
 
+fn store_lock(root: &Path) -> io::Result<lucid_base::common_lock::FileLock> {
+    lock::writer(root, "kgw-assets", LOCK_WAIT)
+}
+
+/// Keeps bytes that could not be stored (generated music that cost credits) as a new file of the user's own
+/// in `root`, the folder [`kgw_unsaved_root`] names. `None` when it could not be written.
+#[must_use]
+pub fn keep_unstored_asset(data: &[u8], root: &Path) -> Option<PathBuf> {
+    fs::create_dir_all(root).ok()?;
+    if !real_dir(root) {
+        return None;
+    }
+    let path = root.join(format!("{}.mp3", random_hex::<12>().ok()?));
+    create_private(&path).ok()?.write_all(data).ok()?;
+    Some(path)
+}
+
 /// Copies `body` into `file`, at most `max` bytes. Returns how many and the first 16.
 fn copy_upload(
     body: &mut dyn Read,
     file: &mut fs::File,
     max: u64,
+    deadline: Instant,
 ) -> Result<(u64, Vec<u8>), String> {
     let unread = || "The upload could not be read.".to_owned();
     let mut chunk = vec![0; 64 * 1024];
     let mut head = Vec::new();
     let mut total: u64 = 0;
     loop {
-        let n = match body.read(&mut chunk) {
+        let read = body.read(&mut chunk);
+        if Instant::now() > deadline {
+            return Err("The upload ran past its time limit and was stopped.".into());
+        }
+        let n = match read {
             Ok(0) => return Ok((total, head)),
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -644,7 +737,8 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Streams one uploaded chat export to `<root>/<random>.<zip|json>`, held 64 KiB at a time and created
-/// exclusively. A refusal deletes the partial file.
+/// exclusively. A refusal deletes the partial file. `timeout` ([`UPLOAD_TIMEOUT`]) is checked after each
+/// read, so the caller's reader has its own read timeout.
 ///
 /// # Errors
 /// The words for the user: another extension, an empty, oversize or unreadable body, a header that
@@ -654,6 +748,7 @@ pub fn save_chat_upload(
     filename: &str,
     root: &Path,
     max: u64,
+    timeout: Duration,
 ) -> Result<PathBuf, String> {
     let ends = |ext: &str| {
         let at = filename.len().checked_sub(ext.len());
@@ -667,16 +762,14 @@ pub fn save_chat_upload(
     let empty = || "The upload was empty.".to_owned();
     let body = body.ok_or_else(empty)?;
     let unsaved = |_| "The upload could not be saved.".to_owned();
-    let mut random = [0; 12];
-    getrandom::fill(&mut random).map_err(|e| unsaved(io::Error::other(e)))?;
-    let hex = js::hex(&random);
+    let hex = random_hex::<12>().map_err(unsaved)?;
     fs::create_dir_all(root).map_err(|_| "The imports folder could not be created.".to_owned())?;
     if !real_dir(root) {
         return Err("The imports folder is a link, so nothing was written to it.".into());
     }
     let path = root.join(format!("{hex}.{}", if zip { "zip" } else { "json" }));
     let mut file = create_private(&path).map_err(unsaved)?;
-    let copied = copy_upload(body, &mut file, max);
+    let copied = copy_upload(body, &mut file, max, Instant::now() + timeout);
     drop(file);
     let checked = copied.and_then(|(total, head)| {
         if total == 0 {

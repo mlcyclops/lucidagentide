@@ -12,29 +12,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lucid_skills::kgw_assets::{
     AssetKind, AssetOrigin, IMAGE_BYTES, KgwAsset, MAX_INDEX_BYTES, NewAsset, TOTAL_BYTES,
-    is_kgw_asset_id, list_assets, read_asset, remove_asset, save_chat_upload, sniff_asset,
-    store_asset,
+    MAX_INDEX_ENTRIES, is_kgw_asset_id, keep_unstored_asset, list_assets, read_asset, remove_asset,
+    save_chat_upload, sniff_asset, store_asset,
 };
 
 fn listed(kind: Option<AssetKind>, root: &Path) -> Vec<KgwAsset> {
-    list_assets(kind, root).expect("a readable index")
+    list_assets(kind, root)
 }
 
 fn removed(id: &str, root: &Path) -> bool {
-    remove_asset(id, root).expect("a readable index")
+    remove_asset(id, root).expect("the lock")
 }
 
-/// Listing and removing say that the index cannot be read.
-fn refuses_the_index(root: &Path) {
-    let why = "The asset index could not be read.";
-    assert_eq!(
-        list_assets(None, root).err().as_deref(),
-        Some(why),
-        "listing"
-    );
-    let removal = remove_asset("0123456789abcdef01234567.mp3", root);
-    assert_eq!(removal.err().as_deref(), Some(why), "removing");
-}
+const LIST_FULL: &str = "The Knowledge World asset list is full. Remove some images or music first.";
 
 /// A link to the file `target`. Windows makes one for an elevated or developer-mode user, as CI is.
 fn link_file(target: &Path, link: &Path) {
@@ -287,7 +277,7 @@ impl Read for Broken {
 
 fn upload(root: &Path, name: &str, parts: &[&[u8]], max: u64) -> Result<PathBuf, String> {
     let mut body = Parts(parts.iter().map(|p| p.to_vec()).collect());
-    save_chat_upload(Some(&mut body), name, root, max)
+    save_chat_upload(Some(&mut body), name, root, max, std::time::Duration::from_secs(60))
 }
 
 #[test]
@@ -335,7 +325,7 @@ fn refuses_another_extension_a_wrong_header_an_empty_or_oversize_body() {
         Err("The upload was empty.".into())
     );
     assert_eq!(
-        save_chat_upload(None, "export.json", &root, max),
+        save_chat_upload(None, "export.json", &root, max, std::time::Duration::from_secs(60)),
         Err("The upload was empty.".into())
     );
     let big = format!("[{}1]", "1,".repeat(100));
@@ -344,7 +334,7 @@ fn refuses_another_extension_a_wrong_header_an_empty_or_oversize_body() {
         Err("That export is over the 0 MB limit.".into())
     );
     assert_eq!(
-        save_chat_upload(Some(&mut Broken), "export.json", &root, max),
+        save_chat_upload(Some(&mut Broken), "export.json", &root, max, std::time::Duration::from_secs(60)),
         Err("The upload could not be read.".into())
     );
     let left = std::fs::read_dir(&root).expect("root").count();
@@ -390,52 +380,6 @@ fn writes_the_index_bytes_javascript_writes() {
     assert!(removed(&a.id, &root));
     let text = std::fs::read_to_string(root.join("assets.json")).expect("index");
     assert_eq!(text, "{\n \"assets\": []\n}");
-}
-
-#[test]
-fn a_half_emoji_keeps_the_index_and_the_total_is_capped() {
-    let dir = TempDir::new();
-    let root = dir.root();
-    std::fs::create_dir_all(&root).expect("root");
-    let entry = format!(
-        r#"{{"id":"0123456789abcdef01234567.mp3","kind":"audio","name":"a\ud800","mime":"audio/mpeg","bytes":{},"createdAt":"2"}}"#,
-        TOTAL_BYTES - 10
-    );
-    std::fs::write(
-        root.join("assets.json"),
-        format!(r#"{{"assets":[{entry}]}}"#),
-    )
-    .expect("index");
-    assert_eq!(
-        add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0),
-        Err(
-            "The Knowledge World asset store is full (1536 MB). Remove some images or music first."
-                .into()
-        )
-    );
-    // listed only with its file; the entry itself survived the lone surrogate
-    assert_eq!(listed(None, &root), []);
-    std::fs::write(root.join("0123456789abcdef01234567.mp3"), mp3()).expect("file");
-    assert_eq!(listed(None, &root)[0].name, "a\u{fffd}");
-}
-
-#[test]
-fn an_index_too_large_to_read_is_left_alone() {
-    let dir = TempDir::new();
-    let root = dir.root();
-    std::fs::create_dir_all(&root).expect("root");
-    let index = root.join("assets.json");
-    std::fs::write(&index, " ".repeat(MAX_INDEX_BYTES + 1)).expect("index");
-    let stored = add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0);
-    assert_eq!(
-        stored,
-        Err("The asset could not be stored: the asset index could not be read.".into())
-    );
-    refuses_the_index(&root);
-    assert_eq!(
-        std::fs::metadata(&index).expect("kept").len(),
-        u64::try_from(MAX_INDEX_BYTES + 1).expect("fits")
-    );
 }
 
 #[test]
@@ -508,43 +452,6 @@ fn stores_at_the_same_time_keep_every_entry() {
 }
 
 #[test]
-fn an_index_that_cannot_be_parsed_is_never_overwritten() {
-    let deep = format!(
-        r#"{{"x":{}{},"assets":[]}}"#,
-        "[".repeat(600),
-        "]".repeat(600)
-    );
-    for text in [deep.as_str(), "{", ""] {
-        let dir = TempDir::new();
-        let root = dir.root();
-        std::fs::create_dir_all(&root).expect("root");
-        std::fs::write(root.join("assets.json"), text).expect("index");
-        add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
-        std::fs::write(root.join("0123456789abcdef01234567.mp3"), mp3()).expect("asset");
-        refuses_the_index(&root);
-        assert!(root.join("0123456789abcdef01234567.mp3").exists());
-        let kept = std::fs::read_to_string(root.join("assets.json")).expect("index");
-        assert_eq!(kept, text);
-    }
-}
-
-#[test]
-fn an_index_that_is_not_a_regular_file_is_never_overwritten() {
-    let dir = TempDir::new();
-    let root = dir.root();
-    std::fs::create_dir_all(&root).expect("root");
-    let elsewhere = dir.0.join("index.json");
-    std::fs::write(&elsewhere, r#"{"assets":[]}"#).expect("target");
-    let index = root.join("assets.json");
-    link_file(&elsewhere, &index);
-    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
-    refuses_the_index(&root);
-    assert!(index.is_symlink(), "still the link");
-    let target = std::fs::read_to_string(&elsewhere).expect("target");
-    assert_eq!(target, r#"{"assets":[]}"#);
-}
-
-#[test]
 #[cfg_attr(not(unix), ignore = "there are no Unix file modes here")]
 fn an_upload_is_readable_by_its_owner_only() {
     #[cfg(unix)]
@@ -584,4 +491,141 @@ fn bytes_of_another_type_than_the_id_names_are_not_served() {
     let renamed = a.id.replace(".png", ".ogg");
     std::fs::write(root.join(&renamed), png()).expect("file");
     assert!(read_asset(&renamed, &root).is_none());
+}
+
+/// The indexes set aside in `root`, as text.
+fn set_aside(root: &Path) -> Vec<String> {
+    std::fs::read_dir(root)
+        .expect("root")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("assets.json.unreadable-"))
+        })
+        .map(|p| std::fs::read_to_string(p).expect("kept"))
+        .collect()
+}
+
+#[test]
+fn an_index_that_cannot_be_parsed_is_set_aside_and_never_lost() {
+    let deep = format!(r#"{{"x":{}{},"assets":[]}}"#, "[".repeat(600), "]".repeat(600));
+    for text in [deep.as_str(), "{", "", "[]", r#"{"assets":5}"#] {
+        let dir = TempDir::new();
+        let root = dir.root();
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("assets.json"), text).expect("index");
+        assert_eq!(listed(None, &root), []);
+        assert!(set_aside(&root).is_empty(), "a list changes nothing: {text:?}");
+        let a = add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect("stored");
+        assert_eq!(set_aside(&root), [text], "{text:?}");
+        assert_eq!(listed(None, &root)[0].id, a.id);
+    }
+}
+
+#[test]
+fn an_index_that_is_a_link_is_set_aside_and_its_target_is_left_alone() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let elsewhere = dir.0.join("index.json");
+    std::fs::write(&elsewhere, r#"{"assets":[]}"#).expect("target");
+    let index = root.join("assets.json");
+    link_file(&elsewhere, &index);
+    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect("stored");
+    assert!(index.symlink_metadata().expect("index").is_file());
+    let target = std::fs::read_to_string(&elsewhere).expect("target");
+    assert_eq!(target, r#"{"assets":[]}"#);
+}
+
+#[test]
+fn an_index_over_its_size_limit_refuses_new_assets_and_stays() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let index = root.join("assets.json");
+    std::fs::write(&index, " ".repeat(MAX_INDEX_BYTES + 1)).expect("index");
+    let stored = add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0);
+    assert_eq!(stored, Err(LIST_FULL.into()));
+    assert_eq!(listed(None, &root), []);
+    let len = std::fs::metadata(&index).expect("kept").len();
+    assert_eq!(len, u64::try_from(MAX_INDEX_BYTES + 1).expect("fits"));
+    assert!(set_aside(&root).is_empty());
+}
+
+#[test]
+fn a_list_at_its_entry_limit_still_lists_and_removes_but_takes_no_new_asset() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let entries: Vec<String> = (0..MAX_INDEX_ENTRIES)
+        .map(|i| format!(r#"{{"id":"{i:024x}.mp3","kind":"audio","name":"a","mime":"audio/mpeg","bytes":1,"createdAt":"2"}}"#))
+        .collect();
+    std::fs::write(root.join("assets.json"), format!(r#"{{"assets":[{}]}}"#, entries.join(","))).expect("index");
+    let first = format!("{:024x}.mp3", 0);
+    std::fs::write(root.join(&first), mp3()).expect("file");
+    assert_eq!(listed(None, &root).len(), 1);
+    assert_eq!(add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0), Err(LIST_FULL.into()));
+    assert!(removed(&first, &root));
+    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect("room again");
+}
+
+#[test]
+fn the_total_limit_counts_the_files_in_the_folder_not_the_index() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let id = "0123456789abcdef01234567.mp3";
+    let entry = format!(r#"{{"id":"{id}","kind":"audio","name":"a","mime":"audio/mpeg","bytes":{TOTAL_BYTES},"createdAt":"2"}}"#);
+    std::fs::write(root.join("assets.json"), format!(r#"{{"assets":[{entry}]}}"#)).expect("index");
+    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect("the number in the index does not count");
+    // a file nobody listed does count
+    let file = std::fs::File::create(root.join("ffffffffffffffffffffffff.wav")).expect("file");
+    file.set_len(TOTAL_BYTES - 10).expect("sparse");
+    assert_eq!(
+        add(&root, AssetKind::Image, "c.png", &png(), None, 0),
+        Err("The Knowledge World asset store is full (1536 MB). Remove some images or music first.".into())
+    );
+}
+
+#[test]
+fn a_store_that_cannot_get_the_lock_is_refused_and_writes_nothing() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let held = lucid_base::common_lock::group_lock(&root, "kgw-assets", std::time::Duration::ZERO)
+        .expect("lock")
+        .expect("free");
+    let why = add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("held");
+    assert!(why.starts_with("The asset could not be stored: another engine"), "{why}");
+    assert!(remove_asset("0123456789abcdef01234567.mp3", &root).is_err());
+    assert!(!root.join("assets.json").exists());
+    drop(held);
+    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect("free again");
+}
+
+#[test]
+fn an_upload_past_its_time_limit_is_stopped_and_leaves_no_file() {
+    struct Slow(u8);
+    impl Read for Slow {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            self.0 -= 1;
+            buf[0] = b'[';
+            Ok(usize::from(self.0 > 0))
+        }
+    }
+    let dir = TempDir::new();
+    let root = dir.root();
+    let got = save_chat_upload(Some(&mut Slow(100)), "a.json", &root, 1 << 20, std::time::Duration::from_millis(50));
+    assert_eq!(got, Err("The upload ran past its time limit and was stopped.".into()));
+    assert_eq!(std::fs::read_dir(&root).expect("root").count(), 0);
+}
+
+#[test]
+fn bytes_that_could_not_be_stored_are_kept_as_a_file_of_the_users_own() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    let kept = keep_unstored_asset(&mp3(), &root).expect("kept");
+    assert_eq!(std::fs::read(&kept).expect("there"), mp3());
+    assert_ne!(keep_unstored_asset(&mp3(), &root), Some(kept), "a new file each time");
 }

@@ -24,7 +24,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use lucid_base::atomic_file::with_retry;
-use lucid_base::common_lock::group_lock;
 use lucid_policy::json::Value;
 use lucid_session::util::{cmp_utf16, home_dir, js_num, len_utf16, slice_utf16};
 use regex::Regex;
@@ -33,7 +32,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::kgw_assets::device_name;
 use crate::registry_dir::{Folder, Missing};
-use crate::{js, real_file};
+use crate::{js, lock, real_file};
 
 const MANIFEST: &str = "artifact.json";
 const SKILL: &str = "SKILL.md";
@@ -555,9 +554,7 @@ impl LocalRegistryPublisher {
         create_private_dirs(root)?;
         // The lock lies beside the registry folder: inside it, `locks` would be a skill name.
         let beside = root.parent().unwrap_or(root);
-        let _lock = group_lock(beside, "skills", LOCK_WAIT)?.ok_or_else(|| {
-            io::Error::other("another engine is writing the skill registry; try again")
-        })?;
+        let _lock = lock::writer(beside, "skills", LOCK_WAIT)?;
         let skill = Folder::root(root)
             .and_then(|r| r.walk(Path::new(&a.name), Missing::Create))
             .map_err(|_| linked())?;

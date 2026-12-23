@@ -35,7 +35,7 @@ fn cases(v: &Value) -> &[Value] {
     cases
 }
 
-/// Nothing reads, stores or removes over an index that does not parse.
+/// An index that does not parse is left as it is by a list and set aside by a store.
 fn refused(dir: &std::path::Path, text: &str) {
     let data = png();
     let new = NewAsset {
@@ -44,10 +44,16 @@ fn refused(dir: &std::path::Path, text: &str) {
         data: &data,
         origin: None,
     };
-    assert!(list_assets(None, dir).is_err(), "{text:?}");
-    assert!(store_asset(&new, dir, 0).is_err(), "{text:?}");
+    assert!(list_assets(None, dir).is_empty(), "{text:?}");
     let kept = std::fs::read_to_string(dir.join("assets.json")).expect("index");
-    assert_eq!(kept, text, "the index was changed");
+    assert_eq!(kept, text, "a list changed the index");
+    store_asset(&new, dir, 7).expect("stored");
+    let aside = std::fs::read_dir(dir)
+        .expect("dir")
+        .map(|e| e.expect("entry").path())
+        .find(|p| p.to_string_lossy().contains("assets.json.unreadable-7-"))
+        .expect("set aside");
+    assert_eq!(std::fs::read_to_string(aside).expect("kept"), text);
 }
 
 pub(crate) fn run(m: &Value) {
@@ -80,14 +86,14 @@ pub(crate) fn run(m: &Value) {
         let index = dir.join("assets.json");
         std::fs::write(&index, input["index"].as_str().expect("index")).expect("index");
         let text = input["index"].as_str().expect("index");
-        // Stricter than the original: an index that does not parse is left alone.
-        if serde_json::from_str::<Value>(text).is_err() {
+        // Stricter than the original: an index that does not parse is set aside, never overwritten.
+        if serde_json::from_str::<Value>(text).map_or(true, |v| !v["assets"].is_array()) {
             refused(&dir, text);
             let _ = std::fs::remove_dir_all(&dir);
             continue;
         }
-        let listed = list_assets(None, &dir).expect("listed");
-        let audio = list_assets(Some(AssetKind::Audio), &dir).expect("listed");
+        let listed = list_assets(None, &dir);
+        let audio = list_assets(Some(AssetKind::Audio), &dir);
         let data = png();
         let new = NewAsset {
             kind: AssetKind::Image,
@@ -98,7 +104,7 @@ pub(crate) fn run(m: &Value) {
         let ok = store_asset(&new, &dir, 1_790_000_000_000).is_ok();
         let after_store = std::fs::read_to_string(&index).expect("index");
         let removed =
-            remove_asset(input["remove"].as_str().expect("remove"), &dir).expect("removed");
+            remove_asset(input["remove"].as_str().expect("remove"), &dir).expect("the lock");
         let after_remove = std::fs::read_to_string(&index).expect("index");
         let got = json!({ "listed": listed, "audio": audio, "ok": ok, "afterStore": after_store,
             "removed": removed, "afterRemove": after_remove });
