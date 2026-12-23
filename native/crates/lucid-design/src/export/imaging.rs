@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The byte primitives of `harness/creator/imaging_core.ts` the encoders share: the frame invariant and
-//! PNG chunk framing. CRC-32 is `flate2`'s.
+//! PNG chunk framing and GIF LZW. CRC-32 is `flate2`'s.
 
 use super::{ExportError, invalid};
 use crate::types::RasterData;
+use crate::util::ByteWriter;
 
 /// The eight bytes every PNG starts with.
 pub(super) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -57,4 +58,102 @@ pub(super) fn ihdr_rgba8(width: u32, height: u32) -> [u8; 13] {
     ihdr[8] = 8; // bit depth
     ihdr[9] = 6; // color type: truecolor with alpha
     ihdr
+}
+
+/// A power of two, more than twice the 4096 live entries, so linear probing stays short.
+const HASH_SIZE: usize = 8192;
+
+/// The LZW code stream being packed, least significant bit first.
+struct Codes {
+    raw: Vec<u8>,
+    bits: u32,
+    count: u8,
+    size: u8,
+}
+
+impl Codes {
+    fn emit(&mut self, code: u16) {
+        self.bits |= u32::from(code) << self.count;
+        self.count += self.size;
+        while self.count >= 8 {
+            self.raw.push(self.bits.to_le_bytes()[0]);
+            self.bits >>= 8;
+            self.count -= 8;
+        }
+    }
+}
+
+/// Variable-width LZW as GIF defines it, written as sub-blocks of at most 255 bytes and the block
+/// terminator. Codes are keyed `prefix << 8 | symbol` in an open-addressing table, the table resets with
+/// a CLEAR code at 4096 entries, and the code width grows once the next code would not fit the decoder
+/// (which lags one entry behind). Every symbol must be below `1 << min_code_size`.
+pub(super) fn lzw_encode(indices: &[u8], min_code_size: u8, out: &mut ByteWriter) {
+    let clear = 1_u16 << min_code_size;
+    let eoi = clear + 1;
+    let mut next = eoi + 1;
+    let mut table: Vec<Option<(u32, u16)>> = vec![None; HASH_SIZE];
+    let mut codes = Codes {
+        raw: Vec::new(),
+        bits: 0,
+        count: 0,
+        size: min_code_size + 1,
+    };
+    codes.emit(clear);
+    let mut prefix: Option<u16> = None;
+    // No data code since the last CLEAR: the decoder adds no entry for the first one.
+    let mut after_clear = true;
+    for &symbol in indices {
+        let Some(head) = prefix else {
+            prefix = Some(u16::from(symbol));
+            continue;
+        };
+        let key = u32::from(head) << 8 | u32::from(symbol);
+        let mixed = key.wrapping_mul(0x9E37_79B1) >> 19;
+        let mut h = usize::try_from(mixed).expect("13 bits");
+        let mut found = None;
+        while let Some((k, code)) = table[h] {
+            if k == key {
+                found = Some(code);
+                break;
+            }
+            h = (h + 1) & (HASH_SIZE - 1);
+        }
+        if found.is_some() {
+            prefix = found;
+            continue;
+        }
+        codes.emit(head);
+        after_clear = false;
+        if next < 4096 {
+            table[h] = Some((key, next));
+            next += 1;
+            if next > 1 << codes.size && codes.size < 12 {
+                codes.size += 1;
+            }
+        } else {
+            codes.emit(clear);
+            codes.size = min_code_size + 1;
+            next = eoi + 1;
+            table.fill(None);
+            after_clear = true;
+        }
+        prefix = Some(u16::from(symbol));
+    }
+    if let Some(last) = prefix {
+        codes.emit(last);
+        // Reading this last code the decoder adds the entry the encoder already holds (unless it is the
+        // first code after a CLEAR), so it may widen before EOI; widen the same way.
+        if !after_clear && next == 1 << codes.size && codes.size < 12 {
+            codes.size += 1;
+        }
+    }
+    codes.emit(eoi);
+    if codes.count > 0 {
+        codes.raw.push(codes.bits.to_le_bytes()[0]);
+    }
+    for block in codes.raw.chunks(255) {
+        out.u8(u8::try_from(block.len()).expect("at most 255"));
+        out.bytes(block);
+    }
+    out.u8(0);
 }
