@@ -1,7 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! syntect highlighting of a read-only document (ADR-R003).
+//! syntect highlighting of a document (ADR-R003).
+
+use std::sync::LazyLock;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId};
@@ -11,8 +13,23 @@ use syntect::highlighting::{
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use super::lang::LANG_EXT;
+use super::lang::{LANG_EXT, guess_language};
 use super::theme::EditorTheme;
+
+/// The one highlighter of the app. Loading the grammars takes tens of milliseconds, so it is
+/// made on the first use and kept.
+pub(super) static SHARED: LazyLock<Highlighter> = LazyLock::new(Highlighter::new);
+
+/// The colored job of a written file's content (`colorizeCode`): the language comes from the
+/// file name `path`.
+pub(crate) fn colorize(path: &str, dark: bool, text: &str, font: &FontId) -> LayoutJob {
+    let theme = if dark {
+        EditorTheme::Dark
+    } else {
+        EditorTheme::Light
+    };
+    SHARED.layout_job(&guess_language(path), theme, text, font)
+}
 
 /// The loaded grammars and themes. Load once per app; loading takes tens of milliseconds.
 #[derive(Debug)]
