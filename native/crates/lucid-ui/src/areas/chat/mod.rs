@@ -292,6 +292,8 @@ impl ChatArea {
                 StreamItem::Event(e) => self.on_event(&e.into(), ctx, now),
                 StreamItem::End(r) => self.on_end(r, ctx, now),
                 StreamItem::Stopped(r) => self.on_stopped(r, ctx, now),
+                // The chat opens turn streams only.
+                StreamItem::Line(_) => {}
             }
         }
     }
