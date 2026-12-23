@@ -8,7 +8,7 @@
 // generated "Stays in TypeScript" table, kept true by tools/parity_engine_boundary.ts --check; no rule of its own here.
 // Run: bun tools/parity_owners.ts (exit 1 and one line per problem).
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, posix, relative } from "node:path";
 
 /** Files the plan deliberately splits across units by area of the file. */
@@ -148,10 +148,11 @@ export function check(docs: Docs, sources: Map<string, string>): string[] {
 export function loadSources(desktop: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
-    for (const e of readdirSync(dir)) {
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      const e = d.name;
       const p = join(dir, e);
-      if (statSync(p).isDirectory()) { if (!SKIP_DIRS.has(e) && !e.startsWith(".")) walk(p); continue; }
-      if (e.endsWith(".ts") && !/\.(?:test|d)\.ts$/.test(e)) out.set(mod(relative(desktop, p).replaceAll("\\", "/")), readFileSync(p, "utf8"));
+      if (d.isDirectory()) { if (!SKIP_DIRS.has(e) && !e.startsWith(".")) walk(p); continue; }
+      if (d.isFile() && e.endsWith(".ts") && !/\.(?:test|d)\.ts$/.test(e)) out.set(mod(relative(desktop, p).replaceAll("\\", "/")), readFileSync(p, "utf8"));
     }
   };
   walk(desktop);
