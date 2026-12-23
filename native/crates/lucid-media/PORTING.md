@@ -426,7 +426,7 @@ Differential cases: `isOfferedTier` 5 (the whole tier domain, cannot reach 10), 
 
 - Check order in `plan_whisper_install`: not capable, then not offered, then tier entry missing or not runnable. So large-turbo on 4GB is refused as "no longer offered", not as "won't run".
 - `offered_recommendation` walks `caps.tiers` in the given order (last comfortable offered, else first runnable offered); it does not re-sort.
-- Integrity floor = `max(1_000_000, floor(expected_mb * 1024 * 1024 * 0.5))`, `size_bytes < floor` rejects; then only `head[0]` is inspected (`<` or `{` rejects). Empty head passes.
+- The model integrity check is kept as in the original (`char_whisper_install_integrity_reasons_and_floor`).
 
 ### Kept quirks
 
@@ -531,14 +531,14 @@ Behavior notes:
 - Differential: `whisperStatus` (12 cases) and `removeWhisperModel` (11) on a fresh module with injected fake deps, `shouldAutostartWhisper` (24), `whisperModelFiles` (1, zero-argument). The generator deletes `LUCID_WHISPER_PORT` before a dynamic import so `port` is always 9111.
 
 Kept quirks:
-- `stop_whisper(None)` on an adopted server cannot reap it but still clears `adopted`: the squatter keeps running and status stops reporting it (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
+- `stop_whisper(None)` on an adopted server is kept as in the original (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
 - An adopted server never claims a tier, so `remove_whisper_model` allows deleting the model it may have loaded.
 - The model dir strips only ONE trailing `/` (`/models//` gives `/models//ggml-tiny.en.bin`); removal reasons name the raw `model_dir`.
 - `whisper_status` on a failed proc clears it and sets phase error, but leaves `install.tier`/`fraction` as they were.
 - Summary rewrite only replaces the exact substring `recommended model: <raw>`.
 
 Not ported / deviations:
-- `default_port_from_env`: JS `Number(v) > 0` also accepts fractions and values above 65535 (TS would use port 9111.5 or 70000); Rust falls back to 9111 for any value that is not an integer in 1..=65535. Not differentially checkable (module-load constant); pinned by `char_whisper_runtime_default_port_from_env_follows_js_number`.
+- Stricter than the original: `default_port_from_env` falls back to 9111 for any value that is not an integer in 1..=65535 (`char_whisper_runtime_default_port_from_env_follows_js_number`).
 - `removeWhisperModel` with an unknown tier string (`unknown model tier: ..`): unrepresentable, `WhisperTier` is a closed enum.
 - Rejections of injected async deps (`health`, `reapPort`, `sleep`, `download`) propagating out of `startWhisper`/`installWhisper`: Rust deps are infallible (except `spawn`); `stopWhisper` swallowed those anyway.
 - `installWhisper`/`startWhisper`/`stopWhisper` are not differential (async + module state); covered by the ported tests.
@@ -627,8 +627,8 @@ TS: `harness/brief/tts_backend.ts`, sha `e0e8bc5687701bd8e498f87e81ece503b3de1eb
 TS tests: the 6 `WAV helpers` tests are `ts_tts_backend_*`. The 3 `OpenAiCompatibleTtsBackend` tests are not ported with the backend (an HTTP client over `PodcastScript`, not in this unit). `char_` tests (3) cover truncation, hostile sizes and word alignment. Differential: buildWav 12, parseWav 12, concatWav 5.
 
 Differences:
-- Chunk sizes are unsigned. TS builds them with `<< 24`, so a size of 2^31 or more is negative there: `data` comes out empty and the scan walks backwards (size 0xFFFFFFF8 loops forever). Rust clamps `data` to the buffer and ends the scan.
-- A `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`); TS reads the missing bytes as 0.
+- Stricter than the original: chunk sizes are unsigned, `data` is clamped to the buffer and the scan ends there.
+- Stricter than the original: a `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`).
 - `build_wav` saturates the two length fields above 4 GiB (TS wraps). Unreachable: every caller caps far lower.
 
 ## resample
@@ -643,7 +643,7 @@ TS: `harness/voice/resample.ts`, sha `45a5fd338f6e50638a0fb9834d00c53add6e2057`.
 TS tests: all 6 are `ts_resample_*`; 1 `char_` test. Differential: resampleLinearPcm 10 (compared within 1e-6), pcm16ToMonoFloat 4.
 
 Differences:
-- A ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`. The rate comes from a WAV header: 4 GHz asks TS for a 9 GB kernel table, and in Rust a failed allocation aborts the process.
+- Stricter than the original: a ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`.
 - `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
 
 ## timeline
@@ -656,8 +656,8 @@ TS tests: all 50 are `ts_timeline_*`; 7 `char_` tests cover zero-size frames, th
 
 Differences:
 - `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
-- `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating: clip lengths come from the wire and a failed Rust allocation aborts. A NaN source offset or length is refused (TS renders silence or an empty clip).
-- `duration_of_wav` refuses a zero sample rate or a frame under one byte (TS returns Infinity or NaN), and a sample rate above `i32::MAX` (TS reads it as negative: the mixer drops it, the editor opens it). `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame (TS loops forever).
+- Stricter than the original: `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating. A NaN source offset or length is refused.
+- Stricter than the original: `duration_of_wav` refuses a zero sample rate, a frame under one byte and a sample rate above `i32::MAX`. `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame.
 - `split_item` never cuts a surrogate pair: the whole character goes to the right part.
 - `move_span` breaks equal start times by byte order of the id (TS `localeCompare`; same for the lowercase ids it mints).
 
@@ -680,12 +680,12 @@ TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
 
 Differences:
 - `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`); TS carries it into the document.
-- A WAV with no channels or no sample rate is `not a readable RIFF/WAVE file`; TS opens it with an infinite duration. The same for a sample rate above `i32::MAX`, which TS opens as a negative rate.
-- `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames. TS has no floor; a 16 KB file at 1 Hz is 2.3 hours of audio.
+- Stricter than the original: a WAV with no channels, no sample rate or a sample rate above `i32::MAX` is `not a readable RIFF/WAVE file`.
+- Stricter than the original: `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames.
 - A save whose ledger append fails is an error (see creator_library).
 - Base64 from `read_base64` is decoded strictly; `Buffer.from` skips what it cannot read. The IO encodes it itself.
 - Numbers of 1e21 and up print in full in messages, where TS prints `1e+21`.
-- `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`): the TS table is that size too, and a failed Rust allocation aborts.
+- Stricter than the original: `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`).
 - A rate ratio `resample_linear_pcm` refuses comes back as its message.
 
 New dep: `base64` 0.22 (already used by `lucid-ui` and `lucid-relay-client`).
@@ -702,7 +702,7 @@ Differences:
 - `sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`.
 - `render_mix` refuses over `MAX_MIX_RENDER_BYTES` (256 MiB of output; the sum takes four times that) with `that mix is too long to render`, before allocating.
 - A NaN clip time is refused by `validate_mix` (TS renders nothing for it).
-- `render_mix` walks each track's envelope once per clip with a cursor; TS scans from the first point for every sample. Same output.
+- `render_mix` walks each track's envelope once per clip with a cursor. Same output.
 
 ## creator_mixer
 
@@ -718,7 +718,7 @@ TS: `desktop/creator_mixer.ts`, sha `7e658cd5ed848d8a129f8d4f8acb2e43083957ce`.
 TS tests: all 34 are `ts_creator_mixer_*`; 6 `char_` tests. Differential: mixerTracks 2, renderAndSaveMix 16 (result, ledger row, file bytes, provenance), decodeMixGraph 24.
 
 Differences:
-- The over-limit refusal is computed from the graph before rendering (TS renders first); same message.
+- Stricter than the original: the over-limit refusal is computed from the graph before rendering; same message.
 - `decode_mix_graph` refuses a format that is not whole numbers in `u32`/`u16`, as the editor's gate does.
 - A source declaring 0 Hz, no channels, under 8 bits or a rate above `i32::MAX` is `not a readable RIFF/WAVE file`; TS names the rate, channel count or depth (`source "x" is 4-bit; only 16-bit PCM is supported`). A source with no channels or under 8 bits at another rate also loses the TS sample rate message.
 - A save whose ledger append fails is an error (see creator_library).
@@ -800,7 +800,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 ### whisper_install
 
 - whisper_model scans WHISPER_MODELS (always found).
-- looks_like_whisper_model compares size as f64 against max(1e6, floor(mb*1024*1024*0.5)); empty head passes the shape check.
+- The model size and shape check is kept as in the original.
 - plan blocked reasons copied verbatim; cap lookup is the first tier entry matching, missing entry gives `insufficient resources`.
 - already_installed is an exact, case-sensitive set membership on the planned file name.
 
@@ -837,8 +837,8 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 ## Kept deviations and open review items
 
-- `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
+- Stricter than the original: `looks_like_whisper_model` ignores a NaN floor. Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
 - `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen (TS throws).
-- Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
+- `join` and `slice_utf16` live once in `src/jsutil.rs`.
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).

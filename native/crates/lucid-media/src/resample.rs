@@ -13,9 +13,9 @@ use crate::jsutil::js_round;
 const HALF_TAPS: f64 = 32.0;
 /// Kernel table points per input sample.
 const KERNEL_RES: f64 = 128.0;
-/// Largest from/to accepted. The kernel grows with it; a WAV header can claim 4 GHz.
+/// Largest from/to accepted (stricter than the original); the kernel grows with it.
 const MAX_STEP: f64 = 1024.0;
-/// Longest output accepted (2.3 hours at 16 kHz). A WAV header can claim 1 Hz.
+/// Longest output accepted, 2.3 hours at 16 kHz (stricter than the original).
 pub const MAX_RESAMPLED_SAMPLES: usize = 1 << 27;
 
 /// Why a buffer could not be converted.

@@ -610,8 +610,7 @@ fn char_mix_a_mix_beyond_the_limit_is_refused_before_allocating() {
     assert!(refused(&g, &s).contains("starts before zero"));
 }
 
-/// 10 s at 48 kHz under 20 000 envelope points: a scan from the start for every sample is billions of
-/// steps (tens of seconds), a cursor is milliseconds.
+/// 10 s at 48 kHz under 20 000 envelope points renders in milliseconds: the envelope is walked with a cursor.
 #[test]
 fn char_mix_a_dense_envelope_does_not_multiply_the_render_time() {
     let mut t = track("t", "T", vec![clip("c", "s", 10_000.0)]);
