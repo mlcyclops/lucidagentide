@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import files from "./files.ts";
 import account_policy from "./cases_account_policy.ts";
+import egress_policy from "./cases_egress_policy.ts";
 import gate_audit from "./cases_gate_audit.ts";
 import incident_report from "./cases_incident_report.ts";
 import judgment_policy from "./cases_judgment_policy.ts";
@@ -19,6 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "..", "tests", "fixtures", "differential.json");
 const all = {
   account_policy: account_policy(),
+  egress_policy: egress_policy(),
   gate_audit: gate_audit(),
   incident_report: incident_report(),
   judgment_policy: judgment_policy(),

@@ -13,6 +13,7 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | sandbox_control | desktop/sandbox_control.ts | 973fe5e52b723187e23f87935dd2e0710cb08ce9 |
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
 | managed_config | desktop/managed_config.ts | 3e98a3412a004fa0be8e363a017eafd86246c579 |
+| egress_policy | desktop/egress_policy.ts | 15781eb24133c0b204a363a4df5507a32e3e528f |
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -70,6 +71,23 @@ Deliberate differences (all refuse, none allow more):
 - `reg.exe` output is capped at 1 MiB (node's default `maxBuffer`) and 4 s.
 
 Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.exe` read, `is_absolute` for drive paths, and the lack of a mode check.
+
+## egress_policy
+
+`managed` is the typed `ManagedEgressPolicy`; `egressDecisionDetailed` is split into the pure `decide_egress` and the live `egress_decision_detailed`. `load_egress`/`save_egress` take the path.
+
+Deliberate differences (all prompt more):
+
+- A store file that is not an object, has a host list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store. The TS uses the parsed value as is (a string list would match substrings).
+- A malformed managed `allowedHosts`/`deniedHosts` prompts on every path, the allow-all path included. The TS throws from the store clamp, but still allows through allow-all when only `deniedHosts` is bad.
+- The store file is written by temp file and rename, mode 0600.
+
+TS security gaps kept for parity, pinned by `char_egress_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
+
+1. `egressDecisionDetailed` returns from the allow-all branch without consulting managed `deniedHosts` or the user's `alwaysAskHosts`. Allow-all is the default posture, and a deny list alone does not turn it off.
+2. `isPrivateOrLanHost` treats a host without a dot as intranet, so every public IPv6 literal auto-allows under allow-all.
+3. A trailing dot (`evil.ru.`, `bank.example.`) makes the TLD empty and dodges the exact-match deny and ask lists.
+4. An unreadable or corrupt whitelist file loads as the default posture, which is allow-all (`network_whitelist::load_whitelist`, ported earlier; its read is also unbounded).
 
 ## Not ported
 

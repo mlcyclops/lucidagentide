@@ -1512,6 +1512,6616 @@
    }
   ]
  },
+ "egress_policy": {
+  "url": [
+   {
+    "input": {
+     "url": ""
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "   "
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://Example.com/path?q=1"
+    },
+    "output": {
+     "host": "example.com",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "example.com"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "example.com"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://sub.host.io:8080/x"
+    },
+    "output": {
+     "host": "sub.host.io",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "sub.host.io"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "sub.host.io"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "example.com/a"
+    },
+    "output": {
+     "host": "example.com",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "example.com"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "example.com"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "EXAMPLE.COM"
+    },
+    "output": {
+     "host": "example.com",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "example.com"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "example.com"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "example.com:443"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "localhost:3000"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://localhost"
+    },
+    "output": {
+     "host": "localhost",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "localhost"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "localhost"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://[::1]:8/"
+    },
+    "output": {
+     "host": "[::1]",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "[::1]"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "[::1]"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://[2606:4700::1111]/"
+    },
+    "output": {
+     "host": "[2606:4700::1111]",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "[2606:4700::1111]"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "[2606:4700::1111]"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://0x7f.1/"
+    },
+    "output": {
+     "host": "127.0.0.1",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "127.0.0.1"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "127.0.0.1"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://2130706433/"
+    },
+    "output": {
+     "host": "127.0.0.1",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "127.0.0.1"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "127.0.0.1"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://8.8.8.8"
+    },
+    "output": {
+     "host": "8.8.8.8",
+     "local": false,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "8.8.8.8"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "8.8.8.8"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://10.0.0.1"
+    },
+    "output": {
+     "host": "10.0.0.1",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "10.0.0.1"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "10.0.0.1"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://100.64.1.1"
+    },
+    "output": {
+     "host": "100.64.1.1",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "100.64.1.1"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "100.64.1.1"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://172.32.0.1"
+    },
+    "output": {
+     "host": "172.32.0.1",
+     "local": false,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "172.32.0.1"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "172.32.0.1"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://169.254.9.9"
+    },
+    "output": {
+     "host": "169.254.9.9",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "169.254.9.9"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "169.254.9.9"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://evil.ru./"
+    },
+    "output": {
+     "host": "evil.ru.",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "evil.ru."
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "evil.ru."
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://bank.example./"
+    },
+    "output": {
+     "host": "bank.example.",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "bank.example."
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "bank.example."
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://bank.example/x"
+    },
+    "output": {
+     "host": "bank.example",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "allow",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://in.test"
+    },
+    "output": {
+     "host": "in.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "allow",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "in.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://out.test"
+    },
+    "output": {
+     "host": "out.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "allow",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "out.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "out.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://BANK.example@good.test/"
+    },
+    "output": {
+     "host": "good.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "good.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://good.test@bank.example/"
+    },
+    "output": {
+     "host": "bank.example",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "allow",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://build01"
+    },
+    "output": {
+     "host": "build01",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "build01"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "build01"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://a.local"
+    },
+    "output": {
+     "host": "a.local",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "a.local"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "a.local"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://a.lan"
+    },
+    "output": {
+     "host": "a.lan",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "a.lan"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "a.lan"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://a.internal"
+    },
+    "output": {
+     "host": "a.internal",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "a.internal"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "a.internal"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://a.home"
+    },
+    "output": {
+     "host": "a.home",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "a.home"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "a.home"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://baidu.cn"
+    },
+    "output": {
+     "host": "baidu.cn",
+     "local": false,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "baidu.cn"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "baidu.cn"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://claude.ai"
+    },
+    "output": {
+     "host": "claude.ai",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "claude.ai"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "claude.ai"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://z.us"
+    },
+    "output": {
+     "host": "z.us",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "z.us"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "z.us"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://x.中国"
+    },
+    "output": {
+     "host": "x.xn--fiqs8s",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "x.xn--fiqs8s"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "x.xn--fiqs8s"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://é.fr"
+    },
+    "output": {
+     "host": "xn--9ca.fr",
+     "local": false,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "xn--9ca.fr"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "xn--9ca.fr"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "file:///etc/passwd"
+    },
+    "output": {
+     "host": null,
+     "local": true,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "file://host/share"
+    },
+    "output": {
+     "host": "host",
+     "local": true,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "host"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "host"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "data:text/html,x"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "about:blank"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "javascript:alert(1)"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "//proto.relative/x"
+    },
+    "output": {
+     "host": null,
+     "local": true,
+     "allowAll": "prompt",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "/abs/path"
+    },
+    "output": {
+     "host": null,
+     "local": true,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "~/x"
+    },
+    "output": {
+     "host": "~",
+     "local": true,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "~"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "~"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "C:\\x"
+    },
+    "output": {
+     "host": null,
+     "local": true,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "\\\\srv\\share"
+    },
+    "output": {
+     "host": "\\\\srv\\share",
+     "local": true,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "\\\\srv\\share"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "\\\\srv\\share"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": " https://spaced.test/ "
+    },
+    "output": {
+     "host": "spaced.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "spaced.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "spaced.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://exa mple.com"
+    },
+    "output": {
+     "host": "exa",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "exa"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "exa"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://[bad"
+    },
+    "output": {
+     "host": "[bad",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "[bad"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "[bad"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "ftp://files.test"
+    },
+    "output": {
+     "host": "files.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "files.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "files.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "ws://s.test"
+    },
+    "output": {
+     "host": "s.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "s.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "s.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https://"
+    },
+    "output": {
+     "host": "https",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "https"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "https"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https:///three.test"
+    },
+    "output": {
+     "host": "three.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "three.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "three.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "https:one.test"
+    },
+    "output": {
+     "host": "one.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "one.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "one.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://a.test\\@b.test"
+    },
+    "output": {
+     "host": "a.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "a.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "a.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://%65vil.test/"
+    },
+    "output": {
+     "host": "evil.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "evil.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "evil.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "http://ⓔxample.com"
+    },
+    "output": {
+     "host": "example.com",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "example.com"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "example.com"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "not a url"
+    },
+    "output": {
+     "host": "not",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "not"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "not"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "::::"
+    },
+    "output": {
+     "host": null,
+     "local": false,
+     "allowAll": "prompt",
+     "lan": true,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "prompt",
+      "prompt",
+      "prompt"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "?q"
+    },
+    "output": {
+     "host": "?q",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "?q"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "?q"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "#f"
+    },
+    "output": {
+     "host": "#f",
+     "local": false,
+     "allowAll": "allow",
+     "lan": true,
+     "foreign": true,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "#f"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "#f"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "﻿foo.test"
+    },
+    "output": {
+     "host": "foo.test",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "foo.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "foo.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "url": "foo.testbar"
+    },
+    "output": {
+     "host": "foo.testbar",
+     "local": false,
+     "allowAll": "allow",
+     "lan": false,
+     "foreign": false,
+     "verdicts": [
+      "prompt",
+      "allow",
+      "prompt",
+      "allow"
+     ],
+     "applied": [
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example",
+        "foo.testbar"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test",
+        "foo.testbar"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "managed": [
+   {
+    "input": {
+     "managed": null
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example",
+        "IN.TEST ",
+        "in.test"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "Good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"deniedHosts\":[\" BANK.example \",\"\",  \"in.test\"]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "out.test"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test",
+        "in.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":[\"in.test\",\"github.com\"]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":[\"\", \" \"]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":[]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"disableDangerMode\":true}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"disableDangerMode\":0,\"deniedHosts\":null}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [
+        "in.test",
+        "out.test",
+        "bank.example"
+       ],
+       "alwaysAskHosts": []
+      },
+      {
+       "dangerMode": true,
+       "allowHosts": [
+        "bank.example"
+       ],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "4",
+      null,
+      null,
+      null,
+      null,
+      "3",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "2",
+      "1",
+      "1",
+      "1",
+      "2",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null,
+      null,
+      "1",
+      "1",
+      null,
+      "1",
+      "1",
+      "1",
+      "1",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1",
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"deniedHosts\":\"bank.example\"}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":[7]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":\"in.test\"}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      },
+      {
+       "throws": true
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    }
+   },
+   {
+    "input": {
+     "managed": "{\"allowedHosts\":[\"in.test\"],\"deniedHosts\":[\"in.test\"]}"
+    },
+    "output": {
+     "clamped": [
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "in.test"
+       ]
+      },
+      {
+       "dangerMode": false,
+       "allowHosts": [],
+       "alwaysAskHosts": [
+        "bank.example",
+        "good.test",
+        "in.test"
+       ]
+      }
+     ],
+     "posture": [
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      },
+      {
+       "allowAll": false,
+       "allowWebSearch": true
+      }
+     ],
+     "entries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     "loopEntries": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    }
+   }
+  ],
+  "fixed": [
+   {
+    "input": {
+     "urls": [
+      "",
+      "   ",
+      "https://Example.com/path?q=1",
+      "http://sub.host.io:8080/x",
+      "example.com/a",
+      "EXAMPLE.COM",
+      "example.com:443",
+      "localhost:3000",
+      "http://localhost",
+      "http://[::1]:8/",
+      "http://[2606:4700::1111]/",
+      "http://0x7f.1/",
+      "http://2130706433/",
+      "http://8.8.8.8",
+      "http://10.0.0.1",
+      "http://100.64.1.1",
+      "http://172.32.0.1",
+      "http://169.254.9.9",
+      "https://evil.ru./",
+      "https://bank.example./",
+      "https://bank.example/x",
+      "https://in.test",
+      "https://out.test",
+      "https://BANK.example@good.test/",
+      "https://good.test@bank.example/",
+      "http://build01",
+      "http://a.local",
+      "http://a.lan",
+      "http://a.internal",
+      "http://a.home",
+      "https://baidu.cn",
+      "https://claude.ai",
+      "https://z.us",
+      "https://x.中国",
+      "https://é.fr",
+      "file:///etc/passwd",
+      "file://host/share",
+      "data:text/html,x",
+      "about:blank",
+      "javascript:alert(1)",
+      "//proto.relative/x",
+      "/abs/path",
+      "~/x",
+      "C:\\x",
+      "\\\\srv\\share",
+      " https://spaced.test/ ",
+      "http://exa mple.com",
+      "http://[bad",
+      "ftp://files.test",
+      "ws://s.test",
+      "https://",
+      "https:///three.test",
+      "https:one.test",
+      "http://a.test\\@b.test",
+      "http://%65vil.test/",
+      "http://ⓔxample.com",
+      "not a url",
+      "::::",
+      "?q",
+      "#f",
+      "﻿foo.test",
+      "foo.testbar"
+     ],
+     "whitelist": {
+      "version": 1,
+      "posture": {
+       "allowAll": true,
+       "allowWebSearch": true
+      },
+      "entries": [
+       {
+        "id": "1",
+        "kind": "domain",
+        "pattern": "*.test",
+        "zone": "external",
+        "scope": "loop"
+       },
+       {
+        "id": "2",
+        "kind": "domain",
+        "pattern": "bank.example",
+        "zone": "external",
+        "scope": "always"
+       },
+       {
+        "id": "3",
+        "kind": "ip",
+        "pattern": "10.0.0.0/8",
+        "zone": "internal",
+        "scope": "always"
+       },
+       {
+        "id": "4",
+        "kind": "domain",
+        "pattern": "::1",
+        "zone": "internal",
+        "scope": "always"
+       }
+      ]
+     }
+    },
+    "output": null
+   }
+  ]
+ },
  "gate_audit": {
   "gateDenyReason": [
    {

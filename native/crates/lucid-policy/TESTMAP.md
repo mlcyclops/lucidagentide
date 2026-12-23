@@ -154,3 +154,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 ## managed_config
 
 58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. The TS Windows-only "user file saying false" test runs everywhere here because the two paths are parameters. Differential cases: `diff/cases_managed_config.ts`.
+
+## egress_policy
+
+28 TS tests, 28 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 6 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the store file and the kept gaps. Differential cases: `diff/cases_egress_policy.ts`.
