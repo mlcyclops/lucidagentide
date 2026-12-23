@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::jsutil::{js_trim, prefix_utf16};
+use crate::jsutil::{js_num_string, js_trim, prefix_utf16};
 
 /// The widest animation the builder asks for, counted inclusively.
 pub const MAX_BLENDER_FRAMES: u32 = 3600;
@@ -70,17 +70,6 @@ pub struct BlenderArgv {
     pub user_script: bool,
     /// What runs, in words.
     pub note: String,
-}
-
-/// JS `String(n)`, for numbers below 1e21.
-fn js_num_string(n: f64) -> String {
-    if n.is_infinite() {
-        let sign = if n < 0.0 { "-" } else { "" };
-        format!("{sign}Infinity")
-    } else {
-        // Adding zero turns -0 into 0.
-        (n + 0.0).to_string()
-    }
 }
 
 /// One safe line: control characters become spaces, and the text is clipped at `max` UTF-16 units.

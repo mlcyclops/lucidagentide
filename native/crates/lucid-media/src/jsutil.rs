@@ -4,6 +4,7 @@
 //! JS string and number helpers shared by the creator modules.
 
 use serde::Serializer;
+use serde_json::Value;
 
 /// TS `parts.join("/")` then collapse runs of `/`.
 pub(crate) fn join(parts: &[&str]) -> String {
@@ -85,19 +86,7 @@ pub(crate) fn to_fixed(x: f64, digits: u8) -> f64 {
     reason = "serde's serialize_with passes a reference"
 )]
 pub(crate) fn ser_num<S: Serializer>(x: &f64, s: S) -> Result<S::Ok, S::Error> {
-    /// Every whole number up to here is exact in both `f64` and `i64`.
-    const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
-    if x.fract() == 0.0 && x.abs() <= MAX_EXACT {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "a whole number within 2^53"
-        )]
-        let whole = *x as i64;
-        s.serialize_i64(whole)
-    } else {
-        s.serialize_f64(*x)
-    }
+    serde::Serialize::serialize(&js_num(*x), s)
 }
 
 /// [`ser_num`] for a number that may be `null`.
@@ -110,4 +99,59 @@ pub(crate) fn ser_opt_num<S: Serializer>(x: &Option<f64>, s: S) -> Result<S::Ok,
         Some(v) => ser_num(v, s),
         None => s.serialize_none(),
     }
+}
+
+/// A number as a `JSON.parse` of `JSON.stringify` output holds it: whole numbers are integers, NaN and the
+/// infinities are `null`.
+pub(crate) fn js_num(x: f64) -> Value {
+    /// 2^63: every whole `f64` below it converts to `i64` exactly, and JS writes it without an exponent.
+    const I64_END: f64 = 9_223_372_036_854_775_808.0;
+    if x.fract() == 0.0 && x.abs() < I64_END {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a whole number that fits i64"
+        )]
+        let whole = x as i64;
+        Value::from(whole)
+    } else {
+        Value::from(x)
+    }
+}
+
+/// JS `String(n)`, for numbers below 1e21.
+pub(crate) fn js_num_string(n: f64) -> String {
+    if n.is_infinite() {
+        let sign = if n < 0.0 { "-" } else { "" };
+        format!("{sign}Infinity")
+    } else {
+        // Adding zero turns -0 into 0.
+        (n + 0.0).to_string()
+    }
+}
+
+/// JS `s.replace(/[^a-zA-Z0-9_-]/g, "-")`: one dash per UTF-16 unit.
+pub(crate) fn safe_name(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+        } else {
+            out.extend(std::iter::repeat_n('-', c.len_utf16()));
+        }
+    }
+    out
+}
+
+/// A JS object's `Object.entries` order: array-index keys ascending, then the rest as written.
+pub(crate) fn js_entries(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let index = |k: &str| {
+        k.parse::<u32>()
+            .ok()
+            .filter(|n| *n != u32::MAX && n.to_string() == k)
+    };
+    let mut entries: Vec<_> = map.iter().collect();
+    // Stable: keys that are not indexes keep their order.
+    entries.sort_by_key(|(k, _)| index(k).map_or((true, 0), |n| (false, n)));
+    entries
 }

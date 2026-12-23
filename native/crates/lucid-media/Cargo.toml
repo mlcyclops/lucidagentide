@@ -8,11 +8,13 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22"
+flate2 = "1"
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 lucid-base.workspace = true
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
 url = "2"
 
 [lints]

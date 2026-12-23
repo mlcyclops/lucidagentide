@@ -7,6 +7,8 @@
 mod creator_blender;
 #[path = "differential/creator_editor.rs"]
 mod creator_editor;
+#[path = "differential/creator_image.rs"]
+mod creator_image;
 #[path = "differential/creator_jobs.rs"]
 mod creator_jobs;
 #[path = "differential/creator_library.rs"]
@@ -127,4 +129,8 @@ fn differential_creator_monitor() {
 #[test]
 fn differential_creator_blender() {
     creator_blender::run(&load());
+}
+#[test]
+fn differential_creator_image() {
+    creator_image::run(&load());
 }

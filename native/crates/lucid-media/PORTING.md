@@ -734,7 +734,7 @@ TS tests: all 28 are `ts_creator_monitor_*`; 2 `char_` tests (refusal messages a
 Differences:
 - `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
 - `SECRET_SHAPE` is a second copy of the pattern in `desktop/creator_registry.ts` (lucid-policy, not ported). Use that port's when it lands.
-- A wanted metric named like an `Object.prototype` member (`constructor`) makes TS `parsePrometheusText` throw; Rust reads it like any name. `parse_prometheus_text` returns names in byte order, TS in first-seen order.
+- `parse_prometheus_text` is stricter than the original: only the wanted names are read (`ts_creator_monitor_prometheus_text_parsing_keeps_labels_and_drops_nan_and_inf`). It returns names in byte order, TS in first-seen order.
 - DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
 - The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.
 
@@ -763,6 +763,40 @@ Differences:
 - A failed run's error text is the runner's string; TS writes `String(err)`, which puts `Error: ` before an `Error`'s message.
 - `SpawnResult`'s `Debug` shows only the output lengths.
 - The process, its kill on timeout and the output capture stay with the caller, as in TS (`dev.ts` `blenderSpawn`, not ported).
+
+## imaging
+
+TS: `harness/creator/imaging.ts`, sha `e74086dc8d61d5e41c87dda930dd6d1fd0606971`, and `imaging_core.ts`.
+
+`encodePng`, `quantize`, `encodeGif`, `spriteSheetLayout`, `composeSpriteSheet`, `spriteCss`, `sheetManifest` and `lzwEncode` under their snake_case names, over `RgbaFrame`; TS throws become `Err` with the same message. CRC-32 and deflate are `flate2`'s. The meme layout (`memeLayout`, `wrapLines`) is not ported: nothing in this crate uses it.
+
+TS tests: 19 of 23 are `ts_imaging_*`; the other 4 are the meme layout. Differential (in `creator_image.ts`): 6 frame sets compare the palette and indices, the GIF bytes, the layout, the PNG scanlines, the CSS and the manifest.
+
+Differences:
+- The PNG's compressed bytes differ from zlib's, so a sheet's `bytes` and `sha256` differ too.
+- A sheet too large to allocate is refused (`Those frames could not be composed.`).
+
+## comfy_stream
+
+TS: `harness/creator/comfy_stream.ts`, sha `2ccb8b42aace65714249981a4e000f0a7d0a7d44`. Only `parseHistoryOutputs` with `ComfyOutputRef` and `MediaKind`, which `creator_image` needs; the progress socket, `sniffMime` and `mimeMismatch` are not ported.
+
+TS tests: the 21 `parseHistoryOutputs` tests of 88 are `ts_comfy_stream_*`.
+
+## creator_image
+
+TS: `desktop/creator_image.ts`, sha `f2b0fe2482543723c61f59cf7aae94175565cb12`.
+
+Every export is ported under its snake_case name. `ComfyClient` takes the HTTP through `trait ComfyTransport` (the upload form is `ComfyBody::Upload`) and its poll takes `trait Waiter`; it is synchronous like the crate's other injected deps. `Result<_, String>` stands for the TS `{ ok, error }`. A real transport is not in this crate.
+
+TS tests: all 26 are `ts_creator_image_*`; 3 `char_` tests. Differential: model discovery, templating, history parsing, `/view` URLs, request URLs, headers and bodies, the ledger fold, stores, wire frames, data URLs and both builders.
+
+Differences:
+- Stricter than the original: only `http` and `https` addresses without user info are contacted, and a note shows the address without it (`char_creator_image_only_a_plain_http_address_is_contacted`).
+- Stricter than the original: replies are capped at `MAX_JSON_BYTES` (32 MiB) and `MAX_MEDIA_BYTES` (512 MiB), and only the listed media types are stored.
+- A ledger append that fails is an error (`char_creator_image_a_failed_write_refuses_and_a_missing_sidecar_does_not`).
+- `is_prompt_finished` counts only keys the reply holds.
+- A ledger row's missing or mistyped fields fold as empty or 0.
+- A reply or ledger row with an unpaired `\uD800`-`\uDFFF` escape is not read. Use `lucid_base::json` when it lands.
 
 ## Implementation notes
 
