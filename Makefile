@@ -2383,3 +2383,7 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+.PHONY: demo-P-GOAL.15
+demo-P-GOAL.15: ## P-GOAL.15 (ADR-0845): loop reports, memory and the run log stay plain files in the workspace loops folder; archive and restore never replace a report and say so. Real-UI proof (own engine and browser): LUCID_DEMO_CHROME=/path/to/chrome-headless-shell bun desktop/scripts/demo_p_goal_15.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$LUCID_DEMO_CHROME" ]; then $(BUN) desktop/scripts/demo_p_goal_15.mjs; else echo "demo-P-GOAL.15: set LUCID_DEMO_CHROME to run the real-UI proof"; fi

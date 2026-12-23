@@ -30150,3 +30150,20 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+
+## ADR-0845: P-GOAL.15, loop memory, reports and the run log stay as plain files in the real workspace loops folder (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** `desktop/goal_memory.ts` reads, lists, writes, appends, moves and deletes files under `<workspace>/.omp/loops`. It needs one rule for which files count and how they are read, written and moved.
+
+**Decision.**
+1. Every file goal_memory touches is directly in the real `<workspace>/.omp/loops` folder or its `archived` shelf. A link (or Windows junction) at `.omp`, `loops`, `archived` or the file itself is refused, and each function reports that as it reports any failure (null, false or skipped). The workspace path itself may contain links, and a linked `~/.omp` is allowed when the workspace is the home folder.
+2. Files are opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, and the open handle must be a regular file; a file opened to write or append must have exactly one link. Every write passes the whole buffer. On Windows the path is checked with lstat before and after opening and the dev and ino must match the handle. Whole-file writes go to a new temp file (exclusive, no-follow) renamed into place. Memory appends recheck the loops folder each time.
+3. `deleteGoalReport` removes only a `*.report.md` directly in the real `archived` folder.
+4. `archiveGoalReport` and `restoreGoalReport` move only a `*.report.md`, only from the matching shelf, and never replace an existing file of the same name. They link then unlink, or where the file system has no hard links by a copy of the bytes, mode and times into a new file that must not exist yet, synced before the source is unlinked (a copy that does not complete removes only the file it created); a report over 8 MiB is not copied. A report found under the same file on both shelves is a move that stopped half way: listing the reports removes the active name and keeps the archived one. Only a `*.md` goal memory that parses as one is resumed. The Reports panel says when a move was refused.
+5. FIFOs and devices never block a read. A report or memory file over 8 MiB is refused; a run log over 8 MiB is read from its last 8 MiB, the first partial line dropped, and appending to it still works.
+
+**Proof.** `bun test desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts` with real temp folders: links at each level, hard links, FIFOs, oversize files, shelf and name rules, the run log over the cap, a loops folder swapped after the memory file was made, moves without hard links or with a write cut short, a move left half done, resume names, run log lines after a cut-off line.
+
+**Consequences.** A loops folder that is a link, or a report that is not a plain file, is no longer shown or used; the user sees an empty list or a "not archived" notice instead.
