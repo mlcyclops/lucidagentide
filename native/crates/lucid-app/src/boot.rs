@@ -653,7 +653,7 @@ mod tests {
 
     /// Session Share against the real engine (COLLAB-072, 075..077): the engine hosts its own
     /// relay on loopback, the Remote area starts a share, a guest joins by the view link, the
-    /// roster shows it, and Stop says goodbye to it. Ignored for the same reason as above.
+    /// roster shows it, and Stop ends it for the guest. Ignored for the same reason as above.
     #[test]
     #[ignore = "boots the real engine: needs bun and both bun installs"]
     fn real_engine_hosts_a_share_a_guest_joins() {
@@ -742,9 +742,11 @@ mod tests {
         });
 
         h.get_by_label("Stop sharing").click();
-        until(&mut h, "the goodbye", |h| {
+        // The guest's reason is the host's bye or the relay's "room closed", whichever it reads
+        // first (the TypeScript guest decrypts the bye while the close arrives).
+        until(&mut h, "the end of the share", |h| {
             read(&guest, &mut heard);
-            h.query_by_label("Start sharing").is_some() && heard.contains("host ended the session")
+            h.query_by_label("Start sharing").is_some() && heard.contains(r#""kind":"end""#)
         });
 
         drop(h);
