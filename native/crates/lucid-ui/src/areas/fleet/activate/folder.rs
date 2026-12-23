@@ -7,6 +7,7 @@
 //! The engine (`desktop/agent_folder.ts`) decides everything; every refusal and failure is its
 //! own sentence, shown as it came.
 
+use lucid_base::number::to_fixed;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -90,13 +91,10 @@ fn grouped(n: u64) -> String {
 fn size(n: f64) -> String {
     const G: f64 = 1024.0 * 1024.0 * 1024.0;
     const M: f64 = 1024.0 * 1024.0;
-    // JS `toFixed(1)` takes the larger neighbour on an exact tie (1.25 GB is "1.3 GB"); `{:.1}`
-    // rounds those to even, while `f64::round` goes away from zero like `toFixed` does.
-    let tenths = |v: f64| (v * 10.0).round() / 10.0;
     if n >= G {
-        format!("{:.1} GB", tenths(n / G))
+        format!("{} GB", to_fixed(n / G, 1))
     } else if n >= M {
-        format!("{:.1} MB", tenths(n / M))
+        format!("{} MB", to_fixed(n / M, 1))
     } else {
         format!("{} KB", (n / 1024.0).ceil())
     }

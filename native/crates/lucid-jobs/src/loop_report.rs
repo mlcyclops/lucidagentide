@@ -9,6 +9,7 @@
 
 use crate::js;
 use crate::loop_estimate::format_tokens;
+use lucid_base::number::to_fixed;
 use lucid_policy::exec_policy::{DialType, LoopDial};
 use lucid_policy::managed_config::RiskTier;
 use std::collections::HashSet;
@@ -415,14 +416,14 @@ pub fn format_spend(usd: f64) -> String {
     if usd > 0.0 && usd < 0.01 {
         return "<$0.01".to_owned();
     }
-    format!("${}", js::to_fixed(js::round(usd * 100.0) / 100.0, 2))
+    format!("${}", to_fixed(js::round(usd * 100.0) / 100.0, 2))
 }
 
 /// `0.8s`, `3m 12s` or `1h 04m`.
 pub fn format_duration(ms: f64) -> String {
     let s = js::max(0.0, js::round(ms / 1000.0));
     if s < 60.0 {
-        return format!("{}s", js::to_fixed(ms / 1000.0, usize::from(ms < 10_000.0)));
+        return format!("{}s", to_fixed(ms / 1000.0, usize::from(ms < 10_000.0)));
     }
     let two = |x: f64| format!("{:0>2}", js::number_to_string(x));
     let (m, rs) = ((s / 60.0).floor(), s % 60.0);

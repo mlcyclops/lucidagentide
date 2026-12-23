@@ -3,12 +3,17 @@
 
 //! `cargo xtask`: workspace tasks for the Rust desktop app (ADR-R001).
 //!
+//! `cargo xtask affected <base>` chooses the tests a pull request runs; see `affected.rs`.
+//!
 //! `cargo xtask parity [path]` reads the parity inventory (format in `docs/parity/README.md`),
 //! prints the row counts per status and per OS, and exits 0 only when the merge gate is met.
 //! A missing inventory prints "inventory not written yet" and exits 1: no inventory means the
 //! gate is unmet.
 
+mod affected;
+
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -241,10 +246,17 @@ fn report(c: &Counts) -> String {
     reason = "a CLI reports on the terminal"
 )]
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("parity") {
-        eprintln!("usage: cargo xtask parity [path to inventory.md]");
-        return ExitCode::from(2);
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(OsStr::to_str) {
+        Some("parity") => {}
+        Some("affected") => return affected::affected(args),
+        Some("test-runner") => return affected::test_runner(args),
+        _ => {
+            eprintln!(
+                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected <base>"
+            );
+            return ExitCode::from(2);
+        }
     }
     let path = args.next().map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/inventory.md"),

@@ -5,6 +5,34 @@ Spec: `desktop/renderer/` files `composer_*`, `chat_*`, `answer_*`, `queue*`, `t
 `image_*`, `attach_ui`, the transcript and composer parts of `app.ts`, and their tests. Inventory:
 `docs/parity/inventory.md` (PR #921), areas CHAT and APPA to APPD.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/attach_kinds.ts` | `cfd639ebe8e151ec4901f2168cd467c6b1d4fec8` | `313ce34358` |
+| `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `e4f5584dfe` |
+| `desktop/renderer/answer_sections.ts` | `67d19a0db682db6f48c4262a78a7915192920f89` | `e4f5584dfe` |
+| `desktop/renderer/attach_ui.ts` | `c747ecd8b15b37ddd4b97b59b27a41d08c5aa4eb` | `313ce34358` |
+| `desktop/renderer/chat_events.ts` | `74d40ece242d8f1239057d022fd7f23f3ec28790` | `7ee1afc6b6` |
+| `desktop/renderer/chat_images.ts` | `673dc02870220f910888db44870e690d912077dc` | `bab5d94e59` |
+| `desktop/renderer/composer_attachments.ts` | `ff818da1bd06f3bb412236b1257794ff8f939423` | `bab5d94e59` |
+| `desktop/renderer/image_data_url.ts` | `70596a6a5de5588bd89d110179a1ecc7c0b3bf21` | `bab5d94e59` |
+| `desktop/renderer/judgment_trace_view.ts` | `da512557eaa543bc206e07b5c574d9522228745b` | `b4e598560c` |
+| `desktop/renderer/result_window_view.ts` | `7bcdbc32e9c0e5c2308fb3ea4000faf5a2129ef9` | `bc747d6dad` |
+| `desktop/renderer/stall_notice.ts` | `42f87a2ea969df02eb5ed103ec8ecceb1f99671c` | `bc747d6dad` |
+| `desktop/renderer/steps_restore.ts` | `7f269b16f347aa5056d597a8c835949a07815643` | `bc747d6dad` |
+| `desktop/renderer/stop_guard.ts` | `66502451d8675df456c1005fe50c81a168bf56f8` | `bab5d94e59` |
+| `desktop/renderer/subagent_filter.ts` | `b110b9f3c9f32e2f9f5b5d79313b25d39c037f6b` | `e4f5584dfe` |
+| `desktop/renderer/timeline_dock.ts` | `2a8295a27e977f614a169f49b5fd3abf9423176c` | `b948b0f574` |
+| `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `bc747d6dad` |
+| `desktop/renderer/tool_fold.ts` | `1bd14a9325d7afdd21cf93b740781f3d9ed58eeb` | `bc747d6dad` |
+| `desktop/renderer/toolfail_group.ts` | `731e7aa719e5ea32469b6f23d6121f1d8250292f` | `bc747d6dad` |
+| `desktop/renderer/turn_restore.ts` | `2632ccc318a8e0d5c9a141c6d459ee456f9027c4` | `bc747d6dad` |
+| `harness/judgment/trace.ts` | `e6d22b4e8fd2c1317aef9bb830bf9eb1891853eb` | `b4e598560c` |
+
 ## Rows this area takes
 
 Rows another plan.md module clearly owns are left to it: dictation, read-aloud and Whisper
@@ -54,9 +82,9 @@ Ported with their `*.test.ts` cases; golden JSON from bun scripts under
 `native/fixtures/lucid-ui/chat/gen_*.ts`, which import the real TS module. Quirks the TS has are
 kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-text label models
 (egui draws text, nothing to escape). JS `toFixed` rounding (ties up) and UTF-16 lengths are
-emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
-and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
-and delete the copy.
+emulated where the TS output depends on them: `to_fixed` is `lucid_base::number::to_fixed`.
+`jsnum.rs` copies the private `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit
+candidate: make it pub there and delete the copy.
 
 ## PR 6: views
 

@@ -1,5 +1,30 @@
 # Porting notes: lucid-ui-kit
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/ctxmenu.ts` | `8166fa512f8767e5a5447a378e00fa18436a83ac` | `85f9a0a561` |
+| `desktop/renderer/dock.ts` | not ported: the crate header says it is not ported yet | |
+| `desktop/renderer/format.ts` | `bc6310b552d642cb154d02793ddcbec946a93261` | `85f9a0a561` |
+| `desktop/renderer/icons.ts` | `92c413750bec8446c193f3afbbbe1352cd3efb30` | `85f9a0a561` |
+| `desktop/renderer/kg_search.ts` | `0033705bdf34eb74d5650b29c6ef65c93320aebd` | `85f9a0a561` |
+| `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `85f9a0a561` |
+| `desktop/renderer/markdown.ts` | `c5bbe81bcee098d64d2969a227944fb13a6a977b` | `85f9a0a561` |
+| `desktop/renderer/md_table_fit.ts` | `3bce325ab2f92a66546c812ef94920eaa67fc81f` | `85f9a0a561` |
+| `desktop/renderer/palette_rank.ts` | `69d492e83b57505def860dd5ec604f2dc9d62c3a` | `85f9a0a561` |
+| `desktop/renderer/popover_place.ts` | `6f524ce8eab73f01e99328654d87568770b14c67` | `85f9a0a561` |
+| `desktop/renderer/scroll_jump.ts` | `70ec75e827a174698c36fe8b03d96d3477160a60` | `85f9a0a561` |
+| `desktop/renderer/styles.css` | `5c99d052af38c15fb979a0ba103a63778f6cf1a9` | `525d3fcd93` |
+| `desktop/renderer/svg_sanitize.ts` | `dd47240f34a30a68a7a3878880f63d5373d8d345` | `85f9a0a561` |
+| `desktop/renderer/theme.ts` | `16635c2adb9fdff58d537f460cb137bb52b8409f` | `525d3fcd93` |
+| `desktop/renderer/tip_text.ts` | `0b76b4eb39c2df15d6e8e772ba115631162d7172` | `85f9a0a561` |
+| `desktop/renderer/toast_stack.ts` | `269e5179d98e5b93c8bdf4795e9b177fb08b29bd` | `85f9a0a561` |
+| `desktop/renderer/ui.ts` | `016f04edaa0f5779fb8259c86c0321c35fe908b4` | `525d3fcd93` |
+
 ## Theme (`src/theme/`)
 
 Source: `desktop/renderer/styles.css` lines 36-969 (palette blocks, `@derived`, `@shape`) and
@@ -201,7 +226,7 @@ Every `*.test.ts` case has a Rust test with a matching name in the module's `tes
 ### Quirks kept
 
 - `format.ts` `ageStr` computes `epochMs - Date.now()`, so it counts down to a future time ("2h 5m" until, "now" once past), despite the name. `age_str` takes `now_ms` explicitly and does the same.
-- `fmtNum` and `fmtUSD` use JS `toFixed`, which rounds an exact binary tie up (`(1.25).toFixed(1)` is `"1.3"`) and keeps a `-` on a negative that rounds to zero (`"-0.00"`). Rust's `{:.N}` breaks ties to even, so `format::to_fixed` rounds the exact decimal expansion by hand. `Math.round` rounds halves toward positive infinity (`-0.5` gives `"0"`), and `js_round` does the same.
+- `fmtNum` and `fmtUSD` use JS `toFixed`, which rounds an exact binary tie up (`(1.25).toFixed(1)` is `"1.3"`) and keeps a `-` on a negative that rounds to zero (`"-0.00"`). Rust's `{:.N}` breaks ties to even, so `format` uses `lucid_base::number::to_fixed`. `Math.round` rounds halves toward positive infinity (`-0.5` gives `"0"`), and `js_round` does the same.
 - `fmtUSD(Infinity)` is `"$Infinity"`. Kept.
 - `scoreNode` checks `wordStart` against the ORIGINAL title at an index found in the LOWERCASED title. Where lowercasing changes the char count (for example `İ`), the two drift. Kept.
 - `kg_search.ts` `isAlnum` is ASCII only, so a non-ASCII letter before a match counts as a word boundary (`"é"` in `"Été"` after `"Zoë "`). Kept, and it is in the fixture.

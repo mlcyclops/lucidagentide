@@ -3,6 +3,19 @@
 Source: `desktop/renderer/bridge.ts`, `ndjson_stream.ts`, `stream_end.ts`, `chat_events.ts` (ADR-R001). The
 TypeScript is the specification; quirks are kept and listed below.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/origin_guard.ts` | `5ae401a4af7e2fba9828e10059fc23bd423c7113` | `fec0a00aa9` |
+| `desktop/renderer/bridge.ts` | `8e6b31c972fd685f833cd2a71691789c192bc470` | `525d3fcd93` |
+| `desktop/renderer/chat_events.ts` | `74d40ece242d8f1239057d022fd7f23f3ec28790` | `fec0a00aa9` |
+| `desktop/renderer/ndjson_stream.ts` | `a5fbca8794bf5c4cf77ae0f9c7f5194b2b1a9cc0` | `525d3fcd93` |
+| `desktop/renderer/stream_end.ts` | `66f3c80f249110f3aa92a923625ea7ed14e28230` | `fec0a00aa9` |
+
 ## HTTP crate
 
 `reqwest` 0.13 with `default-features = false`: MIT or Apache-2.0, no TLS, no proxy lookups (`no_proxy()`), only

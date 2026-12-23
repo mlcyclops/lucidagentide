@@ -2375,8 +2375,22 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "lucid-design"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "pxfm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2397,6 +2411,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -2415,6 +2430,7 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde",
  "serde_json",
  "url",
@@ -2506,10 +2522,12 @@ dependencies = [
  "lucid-api",
  "lucid-audio",
  "lucid-base",
+ "lucid-features",
  "lucid-scene",
  "lucid-skills",
  "lucid-ui-kit",
  "lucid-webview",
+ "png",
  "serde",
  "serde_json",
  "syntect",
@@ -5387,6 +5405,9 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

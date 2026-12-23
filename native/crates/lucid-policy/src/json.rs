@@ -4,6 +4,7 @@
 //! Minimal JSON.parse-compatible reader (std only), used for untrusted JSON input.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// The error of a document nested past the parser's limit: valid JSON may get it, unlike every other error.
 pub(crate) const TOO_DEEP: &str = "too deep";
@@ -143,7 +144,7 @@ impl P {
             Some('{') => {
                 self.i += 1;
                 let mut m: Vec<(String, Value)> = Vec::new();
-                // Where each key sits in `m`, so a repeated one is found without a scan.
+                // Where each key sits, so a repeated one is found without walking the list.
                 let mut at: HashMap<String, usize> = HashMap::new();
                 self.ws();
                 if self.c.get(self.i) == Some(&'}') {
@@ -164,11 +165,12 @@ impl P {
                     self.ws();
                     let v = self.value(depth + 1)?;
                     // JS: a repeated key keeps its first position with the last value.
-                    if let Some(&i) = at.get(&k) {
-                        m[i].1 = v;
-                    } else {
-                        at.insert(k.clone(), m.len());
-                        m.push((k, v));
+                    match at.entry(k) {
+                        Entry::Occupied(e) => m[*e.get()].1 = v,
+                        Entry::Vacant(e) => {
+                            m.push((e.key().clone(), v));
+                            e.insert(m.len() - 1);
+                        }
                     }
                     self.ws();
                     match self.c.get(self.i) {
@@ -288,5 +290,24 @@ impl P {
                 c => o.push(c),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_keys_parse_in_order_and_a_repeat_keeps_its_first_place() {
+        // A scan per key would take 2 * 10^10 comparisons here.
+        const KEYS: u32 = 200_000;
+        let body: Vec<String> = (0..KEYS).map(|i| format!("\"k{i}\":{i}")).collect();
+        let text = format!("{{{},\"k0\":-1}}", body.join(","));
+        let Ok(Value::Object(m)) = Value::parse(&text) else {
+            panic!("an object");
+        };
+        assert_eq!(m.len(), usize::try_from(KEYS).expect("fits"));
+        assert_eq!(m[0], ("k0".to_owned(), Value::Number(-1.0)));
+        assert_eq!(m[1], ("k1".to_owned(), Value::Number(1.0)));
     }
 }
