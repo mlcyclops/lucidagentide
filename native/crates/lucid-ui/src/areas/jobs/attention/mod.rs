@@ -140,7 +140,7 @@ pub struct Item {
 /// The open items in a `/api/attention` reply body (`{ ok, data: { items } }`), newest first as
 /// sent; malformed rows are dropped. `None` when the reply holds no item list (`itemsOf`).
 pub fn items_of(body: &str) -> Option<Vec<Item>> {
-    let reply = lucid_api::parse_json(body).ok()?;
+    let reply = lucid_base::json::parse(body).ok()?;
     let list = reply.get("data")?.get("items")?.as_array()?;
     Some(
         list.iter()
