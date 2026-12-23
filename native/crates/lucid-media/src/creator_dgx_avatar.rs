@@ -268,7 +268,10 @@ impl fmt::Debug for AvatarTuning {
 impl fmt::Debug for AvatarCompose {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AvatarCompose")
-            .field("caption_bytes", &self.caption_text.as_ref().map(String::len))
+            .field(
+                "caption_bytes",
+                &self.caption_text.as_ref().map(String::len),
+            )
             .finish_non_exhaustive()
     }
 }
