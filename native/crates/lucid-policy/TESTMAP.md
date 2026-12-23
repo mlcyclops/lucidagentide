@@ -165,7 +165,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## exec_policy
 
-72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).
+72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=<n>` raises the count for a local run).
 
 ## env_names
 
