@@ -15,8 +15,8 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::{
-    BELL_TIP, EMPTY_TEXT, Item, Listed, POLL_SECS, bell_label, count_text, dropdown, glyph,
-    head_text, items_of, row_meta, row_tip,
+    BELL_TIP, EMPTY_TEXT, Item, LIST_DEADLINE_SECS, Listed, POLL_SECS, bell_label, count_text,
+    dropdown, glyph, head_text, items_of, row_meta, row_tip,
 };
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
@@ -36,8 +36,13 @@ enum Ev {
         run: u64,
         reply: Result<Option<Listed>, EngineError>,
     },
-    /// An ack landed. `restore` holds the items dropped ahead of an ack the engine then refused.
-    Acked { restore: Vec<Item>, then: After },
+    /// An ack landed. For one the engine refused, `refused` says why and `restore` holds the
+    /// items dropped ahead of it.
+    Acked {
+        refused: Option<String>,
+        restore: Vec<Item>,
+        then: After,
+    },
     /// The engine refused to attach the composer to the lane: its reason.
     PromoteRefused(String),
 }
@@ -45,13 +50,16 @@ enum Ev {
 /// Shown while the last reply held no readable list.
 const UNREADABLE_TEXT: &str = "The list could not be read.";
 
-/// Whether the engine accepted an ack.
-fn accepted(reply: Result<String, EngineError>) -> bool {
-    reply
+/// Why the engine did not accept an ack, `None` when it did.
+fn ack_refusal(reply: Result<String, EngineError>) -> Option<String> {
+    let body = match reply {
+        Ok(body) => body,
+        Err(e) => return Some(e.to_string()),
+    };
+    let ok = lucid_api::parse_json(&body)
         .ok()
-        .and_then(|b| lucid_api::parse_json(&b).ok())
-        .and_then(|j| j.get("ok").and_then(Json::as_bool))
-        == Some(true)
+        .and_then(|j| j.get("ok").and_then(Json::as_bool));
+    (ok != Some(true)).then(|| "The engine's reply could not be read".to_owned())
 }
 
 /// The title-bar "Needs you" bell (P-ATTN.1, ADR-0781).
@@ -72,6 +80,8 @@ pub struct AttentionBell {
     open: bool,
     /// A list request is in flight (`loading`).
     loading: bool,
+    /// egui time the list request in flight went out.
+    asked_at: f64,
     /// egui time of the last poll.
     last_poll: Option<f64>,
     /// Window focus as of this frame, `None` while the window system does not say.
@@ -164,6 +174,7 @@ impl AttentionBell {
             return;
         }
         self.loading = true;
+        self.asked_at = ui.input(|i| i.time);
         let run = self.run;
         let inbox = Arc::clone(&self.inbox);
         let repaint = ui.ctx().clone();
@@ -203,8 +214,20 @@ impl AttentionBell {
         ctx.engine().call(
             EngineCall::post("/api/attention/ack", body.to_string()),
             Box::new(move |r| {
-                let restore = if accepted(r) { Vec::new() } else { dropped };
-                Self::push(&inbox, Ev::Acked { restore, then });
+                let refused = ack_refusal(r);
+                let restore = if refused.is_some() {
+                    dropped
+                } else {
+                    Vec::new()
+                };
+                Self::push(
+                    &inbox,
+                    Ev::Acked {
+                        refused,
+                        restore,
+                        then,
+                    },
+                );
                 repaint.request_repaint();
             }),
         );
@@ -271,9 +294,22 @@ impl AttentionBell {
                         }
                     }
                 }
-                Ev::Acked { restore, then } => {
+                Ev::Acked {
+                    refused,
+                    restore,
+                    then,
+                } => {
                     self.restore(restore);
+                    // Only what the user asked for reports back: the auto-end retries each poll.
                     if matches!(then, After::Refresh) {
+                        if let Some(why) = refused {
+                            ctx.toast(
+                                ToastOpts::new("Needs you was not cleared", why)
+                                    .tone(ToastTone::Warn)
+                                    .key("attn-ack")
+                                    .timeout(8000.0),
+                            );
+                        }
                         self.supersede();
                         self.refresh(ui, ctx);
                     }
@@ -309,6 +345,11 @@ impl AttentionBell {
         self.focused = focused;
         self.drain(ui, ctx);
         let t = ui.input(|i| i.time);
+        if self.loading && t - self.asked_at >= LIST_DEADLINE_SECS {
+            // Never answered: unknown, and a late answer is stale.
+            self.supersede();
+            self.unreadable = true;
+        }
         if came_back || self.last_poll.is_none_or(|l| t - l >= POLL_SECS) {
             self.last_poll = Some(t);
             self.refresh(ui, ctx);

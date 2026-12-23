@@ -100,7 +100,7 @@ fn security_202_to_207_card_texts_are_the_ts_texts() {
 }
 
 #[test]
-fn security_190_a_refused_or_wholly_malformed_list_is_no_list() {
+fn a_refused_or_wholly_malformed_list_is_no_list() {
     for body in [
         r#"{"ok":false,"data":{"items":[]}}"#,
         r#"{"data":{"items":[]}}"#,

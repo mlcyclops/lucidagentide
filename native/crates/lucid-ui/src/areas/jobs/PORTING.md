@@ -15,11 +15,18 @@ Most used screen first.
 | 3 | About, What's new, release notes, update card | `about.ts`, `whats_new.ts`, `release_notes.ts`, `update_card.ts` | APPA-001, SHELL-142, SHELL-146, SHELL-300 to SHELL-314 | 18 |
 | 4 | Recovery supervisor and incident notice | `recovery_supervisor.ts`, `incident_notice.ts` | WORKSPACE-628 to WORKSPACE-636, SECURITY-209 to SECURITY-212, SECURITY-218 to SECURITY-225 | 21 |
 
-Status after the chain's last PR (`port/ui-jobs-recovery`): 86 of 87 rows done, each with a test named after its row id
+Status after SEC-07 (`port/sec-07`): 84 of the 87 rows done, each with a test named after its row id
 (`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
-SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Left: SECURITY-197 (clicking
-an OS notification), Electron main process only; the native app has no OS notifier and no engine route carries
-it.
+SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Partial: SECURITY-173 (a row opens
+Fleet, promotes and acks, but the native composer cannot attach to the lane) and SECURITY-179 (the bell can end the
+viewed lane's item, but nothing calls `set_viewing_lane`). Left: SECURITY-197 (clicking an OS notification),
+Electron main process only; the native app has no OS notifier and no engine route carries it.
+
+SECURITY-181 to 190 are not among the 87. Their rules run in the engine (`attention.ts`, `attention_center.ts`,
+`attention_routes.ts`) and have no Rust copy; the bell shows their results, and its tests feed it those answers
+rather than prove the rules: the items raised by 181 to 185 and replaced, capped or dropped by 187 are listed as
+sent; 186 and 188 show nothing; for 189 (saved inbox) and 190 (UI token) the user sees the list kept and marked
+while reads fail. The OS notification 183 names is Electron main's.
 
 Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
 panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
@@ -76,6 +83,8 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Fail closed, where the TS stays silent: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
 - A refused `ack` puts the items it took off back. The TS drops them until the next poll.
 - A list asked for before an ack is dropped when it arrives after it.
+- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. The TS waits for good, which stops its polling. `ApiEngine` has no request timeout, so each hung request stays open behind it.
+- A refused Clear all or row ack toasts the engine's reason. The auto-end does not: it retries on every poll.
 - An unknown window focus does not count as focused for the auto-end (`document.hasFocus()` always answers in the TS).
 - Window focus refresh reads egui's `viewport().focused`.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.

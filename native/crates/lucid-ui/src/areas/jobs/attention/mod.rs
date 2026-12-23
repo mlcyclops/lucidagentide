@@ -23,6 +23,10 @@ use serde_json::Value as Json;
 /// How often the bell asks the engine, in seconds (`POLL_MS`), besides every window focus.
 pub const POLL_SECS: f64 = 3.0;
 
+/// A list read unanswered this long counts as failed, in seconds. `ApiEngine` sets no request
+/// timeout, and without this one hung read would stop the polling.
+pub const LIST_DEADLINE_SECS: f64 = 10.0;
+
 /// The engine-kept renderer preference holding the notification switches (`ATTENTION_PREFS_KEY`).
 pub const PREFS_KEY: &str = "lucid.attention.v1";
 

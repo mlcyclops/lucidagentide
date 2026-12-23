@@ -22,20 +22,25 @@ const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 /// 2026-10-08 14:00 UTC.
 const NOW: f64 = 1_791_468_000_000.0;
+/// The whole `prefs` object the engine's feed carries.
+const PREFS: &str = r#"{"enabled":true,"sound":false,"kinds":{"needs-approval":true,"needs-input":true,"stuck":true,"done":true}}"#;
 
 const THREE: &str = r#"{"ok":true,"data":{"items":[
- {"seq":3,"lane_id":"l3","lane_name":"Release notes writer","kind":"needs-approval","at":1791467990000},
- {"seq":2,"lane_id":"l2","lane_name":"Dependency auditor with a remarkably long agent name that never ends","kind":"stuck","at":1791467700000},
- {"seq":1,"lane_id":"l1","lane_name":"Triage","kind":"done","at":1791460800000}],
- "unread":3,"epoch":"e","viewing":null,"prefs":{}}}"#;
-const NONE: &str =
-    r#"{"ok":true,"data":{"items":[],"unread":0,"epoch":"e","viewing":null,"prefs":{}}}"#;
-const REFUSED: &str = r#"{"ok":false,"error":"forbidden"}"#;
+ {"seq":3,"lane_id":"l3","lane_name":"Release notes writer","kind":"needs-approval","at":1791467990000,"notify":true},
+ {"seq":2,"lane_id":"l2","lane_name":"Dependency auditor with a remarkably long agent name that never ends","kind":"stuck","at":1791467700000,"notify":true},
+ {"seq":1,"lane_id":"l1","lane_name":"Triage","kind":"done","at":1791460800000,"notify":true}],
+ "unread":3,"epoch":"e","viewing":null,"prefs":{"enabled":true,"sound":false,"kinds":{"needs-approval":true,"needs-input":true,"stuck":true,"done":true}}}}"#;
+const NONE: &str = r#"{"ok":true,"data":{"items":[],"unread":0,"epoch":"e","viewing":null,"prefs":{"enabled":true,"sound":false,"kinds":{"needs-approval":true,"needs-input":true,"stuck":true,"done":true}}}}"#;
 const ACK: &str = r#"{"ok":true,"data":{"acked":1,"unread":0}}"#;
 const PROMOTE_OK: &str = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l3"}}}"#;
 const PROMOTE_NO: &str = r#"{"ok":true,"data":{"ok":false,"reason":"This agent is still starting and has no session yet. Open it once it reports its first status."}}"#;
 
 type Call = (String, String, Option<String>);
+
+/// The engine's 403 as `ApiEngine` delivers it.
+fn forbidden() -> EngineError {
+    EngineError::Failed("HTTP 403: forbidden".into())
+}
 
 /// Replies per path; the attention list follows `list`, which a test may change.
 #[derive(Clone, Default)]
@@ -81,14 +86,14 @@ impl Engine for FakeEngine {
         }
         let body = match (m, call.path.as_str()) {
             ("GET", "/api/attention?names=app") if *lock(&self.refuse_list) => {
-                return reply(Err(EngineError::Failed("forbidden".into())));
+                return reply(Err(forbidden()));
             }
             ("GET", "/api/attention?names=app") if *lock(&self.hold_lists) => {
                 lock(&self.held).push(reply);
                 return;
             }
             ("GET", "/api/attention?names=app") => lock(&self.list).clone(),
-            ("POST", "/api/attention/ack") if self.refuse_acks => REFUSED.into(),
+            ("POST", "/api/attention/ack") if self.refuse_acks => return reply(Err(forbidden())),
             ("POST", "/api/attention/ack") => {
                 if call.body.as_deref() == Some(r#"{"all":true}"#) {
                     *lock(&self.list) = NONE.into();
@@ -219,7 +224,7 @@ fn security_165_166_bell_hidden_with_nothing_open_shown_with_items() {
 fn security_167_badge_caps_at_99() {
     let rows: Vec<String> = (0..120)
         .map(|i| {
-            format!(r#"{{"seq":{i},"lane_id":"l{i}","lane_name":"A{i}","kind":"done","at":{NOW}}}"#)
+            format!(r#"{{"seq":{i},"lane_id":"l{i}","lane_name":"A{i}","kind":"done","at":{NOW},"notify":true}}"#)
         })
         .collect();
     let body = format!(r#"{{"ok":true,"data":{{"items":[{}]}}}}"#, rows.join(","));
@@ -446,6 +451,7 @@ fn security_179_a_refused_ack_of_the_viewed_agent_keeps_its_item() {
     h.run_steps(14);
     assert!(lane_acks(&h, "l2") > 0);
     h.get_by_role_and_label(Role::Button, "Needs you: 3 open");
+    assert!(h.state().toasts.is_empty(), "{:?}", h.state().toasts);
 }
 
 #[test]
@@ -570,12 +576,12 @@ fn set_list(h: &Harness<'static, State>, body: &str) {
 fn one(seq: u32, kind: &str) -> String {
     let notify = kind != "failed";
     format!(
-        r#"{{"ok":true,"data":{{"items":[{{"seq":{seq},"lane_id":"l1","lane_name":"Triage","kind":"{kind}","at":{NOW},"notify":{notify}}}],"unread":1,"epoch":"e","viewing":null,"prefs":{{}}}}}}"#
+        r#"{{"ok":true,"data":{{"items":[{{"seq":{seq},"lane_id":"l1","lane_name":"Triage","kind":"{kind}","at":{NOW},"notify":{notify}}}],"unread":1,"epoch":"e","viewing":null,"prefs":{PREFS}}}}}"#
     )
 }
 
 #[test]
-fn security_181_an_agent_needing_approval_raises_one_item() {
+fn bell_shows_one_approval_item_however_often_it_is_read() {
     let mut h = harness(NONE);
     set_list(&h, &one(1, "needs-approval"));
     poll(&mut h);
@@ -588,7 +594,7 @@ fn security_181_an_agent_needing_approval_raises_one_item() {
 }
 
 #[test]
-fn security_182_to_187_the_open_dropdown_follows_the_engines_item_for_the_agent() {
+fn bell_open_dropdown_follows_the_item_the_engine_sends() {
     let mut h = harness(&one(1, "needs-approval"));
     h.get_by_label("Needs you: 1 open").click();
     h.run();
@@ -618,12 +624,12 @@ fn security_182_to_187_the_open_dropdown_follows_the_engines_item_for_the_agent(
 }
 
 #[test]
-fn security_187_fifty_items_scroll_and_keyboard_focus_stays_in_view() {
+fn bell_fifty_items_scroll_and_keyboard_focus_stays_in_view() {
     let rows: Vec<String> = (0..50)
         .rev()
         .map(|i| {
             format!(
-                r#"{{"seq":{i},"lane_id":"l{i}","lane_name":"Agent {i:02}","kind":"done","at":{NOW}}}"#
+                r#"{{"seq":{i},"lane_id":"l{i}","lane_name":"Agent {i:02}","kind":"done","at":{NOW},"notify":true}}"#
             )
         })
         .collect();
@@ -641,7 +647,7 @@ fn security_187_fifty_items_scroll_and_keyboard_focus_stays_in_view() {
 }
 
 #[test]
-fn security_189_items_outlive_an_engine_restart() {
+fn bell_keeps_its_list_while_reads_are_refused() {
     let mut h = harness(THREE);
     *lock(&h.state().engine.refuse_list) = true;
     poll(&mut h);
@@ -656,7 +662,7 @@ fn security_189_items_outlive_an_engine_restart() {
 }
 
 #[test]
-fn security_190_a_refused_first_read_is_unknown_not_clear() {
+fn bell_refused_first_read_is_unknown_not_clear() {
     let e = engine(THREE);
     *lock(&e.refuse_list) = true;
     let mut h = harness_with(e, None, "lucid-dark", WIDE);
@@ -670,10 +676,16 @@ fn security_190_a_refused_first_read_is_unknown_not_clear() {
 }
 
 #[test]
-fn security_190_a_refused_or_malformed_answer_does_not_empty_the_bell() {
+fn bell_refused_or_malformed_answer_does_not_empty_it() {
     let mut h = harness(THREE);
+    *lock(&h.state().engine.refuse_list) = true;
+    poll(&mut h);
+    h.get_by_role_and_label(
+        Role::Button,
+        "Needs you: 3 open, the list could not be read",
+    );
+    *lock(&h.state().engine.refuse_list) = false;
     for body in [
-        REFUSED,
         "{not json",
         r#"{"ok":true,"data":{"items":[{"lane_id":7}]}}"#,
     ] {
@@ -723,6 +735,67 @@ fn security_178_a_list_asked_for_before_an_ack_is_dropped() {
     stale(Ok(THREE.to_owned()));
     h.run();
     h.get_by_label("all clear");
+}
+
+fn list_reads(h: &Harness<'static, State>) -> usize {
+    h.state()
+        .calls()
+        .iter()
+        .filter(|c| c.1 == "/api/attention?names=app")
+        .count()
+}
+
+/// Past the list deadline (15 s of frames).
+fn outwait(h: &mut Harness<'static, State>) {
+    h.run_steps(60);
+}
+
+#[test]
+fn bell_first_read_that_never_answers_is_unknown_and_asked_again() {
+    let e = engine(THREE);
+    *lock(&e.hold_lists) = true;
+    let mut h = harness_with(e, None, "lucid-dark", WIDE);
+    assert!(h.query_by_label_contains("Needs you").is_none(), "pending");
+    outwait(&mut h);
+    h.get_by_role_and_label(Role::Button, "Needs you: the list could not be read");
+    assert!(list_reads(&h) > 1, "polling goes on");
+    *lock(&h.state().engine.hold_lists) = false;
+    outwait(&mut h);
+    h.get_by_role_and_label(Role::Button, "Needs you: 3 open");
+}
+
+#[test]
+fn bell_later_read_that_never_answers_marks_the_list_and_a_late_answer_is_dropped() {
+    let mut h = harness(THREE);
+    *lock(&h.state().engine.hold_lists) = true;
+    outwait(&mut h);
+    h.get_by_role_and_label(
+        Role::Button,
+        "Needs you: 3 open, the list could not be read",
+    );
+    let late = lock(&h.state().engine.held).remove(0);
+    late(Ok(NONE.to_owned()));
+    h.run_steps(2);
+    h.get_by_role_and_label(
+        Role::Button,
+        "Needs you: 3 open, the list could not be read",
+    );
+}
+
+#[test]
+fn security_174_a_refused_ack_says_why() {
+    let mut e = engine(THREE);
+    e.refuse_acks = true;
+    let mut h = harness_with(e, None, "lucid-dark", WIDE);
+    open_menu(&mut h);
+    h.get_by_label("Clear all").click();
+    h.run();
+    let t = &h.state().toasts;
+    assert!(
+        t.iter()
+            .any(|t| t.title == "Needs you was not cleared" && t.desc.contains("HTTP 403")),
+        "{t:?}"
+    );
 }
 
 /// The painted texts and where each is, back to front.
@@ -1002,7 +1075,7 @@ fn security_175_arrows_from_clear_all_return_to_the_rows() {
 #[test]
 fn security_165_an_agent_name_cut_mid_emoji_does_not_hide_the_list() {
     let h = harness(
-        r#"{"ok":true,"data":{"items":[{"seq":1,"lane_id":"l1","lane_name":"Triage \ud83d","kind":"needs-approval","at":1791467990000}]}}"#,
+        r#"{"ok":true,"data":{"items":[{"seq":1,"lane_id":"l1","lane_name":"Triage \ud83d","kind":"needs-approval","at":1791467990000,"notify":true}]}}"#,
     );
     h.get_by_role_and_label(Role::Button, "Needs you: 1 open");
 }

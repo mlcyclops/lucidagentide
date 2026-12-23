@@ -20,12 +20,12 @@ const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const NOW: f64 = 1_791_468_000_000.0;
 
 const FIVE: &str = r#"{"ok":true,"data":{"items":[
- {"seq":5,"lane_id":"l5","lane_name":"Release notes writer","kind":"needs-approval","at":1791467990000},
- {"seq":4,"lane_id":"l4","lane_name":"Docs checker","kind":"needs-input","at":1791467900000},
- {"seq":3,"lane_id":"l3","lane_name":"Dependency auditor with a remarkably long agent name that never ends","kind":"stuck","at":1791467700000},
- {"seq":2,"lane_id":"l2","lane_name":"Triage","kind":"done","at":1791460800000},
- {"seq":1,"lane_id":"l1","lane_name":"Nightly build","kind":"failed","at":1791300000000}],
- "unread":5,"epoch":"e","viewing":null,"prefs":{}}}"#;
+ {"seq":5,"lane_id":"l5","lane_name":"Release notes writer","kind":"needs-approval","at":1791467990000,"notify":true},
+ {"seq":4,"lane_id":"l4","lane_name":"Docs checker","kind":"needs-input","at":1791467900000,"notify":true},
+ {"seq":3,"lane_id":"l3","lane_name":"Dependency auditor with a remarkably long agent name that never ends","kind":"stuck","at":1791467700000,"notify":true},
+ {"seq":2,"lane_id":"l2","lane_name":"Triage","kind":"done","at":1791460800000,"notify":true},
+ {"seq":1,"lane_id":"l1","lane_name":"Nightly build","kind":"failed","at":1791300000000,"notify":true}],
+ "unread":5,"epoch":"e","viewing":null,"prefs":{"enabled":true,"sound":false,"kinds":{"needs-approval":true,"needs-input":true,"stuck":true,"done":true}}}}"#;
 
 #[derive(Debug)]
 struct Five;
