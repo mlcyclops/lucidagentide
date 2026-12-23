@@ -322,7 +322,7 @@ describe.skipIf(WIN)("Point at from a folder that is a link to a moved folder", 
 
 describe("the folders under /private that stand for /tmp", () => {
   const home = "/home/me", temp = "/home/me/t", clones = "/home/me/.omp/lucid-workspaces";
-  test("a folder under /private/tmp is the user's, as one under /tmp is", () => {
+  test.skipIf(WIN)("a folder under /private/tmp is the user's, as one under /tmp is", () => {
     expect(unsafeFolder("/private/tmp/work", ["/private"], home, temp, clones)).toBeNull();
   });
   test("the rest of /private stays protected", () => {
@@ -769,7 +769,7 @@ describe("a repository that names its work folder by a full path", () => {
     writeFileSync(join(from, "sub", ".git", "config"), `[core]\n\tbare = false\n\tworktree = ${join(from, "sub")}\n`);
     const res = await new FolderChanges().run({ from, to: join(r, "copy"), mode: "copy", rewrite: false }, memDeps().deps);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toContain(join(from, "sub"));
+    if (!res.ok) expect(res.error).toContain(realpathSync.native(join(from, "sub")));
     expect(existsSync(join(r, "copy"))).toBe(false);
   });
 });
