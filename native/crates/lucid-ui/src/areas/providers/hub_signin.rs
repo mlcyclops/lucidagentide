@@ -173,9 +173,9 @@ pub const ASKSAGE_ADD_KEY: &str =
 /// its palette token (green to 50%, amber to 90%, red above).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Usage {
-    /// "<used> / <limit>".
+    /// `<used> / <limit>`.
     pub value: String,
-    /// "<pct>% used · <n> left".
+    /// `<pct>% used · <n> left`.
     pub line: String,
     /// 0 to 1.
     pub frac: f32,
