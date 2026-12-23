@@ -19,7 +19,7 @@ type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
 
 /// Where a read stands. Every card draws all four honestly.
 #[derive(Clone, PartialEq, Default)]
-pub(super) enum Load {
+pub(crate) enum Load {
     /// Not asked yet.
     #[default]
     Idle,
@@ -70,7 +70,7 @@ fn take(slot: &Slot) -> Option<Load> {
 
 /// One GET route a card reads, fetched the first time it is shown and again on [`Fetch::reload`].
 #[derive(Default)]
-pub(super) struct Fetch {
+pub(crate) struct Fetch {
     path: &'static str,
     slot: Option<Slot>,
     state: Load,
@@ -78,7 +78,7 @@ pub(super) struct Fetch {
 
 impl Fetch {
     /// A fetch of `path` (not started).
-    pub(super) fn new(path: &'static str) -> Self {
+    pub(crate) fn new(path: &'static str) -> Self {
         Self {
             path,
             slot: None,
@@ -88,7 +88,7 @@ impl Fetch {
 
     /// Starts the call if it never ran, lands a reply if one came, and returns the state.
     /// The previous value stays shown while a reload is in flight (`hydrateSettings`).
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
+    pub(crate) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
         if self.state == Load::Idle && self.slot.is_none() {
             self.state = Load::Loading;
             self.slot = Some(start(ctx, EngineCall::get(self.path)));
@@ -103,24 +103,24 @@ impl Fetch {
     }
 
     /// The current state without polling.
-    pub(super) fn state(&self) -> &Load {
+    pub(crate) fn state(&self) -> &Load {
         &self.state
     }
 
     /// Takes `value` as the current reply (a POST answered with the new state), dropping any read
     /// in flight.
-    pub(super) fn set(&mut self, value: Value) {
+    pub(crate) fn set(&mut self, value: Value) {
         self.state = Load::Ready(value);
         self.slot = None;
     }
 
     /// Whether a read is in flight (the value shown may be old).
-    pub(super) fn pending(&self) -> bool {
+    pub(crate) fn pending(&self) -> bool {
         self.slot.is_some()
     }
 
     /// Asks again; the old value stays until the new one lands.
-    pub(super) fn reload(&mut self, ctx: &AreaCtx<'_>) {
+    pub(crate) fn reload(&mut self, ctx: &AreaCtx<'_>) {
         if self.state == Load::Idle {
             self.state = Load::Loading;
         }
@@ -140,7 +140,7 @@ impl fmt::Debug for Fetch {
 
 /// A one-shot action (POST or DELETE). [`Call::poll`] returns its result once.
 #[derive(Default)]
-pub(super) struct Call {
+pub(crate) struct Call {
     slot: Option<Slot>,
 }
 
@@ -152,17 +152,17 @@ impl fmt::Debug for Call {
 
 impl Call {
     /// Sends `call`, replacing any action still in flight.
-    pub(super) fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
+    pub(crate) fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
         self.slot = Some(start(ctx, call));
     }
 
     /// Whether an action is in flight (its button shows busy and stays disabled).
-    pub(super) fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.slot.is_some()
     }
 
     /// The result, once: `Ok(reply)` or `Err(message to show)`.
-    pub(super) fn poll(&mut self) -> Option<Result<Value, String>> {
+    pub(crate) fn poll(&mut self) -> Option<Result<Value, String>> {
         let l = take(self.slot.as_ref()?)?;
         self.slot = None;
         Some(match l {
@@ -174,7 +174,7 @@ impl Call {
 }
 
 /// Draws the loading and error states every card shares; returns the value when ready.
-pub(super) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
+pub(crate) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
     match load {
         Load::Ready(v) => Some(v),
         Load::Idle | Load::Loading => {
@@ -193,17 +193,17 @@ pub(super) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
 }
 
 /// `v[key]` as a string, or "".
-pub(super) fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
 /// `v[key]` as a bool, or false.
-pub(super) fn b(v: &Value, key: &str) -> bool {
+pub(crate) fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// `v[key]` as an array, or empty.
-pub(super) fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
