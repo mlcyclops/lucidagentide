@@ -14,6 +14,7 @@ use lucid_models::local_providers::{
 };
 use lucid_models::local_providers_runtime::*;
 use lucid_policy::network_whitelist::{AuthKind, EntryKind, NetZone, TrustScope, load_whitelist};
+use lucid_policy::resolved::Resolver;
 use serde_json::Value;
 
 struct Dir(PathBuf);
@@ -254,7 +255,7 @@ fn ts_local_providers_runtime_an_endpoint_files_reasoning_and_compat_reach_model
 
 #[test]
 fn ts_local_providers_runtime_builds_a_stable_ip_entry_bound_to_the_vault() {
-    let e = local_provider_egress_entry(&def(), 1_700_000_000_000.0).expect("entry");
+    let e = local_provider_egress_entry(&def(), 1_700_000_000_000.0, None).expect("entry");
     assert_eq!(e.id, "lp_dgx1");
     assert_eq!(e.kind, EntryKind::Ip);
     assert_eq!(e.pattern, "10.20.30.40");
@@ -271,8 +272,8 @@ fn ts_local_providers_runtime_disabled_has_no_entry_and_open_has_no_auth() {
         enabled: false,
         ..def()
     };
-    assert_eq!(local_provider_egress_entry(&disabled, 1.0), None);
-    let entry = local_provider_egress_entry(&open_def(), 1.0).expect("entry");
+    assert_eq!(local_provider_egress_entry(&disabled, 1.0, None), None);
+    let entry = local_provider_egress_entry(&open_def(), 1.0, None).expect("entry");
     assert_eq!(entry.auth, None);
 }
 
@@ -350,8 +351,8 @@ fn local_providers_runtime_registering_twice_keeps_one_entry_per_provider() {
     let dir = Dir::new();
     let file = dir.0.join("lucid-whitelist.json");
     let defs = [def()];
-    assert_eq!(register_local_provider_egress(&defs, 1.0, &file), 1);
-    assert_eq!(register_local_provider_egress(&defs, 2.0, &file), 1);
+    assert_eq!(register(&defs, 1.0, &file), 1);
+    assert_eq!(register(&defs, 2.0, &file), 1);
     let store = load_whitelist(&file);
     assert_eq!(store.entries.len(), 1);
     assert_eq!(store.entries[0].added_at, Some(2.0));
@@ -360,7 +361,7 @@ fn local_providers_runtime_registering_twice_keeps_one_entry_per_provider() {
         ..def()
     }];
     let other = dir.0.join("none.json");
-    assert_eq!(register_local_provider_egress(&off, 1.0, &other), 0);
+    assert_eq!(register(&off, 1.0, &other), 0);
     assert!(!other.exists());
 }
 
@@ -410,11 +411,11 @@ fn local_providers_runtime_two_launches_at_once_both_keep_their_whitelist_entrie
     let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < end {
         let _ = fs::remove_file(&file);
-        register_local_provider_egress(&[named("mine")], 1.0, &file);
+        register(&[named("mine")], 1.0, &file);
         std::thread::scope(|scope| {
             for id in ["one", "two"] {
                 let (def, file) = (named(id), &file);
-                scope.spawn(move || register_local_provider_egress(&[def], 1.0, file));
+                scope.spawn(move || register(&[def], 1.0, file));
             }
         });
         let mut ids: Vec<String> = load_whitelist(&file)
@@ -430,4 +431,66 @@ fn local_providers_runtime_two_launches_at_once_both_keep_their_whitelist_entrie
         1,
         "no temp file is left"
     );
+}
+
+/// The registration with a resolver that knows no name.
+fn register(defs: &[LocalProviderDef], now: f64, file: &std::path::Path) -> usize {
+    register_with(defs, now, file, &no_names())
+}
+
+fn register_with(
+    defs: &[LocalProviderDef],
+    now: f64,
+    file: &std::path::Path,
+    resolve: &Resolver,
+) -> usize {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(register_local_provider_egress(defs, now, file, resolve))
+}
+
+fn no_names() -> Resolver {
+    std::sync::Arc::new(|_| Box::pin(async { Err(std::io::ErrorKind::NotFound.into()) }))
+}
+
+fn at(address: &'static str) -> Resolver {
+    std::sync::Arc::new(move |_| {
+        let found = std::net::SocketAddr::new(address.parse().expect("address"), 0);
+        Box::pin(async move { Ok(vec![found]) })
+    })
+}
+
+#[test]
+fn local_providers_runtime_a_server_typed_by_name_gets_the_marks_of_where_it_is_now() {
+    let gpu = LocalProviderDef {
+        base_url: "http://gpu.corp.example:8000/v1".into(),
+        ..def()
+    };
+    let dir = Dir::new();
+    let file = dir.0.join("lucid-whitelist.json");
+    let marks = || {
+        let e = load_whitelist(&file).entries.remove(0);
+        (e.local_address, e.loopback_address)
+    };
+    for (now, address, want) in [
+        (1.0, "10.1.2.3", (Some(true), None)),
+        (2.0, "127.0.0.1", (None, Some(true))),
+        (3.0, "93.184.215.14", (None, None)),
+        (4.0, "10.1.2.3", (Some(true), None)),
+    ] {
+        assert_eq!(register_with(&[gpu.clone()], now, &file, &at(address)), 1);
+        assert_eq!(marks(), want, "{address}");
+    }
+    // A name that cannot be looked up at a later start keeps what the entry has.
+    assert_eq!(register(&[gpu.clone()], 5.0, &file), 1);
+    assert_eq!(marks(), (Some(true), None));
+    // An address typed as is needs no lookup.
+    let literal = LocalProviderDef {
+        base_url: "http://127.0.0.1:8000/v1".into(),
+        ..def()
+    };
+    assert_eq!(register(&[literal], 6.0, &file), 1);
+    assert_eq!(marks(), (None, Some(true)));
 }

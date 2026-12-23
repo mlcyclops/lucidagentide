@@ -23,7 +23,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 | model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
 | acp | desktop/acp.ts | 4289e6ee1ec6b2fc6332e674e16313a93cd63899 |
 | engine_discovery | desktop/engine_discovery.ts | d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220 |
-| local_providers_runtime | desktop/local_providers_runtime.ts | 16d40363bff4139c30cdb06fe35c12773dae24ab |
+| local_providers_runtime | desktop/local_providers_runtime.ts | edf2e9e1bb270482c2698330348e7a2edc61bc1e |
 | omp_bin | desktop/omp_bin.ts | 0fff62d17072b1a49e4463de05d98d67b0b1c456 |
 | result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
 | result_window_overlay | desktop/result_window_overlay.ts | e33970d78339a8475929ca93605e4d955fe860e0 |
@@ -418,7 +418,7 @@ Deliberate differences, all stricter:
 
 Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
 
-## local_providers_runtime (desktop/local_providers_runtime.ts 16d40363bff4139c30cdb06fe35c12773dae24ab)
+## local_providers_runtime (desktop/local_providers_runtime.ts edf2e9e1bb270482c2698330348e7a2edc61bc1e)
 
 Rust: `src/local_providers_runtime.rs`, `tests/ts_local_providers_runtime.rs` (all 10 TS cases, plus 5 characterization), differential `diff/cases_local_providers_runtime.ts` (merge 192, materialize 24, egress entry 8). Two TS cases build their defs with `draftFromForm` (renderer) and `planModelEndpointAdd` (model_endpoints.ts), neither ported; the Rust tests inline the defs, and the "Add never attests an enclave" assertion stays in TS.
 
@@ -432,7 +432,7 @@ Deliberate differences:
 - Two launches at once in one process take turns over the read, the merge and both writes. Another process is not kept out, kept as in the original.
 - Stricter than the original: both files are replaced by temp file and rename, mode 0600. A symlinked file is written at its target. A dangling link is replaced by a file.
 
-`register_local_provider_egress` goes through `lucid_policy::network_whitelist::update_whitelist`, which holds one lock over the load, the change and the save.
+`register_local_provider_egress` goes through `lucid_policy::network_whitelist::update_whitelist`, which holds the lock of the file over the load, the change and the save. It follows e41333d41 (ADR-0857): it looks each endpoint up with the resolver handed to it (`provider_addresses`) and marks the entry when the address is on the local network or this machine (`local_providers_runtime_a_server_typed_by_name_gets_the_marks_of_where_it_is_now`).
 
 Kept as in the original: how `register_local_provider_egress` reads the whitelist and the id list, unreadable files included.
 
