@@ -107,7 +107,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request and 20s cap: lead) |
 | Startup recovery from an unclean run | `desktop/main.ts:296-346` | `reaper::plan_leftovers`, `stop_processes`, `SystemProcesses` (incident: incident owner) |
 | `roleOf`, `strictDescendants`, `planLeftovers` | `leftover_reaper.ts:75`, `:111`, `:133` | `reaper::role_of`, `strict_descendants`, `plan_leftovers` |
-| `processListSpec`, `parseProcessList`, `listProcesses` | `leftover_reaper.ts:190`, `:210`, `:250` | `reaper::process_list_spec`, `parse_process_list`, `SystemProcesses::list` |
+| `processListSpec`, `parseProcessList`, `listProcesses` | `leftover_reaper.ts:190`, `:210`, `:250` | `reaper::process_list_spec`, `parse_process_list`, `SystemProcesses::list` (on Windows from the system itself, `lucid_base::windows_processes`, not through PowerShell) |
 | `taskkillArgs`, `stopProcesses` (TERM, 3s grace, KILL, survivors by pid + start) | `leftover_reaper.ts:270`, `:298` | `reaper::taskkill_args`, `stop_processes`, `ProcessOps` |
 | `system32Exe`, `powershellExe` | `exe_path.ts:87`, `:93` | `engine::system32_exe`, `powershell_exe` |
 | Parent watchdog config and liveness rule (engine side) | `parent_watch.ts:42`, `:63` | `parent_watch::parent_watch_config`, `parent_alive` |
