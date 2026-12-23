@@ -6,7 +6,8 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `O_NONBLOCK`, so opening a planted FIFO returns at once instead of waiting for a writer. It has
 /// no effect on a regular file. std does not export the constant.
@@ -57,22 +58,14 @@ pub(crate) fn read_text(path: &Path, cap: u64) -> io::Result<String> {
 
 /// Replace `path` with `data` through a fresh temp file and a rename, so a reader sees the old file
 /// or the new one. The temp file is created exclusively (a planted link is never followed) with mode
-/// 0600. `share` runs on the open handle before the rename. A failure leaves no temp file.
+/// 0600. `share` runs on the open handle before the rename. A failure leaves no temp file. Two
+/// threads may replace one file at once: the last rename wins.
 pub(crate) fn replace_file(
     path: &Path,
     data: &[u8],
     share: impl FnOnce(&File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".tmp-{}", std::process::id()));
-    let tmp = std::path::PathBuf::from(name);
-    // A leftover from a crashed write of this pid; absent is the normal case.
-    let _ = fs::remove_file(&tmp);
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&tmp)?;
+    let (tmp, mut file) = create_beside(path)?;
     let result = file
         .write_all(data)
         .and_then(|()| share(&file))
@@ -85,4 +78,24 @@ pub(crate) fn replace_file(
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// A new file next to `path`, under a name no other write uses.
+fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        name.push(format!(".tmp-{}-{n}", std::process::id()));
+        let tmp = PathBuf::from(name);
+        match options.open(&tmp) {
+            // Left by a crashed process that had this pid.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            opened => return Ok((tmp, opened?)),
+        }
+    }
 }

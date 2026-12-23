@@ -310,3 +310,30 @@ fn ts_result_window_human_bytes() {
         assert_eq!(human_bytes(n), text, "{n}");
     }
 }
+
+#[test]
+fn result_window_two_spawns_writing_one_overlay_at_once_both_succeed() {
+    let dir = std::env::temp_dir().join(format!("lucid-rw-race-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("temp dir");
+    let path = dir.join("overlay.yml");
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..200)
+                        .filter_map(|_| write_result_window_overlay(&path, None).err())
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .flat_map(|w| w.join().expect("writer"))
+            .collect()
+    });
+    let left = std::fs::read_dir(&dir).expect("folder").count();
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(left, 1, "no temp file is left");
+}

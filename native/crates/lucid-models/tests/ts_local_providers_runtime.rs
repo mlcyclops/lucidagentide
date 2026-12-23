@@ -363,3 +363,38 @@ fn local_providers_runtime_registering_twice_keeps_one_entry_per_provider() {
     assert_eq!(register_local_provider_egress(&off, 1.0, &other), 0);
     assert!(!other.exists());
 }
+
+#[test]
+fn local_providers_runtime_two_launches_at_once_both_write_and_the_id_list_names_what_is_in_the_file()
+ {
+    let dir = Dir::new();
+    fs::write(dir.yaml(), r#"{"providers":{"mine":{}}}"#).expect("seed");
+    let list = dir.0.join(".lucid-local-managed.json");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        std::thread::scope(|scope| {
+            for name in ["one", "two"] {
+                let yaml = dir.yaml();
+                scope.spawn(move || {
+                    let mine = LocalProviderDef {
+                        omp_provider: name.into(),
+                        ..open_def()
+                    };
+                    let r = materialize_local_providers(&[mine], |_| None, &yaml);
+                    assert_eq!(r.write_reason, None, "{name}");
+                });
+            }
+        });
+        let file: Value = serde_json::from_str(&written(&dir.yaml())).expect("models.yml");
+        let ids: Vec<String> = serde_json::from_str(&written(&list)).expect("id list");
+        let found: Vec<&String> = file["providers"]
+            .as_object()
+            .expect("providers")
+            .keys()
+            .collect();
+        assert_eq!(found, [&"mine".to_owned(), &ids[0]], "{ids:?}");
+        assert_eq!(ids.len(), 1);
+    }
+    let left = fs::read_dir(&dir.0).expect("folder").count();
+    assert_eq!(left, 2, "no temp file is left");
+}

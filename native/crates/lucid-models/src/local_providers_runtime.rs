@@ -14,6 +14,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use lucid_policy::network_whitelist::{
     AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, load_whitelist,
@@ -26,6 +27,10 @@ use crate::local_providers::{
     to_omp_runtime_overlay,
 };
 use crate::{fsio, js};
+
+/// `models.yml` and the id list are read, merged and written as one step, or two launches at once
+/// each drop the other's result. Another process is not kept out, as in TS.
+static ONE_LAUNCH: Mutex<()> = Mutex::new(());
 
 /// Largest `models.yml` or id list read; a larger one is left alone.
 const FILE_CAP: u64 = 16 * 1024 * 1024;
@@ -202,11 +207,6 @@ pub fn materialize_local_providers(
     mut read_secret: impl FnMut(&str) -> Option<String>,
     models_yaml: &Path,
 ) -> MaterializeResult {
-    let managed_path = managed_ids_path(models_yaml);
-    let managed = read_managed_ids(&managed_path);
-    if defs.is_empty() && managed.is_empty() {
-        return MaterializeResult::default();
-    }
     let mut secrets = BTreeMap::new();
     for def in defs {
         let Some(vault_ref) = def.vault_ref.as_deref().filter(|r| !r.is_empty()) else {
@@ -222,6 +222,12 @@ pub fn materialize_local_providers(
     }
     let available: BTreeSet<String> = secrets.keys().cloned().collect();
     let runtime = to_omp_runtime_overlay(defs, &available);
+    let _one = ONE_LAUNCH.lock().unwrap_or_else(PoisonError::into_inner);
+    let managed_path = managed_ids_path(models_yaml);
+    let managed = read_managed_ids(&managed_path);
+    if defs.is_empty() && managed.is_empty() {
+        return MaterializeResult::default();
+    }
     let written = read_existing(models_yaml)
         .map_err(|e| format!("cannot read the existing models.yml ({e}); refusing to overwrite"))
         .and_then(|text| {
