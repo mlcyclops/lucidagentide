@@ -253,8 +253,11 @@ impl Area for RepoGitArea {
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => self.refresh(),
-            // The conversation handles these; the session list does not change.
-            ShellEvent::Recovery(_) => {}
+            // The conversation and the Editor handle these; the session list does not change.
+            ShellEvent::Recovery(_)
+            | ShellEvent::OpenInIde { .. }
+            | ShellEvent::SendToChat(_)
+            | ShellEvent::RightSurfaceOpened => {}
         }
     }
 }
