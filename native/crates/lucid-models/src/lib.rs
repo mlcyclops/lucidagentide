@@ -20,3 +20,5 @@ pub mod market_config;
 pub mod model_pricing;
 /// Model roles overlay (port of `desktop/model_roles.ts`).
 pub mod model_roles;
+/// Which omp binary to run (port of `desktop/omp_bin.ts`).
+pub mod omp_bin;

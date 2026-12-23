@@ -22,6 +22,10 @@ mod market_config;
 mod model_pricing;
 #[path = "differential/model_roles.rs"]
 mod model_roles;
+// The fixture records POSIX paths.
+#[cfg(not(windows))]
+#[path = "differential/omp_bin.rs"]
+mod omp_bin;
 
 fn fixture() -> Value {
     let p = concat!(
@@ -74,4 +78,10 @@ fn diff_model_pricing() {
 #[test]
 fn diff_model_roles() {
     model_roles::run(&fixture()["model_roles"]);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn diff_omp_bin() {
+    omp_bin::run(&fixture()["omp_bin"]);
 }

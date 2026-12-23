@@ -360,3 +360,20 @@ Fixture key `local_providers`, one entry per exported fn plus `HostConfirmRequir
 - Overlay label `ompProvider || id`; duplicate check keyed on ompProvider; config overlay checks basic BEFORE runnable, runtime overlay checks enabled, validate, then basic. Empty-string secret counts as no secret. headerName " authorization " (trimmed, case-insensitive) goes to apiKey.
 - HostConfirmRequired message: vaultRef "" renders "(none)"; empty reasons leaves a trailing ": ".
 
+
+## omp_bin (desktop/omp_bin.ts 0fff62d17072b1a49e4463de05d98d67b0b1c456)
+
+Rust: `src/omp_bin.rs`, `tests/ts_omp_bin.rs` (31 ported, 1 characterization), differential `diff/cases_omp_bin.ts` (verdict table, candidate order, resolution, message matcher, report; off Windows only).
+
+| TS | Rust |
+| --- | --- |
+| `OmpCandidateInput.pathBin` string / null / undefined | `PathOmp::At` / `Missing` / `Lookup` |
+| injected `join` | `std::path` join (node:path follows the host the same way) |
+| `OmpRunProbe` returning `boolean \| "timeout"`, or throwing | `FnMut(&str) -> ProbeVerdict`; a probe cannot throw |
+| `proven` + `indeterminate` | `OmpProof` |
+| `bunProbeVerdict`, `nodeProbeVerdict` | `probe_verdict(ProbeOutcome)` |
+| `resolveOmpBinAsync` | none: it exists for the JS event loop and decides identically |
+
+Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no async twin), the "truthy non-boolean probe" case (unrepresentable), and the 6 `runtime.ts cannot go back to existence` cases, which read `desktop/runtime.ts` source. The actual `--version` spawn lives in the TS callers (acp_backend.ts, agent_run.ts, dev.ts) and is not part of this module.
+
+Preserved quirks: an empty or relative `home` gives a relative `.bun/bin/omp` candidate, as node's `join` does. A caller must pass the real home folder (on Windows: USERPROFILE), never an empty default, because the engine spawns the result with the agent's workspace as working folder. `env_bin` and `installed` are not required to be absolute.

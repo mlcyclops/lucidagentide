@@ -18529,5 +18529,1720 @@
     "out": "# Written by LUCID at every omp spawn (P-MODEL.8). Do not edit: the session's chat model decides it.\nmodelRoles:\n  slow: \" \"\n  plan: \" \"\n  task: \" \"\nretry:\n  fallbackChains:\n    slow: [\"@default\"]\n    plan: [\"@default\"]\n    task: [\"@default\"]\n"
    }
   ]
+ },
+ "omp_bin": {
+  "omp_candidates": [
+   {
+    "in": {
+     "envBin": null,
+     "installed": [],
+     "home": "/home/n",
+     "exeSuffix": "",
+     "pathBin": "/usr/local/bin/omp"
+    },
+    "out": [
+     "/home/n/.bun/bin/omp",
+     "/usr/local/bin/omp"
+    ]
+   },
+   {
+    "in": {
+     "envBin": "  /opt/omp ",
+     "installed": [],
+     "home": "/home/n",
+     "exeSuffix": "",
+     "pathBin": null
+    },
+    "out": [
+     "/opt/omp",
+     "/home/n/.bun/bin/omp"
+    ]
+   },
+   {
+    "in": {
+     "envBin": "﻿",
+     "installed": [
+      null,
+      "   ",
+      "/b"
+     ],
+     "home": "/home/n/",
+     "exeSuffix": ".exe",
+     "pathBin": ""
+    },
+    "out": [
+     "/b",
+     "/home/n/.bun/bin/omp.exe"
+    ]
+   },
+   {
+    "in": {
+     "envBin": "",
+     "installed": [
+      "/opt/omp",
+      "/opt/omp",
+      " /m "
+     ],
+     "home": "/home/n",
+     "exeSuffix": "",
+     "pathBin": "/usr/local/bin/omp"
+    },
+    "out": [
+     "",
+     "/opt/omp",
+     "/m",
+     "/home/n/.bun/bin/omp",
+     "/usr/local/bin/omp"
+    ]
+   },
+   {
+    "in": {
+     "envBin": "/home/n/.bun/bin/omp",
+     "installed": [
+      "/usr/local/bin/omp"
+     ],
+     "home": "/home/n",
+     "exeSuffix": "",
+     "pathBin": "/usr/local/bin/omp"
+    },
+    "out": [
+     "/home/n/.bun/bin/omp",
+     "/usr/local/bin/omp"
+    ]
+   },
+   {
+    "in": {
+     "envBin": "rel/omp",
+     "installed": [],
+     "home": "/",
+     "exeSuffix": "",
+     "pathBin": "/ünï 🦀/omp"
+    },
+    "out": [
+     "rel/omp",
+     "/.bun/bin/omp",
+     "/ünï 🦀/omp"
+    ]
+   },
+   {
+    "in": {
+     "envBin": null,
+     "installed": [],
+     "home": "",
+     "exeSuffix": "",
+     "pathBin": null
+    },
+    "out": [
+     ".bun/bin/omp"
+    ]
+   }
+  ],
+  "resolve_omp_bin": [
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [],
+     "timedOut": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/opt/omp",
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "/opt/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/opt/omp",
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/opt/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": [
+      "/opt/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [],
+     "timedOut": [
+      "/opt/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [
+      "/opt/omp"
+     ],
+     "timedOut": [
+      "/home/n/.bun/bin/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/opt/omp",
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp.exe",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/b",
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "﻿",
+      "installed": [
+       null,
+       "   ",
+       "/b"
+      ],
+      "home": "/home/n/",
+      "exeSuffix": ".exe",
+      "pathBin": ""
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/b",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [
+      "/home/n/.bun/bin/omp.exe"
+     ],
+     "timedOut": [
+      "/b"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "",
+      "/opt/omp",
+      "/m",
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "",
+      "/opt/omp",
+      "/m"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "",
+      "/opt/omp",
+      "/m",
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/opt/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [
+      "",
+      "/m",
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": [
+      "/opt/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "",
+      "/m"
+     ],
+     "timedOut": [
+      "/opt/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [
+      "",
+      "/opt/omp",
+      "/m"
+     ],
+     "timedOut": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "",
+      "installed": [
+       "/opt/omp",
+       "/opt/omp",
+       " /m "
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/m",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "",
+      "/opt/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": true,
+     "indeterminate": false,
+     "rejected": [],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/home/n/.bun/bin/omp",
+     "proven": false,
+     "indeterminate": true,
+     "rejected": [],
+     "timedOut": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "/home/n/.bun/bin/omp",
+      "installed": [
+       "/usr/local/bin/omp"
+      ],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/usr/local/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "/home/n/.bun/bin/omp",
+      "/usr/local/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "rel/omp",
+      "installed": [],
+      "home": "/",
+      "exeSuffix": "",
+      "pathBin": "/ünï 🦀/omp"
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": "/ünï 🦀/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      "rel/omp",
+      "/.bun/bin/omp",
+      "/ünï 🦀/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "bin": ".bun/bin/omp",
+     "proven": false,
+     "indeterminate": false,
+     "rejected": [
+      ".bun/bin/omp"
+     ],
+     "timedOut": []
+    }
+   }
+  ],
+  "probe_verdict": [
+   {
+    "in": {
+     "exitCode": null,
+     "signaled": false,
+     "timedOut": false
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "exitCode": null,
+     "signaled": false,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": null,
+     "signaled": true,
+     "timedOut": false
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": null,
+     "signaled": true,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 0,
+     "signaled": false,
+     "timedOut": false
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "exitCode": 0,
+     "signaled": false,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 0,
+     "signaled": true,
+     "timedOut": false
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "exitCode": 0,
+     "signaled": true,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 1,
+     "signaled": false,
+     "timedOut": false
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "exitCode": 1,
+     "signaled": false,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 1,
+     "signaled": true,
+     "timedOut": false
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "exitCode": 1,
+     "signaled": true,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 255,
+     "signaled": false,
+     "timedOut": false
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "exitCode": 255,
+     "signaled": false,
+     "timedOut": true
+    },
+    "out": "timeout"
+   },
+   {
+    "in": {
+     "exitCode": 255,
+     "signaled": true,
+     "timedOut": false
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "exitCode": 255,
+     "signaled": true,
+     "timedOut": true
+    },
+    "out": "timeout"
+   }
+  ],
+  "is_omp_spawn_failure": [
+   {
+    "in": "acp: agent process failed to start: Executable not found in $PATH: \"omp\"",
+    "out": true
+   },
+   {
+    "in": "AGENT PROCESS FAILED TO START",
+    "out": true
+   },
+   {
+    "in": "executable not found in $path",
+    "out": true
+   },
+   {
+    "in": "ENOENT: posix_spawn '/home/n/.bun/bin/omp'",
+    "out": true
+   },
+   {
+    "in": "ENOENT: posix_spawn '/usr/bin/omp'",
+    "out": true
+   },
+   {
+    "in": "ENOENT: posix_spawn '/usr/bin/ompx'",
+    "out": false
+   },
+   {
+    "in": "ENOENT: posix_spawn '/usr/bin/omp-x'",
+    "out": true
+   },
+   {
+    "in": "ENOENT: posix_spawn '/usr/bin/ompé'",
+    "out": true
+   },
+   {
+    "in": "enoent: posix_spawn '/usr/bin/omp'",
+    "out": false
+   },
+   {
+    "in": "XENOENT /bin/omp",
+    "out": false
+   },
+   {
+    "in": "EPERM_ /bin/omp",
+    "out": false
+   },
+   {
+    "in": "éEPERM /bin/omp",
+    "out": true
+   },
+   {
+    "in": "EACCES C:\\x\\.BIN\\OMP.EXE",
+    "out": true
+   },
+   {
+    "in": "EPERM reading PI-CODING-AGENT/cli.js",
+    "out": true
+   },
+   {
+    "in": "EPERM reading \"C:\\\\Users\\\\j\\\\.omp\\\\agent\\\\agent.db\"",
+    "out": false
+   },
+   {
+    "in": "ENOENT: open '/tmp/whatever.json'",
+    "out": false
+   },
+   {
+    "in": "/bin/omp is missing",
+    "out": false
+   },
+   {
+    "in": "",
+    "out": false
+   }
+  ],
+  "omp_unavailable_report": [
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n  1. /home/n/.bun/bin/omp\n  2. /usr/local/bin/omp\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/usr/local/bin/omp": true
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n  1. /home/n/.bun/bin/omp\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout"
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n  1. /home/n/.bun/bin/omp\n  2. /usr/local/bin/omp\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/opt/omp": "timeout",
+      "/home/n/.bun/bin/omp": true
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/home/n/.bun/bin/omp": "timeout",
+      "/usr/local/bin/omp": "timeout"
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": null,
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": "/usr/local/bin/omp"
+     },
+     "verdicts": {
+      "/m": true,
+      "/b": "timeout"
+     }
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n  1. /home/n/.bun/bin/omp\n  2. /usr/local/bin/omp\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "envBin": "  /opt/omp ",
+      "installed": [],
+      "home": "/home/n",
+      "exeSuffix": "",
+      "pathBin": null
+     },
+     "verdicts": {}
+    },
+    "out": {
+     "title": "LUCID cannot start its agent",
+     "detail": "The omp agent could not be started, so no model can run. LUCID is otherwise fine: this is the one\nmissing piece.\n\nTried, in order:\n  1. /opt/omp\n  2. /home/n/.bun/bin/omp\n\nThe bundled agent is a shim that needs the bundled `bun` runtime beside it. If this install was\nunpacked by hand, run from a temp folder, or had its resources directory pruned, reinstall from the\nofficial installer. Otherwise install bun (https://bun.sh) and restart LUCID."
+    }
+   }
+  ]
  }
 }
