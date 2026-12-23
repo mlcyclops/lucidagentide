@@ -7,7 +7,10 @@
 //! is what an area draws, and [`AreaCtx`] is what the shell hands it each frame. An area unit
 //! owns `areas/<module>/` and replaces that module's `area()` constructor; it never edits this
 //! file. There is no plugin system and no dynamic registration: [`create`] is a plain match.
+//! A slice's own event is a type in its own file, see [`ShellEvent`]; a slice of the
+//! conversation is one file under `chat/parts/`, see the "How to add a slice" note there.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -254,6 +257,13 @@ pub trait Area: fmt::Debug {
         false
     }
 
+    /// What the shell tells assistive technology about [`Area::floating_ui`] when it draws a
+    /// dialog, and whether that dialog blocks the window behind it. `None` (the default) for a
+    /// float that is not a dialog.
+    fn floating_dialog(&mut self) -> Option<FloatingDialog> {
+        None
+    }
+
     /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
     /// calls it for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
     fn titlebar_chip_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
@@ -275,7 +285,26 @@ pub trait Area: fmt::Debug {
     fn on_event(&mut self, _event: &ShellEvent, _ctx: &AreaCtx<'_>) {}
 }
 
+/// A floated dialog ([`Area::floating_dialog`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloatingDialog {
+    /// Its accessible name: the heading it draws.
+    pub title: String,
+    /// Draws a backdrop, and nothing behind it takes input (`.modal-ov`).
+    pub modal: bool,
+}
+
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).
+///
+/// # How to add an event
+///
+/// Do not add a variant. Declare the event as a `pub(crate)` type in the slice's own file (`pub`
+/// when a test under `tests/` names it), in a module other areas can reach, and raise it with
+/// [`ShellEvent::of`]; whoever cares reads it with [`ShellEvent::get`]. The Editor's "Send to
+/// chat" is one (`chat/parts/send_to_chat.rs`). The type is `Debug + Eq + Send + Sync + 'static`,
+/// so it holds no `f64`. An area matches the variants it handles and ends with `_ => {}`, so no
+/// area needs an arm for anyone else's event; the price is that a variant an area should handle
+/// is ignored without a compile error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ShellEvent {
@@ -290,8 +319,6 @@ pub enum ShellEvent {
         /// Fence language, empty when none.
         language: String,
     },
-    /// Append text to the conversation's composer (the panel's "Send to chat").
-    SendToChat(String),
     /// The shell opened a surface that shares the right edge (Settings, the knowledge graph,
     /// Preview, ...), so the Editor panel closes.
     RightSurfaceOpened,
@@ -313,7 +340,55 @@ pub enum ShellEvent {
     /// Settings was asked to show a card or category (`openSettingsTo`, app.ts). Raise it with
     /// [`AreaCtx::open`] of [`AreaId::Settings`].
     SettingsTarget(&'static str),
+    /// An event a slice declared in its own file ([`ShellEvent::of`]).
+    Slice(SliceEvent),
 }
+
+impl ShellEvent {
+    /// Wraps a slice's own event type, to raise it with [`AreaCtx::raise`].
+    pub fn of<T: Any + fmt::Debug + Eq + Send + Sync>(event: T) -> Self {
+        Self::Slice(SliceEvent(std::sync::Arc::new(event)))
+    }
+
+    /// The slice event of type `T` this is, if it is one.
+    pub fn get<T: Any>(&self) -> Option<&T> {
+        let Self::Slice(e) = self else {
+            return None;
+        };
+        let any: &dyn Any = &*e.0;
+        any.downcast_ref()
+    }
+}
+
+/// The payload of [`ShellEvent::Slice`]: a value of a type its slice declares. Two are equal
+/// when they hold equal values of the same type.
+#[derive(Clone)]
+pub struct SliceEvent(std::sync::Arc<dyn SlicePayload>);
+
+trait SlicePayload: Any + fmt::Debug + Send + Sync {
+    fn same(&self, other: &dyn Any) -> bool;
+}
+
+impl<T: Any + fmt::Debug + Eq + Send + Sync> SlicePayload for T {
+    fn same(&self, other: &dyn Any) -> bool {
+        other.downcast_ref::<T>() == Some(self)
+    }
+}
+
+impl fmt::Debug for SliceEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for SliceEvent {
+    fn eq(&self, other: &Self) -> bool {
+        let other: &dyn Any = &*other.0;
+        (*self.0).same(other)
+    }
+}
+
+impl Eq for SliceEvent {}
 
 /// A step of the shell's recovery run that the conversation carries out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -575,6 +650,19 @@ impl<'a> AreaCtx<'a> {
             .recovery
             .borrow_mut()
             .push(RecoveryMsg::Trigger(trigger, opts));
+    }
+
+    /// Whether the startup recovery is restoring the previous session: nothing may then change
+    /// the folder or delete a session.
+    #[must_use]
+    pub fn restoring(&self) -> bool {
+        self.requests.restoring.get()
+    }
+
+    /// Starts or ends that hold (the startup recovery only).
+    #[expect(clippy::fn_params_excessive_bools, reason = "a flag being set")]
+    pub(crate) fn hold_restore(&self, on: bool) {
+        self.requests.restoring.set(on);
     }
 
     /// The turn a recovery run served is no longer the one on screen (`hooks.alive()` false).
@@ -887,6 +975,8 @@ pub struct Requests {
     dialogs: RefCell<Vec<(DialogTicket, FileDialog)>>,
     dialog_results: RefCell<BTreeMap<DialogTicket, FileDialogResult>>,
     recovery: RefCell<Vec<RecoveryMsg>>,
+    /// The startup recovery is restoring the previous session.
+    restoring: Cell<bool>,
 }
 
 impl Requests {
@@ -1449,6 +1539,22 @@ mod tests {
             *got.lock().expect("lock"),
             Some(Err(EngineError::NotStarted))
         );
+    }
+
+    #[test]
+    fn slice_events_compare_by_type_and_value() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct A(u8);
+        #[derive(Debug, PartialEq, Eq)]
+        struct B(u8);
+        let e = ShellEvent::of(A(1));
+        assert_eq!(e.get::<A>(), Some(&A(1)));
+        assert_eq!(e.get::<B>(), None);
+        assert_eq!(ShellEvent::TurnEnded.get::<A>(), None);
+        assert_eq!(e, ShellEvent::of(A(1)));
+        assert_ne!(e, ShellEvent::of(A(2)));
+        assert_ne!(e, ShellEvent::of(B(1)));
+        assert_eq!(format!("{e:?}"), "Slice(A(1))");
     }
 
     #[test]

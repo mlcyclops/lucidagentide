@@ -68,14 +68,12 @@ fn import(h: &mut Screen, size: u64) {
         .script
         .push_back(FileDialogResult::Picked(path));
     click(h, BUTTON);
+    // The toast's age is in the still, and which frame the reader thread's answer lands on is not
+    // fixed: the toast starts to age when the import has landed.
+    h.state_mut().hold_toasts = true;
     h.get_by_label("Import history\u{2026}").click();
-    // A frame at a time, with room for the reader thread in between: the toast's age is in the
-    // still, so "started" and "done" have to land on the same frame every run.
-    for _ in 0..6 {
-        h.run_steps(1);
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
     crate::repo_git_history::settle(h, crate::repo_git_history::import_landed);
+    h.state_mut().hold_toasts = false;
     // Where the menu item was is a session row: off it, so its buttons do not show.
     h.remove_cursor();
     h.run_steps(3);

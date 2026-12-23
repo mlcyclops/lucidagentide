@@ -331,9 +331,11 @@ fn evidence_snapshots() {
                     ui.ctx()
                         .load_texture("sent", image.clone(), egui::TextureOptions::NEAREST)
                 });
-                ui.painter().image(
+                // One image pixel per screen pixel: scaled text differs between GPU backends.
+                let at = Rect::from_min_size(egui::Pos2::ZERO, texture.resolution_vec2());
+                ui.painter().with_clip_rect(at).image(
                     texture.id(),
-                    ui.max_rect(),
+                    at,
                     Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );

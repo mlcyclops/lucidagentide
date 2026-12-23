@@ -20,6 +20,8 @@ use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 const TAIL: u32 = 400;
 /// Recently opened pages kept to paint at once (P-PERF.1).
 const CACHED: usize = 5;
+/// Seconds a transcript page may take before the thread says it failed and Send comes back.
+const PAGE_SECS: f64 = 30.0;
 
 /// What the area knows about the opened session.
 #[derive(Debug, Default)]
@@ -30,6 +32,8 @@ pub(super) struct Opened {
     ask: u64,
     pub(super) loading: bool,
     pub(super) failed: bool,
+    /// When the page being loaded is given up, seconds on the egui clock.
+    deadline: f64,
     /// Main is switching: Send waits.
     pub(super) switching: bool,
     /// Page bodies, newest last.
@@ -55,7 +59,9 @@ impl ChatArea {
         match event {
             ShellEvent::SessionSwitching => self.opened.switching = true,
             ShellEvent::SessionKept => self.opened.switching = false,
+            // The switch ended in a new session: "New session" raises nothing else.
             ShellEvent::SessionReset => {
+                self.opened.switching = false;
                 self.leave_view(ctx);
                 self.opened.id = None;
             }
@@ -72,18 +78,13 @@ impl ChatArea {
                 self.leave_view(ctx);
                 self.opened.id = None;
             }
-            ShellEvent::TurnEnded
-            | ShellEvent::OpenInIde { .. }
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::Recovery(_)
-            | ShellEvent::SettingsTarget(_) => return,
+            _ => return,
         }
         self.hold_send();
     }
 
     /// Drops the view of the turn on screen (`leaveTurnView`): the engine's turn is untouched.
-    fn leave_view(&mut self, ctx: &AreaCtx<'_>) {
+    pub(super) fn leave_view(&mut self, ctx: &AreaCtx<'_>) {
         // A recovery run serving the view being left is over (`turnViewEpoch`).
         ctx.recovery_moved_on();
         self.recovering = false;
@@ -98,7 +99,7 @@ impl ChatArea {
         self.rejoined = false;
         self.lost = false;
         self.stopping = false;
-        self.refused = None;
+        self.return_refused();
         self.recheck_at = None;
         self.turn_done = false;
         self.turn_ended_at = None;
@@ -107,6 +108,7 @@ impl ChatArea {
         self.opened.ask += 1;
         self.opened.loading = false;
         self.opened.failed = false;
+        self.thread_reset();
     }
 
     /// Paints what is cached and asks for the transcript tail.
@@ -114,6 +116,7 @@ impl ChatArea {
         self.leave_view(ctx);
         self.opened.id = Some(id.to_owned());
         self.opened.loading = true;
+        self.opened.deadline = ctx.time() + PAGE_SECS;
         if let Some(page) = self
             .opened
             .cache
@@ -132,6 +135,24 @@ impl ChatArea {
             EngineCall::get(path),
             Box::new(move |r| push(&inbox, seq, [Incoming::Page(ask, r.ok())])),
         );
+    }
+
+    /// Gives up on a page the engine never answers; keeps a frame coming until then.
+    pub(super) fn expire_page(&mut self, ui: &egui::Ui, now: f64) {
+        if !self.opened.loading {
+            return;
+        }
+        let left = self.opened.deadline - now;
+        if left > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return;
+        }
+        // A late answer no longer lands.
+        self.opened.ask += 1;
+        self.opened.loading = false;
+        self.opened.failed = self.transcript.entries().is_empty();
+        self.hold_send();
     }
 
     fn show_page(&mut self, page: &SessionPage) {

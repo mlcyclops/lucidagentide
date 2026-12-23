@@ -32,6 +32,19 @@ pub(crate) struct FakeEngine {
     pub(crate) calls: RefCell<Vec<EngineCall>>,
     /// `(method, path)` that are recorded and never answered, as a call still under way.
     pub(crate) silent: Vec<(Method, String)>,
+    /// `(method, path)` answered only by [`FakeEngine::release`].
+    pub(crate) held: Vec<(Method, String)>,
+    parked: RefCell<Parked>,
+}
+
+/// Replies waiting for [`FakeEngine::release`].
+#[derive(Default)]
+struct Parked(Vec<(EngineReply, Result<String, EngineError>)>);
+
+impl std::fmt::Debug for Parked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Parked({})", self.0.len())
+    }
 }
 
 impl FakeEngine {
@@ -69,6 +82,20 @@ impl FakeEngine {
         self
     }
 
+    /// Keeps the answer to `method path` until [`FakeEngine::release`].
+    pub(crate) fn hold(&mut self, method: Method, path: &str) {
+        self.held.push((method, path.to_owned()));
+    }
+
+    /// Answers every held call, oldest first.
+    pub(crate) fn release(&self) {
+        let parked = std::mem::take(&mut self.parked.borrow_mut().0);
+        assert!(!parked.is_empty(), "nothing was held");
+        for (reply, r) in parked {
+            reply(r);
+        }
+    }
+
     /// The calls made to `path`, in order.
     pub(crate) fn calls_to(&self, path: &str) -> Vec<EngineCall> {
         self.calls
@@ -91,12 +118,15 @@ impl Engine for FakeEngine {
                 || Err(EngineError::Failed(format!("no route {}", call.path))),
                 |(_, _, r)| r.clone(),
             );
-        let silent = self
-            .silent
-            .iter()
-            .any(|(m, p)| *m == call.method && *p == call.path);
+        let listed = |list: &[(Method, String)]| {
+            list.iter()
+                .any(|(m, p)| *m == call.method && *p == call.path)
+        };
+        let (silent, held) = (listed(&self.silent), listed(&self.held));
         self.calls.borrow_mut().push(call);
-        if !silent {
+        if held {
+            self.parked.borrow_mut().0.push((reply, r));
+        } else if !silent {
             reply(r);
         }
     }
@@ -174,8 +204,22 @@ pub(crate) fn audit_card(h: &Harness<'_, St>, title: &str, name: &str) {
         .iter()
         .find(|(n, _, _)| *n == want)
         .unwrap_or_else(|| panic!("{name}: no card {want} drawn"));
-    let mut boxes = lucid_ui_kit::audit::collect_boxes(h);
-    boxes.retain(|b| card.contains_rect(b.rect) && b.rect != *card);
+    let all = lucid_ui_kit::audit::collect_boxes(h);
+    let inside = |i: usize| card.contains_rect(all[i].rect) && all[i].rect != *card;
+    // `parent` is an index into the list, so it follows the boxes that are dropped.
+    let kept: Vec<usize> = (0..all.len()).filter(|&i| inside(i)).collect();
+    let boxes: Vec<_> = kept
+        .iter()
+        .map(|&i| {
+            let mut b = all[i].clone();
+            let mut at = b.parent;
+            while let Some(p) = at.filter(|&p| !inside(p)) {
+                at = all[p].parent;
+            }
+            b.parent = at.and_then(|p| kept.binary_search(&p).ok());
+            b
+        })
+        .collect();
     let report = lucid_ui_kit::audit::audit_boxes(&boxes, lucid_ui_kit::audit::MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
 }

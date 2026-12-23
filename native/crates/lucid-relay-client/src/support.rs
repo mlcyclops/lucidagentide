@@ -4,6 +4,37 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::fanout_host::RelayControlMessage;
+use crate::frames::Frame;
+
+/// A transport's open handler.
+pub type OpenHandler = Box<dyn Fn()>;
+
+/// A transport's inbound frame handler: the frame and the sender's peer id.
+pub type FrameHandler = Box<dyn Fn(Frame, u32)>;
+
+/// A transport's close handler: the reason and whether a retry is coming.
+pub type CloseHandler = Box<dyn Fn(&str, bool)>;
+
+/// The time passed on to a guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a time and whether to act")]
+pub struct Tick {
+    /// Milliseconds of the transport's timers.
+    pub now_ms: i64,
+    /// Whether the transport takes traffic.
+    pub ready: bool,
+}
+
+/// A transport's handler for the passing of time.
+pub type TickHandler = Box<dyn Fn(Tick)>;
+
+/// A transport's relay control handler.
+pub type ControlHandler = Box<dyn Fn(RelayControlMessage)>;
+
+/// A debug sink.
+pub type LogSink = Box<dyn Fn(&str)>;
+
 /// Epoch milliseconds.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -31,6 +62,8 @@ pub struct HttpRequest {
     pub body: Option<String>,
     /// Abort the request after this many milliseconds; `None` waits indefinitely.
     pub timeout_ms: Option<u64>,
+    /// Stop reading and fail the request once the response body passes this many bytes; `None` reads it all.
+    pub max_body_bytes: Option<usize>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -41,6 +74,7 @@ impl std::fmt::Debug for HttpRequest {
             .field("url", &self.url)
             .field("headers", &names)
             .field("timeout_ms", &self.timeout_ms)
+            .field("max_body_bytes", &self.max_body_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -87,12 +121,12 @@ impl HttpResponse {
 
 /// Blocking HTTP seam. `Err` is a transport failure (the TS fetch rejection).
 pub trait Fetch {
-    /// Send `req` and wait for the whole response.
+    /// Send `req` and wait for the whole response, reading no more than [`HttpRequest::max_body_bytes`].
     ///
     /// # Errors
     ///
     /// Returns the failure text when the request never produced a response (DNS, connect, timeout),
-    /// where the TS `fetch` promise rejects. HTTP error statuses are `Ok`.
+    /// where the TS `fetch` promise rejects, or when the body passes the request's limit. HTTP error statuses are `Ok`.
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String>;
 }
 

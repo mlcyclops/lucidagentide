@@ -64,9 +64,12 @@ const POLL: Duration = Duration::from_millis(20);
 pub trait Host: Send + Sync {
     /// The folder sessions work in.
     fn workspace(&self) -> String;
-    /// Which models may answer. None, when it is not known or the managed configuration cannot be
-    /// read, refuses every question.
-    fn models(&self) -> Option<ModelRule>;
+    /// Which models may answer.
+    ///
+    /// # Errors
+    /// The reason it is not known, as the user reads it: that of [`ManagedConfig::read`], or why
+    /// the configuration could not be got at all. Every question is refused with it.
+    fn models(&self) -> Result<ModelRule, String>;
     /// The MCP servers of a session that is not text only, as `session/new` takes them.
     fn mcp_servers(&self) -> Vec<Value>;
     /// Write the settings files and say how to start the process. Called before every start. Two
@@ -79,6 +82,9 @@ pub trait Host: Send + Sync {
     ///
     /// What it says holds until the process ends. Call [`ShortAnswers::restart`] after a change to
     /// a key, the names to hide, the lock or the sandbox.
+    ///
+    /// It has to return, and so does [`sandbox`](Self::sandbox): one start runs at a time, so
+    /// while a call has not, no question gets a process.
     ///
     /// # Errors
     /// The reason nothing may be started.
@@ -499,6 +505,13 @@ struct Current {
     start: Option<Arc<Starting>>,
 }
 
+impl Current {
+    /// Whether a start of `round` is no longer wanted.
+    fn outdated(&self, round: u64) -> bool {
+        self.closed || self.round != round
+    }
+}
+
 /// A start under way, for those waiting for it.
 struct Starting {
     round: u64,
@@ -587,6 +600,9 @@ impl ShortAnswers {
     /// until `work` is over, also after a panic: a question asked meanwhile ends with
     /// [`End::NotStarted`]. None, and `work` does not run, when the end is not confirmed or another
     /// call is at work.
+    ///
+    /// A call of [`Host::launch`] or [`Host::sandbox`] that is already running is not waited for:
+    /// it can still be at work while `work` runs.
     pub fn without_process<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
         if std::mem::replace(&mut locked(&self.0.current).held, true) {
             return None;
@@ -645,6 +661,7 @@ impl Inner {
         clock: &Clock<'_>,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Answer, End> {
+        let round = self.round();
         let rule = self.rule()?;
         let model = self.allowed(&rule, question.model.as_deref())?;
         // Under a lock this may be the same model again; then omp is asked twice, as in TS.
@@ -653,7 +670,7 @@ impl Inner {
             .as_deref()
             .filter(|f| Some(*f) != question.model.as_deref())
             .and_then(|f| rule.choose(Some(f)).ok().flatten());
-        let side = self.side(clock)?;
+        let side = self.side(round, clock)?;
         let mut session = if let Some(id) = self.take_spare(&side, model.as_deref(), question) {
             progress(Progress::Model(model));
             Session::new(&side, id)
@@ -703,9 +720,7 @@ impl Inner {
     }
 
     fn rule(&self) -> Result<ModelRule, End> {
-        self.host
-            .models()
-            .ok_or_else(|| self.refuse("which models are allowed is not known"))
+        self.host.models().map_err(|reason| self.refuse(&reason))
     }
 
     fn allowed(&self, rule: &ModelRule, asked: Option<&str>) -> Result<Option<String>, End> {
@@ -718,10 +733,15 @@ impl Inner {
         End::Refused(reason.to_owned())
     }
 
-    /// The running process, started now if there is none.
-    fn side(self: &Arc<Self>, clock: &Clock<'_>) -> Result<Side, End> {
+    /// The round of now. Read it before the first setting a restart is about: what was read
+    /// before a restart is never used by a process started after it.
+    fn round(&self) -> u64 {
+        locked(&self.current).round
+    }
+
+    /// The running process of `round`, started now if there is none.
+    fn side(self: &Arc<Self>, round: u64, clock: &Clock<'_>) -> Result<Side, End> {
         let not_started = |reason: &str| Err(End::NotStarted(reason.to_owned()));
-        let mut round = None;
         let mut waited = false;
         loop {
             let start = {
@@ -729,7 +749,7 @@ impl Inner {
                 if current.closed {
                     return not_started("closed");
                 }
-                if *round.get_or_insert(current.round) != current.round {
+                if round != current.round {
                     return not_started("restarted meanwhile");
                 }
                 if current.held {
@@ -749,7 +769,7 @@ impl Inner {
             match start.wait(clock) {
                 None => return Err(clock.over().unwrap_or(End::TimedOut)),
                 // Else it began before a restart, and this question after it.
-                Some(result) if Some(start.round) == round => {
+                Some(result) if start.round == round => {
                     result.map_err(End::NotStarted)?;
                     waited = true;
                 }
@@ -798,12 +818,12 @@ impl Inner {
         if before.is_some_and(|before| !self.end(&before)) {
             return Err("the process before could not be confirmed ended".into());
         }
-        let (spawn, folder, release) = self.contained()?;
+        let (spawn, folder, release) = self.contained(round)?;
         let side = Side::new(spawn, folder, self.log.clone());
         side.client.release_after_start(release);
         let outdated = {
             let mut current = locked(&self.current);
-            let outdated = current.closed || current.round != round;
+            let outdated = current.outdated(round);
             if !outdated {
                 current.side = Some(side.clone());
             }
@@ -831,8 +851,13 @@ impl Inner {
     }
 
     /// The start, in the sandbox the host names, and what to run once it started.
-    fn contained(&self) -> Result<(AcpSpawn, StartFolder, sandbox::Release), String> {
-        let start = self.host.launch()?.spawn().map_err(|e| e.to_string())?;
+    fn contained(&self, round: u64) -> Result<(AcpSpawn, StartFolder, sandbox::Release), String> {
+        let launch = self.host.launch()?;
+        // Given up meanwhile: make no folder and ask for no sandbox.
+        if locked(&self.current).outdated(round) {
+            return Err("restarted meanwhile".into());
+        }
+        let start = launch.spawn().map_err(|e| e.to_string())?;
         let answer = self.host.sandbox(&start.spawn)?;
         let (spawn, release) = sandbox::contain(start.spawn, answer).map_err(|e| e.to_string())?;
         Ok((spawn, start.folder, release))
@@ -849,15 +874,27 @@ impl Inner {
         true
     }
 
+    /// No question gets this process again: the next start ends it first.
+    fn give_up(&self, side: &Side) {
+        let mut current = locked(&self.current);
+        if current.side.as_ref().is_some_and(|s| s.is(side)) {
+            current.usable = false;
+        }
+    }
+
+    /// Whether the process was given up on and may still have a question on it.
+    fn given_up(&self) -> bool {
+        let current = locked(&self.current);
+        current.start.is_none()
+            && !current.usable
+            && current.side.as_ref().is_some_and(|s| !s.client.is_dead())
+    }
+
     /// How a question ends whose request got no result. A process that did not answer in time is
     /// replaced before the next question.
     fn failed(self: &Arc<Self>, side: &Side, error: &AcpError, clock: &Clock<'_>) -> End {
         if matches!(error, AcpError::TimedOut { .. }) {
-            let mut current = locked(&self.current);
-            if current.side.as_ref().is_some_and(|s| s.is(side)) {
-                current.usable = false;
-            }
-            drop(current);
+            self.give_up(side);
             // Ended now, on another thread because that can take seconds. Without one the next
             // start ends it.
             let (inner, side) = (Arc::clone(self), side.clone());
@@ -871,7 +908,8 @@ impl Inner {
             return;
         }
         let _warming = Reset(&self.warming);
-        let Some(rule) = self.host.models() else {
+        let round = self.round();
+        let Ok(rule) = self.host.models() else {
             return;
         };
         let Ok(model) = rule.choose(model) else {
@@ -891,22 +929,31 @@ impl Inner {
         if let Some(old) = old {
             drop(Session::new(&old.side, old.session));
         }
+        // A start ends the process given up on, and with it a question that is on it. Only the
+        // next question does that, which has its turn then.
+        if self.given_up() {
+            return;
+        }
         let clock = Clock::new(self.limits.total, None);
-        let Ok(side) = self.side(&clock) else { return };
+        let Ok(side) = self.side(round, &clock) else {
+            return;
+        };
         let limit = self.limits.session;
+        // A question may be on the same process: a time-out here only gives the process up.
+        let failed = |error: AcpError| {
+            if matches!(error, AcpError::TimedOut { .. }) {
+                self.give_up(&side);
+            }
+        };
         let session = match side.open(&cwd, &[], limit, || clock.runs()) {
             Ok(Some(session)) => session,
             Ok(None) => return,
-            Err(error) => {
-                self.failed(&side, &error, &clock);
-                return;
-            }
+            Err(error) => return failed(error),
         };
         if let Some(model) = &model
             && let Err(error) = session.set_model(model, limit, || clock.runs())
         {
-            self.failed(&side, &error, &clock);
-            return;
+            return failed(error);
         }
         *locked(&self.spare) = Some(Spare {
             session: session.keep(),
