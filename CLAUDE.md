@@ -99,7 +99,7 @@ before forking anything.
 
 The running harness is TypeScript. The ONLY directory containing Python is
 `scanner-sidecar/`. Never add a `.py` file anywhere else. Never reimplement the
-scanner in TypeScript or Rust. If a second Python surface seems necessary, that’s a
+scanner in TypeScript. If a second Python surface seems necessary, that’s a
 drift signal — stop and write an ADR.
 
 Rust lives under `native/` only: the sidecars the engine launches (ADR-0533) and
