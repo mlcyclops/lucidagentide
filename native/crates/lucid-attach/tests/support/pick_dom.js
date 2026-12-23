@@ -105,7 +105,8 @@ function frame(root, select = (s) => query(root, s), styles = (p) => (p === "dis
   const posted = [];
   const win = {
     addEventListener: (t, fn) => { (listeners[t] ??= []).push(fn); },
-    parent: { postMessage: (m) => { posted.push(JSON.parse(JSON.stringify(m))); } },
+    // A real frame structured-clones the message, so the page's `toJSON` plays no part.
+    parent: { postMessage: (m) => { posted.push(structuredClone(m)); } },
     getComputedStyle: () => ({ getPropertyValue: styles }),
     scrollX: 0, scrollY, innerWidth: 800, innerHeight: 600, location: { hash },
   };

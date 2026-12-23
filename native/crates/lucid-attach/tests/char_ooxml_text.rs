@@ -9,7 +9,7 @@ mod zip_support;
 use lucid_attach::ooxml_text::{
     BoundedZip, OOXML_LIMITS, OoxmlFormat, OoxmlLimits, extract_ooxml_text, xml_attrs,
 };
-use zip_support::{first_central, pkg, zip};
+use zip_support::{Raw, first_central, pkg, zip, zip_raw};
 
 const DOC: &str = "<w:document><w:p><w:r><w:t>body text that deflates, deflates, deflates, deflates</w:t></w:r></w:p></w:document>";
 
@@ -272,4 +272,139 @@ fn char_ooxml_text_debug_output_does_not_print_the_document() {
         !shown.contains("SECRET") && !shown.contains("83, 69, 67"),
         "{shown}"
     );
+}
+
+/// An xlsx of stored parts (nothing here may trip the compression ratio).
+fn stored_xlsx(shared: &str, sheet: &str) -> Vec<u8> {
+    fn part<'a>(name: &'a str, data: &'a str) -> Raw<'a> {
+        Raw {
+            name,
+            method: 0,
+            crc: 0,
+            body: data.as_bytes(),
+            size: data.len(),
+        }
+    }
+    zip_raw(&[
+        part("xl/sharedStrings.xml", shared),
+        part("xl/worksheets/sheet1.xml", sheet),
+    ])
+}
+
+/// The TS counts the row it prints, where each run of tabs and line breaks is one space.
+#[test]
+fn char_ooxml_text_the_row_budget_counts_the_collapsed_text() {
+    let shared = format!("<sst><si><t>{}</t></si></sst>", "\n".repeat(3_900_000));
+    let data = stored_xlsx(
+        &shared,
+        "<row><c t='s'><v>0</v></c><c t='s'><v>0</v></c></row>",
+    );
+    let out = extract_ooxml_text(OoxmlFormat::Xlsx, &data, &OOXML_LIMITS).expect("the TS reads it");
+    assert_eq!(out.text, "Sheet: Sheet 1\n \t ");
+
+    // The same for a value written in the cell itself.
+    let sheet = format!("<row><c t='str'><v>{}</v></c></row>", "\t\r\n".repeat(20));
+    let limits = OoxmlLimits {
+        max_chars: 20,
+        ..OOXML_LIMITS
+    };
+    let out = extract_ooxml_text(OoxmlFormat::Xlsx, &stored_xlsx("<sst/>", &sheet), &limits)
+        .expect("16 characters");
+    assert_eq!(out.text, "Sheet: Sheet 1\n ");
+}
+
+/// A row that is never closed prints nothing, so only the budget on copied values stops one long string
+/// being copied for each of them.
+#[test]
+fn char_ooxml_text_values_copied_into_dropped_rows_are_budgeted_across_the_file() {
+    let shared = format!("<sst><si><t>{}</t></si></sst>", "x".repeat(60));
+    let limits = OoxmlLimits {
+        max_chars: 100,
+        ..OOXML_LIMITS
+    };
+    let refused = |data: &[u8]| {
+        let e = extract_ooxml_text(OoxmlFormat::Xlsx, data, &limits).expect_err("refused");
+        has(&e.to_string(), "more than 100 characters");
+    };
+    let row = "<row><c t='s'><v>0</v></c>";
+    refused(&stored_xlsx(&shared, &row.repeat(2)));
+    // And across sheets: here one sheet listed twice.
+    let listed = "<workbook><sheet r:id='a'/><sheet r:id='a'/></workbook>";
+    let rels = "<Relationships><Relationship Id='a' Target='worksheets/s.xml'/></Relationships>";
+    refused(&pkg(&[
+        ("xl/sharedStrings.xml", &shared),
+        ("xl/workbook.xml", listed),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/worksheets/s.xml", row),
+    ]));
+}
+
+/// A DEFLATE stream of `blocks` empty stored blocks: many bytes to read, nothing to write.
+fn empty_blocks(blocks: usize) -> Vec<u8> {
+    let mut body = [0, 0, 0, 0xff, 0xff].repeat(blocks);
+    body.extend([1, 0, 0, 0xff, 0xff]);
+    body
+}
+
+/// A part of empty DEFLATE blocks is all reading and no output; the total budget must count the reading.
+#[test]
+fn char_ooxml_text_the_total_budget_counts_compressed_bytes_read() {
+    let body = empty_blocks(2_000);
+    let data = zip_raw(&[Raw {
+        name: "word/document.xml",
+        method: 8,
+        crc: 0,
+        body: &body,
+        size: 0,
+    }]);
+    let with = |max_total_bytes| {
+        let limits = OoxmlLimits {
+            max_total_bytes,
+            ..OOXML_LIMITS
+        };
+        BoundedZip::new(&data, limits).map(|mut z| {
+            let first = z.read("word/document.xml").map(|out| out.len());
+            let second = z.read("word/document.xml").map(|out| out.len());
+            (first, second)
+        })
+    };
+    let comp = u64::try_from(body.len()).expect("small");
+    let (first, second) = with(comp * 2 - 1).expect("directory");
+    assert_eq!(first, Ok(0));
+    has(
+        &second.expect_err("read twice").to_string(),
+        "inflates past",
+    );
+    let (first, _) = with(comp - 1).expect("directory");
+    has(
+        &first.expect_err("over at once").to_string(),
+        "inflates past",
+    );
+    let (first, second) = with(comp * 2).expect("directory");
+    assert_eq!((first, second), (Ok(0), Ok(0)));
+}
+
+#[test]
+fn char_ooxml_text_an_error_does_not_carry_document_text_of_any_length() {
+    let long = |cells: String| refusal(OoxmlFormat::Xlsx, &sheet(&cells));
+    let e = long(format!(
+        "<row><c t='s'><v>{}</v></c></row>",
+        "7".repeat(10_000)
+    ));
+    assert_eq!(
+        e,
+        format!(
+            "a cell names shared string {}, which does not exist",
+            "7".repeat(40)
+        )
+    );
+    let e = long(format!("<row><c r='{}'/></row>", "Z".repeat(10_000)));
+    assert_eq!(
+        e,
+        format!("a cell reference is out of range ({})", "Z".repeat(40))
+    );
+    // Part names are the archive's: the whole message is cut where the caller cuts it.
+    let name = "n".repeat(10_000);
+    let e = refusal(OoxmlFormat::Docx, &zip(&[(&name, b""), (&name, b"")]));
+    assert_eq!(e.len(), 400, "{e}");
 }

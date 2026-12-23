@@ -88,8 +88,19 @@ impl std::error::Error for OoxmlError {}
 
 type Result<T> = std::result::Result<T, OoxmlError>;
 
+/// An error is cut where `attachments.ts` cuts it: a part name may be 64 KB, a target longer still.
+const MESSAGE_MAX: usize = 400;
+/// How much of a cell an error quotes.
+const QUOTE_MAX: usize = 40;
+
 fn refuse(message: impl Into<String>) -> OoxmlError {
-    OoxmlError(message.into())
+    let mut message = message.into();
+    let kept = js::clip(&message, MESSAGE_MAX).len();
+    if kept < message.len() {
+        message.truncate(kept);
+        message.shrink_to_fit();
+    }
+    OoxmlError(message)
 }
 
 // ── ZIP ──────────────────────────────────────────────────────────────────────
@@ -248,11 +259,23 @@ impl<'a> BoundedZip<'a> {
     /// The entry is absent, encrypted, of an unknown method, over a limit, corrupt, or does not inflate to
     /// exactly its declared size.
     pub fn read(&mut self, name: &str) -> Result<Cow<'a, [u8]>> {
-        let e = self
-            .index
+        self.read_at(self.find(name)?)
+    }
+
+    fn find(&self, name: &str) -> Result<usize> {
+        self.index
             .get(name)
-            .and_then(|&i| self.entries.get(i))
-            .ok_or_else(|| refuse(format!("the file has no {name}")))?;
+            .copied()
+            .ok_or_else(|| refuse(format!("the file has no {name}")))
+    }
+
+    /// [`BoundedZip::read`] of the entry at `at` in directory order.
+    fn read_at(&mut self, at: usize) -> Result<Cow<'a, [u8]>> {
+        let e = self
+            .entries
+            .get(at)
+            .ok_or_else(|| refuse("the file has no such part"))?;
+        let name = &e.name;
         let l = &self.limits;
         let size = u64::from(e.size);
         if e.flags & 0x1 != 0 {
@@ -270,7 +293,11 @@ impl<'a> BoundedZip<'a> {
                 l.max_entry_bytes
             )));
         }
-        if self.inflated.saturating_add(size) > l.max_total_bytes {
+        // The budget counts what a read consumes too: a stream of empty blocks writes nothing and may be
+        // listed again and again. A compressed size past the file is reported below, as what it is.
+        let held = u64::try_from(self.buf.len()).unwrap_or(u64::MAX);
+        let cost = size.max(u64::from(e.comp_size).min(held));
+        if self.inflated.saturating_add(cost) > l.max_total_bytes {
             return Err(refuse(format!(
                 "the file inflates past {} bytes",
                 l.max_total_bytes
@@ -314,7 +341,7 @@ impl<'a> BoundedZip<'a> {
                 "{name} inflated to {got} bytes, not the declared {size}"
             )));
         }
-        self.inflated += got;
+        self.inflated = self.inflated.saturating_add(cost);
         Ok(out)
     }
 
@@ -323,8 +350,15 @@ impl<'a> BoundedZip<'a> {
     /// # Errors
     /// As [`BoundedZip::read`], or the bytes are not UTF-8.
     pub fn read_xml(&mut self, name: &str) -> Result<String> {
-        let mut text = String::from_utf8(self.read(name)?.into_owned())
-            .map_err(|_| refuse(format!("{name} is not UTF-8")))?;
+        self.read_xml_at(self.find(name)?)
+    }
+
+    fn read_xml_at(&mut self, at: usize) -> Result<String> {
+        let bytes = self.read_at(at)?.into_owned();
+        let mut text = String::from_utf8(bytes).map_err(|_| {
+            let name = self.entries.get(at).map_or("", |e| e.name.as_str());
+            refuse(format!("{name} is not UTF-8"))
+        })?;
         if text.starts_with('\u{feff}') {
             text.remove(0);
         }
@@ -517,6 +551,8 @@ pub fn xml_attrs(attrs: &str) -> Result<HashMap<&str, Cow<'_, str>>> {
 struct TextBudget {
     text: String,
     units: usize,
+    /// UTF-16 units of cell values copied into rows, kept or not.
+    copied: usize,
     max: usize,
 }
 
@@ -525,6 +561,7 @@ impl TextBudget {
         Self {
             text: String::new(),
             units: 0,
+            copied: 0,
             max,
         }
     }
@@ -535,6 +572,16 @@ impl TextBudget {
             return Err(too_much_text(self.max));
         }
         self.text.push_str(s);
+        Ok(())
+    }
+
+    /// Charged before a value is copied into a row. Every value of a closed row reaches the text, so this
+    /// refuses no more than the text budget does; it also bounds the copies of rows that are never closed.
+    fn copy(&mut self, s: &str) -> Result<()> {
+        self.copied = self.copied.saturating_add(js::len(s));
+        if self.copied > self.max {
+            return Err(too_much_text(self.max));
+        }
         Ok(())
     }
 }
@@ -572,17 +619,19 @@ pub fn resolve_part_path(base_dir: &str, target: &str) -> Result<String> {
     Ok(segs.join("/"))
 }
 
-/// Relationship id to part path, from a `_rels/*.rels` part. An absent part is an empty map.
+/// Relationship id to the entry it names, from a `_rels/*.rels` part. An absent part is an empty map, and a
+/// target that is not in the package is left out.
 fn read_rels(
     zip: &mut BoundedZip<'_>,
     rels_path: &str,
     base_dir: &str,
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, usize>> {
     let mut out = HashMap::new();
     if !zip.has(rels_path) {
         return Ok(out);
     }
-    walk_xml(&zip.read_xml(rels_path)?, |x| {
+    let xml = zip.read_xml(rels_path)?;
+    walk_xml(&xml, |x| {
         let Xml::Open {
             name: "Relationship",
             attrs,
@@ -595,7 +644,12 @@ fn read_rels(
         let get = |k| a.get(k).map_or("", |v| v.as_ref());
         let (id, target) = (get("Id"), get("Target"));
         if !id.is_empty() && !target.is_empty() && get("TargetMode") != "External" {
-            out.insert(id.to_owned(), resolve_part_path(base_dir, target)?);
+            let path = resolve_part_path(base_dir, target)?;
+            // The last relationship of an id wins, also when it names nothing.
+            match zip.index.get(&path).filter(|_| !path.is_empty()) {
+                Some(&at) => out.insert(id.to_owned(), at),
+                None => out.remove(id),
+            };
         }
         Ok(())
     })?;
@@ -612,8 +666,10 @@ struct Order {
     fallback_prefix: &'static str,
 }
 
+/// One sheet or slide. It holds the entry's index, not its name: a name may be 64 KB and listed millions
+/// of times.
 struct Part {
-    path: String,
+    entry: usize,
     label: String,
 }
 
@@ -632,10 +688,9 @@ fn ordered_parts(zip: &mut BoundedZip<'_>, order: &Order) -> Result<Vec<Part>> {
                 return Ok(());
             }
             let a = xml_attrs(attrs)?;
-            let path = rels.get(a.get("r:id").map_or("", |v| v.as_ref()));
-            if let Some(path) = path.filter(|p| !p.is_empty() && zip.has(p)) {
+            if let Some(&entry) = rels.get(a.get("r:id").map_or("", |v| v.as_ref())) {
                 listed.push(Part {
-                    path: path.clone(),
+                    entry,
                     label: a.get("name").map_or_else(String::new, ToString::to_string),
                 });
             }
@@ -645,21 +700,22 @@ fn ordered_parts(zip: &mut BoundedZip<'_>, order: &Order) -> Result<Vec<Part>> {
     if !listed.is_empty() {
         return Ok(listed);
     }
-    let mut numbered: Vec<(f64, &str)> = zip
+    let mut numbered: Vec<(f64, usize)> = zip
         .names()
-        .filter_map(|p| {
+        .enumerate()
+        .filter_map(|(entry, p)| {
             let digits = p
                 .strip_prefix(order.fallback_prefix)?
                 .strip_suffix(".xml")?;
             let all_digits = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-            Some((digits.parse().ok().filter(|_| all_digits)?, p))
+            Some((digits.parse().ok().filter(|_| all_digits)?, entry))
         })
         .collect();
     numbered.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(numbered
         .into_iter()
-        .map(|(_, p)| Part {
-            path: p.to_owned(),
+        .map(|(_, entry)| Part {
+            entry,
             label: String::new(),
         })
         .collect())
@@ -741,7 +797,13 @@ fn xlsx_shared_strings(zip: &mut BoundedZip<'_>, max: usize) -> Result<Vec<Strin
                 _ => {}
             },
             Xml::Close(name) => match name {
-                "si" => out.push(cur.take().unwrap_or_default()),
+                "si" => {
+                    let si = cur.take().unwrap_or_default();
+                    out.push(match one_line(&si) {
+                        Cow::Borrowed(_) => si,
+                        Cow::Owned(flat) => flat,
+                    });
+                }
                 "rPh" => in_phonetic = in_phonetic.saturating_sub(1),
                 "t" => in_t = in_t.saturating_sub(1),
                 _ => {}
@@ -769,6 +831,27 @@ struct Cell {
     in_t: usize,
 }
 
+/// Each run of tabs and line breaks as one space, as a cell is printed.
+fn one_line(s: &str) -> Cow<'_, str> {
+    let is_break = |c| matches!(c, '\t' | '\r' | '\n');
+    if !s.contains(is_break) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut spaced = false;
+    for c in s.chars() {
+        if !is_break(c) {
+            out.push(c);
+        } else if !spaced {
+            out.push(' ');
+        }
+        spaced = is_break(c);
+    }
+    // The capacity was for the input, which may be nearly all breaks.
+    out.shrink_to_fit();
+    Cow::Owned(out)
+}
+
 /// One row as it will be printed: cell values joined by tabs, without trailing tabs.
 #[derive(Default)]
 struct Row {
@@ -777,17 +860,13 @@ struct Row {
     columns: usize,
     /// Tabs written so far. A tab is written only ahead of a value, so empty cells cost nothing.
     tabs: usize,
-    /// UTF-16 units of the values alone.
-    units: usize,
 }
 
 impl Row {
-    fn push(&mut self, col: usize, value: &str, max: usize) -> Result<()> {
+    /// Add a finished value, one with no tab or line break in it.
+    fn push(&mut self, col: usize, value: &str, out: &mut TextBudget) -> Result<()> {
         // Checked before the copy: many cells may name one huge shared string.
-        self.units = self.units.saturating_add(js::len(value));
-        if self.units > max {
-            return Err(too_much_text(max));
-        }
+        out.copy(value)?;
         self.columns = col + 1;
         if value.is_empty() {
             return Ok(());
@@ -795,37 +874,27 @@ impl Row {
         self.line
             .extend(std::iter::repeat_n('\t', col.saturating_sub(self.tabs)));
         self.tabs = col;
-        let mut in_break = false;
-        for c in value.chars() {
-            if matches!(c, '\t' | '\r' | '\n') {
-                if !in_break {
-                    self.line.push(' ');
-                }
-                in_break = true;
-            } else {
-                self.line.push(c);
-                in_break = false;
-            }
-        }
+        self.line.push_str(value);
         Ok(())
     }
 }
 
-/// A cell's finished value: a shared string looked up, a boolean spelled out.
-fn cell_value<'a>(cell: &'a Cell, shared: &'a [String]) -> Result<&'a str> {
+/// A cell's finished value: a shared string looked up, a boolean spelled out, on one line.
+fn cell_value<'a>(cell: &'a Cell, shared: &'a [String]) -> Result<Cow<'a, str>> {
     let raw = js::trim(&cell.value);
     match cell.kind.as_str() {
         "s" => shared_index(raw)
             .and_then(|i| shared.get(i))
-            .map(String::as_str)
+            .map(|s| Cow::Borrowed(s.as_str()))
             .ok_or_else(|| {
+                let raw = js::clip(raw, QUOTE_MAX);
                 refuse(format!(
                     "a cell names shared string {raw}, which does not exist"
                 ))
             }),
-        "b" if raw == "1" => Ok("TRUE"),
-        "b" if raw == "0" => Ok("FALSE"),
-        _ => Ok(&cell.value),
+        "b" if raw == "1" => Ok("TRUE".into()),
+        "b" if raw == "0" => Ok("FALSE".into()),
+        _ => Ok(one_line(&cell.value)),
     }
 }
 
@@ -875,7 +944,7 @@ fn xlsx_text(zip: &mut BoundedZip<'_>, max: usize) -> Result<OoxmlText> {
             out.push(&sheet.label)?;
             out.push("\n")?;
         }
-        sheet_text(&zip.read_xml(&sheet.path)?, &shared, &mut out)?;
+        sheet_text(&zip.read_xml_at(sheet.entry)?, &shared, &mut out)?;
     }
     Ok(OoxmlText {
         text: out.text,
@@ -919,6 +988,7 @@ fn sheet_text(xml: &str, shared: &[String], out: &mut TextBudget) -> Result<()> 
                             .and_then(|c| usize::try_from(c).ok())
                     };
                     let col = col.filter(|&c| c < XLSX_MAX_COLUMNS).ok_or_else(|| {
+                        let at = js::clip(at, QUOTE_MAX);
                         refuse(format!("a cell reference is out of range ({at})"))
                     })?;
                     if !self_closing {
@@ -952,7 +1022,7 @@ fn sheet_text(xml: &str, shared: &[String], out: &mut TextBudget) -> Result<()> 
             }
             Xml::Close("c") => {
                 if let (Some(row), Some(c)) = (row.as_mut(), cell.as_ref()) {
-                    row.push(c.col, cell_value(c, shared)?, out.max)?;
+                    row.push(c.col, &cell_value(c, shared)?, out)?;
                     cell = None;
                 }
             }
@@ -1000,7 +1070,7 @@ fn pptx_text(zip: &mut BoundedZip<'_>, max: usize) -> Result<OoxmlText> {
         let mut in_t = 0usize;
         let mut wrote = false; // this paragraph produced text
         let mut break_due = false; // a finished paragraph's break, written before the next text
-        walk_xml(&zip.read_xml(&slide.path)?, |x| {
+        walk_xml(&zip.read_xml_at(slide.entry)?, |x| {
             match x {
                 Xml::Open {
                     name, self_closing, ..
@@ -1051,5 +1121,28 @@ pub fn extract_ooxml_text(
         OoxmlFormat::Docx => docx_text(&mut zip, limits.max_chars),
         OoxmlFormat::Xlsx => xlsx_text(&mut zip, limits.max_chars),
         OoxmlFormat::Pptx => pptx_text(&mut zip, limits.max_chars),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/support/zip.rs"]
+#[expect(dead_code, reason = "the unit test below uses only `pkg`")]
+mod zip_support;
+
+#[cfg(test)]
+mod tests {
+    use super::{BoundedZip, OOXML_LIMITS, xlsx_shared_strings, zip_support};
+
+    /// A row is scanned each time it names a string, so the runs are collapsed once, at load: what is
+    /// scanned is then what is charged.
+    #[test]
+    fn shared_strings_are_collapsed_when_loaded() {
+        let data = zip_support::pkg(&[(
+            "xl/sharedStrings.xml",
+            "<sst><si><t>a\t\r\n\nb</t></si><si><t>\n</t><t>\r</t></si></sst>",
+        )]);
+        let mut zip = BoundedZip::new(&data, OOXML_LIMITS).expect("directory");
+        let shared = xlsx_shared_strings(&mut zip, OOXML_LIMITS.max_chars).expect("strings");
+        assert_eq!(shared, ["a b", " "]);
     }
 }

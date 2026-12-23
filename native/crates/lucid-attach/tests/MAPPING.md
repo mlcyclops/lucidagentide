@@ -1,7 +1,7 @@
 # Test mapping (TS test name to Rust test name)
 
 71 TS tests across 6 files, all passing on base (`bun test`). One Rust test each, plus characterization and
-differential tests. Rust totals: 71 ported, 41 characterization, 18 differential.
+differential tests. Rust totals: 71 ported, 49 characterization, 18 differential.
 
 ## desktop/fs_browse.test.ts -> tests/ts_fs_browse.rs (9)
 
@@ -89,9 +89,12 @@ boundaries. `validSample` (renderer) is not ported, so its `toBe(html)` assert i
 | columnIndex | ts_ooxml_text_helpers_column_index |
 | resolvePartPath stays inside the package | ts_ooxml_text_helpers_resolve_part_path_stays_inside_the_package |
 
-`tests/char_ooxml_text.rs` (15) covers the hostile cases the TS tests do not: every truncation of an archive,
+`tests/char_ooxml_text.rs` (19) covers the hostile cases the TS tests do not: every truncation of an archive,
 a cut deflate stream, lying sizes and offsets, ZIP64 and split archives, duplicate names, the total budget, BOM
-and non-UTF-8 parts, unterminated markup, and a shared string repeated across a row. `tests/differential_ooxml_text.rs`
+and non-UTF-8 parts, unterminated markup, a shared string repeated across a row or dropped rows, the row budget
+after collapsing, compressed bytes in the total budget, and error lengths. `tests/alloc_ooxml_text.rs` (1) measures
+the peak allocation for a long part name listed many times; a unit test in `src/ooxml_text.rs` (1) pins that
+shared strings are collapsed when loaded. `tests/differential_ooxml_text.rs`
 (3) replays `diff/cases_ooxml_text.ts`: 400 fuzzed documents, 900 damaged archives and the helper inputs.
 
 ## desktop/preview_pick.test.ts -> tests/ts_preview_pick.rs (24)
@@ -125,7 +128,8 @@ The in-frame tests run the embedded JavaScript with `bun` on `tests/support/pick
 | window rects convert into a CSS-zoomed overlay layer | ts_preview_pick_renderer_window_rects_convert_into_a_css_zoomed_overlay_layers_own_px |
 | Ctrl+Shift+C or Cmd+Shift+C toggles Pick | ts_preview_pick_renderer_ctrl_or_cmd_shift_c_toggles_pick_plain_ctrl_c_does_not |
 
-`tests/char_preview_pick.rs` (3) covers lone surrogates through the real frame script, UTF-16 caps and `Debug`.
+`tests/char_preview_pick.rs` (5) covers lone surrogates through the real frame script, a page that breaks
+`JSON` and `toJSON`, line breaks in one-line fields, UTF-16 caps and `Debug`.
 `tests/differential_preview_pick.rs` (3) replays `diff/cases_preview_pick.ts`: 300 frame messages with their
 context documents, the geometry and key helpers, and the in-frame strings.
 
@@ -138,4 +142,4 @@ win32, managed roots), preview_activity 54 titles, relay 19 op scripts, gate 26 
 frame doc 15 inputs.
 
 Known divergences kept out of the fixtures, covered by their own `diff_*` test: lone-surrogate truncation
-(cut before the pair) and a BOM-only artifact (JS `trim` strips U+FEFF, Rust does not).
+(cut before the pair).

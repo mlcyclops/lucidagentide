@@ -144,6 +144,27 @@ impl std::fmt::Debug for PickedElement {
     }
 }
 
+/// A field printed on one line of the context document: capped, and each run of line breaks a space, so a
+/// page cannot write lines of its own there.
+fn line(v: Option<&Value>, max: usize) -> String {
+    one_line(&text(v, max))
+}
+
+fn one_line(s: &str) -> String {
+    let is_break = |c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let mut out = String::with_capacity(s.len());
+    let mut spaced = false;
+    for c in s.chars() {
+        if !is_break(c) {
+            out.push(c);
+        } else if !spaced {
+            out.push(' ');
+        }
+        spaced = is_break(c);
+    }
+    out
+}
+
 /// A string field capped at `max` UTF-16 units; anything but a string is empty.
 fn text(v: Option<&Value>, max: usize) -> String {
     js::clip(v.and_then(Value::as_str).unwrap_or(""), max).to_owned()
@@ -189,7 +210,7 @@ fn properties(group: &Map<String, Value>) -> Vec<(String, String)> {
         .iter()
         .filter_map(|(k, v)| {
             let v = v.as_str().filter(|_| is_css_property(k))?;
-            Some((k.clone(), js::clip(v, 200).to_owned()))
+            Some((k.clone(), one_line(js::clip(v, 200))))
         })
         .take(40)
         .collect()
@@ -200,7 +221,7 @@ fn properties(group: &Map<String, Value>) -> Vec<(String, String)> {
 pub fn parse_pick_result(raw: &Value) -> Option<PickedElement> {
     let d = Some(raw);
     let field = |key| member(d, key);
-    let selector = text(field("selector"), 2000);
+    let selector = line(field("selector"), 2000);
     let selector = js::trim(&selector);
     if selector.is_empty() || field("error").is_some_and(Value::is_string) {
         return None;
@@ -219,9 +240,9 @@ pub fn parse_pick_result(raw: &Value) -> Option<PickedElement> {
     Some(PickedElement {
         selector: selector.to_owned(),
         unique: field("unique") == Some(&Value::Bool(true)),
-        tag: text(field("tag"), 60),
-        label: text(field("label"), 80),
-        text: text(field("text"), 240),
+        tag: line(field("tag"), 60),
+        label: line(field("label"), 80),
+        text: line(field("text"), 240),
         html,
         html_chars,
         html_truncated: field("htmlTruncated") == Some(&Value::Bool(true)) || html_chars > kept,
@@ -235,7 +256,7 @@ pub fn parse_pick_result(raw: &Value) -> Option<PickedElement> {
             w: num(member(field("viewport"), "w")).max(0.0),
             h: num(member(field("viewport"), "h")).max(0.0),
         },
-        hash: text(field("hash"), 200),
+        hash: line(field("hash"), 200),
     })
 }
 

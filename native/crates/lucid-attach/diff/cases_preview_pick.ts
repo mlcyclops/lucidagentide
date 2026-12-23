@@ -62,11 +62,20 @@ const contexts = [
   { page: "C:/site/index.html", note: "  bigger\n  please \uFEFF", shot: "attached as an image (picked-element-1.png)" },
   { page: "http://localhost/x", note: "\u0085", shot: "" },
 ];
+// The Rust crate's one documented difference here: line breaks in one-line fields become a space. So `raw`
+// keeps them and the TS is asked about the same message with them collapsed.
+const oneLine = (v: unknown): unknown => (typeof v === "string" ? v.replace(/[\n\v\f\r\u0085\u2028\u2029]+/g, " ") : v);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const map = (v: unknown, f: (k: string, x: unknown) => unknown): unknown =>
+  isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, f(k, x)])) : v;
+const flat = (raw: unknown): unknown => map(raw, (k, v) =>
+  ["selector", "tag", "label", "text", "hash"].includes(k) ? oneLine(v)
+    : k === "styles" ? map(v, (_, g) => map(g, (_, x) => oneLine(x))) : v);
 const results = Array.from({ length: 300 }, () => {
   const raw = detail();
   // An `error` field that is a string rejects the pick; keep most cases free of it.
   if (raw && typeof raw === "object" && rand(4) !== 0) delete (raw as Record<string, unknown>).error;
-  const p = parsePickResult(raw);
+  const p = parsePickResult(flat(raw));
   const ctx = pick(contexts);
   return { raw, out: p ? plain(p) : null, ctx, doc: p ? pickContextDoc(p, ctx) : null };
 });

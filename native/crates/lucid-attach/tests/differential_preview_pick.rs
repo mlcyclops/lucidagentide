@@ -104,7 +104,12 @@ fn diff_preview_pick_in_frame_strings_are_the_ts_ones_plus_the_surrogate_guard()
     let mode = once(
         st(&fx["mode"]),
         "window.parent.postMessage(m,'*');",
-        "window.parent.postMessage(JSON.parse(JSON.stringify(m, function(_,v){ return typeof v==='string'?pickWell(v):v; })),'*');",
+        "window.parent.postMessage(pickClean(m),'*');",
+    );
+    let mode = once(
+        &mode,
+        "function pickPost(m)",
+        "function pickClean(v){ if(typeof v==='string') return pickWell(v); if(v&&typeof v==='object') for(var k in v) if(Object.prototype.hasOwnProperty.call(v,k)) v[k]=pickClean(v[k]); return v; }\nfunction pickPost(m)",
     );
     assert_eq!(body(PICK_CORE_JS), core);
     assert_eq!(body(PICK_MODE_JS), mode);

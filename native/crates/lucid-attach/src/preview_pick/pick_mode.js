@@ -3,7 +3,8 @@
 
 var pickOn=false, pickLast=null;
 var PICK_KEYS={ ArrowDown:'next', ArrowUp:'prev', ArrowLeft:'parent', ArrowRight:'child' };
-function pickPost(m){ try{ window.parent.postMessage(JSON.parse(JSON.stringify(m, function(_,v){ return typeof v==='string'?pickWell(v):v; })),'*'); }catch(_){} }
+function pickClean(v){ if(typeof v==='string') return pickWell(v); if(v&&typeof v==='object') for(var k in v) if(Object.prototype.hasOwnProperty.call(v,k)) v[k]=pickClean(v[k]); return v; }
+function pickPost(m){ try{ window.parent.postMessage(pickClean(m),'*'); }catch(_){} }
 function pickTargetOf(e){ var t=e&&e.target; while(t&&t.nodeType!==1) t=t.parentNode; return t||null; }
 function pickHover(el){ pickLast=el; try{ pickPost({ __lucid:'pick-hover', rect:pickBox(el), label:pickLabel(el) }); }catch(_){} }
 function pickSwallow(e){ if(!pickOn) return; if(e.cancelable) e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); }
