@@ -150,6 +150,11 @@ pub enum SpanKind {
     },
     /// A line break (soft or hard: marked runs with `breaks: true`).
     Break,
+    /// A task list marker, drawn as a read-only checkbox. Only [`parse_document`] yields it.
+    Task {
+        /// `[x]`.
+        done: bool,
+    },
 }
 
 /// Parse a reply the way `renderMarkdown` does.
@@ -157,12 +162,40 @@ pub enum SpanKind {
 pub fn parse(text: &str) -> Doc {
     let (marked, store) = math::extract_math(text);
     let src = math::emojify(&marked);
+    build(
+        &src,
+        Builder {
+            store: &store,
+            ..Builder::default()
+        },
+    )
+}
+
+/// Parse a markdown file the way the preview does (`previewMarkdownHtml`, `preview_inline.ts`): no math
+/// or emoji shortcodes, soft breaks join a paragraph, task markers stay, and only http(s), mailto,
+/// anchor and relative links stay links.
+#[must_use]
+pub fn parse_document(text: &str) -> Doc {
+    build(
+        text,
+        Builder {
+            document: true,
+            ..Builder::default()
+        },
+    )
+}
+
+/// `SAFE_HREF` of `preview_inline.ts`.
+fn document_link_allowed(href: &str) -> bool {
+    let lower = href.trim().to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "#", "/", "./", "../"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+}
+
+fn build(src: &str, mut b: Builder<'_>) -> Doc {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut b = Builder {
-        store: &store,
-        ..Builder::default()
-    };
-    for ev in Parser::new_ext(&src, opts) {
+    for ev in Parser::new_ext(src, opts) {
         b.event(ev);
     }
     b.flush_inline();
@@ -205,6 +238,8 @@ struct TableState {
 #[derive(Default)]
 struct Builder<'a> {
     store: &'a [MathSpan],
+    /// A file rather than a reply ([`parse_document`]).
+    document: bool,
     frames: Vec<Frame>,
     inline: Option<(InlineKind, Vec<Span>)>,
     code: Option<(String, String)>,
@@ -306,6 +341,7 @@ impl Builder<'_> {
                 let t = render_sentinels(&t, self.store);
                 self.span(t, SpanKind::Code);
             }
+            Event::SoftBreak if self.document => self.span(" ".to_owned(), SpanKind::Text),
             Event::SoftBreak | Event::HardBreak => self.span(String::new(), SpanKind::Break),
             Event::Rule => {
                 self.flush_inline();
@@ -324,11 +360,15 @@ impl Builder<'_> {
             }
             Event::InlineHtml(h) => {
                 let lower = h.to_ascii_lowercase();
-                if matches!(lower.as_str(), "<br>" | "<br/>" | "<br />") {
+                if !self.document && matches!(lower.as_str(), "<br>" | "<br/>" | "<br />") {
                     self.span(String::new(), SpanKind::Break);
                 } else {
                     self.span(h.into_string(), SpanKind::Text);
                 }
+            }
+            Event::TaskListMarker(done) if self.document => {
+                let text = if done { "[x] " } else { "[ ] " };
+                self.span(text.to_owned(), SpanKind::Task { done });
             }
             // Task list checkboxes: marked emits <input>, which SANITIZE's FORBID_TAGS strips.
             Event::TaskListMarker(_)
@@ -384,8 +424,9 @@ impl Builder<'_> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.strike += 1,
             Tag::Link { dest_url, .. } => {
-                self.links
-                    .push(link_href_allowed(&dest_url).then(|| dest_url.into_string()));
+                let ok = link_href_allowed(&dest_url)
+                    && (!self.document || document_link_allowed(&dest_url));
+                self.links.push(ok.then(|| dest_url.into_string()));
             }
             _ => {}
         }
@@ -836,6 +877,15 @@ fn inline(ui: &mut Ui, spans: &[Span], scale: f32, weight: Weight) {
             match s.kind {
                 SpanKind::Break => ui.end_row(),
                 SpanKind::Math { .. } => math_span(ui, s, scale),
+                SpanKind::Task { done } => {
+                    let mut checked = done;
+                    let boxed = ui.add_enabled(false, egui::Checkbox::without_text(&mut checked));
+                    boxed.widget_info(|| {
+                        let name = if done { "Done task" } else { "Open task" };
+                        egui::WidgetInfo::selected(egui::Role::CheckBox, false, done, name)
+                    });
+                    ui.add_space(4.0);
+                }
                 SpanKind::Text | SpanKind::Code => {
                     let size = ui
                         .style()
