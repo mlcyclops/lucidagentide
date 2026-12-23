@@ -21,6 +21,7 @@
 // certifies it. Resource paths are pathWithin-confined so a hostile artifact can't traverse out of its dir.
 
 import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto";
+import { mustOwn } from "./engine_owners.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -177,6 +178,7 @@ export async function installRegistrySkill(
   const skillDir = pathWithin(root, join(root, name));
   if (!skillDir) return { ok: false, name, installed: false, stage: "write", reason: "unsafe install path" };
   try {
+    mustOwn("skills");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(join(skillDir, "SKILL.md"), artifact.content);
     for (const r of artifact.resources ?? []) {

@@ -10,6 +10,7 @@
 // never stored.
 
 import { Snowflake } from "@oh-my-pi/pi-utils";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import type { TrustLabel } from "../contracts.ts";
 import { Db } from "../memory/db.ts";
 import { KB_MIGRATIONS_DIR } from "../kb/store.ts";
@@ -71,6 +72,7 @@ export class TrainerStore {
 
   /** Open (or create) kb_graph.duckdb at `path`, applying the kb migration set (0011 + 0012). */
   static async open(path: string): Promise<TrainerStore> {
+    mustOwn("extras"); // DuckDB lets one process at a time open the file, a reader included
     return new TrainerStore(await Db.open(path, KB_MIGRATIONS_DIR));
   }
 

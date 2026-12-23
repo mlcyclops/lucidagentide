@@ -26,7 +26,7 @@
         "vaultToken": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "credentials": {
           "LUCID_GIT_PAT_GITHUB_COM": "dummy-1",
-          "LUCID_LP_EXAMPLE_KEY": "dummy \u00e9 \"2\"\nsecond line"
+          "LUCID_LP_EXAMPLE_KEY": "dummy é \"2\"\nsecond line"
         }
       }
     },
@@ -68,6 +68,22 @@
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "engineSocket": "/data/engine-socket/0a1b.sock"
+      }
+    },
+    {
+      "name": "a Rust engine beside it: the token for its calls and the owner of each group",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"owners\":{\"skills\":\"rust\",\"usage\":\"typescript\"}}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "publicPort": 65535,
+        "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "engineSocket": "/data/engine-socket/0a1b.sock",
+        "internalToken": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "owners": {
+          "skills": "rust",
+          "usage": "typescript"
+        },
+        "credentials": {}
       }
     },
     {
@@ -174,6 +190,41 @@
       "name": "an empty socket file",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
       "refuse": "engineSocket"
+    },
+    {
+      "name": "an internal token without a socket file",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"}",
+      "refuse": "internalToken"
+    },
+    {
+      "name": "an internal token that is the page's token",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"internalToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+      "refuse": "internalToken"
+    },
+    {
+      "name": "an internal token that is the settings token",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"internalToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\"}",
+      "refuse": "internalToken"
+    },
+    {
+      "name": "an internal token of 31 characters",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"internalToken\":\"ddddddddddddddddddddddddddddddd\"}",
+      "refuse": "internalToken"
+    },
+    {
+      "name": "owners as a list",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"owners\":[\"skills\"]}",
+      "refuse": "owners"
+    },
+    {
+      "name": "a group that belongs to nobody",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"owners\":{\"skills\":null}}",
+      "refuse": "owners"
+    },
+    {
+      "name": "a group that belongs to an engine nobody knows",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"owners\":{\"skills\":\"go\"}}",
+      "refuse": "owners"
     }
   ]
 }

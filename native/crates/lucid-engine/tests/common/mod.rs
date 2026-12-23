@@ -373,6 +373,7 @@ pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (engine, state) = watch::channel(engine);
+    let (_, owners) = watch::channel(owners);
     tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
     Door {
         addr,

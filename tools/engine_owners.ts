@@ -11,8 +11,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { covers, parseTable, type Table, TABLE } from "../desktop/engine_owners.ts";
 
-export const TABLE = "docs/parity/engine-owners.json";
+export { covers, type Group, ownerOf, parseTable, type Table, TABLE } from "../desktop/engine_owners.ts";
 const ENTRY = "desktop/dev.ts";
 
 /** Modules that match the write patterns but own no state file. */
@@ -24,6 +25,7 @@ export const NOT_OWNING: Record<string, string> = {
   "harness/telemetry/events.ts": "NDJSON sink; the caller's file",
   "desktop/editor.ts": "saves the user's own project files",
   "desktop/workspace_setup.ts": "scaffolds the user's own project files",
+  "desktop/common_lock.ts": "lock files, which stay empty and mean nothing by themselves",
   "desktop/crash_dumps.ts": "only Electron main calls the pruning",
   "desktop/cred_vault.ts": "written by Electron main; the engine imports its helpers",
   "desktop/cred_engine_client.ts": "runs in Electron main",
@@ -42,11 +44,13 @@ export const NOT_STATE: Record<string, string> = {
   "managed-config.json": "the administrator writes it",
   "lucid-plugin.json": "inside a plugin package",
   "index.json": "inside a plugin package",
+  "engine-owners.json": "this table; the engine reads it",
   "spec.json": "inside an exported agent bundle",
   "manifest.json": "inside a package or a browser extension",
   "hub-endpoint.json": "the meetings hub writes it",
   "installs.json": "omp writes it",
   "mcp-session.json": "Drift writes it",
+  "lucid-app.lock": "the lock of the app, not of an engine",
   "design.json": "a file name ending in a type table",
   "lucid-pack-keys.json": "the user places it",
   "lucid-registry-keys.json": "the user places it",
@@ -57,6 +61,18 @@ export const NOT_STATE: Record<string, string> = {
   ".lucidhistory.json": "the name of a file the user downloads",
   "lucid-audit-test-*.jsonl": "test sink",
   "lucid-blocks-test-*.jsonl": "test sink",
+};
+
+/** Modules that write files of a group without asking engine_owners.ts whether this engine owns it, and why they need not. */
+export const NOT_ASKING: Record<string, string> = {
+  "desktop/creator_editor.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/creator_image.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/creator_jobs.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/creator_library.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/creator_mixer.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/creator_openfilm.ts": "writes through the object dev.ts gives it, and that asks",
+  "desktop/settings_store.ts": "has parts of its own (docs/parity/settings-path.md); the engine refuses to start when they do not fit the table",
+  "desktop/engine_vault.ts": "every engine writes it, under a lock of its own",
 };
 
 // ---------------------------------------------------------------- tokens
@@ -363,7 +379,11 @@ export function readRoutes(root: string, sources: Sources): Routes {
       const owns = owned.some(([a, b]) => i > a && i < b);
       if (is(prev, "(") && is(ts[i - 2], "switch")) {
         const body = partner[i - 1]! + 1;
-        for (let j = body; j < partner[body]!; j++) if (is(ts[j], "case") && ts[j + 1]?.k === "str") add(j + 1, ts[j + 1]!.v, false);
+        for (let j = body; j < partner[body]!; j++) if (is(ts[j], "case")) {
+          const path = lit(ts[j + 1]) ? ts[j + 1]!.v : stringConst(root, sources, file, ts[j + 1]?.v ?? "");
+          if (path === null) unread(j, `case ${ts[j + 1]?.v}`);
+          else add(j + 1, path, false);
+        }
         continue;
       }
       if (is(next, "===") || is(next, "!==") || is(prev, "===") || is(prev, "!==")) {
@@ -504,74 +524,6 @@ export function dataNames(ts: Token[]): [string, number][] {
   return out;
 }
 
-// ---------------------------------------------------------------- table
-
-export interface Group { name: string; step: number; owner: "typescript" | "rust"; routes: string[]; files: { file: string; by: string[] }[] }
-export interface Table { version: 1; groups: Group[] }
-
-const ROOTS = ["data", "settings", "personal", "omp", "agent", "home", "workspace", "temp", "os", "user"];
-const ROUTE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|ANY) (\/[\w.\-/*]*)$/;
-
-/** Parse the table strictly: an unknown key, a wrong type or a malformed entry is a problem. */
-export function parseTable(text: string): { table: Table | null; problems: string[] } {
-  const problems: string[] = [];
-  let json: unknown;
-  try { json = JSON.parse(text); } catch (e) { return { table: null, problems: [`${TABLE}: not JSON: ${e instanceof Error ? e.message : String(e)}`] }; }
-  const keys = (o: unknown, want: string[], at: string): o is Record<string, unknown> => {
-    const ok = typeof o === "object" && o !== null && !Array.isArray(o) && Object.keys(o).sort().join() === [...want].sort().join();
-    if (!ok) problems.push(`${at}: needs exactly the keys ${want.join(", ")}`);
-    return ok;
-  };
-  const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === "string");
-  if (!keys(json, ["version", "groups"], TABLE)) return { table: null, problems };
-  if (json.version !== 1 || !Array.isArray(json.groups)) return { table: null, problems: [`${TABLE}: version must be 1 and groups a list`] };
-  const names = new Set<string>();
-  json.groups.forEach((g: unknown, n: number) => {
-    if (!keys(g, ["name", "step", "owner", "routes", "files"], `group ${n}`)) return;
-    const at = `group ${String(g.name)}`;
-    if (typeof g.name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(g.name) || names.has(g.name)) problems.push(`${at}: name must be unique, lower case, at most 32 characters`);
-    else names.add(g.name);
-    if (!Number.isInteger(g.step) || (g.step as number) < 0 || (g.step as number) > 5) problems.push(`${at}: step must be 0 to 5`);
-    if (g.owner !== "typescript" && g.owner !== "rust") problems.push(`${at}: owner must be "typescript" or "rust"`);
-    if (!strings(g.routes)) problems.push(`${at}: routes must be a list of strings`);
-    else for (const r of g.routes) {
-      const path = ROUTE.exec(r)?.[2];
-      if (!path || path.includes("//") || path.replace(/\/\*\*$/, "/").includes("**")) problems.push(`${at}: "${r}" is not "METHOD /path" with * or a last /**`);
-    }
-    if (!Array.isArray(g.files)) return void problems.push(`${at}: files must be a list`);
-    for (const f of g.files as unknown[]) {
-      if (!keys(f, ["file", "by"], at)) continue;
-      const [root, ...rest] = typeof f.file === "string" ? f.file.split(":") : [""];
-      if (!ROOTS.includes(root!) || rest.length !== 1 || !rest[0] || /\s|\\|^\/|\*\*(?!$)/.test(rest[0])) problems.push(`${at}: "${String(f.file)}" is not root:relative/path (roots: ${ROOTS.join(", ")})`);
-      if (!strings(f.by) || f.by.length === 0) problems.push(`${at}: ${String(f.file)}: "by" must name at least one module`);
-    }
-  });
-  return { table: problems.length ? null : (json as unknown as Table), problems };
-}
-
-/** Whether `pattern` matches `path`: `*` is any run of characters but `/`, a last `/**` is that folder and all below. */
-export function covers(pattern: string, path: string): boolean {
-  const deep = pattern.endsWith("**");
-  const body = (deep ? pattern.slice(0, -2) : pattern).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*");
-  return new RegExp(`^${body}${deep ? "" : "$"}`).test(path);
-}
-
-/** The group that owns a request: of the entries for its method (or ANY) that match the path, an exact path beats a
- *  pattern, then the longer text before the first `*` wins, then the method beats ANY. Null when none matches. */
-export function ownerOf(table: Table, method: string, path: string): Group | null {
-  let best: [number, Group] | null = null;
-  for (const g of table.groups) {
-    for (const r of g.routes) {
-      const [m, p] = r.split(" ") as [string, string];
-      if ((m !== method && m !== "ANY") || !covers(p, path)) continue;
-      const star = p.indexOf("*");
-      const rank = (star < 0 ? 1_000_000 : star * 2) + (m === method ? 1 : 0);
-      if (!best || rank > best[0]) best = [rank, g];
-    }
-  }
-  return best?.[1] ?? null;
-}
-
 // ---------------------------------------------------------------- check
 
 export function compareRoutes(table: Table, found: Map<string, string>): string[] {
@@ -624,6 +576,32 @@ export function compareFiles(table: Table, sources: Sources, notOwning = NOT_OWN
   return problems;
 }
 
+/** Every module that writes a file of a group asks `mustOwn("<group>")` or `owns("<group>")`, and nobody asks for a group
+ *  the table does not have. The center is not given up (engine_owners.ts), so its writers need not ask. */
+export function compareGuards(table: Table, sources: Sources, notAsking = NOT_ASKING): string[] {
+  const problems: string[] = [];
+  const names = new Set(table.groups.map((g) => g.name));
+  const asked = new Map<string, Set<string>>();
+  for (const [file, ts] of sources) {
+    const groups = new Set<string>();
+    ts.forEach((t, i) => {
+      if (t.k !== "id" || (t.v !== "mustOwn" && t.v !== "owns") || !is(ts[i + 1], "(") || is(ts[i - 1], "function") || is(ts[i - 1], ".")) return;
+      const arg = ts[i + 2];
+      if (arg?.k !== "str") { if (file !== "desktop/engine_owners.ts") problems.push(`${file}:${t.line}: ${t.v}() needs the group's name spelled out`); }
+      else if (!names.has(arg.v)) problems.push(`${file}:${t.line}: ${t.v}("${arg.v}") names no group of the table`);
+      else groups.add(arg.v);
+    });
+    asked.set(file, groups);
+  }
+  for (const g of table.groups) {
+    if (g.name === "center") continue;
+    for (const module of new Set(g.files.flatMap((f) => f.by))) {
+      if (!(module in notAsking) && !asked.get(module)?.has(g.name)) problems.push(`${module} writes files of the group ${g.name} and never calls mustOwn("${g.name}") or owns("${g.name}")`);
+    }
+  }
+  return problems;
+}
+
 export function check(root: string): string[] {
   const path = join(root, TABLE);
   if (!existsSync(path)) return [`${TABLE}: missing`];
@@ -631,7 +609,7 @@ export function check(root: string): string[] {
   if (!table) return problems;
   const sources = closure(root);
   const read = readRoutes(root, sources);
-  return [...read.problems, ...compareRoutes(table, read.routes), ...compareFiles(table, sources)];
+  return [...read.problems, ...compareRoutes(table, read.routes), ...compareFiles(table, sources), ...compareGuards(table, sources)];
 }
 
 if (import.meta.main) {

@@ -13,6 +13,7 @@
 // never auto-`trusted` (keystone #2) — the caller passes that label; the store never invents trust.
 
 import { join } from "node:path";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { createHash } from "node:crypto";
 import { Snowflake } from "@oh-my-pi/pi-utils";
 import type { TrustLabel } from "../contracts.ts";
@@ -75,6 +76,7 @@ export class KbGraphStore {
 
   /** Open (or create) kb_graph.duckdb at `path` and apply the compiled-KB migration set. */
   static async open(path: string): Promise<KbGraphStore> {
+    mustOwn("knowledge"); // DuckDB lets one process at a time open the file, a reader included
     return new KbGraphStore(await Db.open(path, KB_MIGRATIONS_DIR));
   }
 

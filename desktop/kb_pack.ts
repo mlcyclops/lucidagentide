@@ -18,6 +18,7 @@
 // P-SKILLREG.1 / ADR-0068/0069). Keys/signers come from env (managed config), fail-soft to unsigned.
 
 import { createPrivateKey, createPublicKey, sign as edSign, type KeyObject } from "node:crypto";
+import { mustOwn } from "./engine_owners.ts";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, statSync, writeFileSync, copyFileSync, rmSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -100,6 +101,7 @@ export async function exportKgPack(kgId: string, destDir: string, meta: {
   const manifestJson = JSON.stringify(manifest, null, 2);
   const zipPath = join(destDir, `${slug}.lkgpack.zip`);
   try {
+    mustOwn("knowledge");
     // The directory (for local inspection) AND a single-file .lkgpack.zip (the uploadable/downloadable object
     // the entitlement backend signs). Both hold the same manifest + db; the zip's entries are flat (no prefix).
     mkdirSync(packDir, { recursive: true });
@@ -201,6 +203,7 @@ export function logPackAttempt(entry: {
     },
   };
   try {
+    mustOwn("knowledge");
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, JSON.stringify(line) + "\n", "utf8");
   } catch { /* a diagnostic must never break the operation it describes */ }
@@ -264,6 +267,7 @@ export async function importKgPack(packDir: string, opts: {
     }
   } finally { tmp.close(); }
 
+  mustOwn("knowledge");
   // (4) install: a NEW read-only KG + the clean db copied in. Never auto-trusted (keystone #2).
   const provenance = `pack·${manifest.author}·v${manifest.version}·${v.signed ? `signed·${v.keyId ?? "trusted"}` : "unsigned"}`;
   const entry = createKg({ name: manifest.kg.name, sourceKind: "pack", readOnly: true, provenance });

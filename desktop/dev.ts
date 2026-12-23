@@ -206,7 +206,7 @@ import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved, writesSettings } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -456,19 +456,19 @@ async function ensureWhisperBinary(): Promise<string | null> {
 }
 function whisperDeps(): WhisperRuntimeDeps {
   const dir = whisperModelDir();
-  try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
+  if (owns("voice")) try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
   return {
     specs: () => ({ arch: process.arch, platform: process.platform, totalRamGB: totalmem() / 1e9, cpuCores: cpus().length, accel: process.platform === "darwin" ? "metal" : "cpu" }),
     modelDir: dir,
     listModels: () => { try { return readdirSync(dir); } catch { return []; } },
     resolveBin: () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform }),
-    download: (model, dest, onProgress) => downloadWhisperModel(model, dest, {
+    download: async (model, dest, onProgress) => { mustOwn("voice"); return downloadWhisperModel(model, dest, {
       fetch: globalThis.fetch,
       writeStream: async (path, body, onBytes) => { const w = Bun.file(path).writer(); const rd = body.getReader(); let tot = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if (value) { w.write(value); tot += value.length; onBytes(value.length); } } await w.end(); return tot; },
       readHead: async (path, n) => new Uint8Array(await Bun.file(path).slice(0, n).arrayBuffer()),
       rename: async (a, b) => renameSync(a, b),
       remove: async (path) => { try { rmSync(path); } catch { /* best-effort */ } },
-    }, onProgress),
+    }, onProgress); },
     spawn: spawnWhisperServer,
     health: async (port) => {
       try {
@@ -479,7 +479,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     setSttUrl: (url) => { setVoiceSettings({ sttProvider: "whisper", sttUrl: url }); },
     sleep: (ms) => { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; },
     // P-STT.6 (ADR-0267): deletion + on-disk size for the installed-models list in the Voice card.
-    removeModel: (f) => { try { rmSync(join(dir, f)); return true; } catch { return false; } },
+    removeModel: (f) => { mustOwn("voice"); try { rmSync(join(dir, f)); return true; } catch { return false; } },
     modelSizeMB: (f) => { try { return statSync(join(dir, f)).size / (1024 * 1024); } catch { return null; } },
     // P-STT.5: kill whatever LISTENs on the managed port (an orphan whisper-server from a previous run).
     // whisper.cpp binds SO_REUSEPORT, so a duplicate would otherwise co-bind and silently split requests
@@ -640,6 +640,8 @@ import { resolveApiEmbedder } from "../harness/knowledge/embed_config.ts" // ADR
 import { probeEmbeddings } from "../harness/knowledge/api_embedder.ts" // ADR-0221: "Test endpoint" probe
 import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
+import { lockGroups, mustOwn, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { handleInternal, type InternalCalls } from "./internal_routes.ts";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, restoreGoalReport } from "./goal_memory.ts";
@@ -701,18 +703,29 @@ import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
+/** An engine that has just been told to end may hold its groups a moment longer. */
+const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
-const HANDOFF = await takeHandoff().then((h) => {
+const HANDOFF = await takeHandoff().then(async (h) => {
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
   if (hub) setMeetingHubToken(hub);
   Object.assign(process.env, credentials);
   takeSettingsToken(h.settingsToken);
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket };
+  if (h.owners) { // only lucid-engine-rs sends it; without it this engine owns every group
+    takeOwners(h.owners, readOwnerTable(resolvedRepo().root));
+    if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
+    await lockGroups(discoveryDir(process.env), GROUP_LOCK_WAIT_MS); // held until this process ends
+  }
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, internalToken: h.internalToken };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
+  process.exit(1);
+}).catch((e: unknown) => {
+  if (!(e instanceof OwnersError)) throw e;
+  console.error(`[engine] error: not started: ${e.message}`);
   process.exit(1);
 });
 // With a public port, another program listens on it and passes requests on to the engine: over a socket file, or on
@@ -740,7 +753,7 @@ onSettingsChanged((effects) => {
 });
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
-if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
+if (owns("settings") && loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
 // authorized relay (self-hosted default; public opt-in), the current session's metadata for the welcome
@@ -815,7 +828,7 @@ if (parentWatch) {
 // non-whisper STT, a user-pointed REMOTE sttUrl, incapable hardware, an already-running/adopted server,
 // and any machine with NO binary (a fresh dev checkout stays quiet until Install & start stages one).
 // First launch downloads the default tiny model (~78MB); fire-and-forget so the HTTP server never waits.
-void (async () => {
+if (owns("voice")) void (async () => {
   try {
     const d = whisperDeps();
     const v = voiceSettings();
@@ -1041,7 +1054,7 @@ let lastFleetStamp = "";
 let lastFleetSent = "[]";
 let lastProcStamp = "";
 let lastProcSent = "[]";
-setInterval(() => {
+if (owns("sharing")) setInterval(() => {
   if (!collabManager.active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
   void (async () => {
     const count = collabManager.status().participantCount;
@@ -1150,12 +1163,12 @@ const gpuExec = (argv: readonly string[]): string =>
   execFileSync(absoluteProgram(argv[0]!), argv.slice(1), { encoding: "utf8", timeout: 4000, windowsHide: true, maxBuffer: 1024 * 1024 });
 
 const libraryIo: LibraryIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
-  copyIn: (src, dest) => { copyFileSync(src, dest); return statSync(dest).size; },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  copyIn: (src, dest) => { mustOwn("creator"); copyFileSync(src, dest); return statSync(dest).size; },
   readBase64: (path) => readFileSync(path).toString("base64"),
-  removeFile: (path) => { try { rmSync(path, { force: true }); } catch { /* the ledger is the truth */ } },
+  removeFile: (path) => { mustOwn("creator"); try { rmSync(path, { force: true }); } catch { /* the ledger is the truth */ } },
   exists: (path) => existsSync(path),
   now: () => Date.now(),
   id: () => `trk_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`,
@@ -1555,8 +1568,8 @@ function openfilmDeps(): OpenfilmDeps {
     fileSize: (path) => statSync(path).size,
     listDir: (dir) => readdirSync(dir, { withFileTypes: true })
       .map((d): OpenfilmDirEntry => ({ name: d.name, kind: d.isDirectory() ? "dir" : d.isFile() ? "file" : "other" })),
-    writeText: (path, text) => writeFileSync(path, text),
-    ensureDir: (dir) => { mkdirSync(dir, { recursive: true }); },
+    writeText: (path, text) => { mustOwn("creator"); writeFileSync(path, text); },
+    ensureDir: (dir) => { mustOwn("creator"); mkdirSync(dir, { recursive: true }); },
     jobIo, artifactIo, env: process.env, now: () => Date.now(),
   };
 }
@@ -1564,9 +1577,9 @@ function openfilmDeps(): OpenfilmDeps {
 // ---- CREATOR-1: jobs ----
 
 const jobIo: JobIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
   now: () => Date.now(),
   id: () => `job_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`,
 };
@@ -1677,10 +1690,10 @@ async function creatorResources(fresh: boolean): Promise<CreatorResourcesData> {
 // ---- CREATOR-IMG (ADR-0291): generation + artifact plumbing ----
 
 const artifactIo: ArtifactIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
-  writeBytes: (path, bytes) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes, { mode: 0o600 }); },
-  writeText: (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  writeBytes: (path, bytes) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes, { mode: 0o600 }); },
+  writeText: (path, text) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
   now: () => Date.now(),
   id: () => `art_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`,
@@ -3100,7 +3113,7 @@ function sendOauthCode(oauthId: string, code: string): { sent: boolean; reason?:
 
 // lucid-creator-endpoint v1: import whatever the Private AI Platform dropped in the mailbox while LUCID was closed.
 // Per-file fail-soft; a scan failure never blocks the engine from starting.
-if (BUILD.creatorBuild) {
+if (BUILD.creatorBuild && owns("creator")) {
   void scanCreatorEndpointMailbox().then((r) => {
     if (r.imported.length || r.rejected.length) console.log(`[creator] mailbox: imported ${r.imported.join(", ") || "nothing"}; rejected ${r.rejected.map((x) => `${x.file} (${x.reason})`).join("; ") || "nothing"}`);
   }).catch((e) => { console.warn("[creator] mailbox scan failed:", e); });
@@ -3116,6 +3129,15 @@ enforceOneActiveAccounts();
 // the window sat behind a dialog blaming the install. Catch it, say what happened in one line a human can
 // act on, and exit with ENGINE_EXIT_PORT_BUSY so main names the owning process instead of guessing.
 // The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
+/** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
+const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
+  token: HANDOFF.internalToken,
+  restartAgent: () => backend.restart(),
+  reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
+  recordBlock,
+  currentSession: () => backend.currentSessionId() ?? null,
+  cloneRepo: (url) => cloneRepo(url),
+} : null;
 const server = startEngineServer();
 function startEngineServer() {
 // Bun reads idleTimeout with a socket file too; its types leave it out, hence the cast.
@@ -3140,6 +3162,7 @@ return Bun.serve({
     // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
+    const internal = await handleInternal(req, p, INTERNAL_CALLS); if (internal) return internal; // its own token, on the socket file only
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -3174,6 +3197,7 @@ return Bun.serve({
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
+    const refused = refusedRequest(req.method, p); if (refused) return notOwnerReply(refused);
     try {
       if (p.startsWith("/api/controller/")) return await handleController(req, p, ctrlPairing, controllerDeps);
       if (p === "/api/remote-spokes" || p.startsWith("/api/remote-spokes/")) {
@@ -3681,6 +3705,7 @@ return Bun.serve({
       // an `evals` brief (so it lists + opens in Reports). An empty ledger -> a friendly report, never an error.
       if (p === "/api/eval/rollup" && req.method === "POST") {
         const scratch = mkdtempSync(join(tmpdir(), "lucid-evalrollup-"));
+        mustOwn("reports");
         const db = await Db.open(join(scratch, "rollup.duckdb"));
         try {
           if (existsSync(EVAL_METRICS_LOG_PATH)) await ingestEvalMetrics(db, EVAL_METRICS_LOG_PATH);
@@ -8533,6 +8558,7 @@ return Bun.serve({
         else if (ompFailures % 100 === 0) console.error(`[dev] the omp agent still cannot be started (${ompFailures} requests affected)`);
         return json({ ok: false, error: "the omp agent cannot be started", detail: ompUnrunnable });
       }
+      if (err instanceof NotOwner) return notOwnerReply(err);
       if (err instanceof SettingsNotSaved) return json({ ok: false, error: err.message }); // written for the user
       console.error(`[dev] ${p}:`, err);
       return json({ ok: false, error: "internal error" });

@@ -18,6 +18,7 @@
 // but is NOT installable through the signature-gated reader until a trusted key signs it (honest by design).
 
 import { createHash } from "node:crypto";
+import { mustOwn } from "./engine_owners.ts";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -104,6 +105,7 @@ export class LocalRegistryPublisher implements RegistryPublisher {
       }
       const dir = pathWithin(this.root, join(this.root, slug, ver));
       if (!dir) { this.failed++; return receipt(false, { reason: "unsafe publish path" }); }
+      mustOwn("skills");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "SKILL.md"), artifact.content);
       const resPaths: string[] = [];

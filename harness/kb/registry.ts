@@ -15,6 +15,7 @@
 // on the error code instead.
 
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { dirname } from "node:path";
 import { Snowflake } from "@oh-my-pi/pi-utils";
 
@@ -69,6 +70,7 @@ export class KgRegistry {
   }
 
   private persist(): void {
+    mustOwn("knowledge");
     mkdirSync(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data, null, 2), "utf8");

@@ -33,6 +33,7 @@
 // Values never reach a log line, an HTTP response or an event: only names, counts and last-4.
 
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
+import { mustOwn, owns } from "./engine_owners.ts";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
@@ -183,6 +184,7 @@ export async function isIgnored(workspace: string, file: string): Promise<boolea
 
 /** Append `/<file>` to the workspace's `.gitignore` (created when absent). False when already ignored. */
 export async function ensureGitignored(workspace: string, file: string): Promise<boolean> {
+  mustOwn("settings");
   if (await isIgnored(workspace, file)) return false;
   const gi = join(workspace, ".gitignore");
   const prev = existsSync(gi) ? readFileSync(gi, "utf8") : "";
@@ -282,6 +284,7 @@ export interface EnvImportResult {
  *  vault refuses the write or does not hand every value back. A file action that fails after that never
  *  throws: the result names it in `fileProblem`. */
 export async function importEnvFile(workspace: string, file: string = DEFAULT_ENV_FILE, opts: EnvImportOptions = {}): Promise<EnvImportResult> {
+  mustOwn("settings");
   const { scan, rows } = await plan(workspace, file);
   if (!scan.exists) throw new Error(`${file} was not found in the workspace`);
   const want = opts.names ? new Set(opts.names) : null;
@@ -446,6 +449,7 @@ function readJournal(): JournalEntry[] {
     && Array.isArray(e.digests) && e.digests.every((d: unknown) => typeof d === "string" && DIGEST_RE.test(d)));
 }
 function writeJournal(entries: JournalEntry[]): void {
+  mustOwn("settings");
   const f = journalFile();
   mkdirSync(dirname(f), { recursive: true });
   writeAtomic(f, JSON.stringify(entries.map(({ path, names, until, digests }) => ({ path, names, until, digests }))));
@@ -496,6 +500,7 @@ function reblankEntries(list: JournalEntry[]): { reblanked: number; failed: numb
 /** Engine start (vault_lifecycle.ts): re-blank every file the persisted journal still lists (an engine
  *  that was hard-killed or crashed never ran its timers), then drop those entries. Never throws. */
 export function reblankMaterializedJournal(): { reblanked: number; failed: number } {
+  if (!owns("settings")) return { reblanked: 0, failed: 0 }; // the owner of the journal does it
   const list = readJournal();
   for (const e of list) {
     const m = materialized.get(norm(e.path));
@@ -507,6 +512,7 @@ export function reblankMaterializedJournal(): { reblanked: number; failed: numbe
 /** Graceful shutdown (vault_lifecycle.ts, main's /api/vault/main/shutdown): re-blank every file written
  *  now or still journaled, and clear both records. Never throws. */
 export function unmaterializeAll(): { reblanked: number; failed: number } {
+  if (!owns("settings")) return { reblanked: 0, failed: 0 };
   const all = new Map<string, JournalEntry>();
   for (const e of readJournal()) all.set(norm(e.path), mergeEntries(all.get(norm(e.path)), e)!);
   // security review VAULT-ENV-MATERIALIZE-UNION: both records merged; neither replaces what the other lists.
@@ -523,6 +529,7 @@ const quoteEnv = (v: string): string =>
  *  file is git-ignored. Journaled before the write; re-blanked when the timer fires, on request, at
  *  graceful shutdown (unmaterializeAll) or at the next engine start (reblankMaterializedJournal). */
 export async function materializeEnvFile(workspace: string, file: string = DEFAULT_ENV_FILE, minutes = 15): Promise<{ path: string; names: string[]; until: number }> {
+  mustOwn("settings");
   const ws = realWorkspace(workspace);
   const path = envFileOf(ws, file);
   // v2.5.1 upgrade review VAULT-ENV-SCAN-SYNC-GIT: the async ignore probe runs before the file is read,
@@ -581,6 +588,7 @@ export async function materializeEnvFile(workspace: string, file: string = DEFAU
 /** Blank the values a materialize wrote, by the in-memory and the journaled record together (or, with
  *  nothing recorded, every workspace-secret name). */
 export function unmaterializeEnvFile(workspace: string, file: string = DEFAULT_ENV_FILE): { blanked: boolean; names: string[] } {
+  mustOwn("settings");
   const ws = realWorkspace(workspace);
   const path = envFileOf(ws, file);
   const key = norm(path);
