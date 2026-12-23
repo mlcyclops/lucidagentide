@@ -32,8 +32,8 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
 
 ## Engine modules (3090 host, core lead)
 
-Every `desktop/` source module has exactly one owner: a crate row or the "Stays in TypeScript" list in `modules.md`,
-one unit below, or "Not ported". A `renderer/` file with a crate row in `modules.md` (a pure file an engine
+Every `desktop/` source module has exactly one owner: a crate row or the "Moves last" list in `modules.md`,
+one unit below, or "Not ported". Every `harness/` source file has a crate there or is in that list. A `renderer/` file with a crate row in `modules.md` (a pure file an engine
 module imports) belongs to that crate, and the area globs below skip it. `bun tools/parity_owners.ts` checks this.
 
 The engine modules that do not touch the UI or the harness are mapped module by module in `docs/parity/modules.md`. Crates,
@@ -49,12 +49,14 @@ dependency order and waves are as written there and are adopted here unchanged:
 | C6 | `lucid-session`, `lucid-relay-client` | their crate folders |
 | C7 | `lucid-features` | its crate folder |
 
-These crates are libraries with tests. The engine keeps running the TypeScript until a later ADR switches an
-area over, so their rows in the inventory do not change status by themselves. `dev.ts` (8,703 lines, 461 route
-branches) and the 57 other modules ADR-R001 amendment 1 keeps in TypeScript are not ported: a module with a value
-import from `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client,
-prompt assembly or the event log, a router that wires one, and a module that acts on a gate verdict or a trust label.
-The list is the "Stays in TypeScript" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`).
+These crates are the engine, which moves to Rust too (ADR-R001 amendment 3). Until the cutover ships, the app runs
+the TypeScript engine, and a crate with its own tests does not change the status of an inventory row by itself.
+
+The modules that depend on omp, the gate or prompt assembly move last: `dev.ts`, a module with a value import from
+`@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client, prompt
+assembly or the event log, a router that wires one, and a source that acts on a gate verdict or a trust label.
+The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`). How the Rust
+engine works with omp and the order of the cutover are not decided.
 
 ## App and UI (r630, frmwrk, the Mac)
 
@@ -132,6 +134,5 @@ The two world units are each split further by their lead before they start; 45,0
 
 `desktop/scripts/` (335 QA drivers that puppeteer the Electron renderer; the Rust UI is checked with
 `egui_kittest` snapshots and the box audit in `lucid-ui-kit`), `desktop/build/` scripts that fetch runtimes
-(kept while the engine ships on Bun), `desktop/.mascot-qa/`, `desktop/dev.ts` and every module in the "Stays in
-TypeScript" section of `modules.md` (ADR-R001 amendment 1). No crate asks the gate or the scanner for a decision or
-acts on a trust label to allow or block; a crate may carry the decision's result types and display them.
+(kept while the engine ships on Bun) and `desktop/.mascot-qa/`. UI and shell crates hold no security policy
+(ADR-R001 item 8): they display the engine's decisions.

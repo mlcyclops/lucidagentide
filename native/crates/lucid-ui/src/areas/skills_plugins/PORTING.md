@@ -53,8 +53,8 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
 - `gov.rs`: `skills_gov.ts` (`Trust`, `SkillRoot`, `ROOT_ORDER`, `ROOT_LABEL`, `skillKey`,
   `rootRemovable`, `readinessChecklist`) and `TRUST_TIP` from `skills_dir.ts`. The three
   `SECRET_HINTS` regexes are hand-ported (no regex crate in `lucid-ui`).
-- Not ported (ADR-R001 amendment 1, rule d): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
-  They decide trust and whether a skill may be enabled; the UI reads `trust` and `enableable`
+- Not in this UI crate (ADR-R001 item 8): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
+  They decide trust and whether a skill may be enabled, so they move with the engine (amendment 3); the UI reads `trust` and `enableable`
   per skill from `/api/skills` instead. A missing or non-boolean `enableable` means not
   enableable. `listSkills()` in `desktop/skills_data.ts` sends `trustEnableable(trust)` on each
   row. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
