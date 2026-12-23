@@ -4,10 +4,12 @@
 //! Export-side modules of the Design engine: resize, PNG, and the byte helpers the encoders share.
 //! `imaging` holds what they take from `harness/creator/imaging_core.ts`.
 
+mod apng;
 mod imaging;
 mod png_stream;
 mod resample;
 
+pub use apng::{Delays, encode_apng, encode_png};
 pub use png_stream::{IDAT_MAX_BYTES, PNG_STREAM_MAX_PIXELS, PngOptions, encode_png_tiled};
 pub use resample::{ResizeRequest, box_blur3, plan_resize, resample_lanczos3, unsharp};
 
