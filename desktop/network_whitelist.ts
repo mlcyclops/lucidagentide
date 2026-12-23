@@ -30,7 +30,7 @@
 
 import { chmodSync, copyFileSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { errCode, writeAtomic } from "./atomic_file.ts";
 import type { ManagedEgressPolicy } from "./managed_config.ts";
 
@@ -105,7 +105,7 @@ export const emptyStore = (): WhitelistStore => ({ version: WHITELIST_SCHEMA_VER
 // ── host / ip primitives (the one host function: egress_policy.ts, the proxy and the list checks use it) ──
 
 /** An authority (user info, host and port) longer than this has no host. */
-const MAX_AUTHORITY = 1024;
+export const MAX_AUTHORITY = 1024;
 
 /** P-POLICY.4 (ADR-0843): the host of a web target, or null when it has none (such a target always asks).
  *  The URL parser decides: the target as given, or with `https://` in front when it has no scheme. The host
@@ -426,12 +426,14 @@ export function readStoreFile(path: string): Record<string, unknown> | null | un
 }
 
 /** Where a store file is written: the file itself, or what it links to, so a link stays a link. A link to a missing
- *  file gives that file's path. Throws when the folder of a link's target cannot be found. */
+ *  file gives that file's path. Throws when the folder of a link's target cannot be found. The system finds each
+ *  folder (`native`): `..` after a linked folder is the parent of the folder it links to. */
 function storeTarget(path: string): string {
-  try { return realpathSync(path); } catch (e) { if (errCode(e) !== "ENOENT") throw e; }
+  try { return realpathSync.native(path); } catch (e) { if (errCode(e) !== "ENOENT") throw e; }
   let link: string;
   try { link = readlinkSync(path); } catch { return path; } // no file yet
-  return storeTarget(resolve(realpathSync(dirname(path)), link));
+  const folder = isAbsolute(link) ? dirname(link) : `${realpathSync.native(dirname(path))}/${dirname(link)}`;
+  return storeTarget(join(realpathSync.native(folder), basename(link)));
 }
 
 /** Replace a store file whole (atomic, user-only). When the store was loaded as `unreadable`, or the file cannot be

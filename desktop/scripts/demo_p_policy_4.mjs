@@ -136,10 +136,16 @@ export async function verifyPolicy4(page, omp) {
 
   writeFileSync(egress, "{");
   await openCard();
-  assert((await line())?.includes(egress), "the unreadable egress file is not named");
+  assert((await line())?.includes(`File: ${egress}`), "the unreadable egress file is not named");
   await shot("egress-file");
+  const readable = readFileSync(whitelist, "utf8");
+  writeFileSync(whitelist, CUT);
+  await openCard();
+  assert((await line())?.includes(`Files: ${whitelist}, ${egress}`), "two unreadable files are not both named");
+  await shot("two-files");
   rmSync(egress);
-  console.log("  ok the unreadable egress file is named");
+  writeFileSync(whitelist, readable);
+  console.log("  ok the unreadable egress file is named, and both files when there are two");
 
   // The preview: the frame gets the parser's text of the address.
   await page.reload({ waitUntil: "domcontentloaded" });

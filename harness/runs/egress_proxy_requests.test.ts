@@ -107,3 +107,38 @@ test("CONNECT: a line over 8 KiB and a name over 253 characters are refused befo
   expect(decided).toBe(1);
   expect(decideEgress(`${".".repeat(100_000)}b`, () => ({ verdict: "allow", via: "test" })).action).toBe("deny");
 });
+
+test("plain HTTP: an address with an authority over 1024 characters is refused before it is read; a long path is not", async () => {
+  const seen: string[] = [];
+  proxy = new EgressProxy({ decide: (h) => { seen.push(h); return { verdict: "prompt", via: "test" }; } });
+  const { httpPort } = await proxy.start();
+  const user = (n: number) => `${"u".repeat(n - "@example.com".length)}@example.com`;
+  const get = async (rest: string) => (await exchange(httpPort, `GET http:${rest} HTTP/1.1\r\n\r\n`)).reply.slice(9, 12);
+  for (const lead of ["//", "///", "//\\"]) {
+    for (const end of ["/", "?q=1", "\\x"]) {
+      expect([lead, end, await get(lead + user(1025) + end)]).toEqual([lead, end, "431"]);
+    }
+  }
+  expect(seen).toEqual([]);
+  expect(proxy.events.every((e) => e.decision.action === "deny" && e.decision.host.length <= 253)).toBe(true);
+  expect(await get(`//${user(1024)}/`)).toBe("403");
+  expect(await get(`//example.com/${"a".repeat(20_000)}?q=${"b".repeat(20_000)}`)).toBe("403");
+  expect(seen).toEqual(["example.com", "example.com"]);
+});
+
+test("a refused name is recorded with at most 253 characters, on every channel", async () => {
+  const seen: number[] = [];
+  proxy = new EgressProxy({ decide: () => ({ verdict: "prompt", via: "test" }), onEvent: (e) => seen.push(e.decision.host.length) });
+  const { httpPort, dnsPort } = await proxy.start();
+  await exchange(httpPort, `CONNECT ${"a".repeat(5000)}:443 HTTP/1.1\r\n\r\n`);
+  await exchange(httpPort, `GET http://${"a".repeat(1000)}/ HTTP/1.1\r\n\r\n`);
+  await exchange(httpPort, `GET ftp://${"a".repeat(1000)}/ HTTP/1.1\r\n\r\n`);
+  await exchange(httpPort, `GET http://${"a".repeat(70_000)}`); // the head never ends
+  await new Promise<void>((resolve) => {
+    const c = createSocket("udp4");
+    c.once("message", () => { c.close(); resolve(); });
+    c.send(Buffer.concat([header(1), question(Array.from({ length: 20 }, () => "a".repeat(60)))]), dnsPort, "127.0.0.1");
+  });
+  expect(seen).toEqual([253, 253, 253, 0, 253]);
+  expect(proxy.events[0]!.decision).toMatchObject({ action: "deny", host: "a".repeat(253), reason: "unparseable-host" });
+});

@@ -6895,7 +6895,7 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
   </div>`;
   // P-POLICY.4 (ADR-0843): a store file that could not be read makes every site ask, whatever the toggles say.
   const unreadable = p.unreadable.length
-    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. File: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}</span></div>`
+    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. ${p.unreadable.length > 1 ? "Files" : "File"}: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}</span></div>`
     : "";
   const body = unreadable + (p.allowAll && !p.managedLocked
     ? toggles + `<div class="wl-standby">${rows + form}</div>` + note

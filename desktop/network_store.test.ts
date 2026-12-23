@@ -116,6 +116,21 @@ describe.skipIf(process.platform === "win32")("store files that are links", () =
       expect(existsSync(join(home, "gone"))).toBe(false);
       expect(inHome(home, ASKS("https://example.org/")).out).toBe(true);
     });
+
+    for (const present of [false, true]) {
+      test(`${kind}: a link through .. of a linked folder is written where the system finds it (${present ? "file" : "no file"} there)`, () => {
+        const { home, omp } = freshHome();
+        mkdirSync(join(home, "real", "deep"), { recursive: true });
+        symlinkSync(join(home, "real", "deep"), join(omp, "ln"));
+        symlinkSync("ln/../x.json", join(omp, name)); // the system reads real/x.json
+        writeFileSync(join(omp, "x.json"), "another file");
+        if (present) writeFileSync(join(home, "real", "x.json"), "{}");
+        inHome(home, SAVE[kind]);
+        expect(readFileSync(join(omp, "x.json"), "utf8")).toBe("another file");
+        expect(lstatSync(join(omp, name)).isSymbolicLink()).toBe(true);
+        expect(readFileSync(join(home, "real", "x.json"), "utf8")).toContain("example.com");
+      });
+    }
   }
 });
 
@@ -153,6 +168,19 @@ describe("store files that could not be read", () => {
     expect(inHome(home, `return wl.loadWhitelist().posture;`).out).toEqual({ allowAll: false, allowWebSearch: true });
     inHome(home, `wl.saveWhitelist(wl.setPosture(wl.loadWhitelist(), { allowAll: true }));`);
     expect(inHome(home, ASKS("https://example.net/")).out).toBe(false);
+  });
+
+  test("allowing everything on an unreadable egress file is saved for that one site; on a readable file it is saved as asked", () => {
+    const { home, omp } = freshHome();
+    writeFileSync(join(omp, NAMES.egress), '{"alwaysAskHosts":["example.org"],');
+    const DANGER = `eg.recordEgress("https://example.com/", "danger");`;
+    const ANSWERS = `return ["example.com", "example.org", "example.net"].map((h) => eg.egressDecision("https://" + h + "/"));`;
+    const { log } = inHome(home, DANGER);
+    expect(log).toContain("asks until");
+    expect(JSON.parse(readFileSync(join(omp, NAMES.egress), "utf8"))).toEqual({ dangerMode: false, allowHosts: ["example.com"], alwaysAskHosts: [] });
+    expect(inHome(home, ANSWERS).out).toEqual(["allow", "prompt", "prompt"]);
+    inHome(home, DANGER); // the file is readable now
+    expect(inHome(home, ANSWERS).out).toEqual(["allow", "allow", "allow"]);
   });
 
   test("a site choice on a readable egress file leaves the whitelist file alone", () => {

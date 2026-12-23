@@ -41,6 +41,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { egressDecisionDetailed, extractHost, type EgressContext } from "../../desktop/egress_policy.ts";
+import { MAX_AUTHORITY } from "../../desktop/network_whitelist.ts";
 
 export type EgressAction = "allow" | "deny";
 
@@ -242,7 +243,9 @@ export class EgressProxy {
     return this.record(channel, decideEgress(host, this.decide, this.ctx));
   }
 
-  private record(channel: "dns" | "connect", decision: EgressProxyDecision): EgressProxyDecision {
+  /** Every decision is logged here. A refused name can be any text: at most MAX_NAME characters of it are kept. */
+  private record(channel: "dns" | "connect", full: EgressProxyDecision): EgressProxyDecision {
+    const decision = full.host.length > MAX_NAME ? { ...full, host: full.host.slice(0, MAX_NAME) } : full;
     const event: ProxyEvent = { channel, decision };
     this.events.push(event);
     if (this.events.length > this.maxEvents) this.events.shift();
@@ -481,6 +484,9 @@ export class EgressProxy {
       client.pause(); // body bytes wait in the socket until the upstream is up
       const [line = "", ...headers] = buf.subarray(0, end).toString("latin1").split("\r\n");
       const m = /^([A-Z]+) (http:\/\/\S+) (HTTP\/1\.[01])$/i.exec(line);
+      // The parser skips any number of slashes before the authority, and reads a backslash as one.
+      const authority = m?.[2]!.replace(/^http:[\\/]+/i, "").split(/[\\/?#]/, 1)[0] ?? "";
+      if (authority.length > MAX_AUTHORITY) return refuse("431 Request Header Fields Too Large");
       let url: URL | null = null;
       try {
         url = m ? new URL(m[2]!) : null;
@@ -555,10 +561,10 @@ export function egressBlockAudit(ev: ProxyEvent): { type: string; tool: string; 
 }
 
 /** Best-effort host from an absolute-URI request line (`GET http://host/path HTTP/1.1`) so the deny is
- *  still logged with the intended host. Returns "" when it can't parse (⇒ deny). Pure. */
+ *  still logged with the intended host. Returns "" when it can't parse or is too long to (⇒ deny). Pure. */
 export function hostFromAbsoluteUri(line: string): string {
-  const m = /^\S+\s+([a-z]+:\/\/[^/\s]+)/i.exec(line);
-  if (!m) return "";
+  const m = /^\S+\s+([a-z]+:\/\/([^/?#\s]+))/i.exec(line);
+  if (!m || m[2]!.length > MAX_AUTHORITY) return "";
   try {
     return new URL(m[1]!).hostname;
   } catch {
