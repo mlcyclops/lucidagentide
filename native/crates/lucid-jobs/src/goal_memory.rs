@@ -13,13 +13,13 @@ use crate::goal_verdict::GoalVerdict;
 use crate::js;
 use crate::loop_runlog::{LoopRunRecord, parse_run_log, run_record_line};
 use crate::plain_dir::{
-    Links, Missing, PlainDir, READ_CAP, is_file_name, read_whole, refused, text,
+    Links, Lock, Missing, PlainDir, READ_CAP, is_file_name, read_whole, refused, text,
 };
 use crate::report_store::{Shelf, epoch_ms, slug};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// How much of the run log is read, from its end: the newest runs.
 pub const MAX_RUN_LOG_BYTES: u64 = READ_CAP;
@@ -30,6 +30,9 @@ const PREFLIGHT: &str = ".preflight.md";
 const SLUG_BYTES: usize = 40;
 const SUMMARY_UNITS: usize = 1200;
 const TITLE_UNITS: usize = 120;
+/// How long a report with a name on both shelves must be left alone before its move counts as stopped. A store that
+/// moves with link and unlink has both names for well under a second.
+const STOPPED_MOVE: Duration = Duration::from_secs(60);
 
 /// A started loop memory file. `Debug` leaves out both paths: the file name holds the goal.
 #[derive(Clone, PartialEq, Eq)]
@@ -247,6 +250,8 @@ impl GoalStore {
             return Err(refused("not a loop file"));
         }
         let dir = self.dir(Shelf::Active, Missing::Create)?;
+        // A report may be on its way to the other shelf.
+        let _lock = (suffix == REPORT).then(|| dir.lock());
         dir.write(&name, markdown.as_bytes())?;
         Ok((dir.join(&name), rel_of(Shelf::Active, &name)))
     }
@@ -326,26 +331,24 @@ impl GoalStore {
             .collect()
     }
 
-    /// A report on both shelves is a move that stopped half way: the archived name stays.
-    fn finish_half_moves(&self) {
-        let Ok(active) = self.dir(Shelf::Active, Missing::Fail) else {
-            return;
-        };
-        let Ok(archived) = active.child("archived", Missing::Fail, Links::Refuse) else {
-            return;
-        };
-        for name in active.names().unwrap_or_default() {
-            if name.ends_with(REPORT) && active.shares(&name, &archived) {
-                // Best effort: the next listing tries again.
-                let _ = active.delete(&name);
-            }
-        }
-    }
-
     /// Up to `limit` After-Action Reports of `which`, newest first (the TS default is 50).
+    ///
+    /// A report with a name on both shelves is on its way between them and is listed in the archive only. Listing
+    /// changes no file.
     pub fn list_reports(&self, limit: usize, which: Shelf) -> Vec<PastReport> {
-        self.finish_half_moves();
-        let is_report = |name: &str| name.ends_with(REPORT);
+        let shelves = (which == Shelf::Active)
+            .then(|| {
+                let active = self.dir(Shelf::Active, Missing::Fail).ok()?;
+                let archived = active.child("archived", Missing::Fail, Links::Refuse);
+                Some((active, archived.ok()?))
+            })
+            .flatten();
+        let is_report = |name: &str| {
+            name.ends_with(REPORT)
+                && !shelves
+                    .as_ref()
+                    .is_some_and(|(active, archived)| active.shares(name, archived))
+        };
         let mut out = self.read_each(which, is_report, |name, markdown, modified| {
             let ReportSummary { goal, outcome } = summarize_report(markdown);
             Some(PastReport {
@@ -379,18 +382,36 @@ impl GoalStore {
         }
     }
 
+    /// Runs `act` on the report `rel` of the shelf `which` with the active folder, the archive and their lock. A move
+    /// of it that stopped at least `quiet` ago is finished first.
+    fn change(
+        &self,
+        rel: &str,
+        which: Shelf,
+        quiet: Duration,
+        act: impl FnOnce(&str, &PlainDir, &PlainDir, &Lock) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let name = Self::report_on(rel, which)?;
+        let missing = match which {
+            Shelf::Active => Missing::Create,
+            Shelf::Archived => Missing::Fail,
+        };
+        let active = self.dir(Shelf::Active, Missing::Fail)?;
+        let archived = active.child("archived", missing, Links::Refuse)?;
+        let lock = active.lock();
+        if active.finish_move(name, &archived, &lock, quiet)? && which == Shelf::Active {
+            return Ok(()); // finishing it archived the report
+        }
+        act(name, &active, &archived, &lock)
+    }
+
     /// Soft delete: move a report to the archive.
     ///
     /// # Errors
     ///
     /// `rel` is no active report, the archive has that name, or the move fails.
     pub fn archive_report(&self, rel: &str) -> io::Result<()> {
-        let name = Self::report_on(rel, Shelf::Active)?;
-        let active = self.dir(Shelf::Active, Missing::Fail)?;
-        active.move_to(
-            name,
-            &active.child("archived", Missing::Create, Links::Refuse)?,
-        )
+        self.change(rel, Shelf::Active, STOPPED_MOVE, archive)
     }
 
     /// Move an archived report back.
@@ -399,21 +420,16 @@ impl GoalStore {
     ///
     /// `rel` is no archived report, an active report has that name, or the move fails.
     pub fn restore_report(&self, rel: &str) -> io::Result<()> {
-        let name = Self::report_on(rel, Shelf::Archived)?;
-        let active = self.dir(Shelf::Active, Missing::Fail)?;
-        active
-            .child("archived", Missing::Fail, Links::Refuse)?
-            .move_to(name, &active)
+        self.change(rel, Shelf::Archived, STOPPED_MOVE, restore)
     }
 
     /// Delete an archived report for good. An active report is never touched.
     ///
     /// # Errors
     ///
-    /// `rel` is no archived report, or the removal fails.
+    /// `rel` is no archived report, it is being moved, or the removal fails.
     pub fn delete_report(&self, rel: &str) -> io::Result<()> {
-        let name = Self::report_on(rel, Shelf::Archived)?;
-        self.dir(Shelf::Archived, Missing::Fail)?.delete(name)
+        self.change(rel, Shelf::Archived, STOPPED_MOVE, delete)
     }
 
     /// Append one finished loop to the run log.
@@ -481,6 +497,18 @@ impl GoalStore {
         };
         Ok((memory, prior))
     }
+}
+
+fn archive(name: &str, active: &PlainDir, archived: &PlainDir, lock: &Lock) -> io::Result<()> {
+    active.move_to(name, archived, lock)
+}
+
+fn restore(name: &str, active: &PlainDir, archived: &PlainDir, lock: &Lock) -> io::Result<()> {
+    archived.move_to(name, active, lock)
+}
+
+fn delete(name: &str, _: &PlainDir, archived: &PlainDir, _: &Lock) -> io::Result<()> {
+    archived.delete(name)
 }
 
 impl GoalMemory {
@@ -662,4 +690,65 @@ pub fn parse_goal_memory(content: &str) -> Option<ParsedGoalMemory> {
         succeeded: result.is_some_and(says_goal_met),
         result: result.map(str::to_owned),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GoalStore, archive, delete, restore};
+    use crate::report_store::Shelf;
+    use std::fs;
+    use std::time::Duration;
+
+    #[test]
+    fn a_move_that_stopped_half_way_is_finished_by_the_next_change_of_the_report() {
+        let base = std::env::temp_dir().join(format!("lucid-stopped-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let loops = base.join(".omp").join("loops");
+        let (here, there) = (
+            loops.join("a-g.report.md"),
+            loops.join("archived/a-g.report.md"),
+        );
+        fs::create_dir_all(loops.join("archived")).expect("shelves");
+        let store = GoalStore::new(&base);
+        let (active, archived) = (
+            ".omp/loops/a-g.report.md",
+            ".omp/loops/archived/a-g.report.md",
+        );
+        let half = || {
+            let _ = fs::remove_file(&here);
+            let _ = fs::remove_file(&there);
+            fs::write(&here, "x").expect("report");
+            fs::hard_link(&here, &there).expect("second name");
+        };
+        let names = || (here.exists(), there.exists());
+        let now = Duration::ZERO;
+
+        half();
+        // A clock that ticks slowly may say the file is from the future.
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(active, Shelf::Active, now, archive)
+            .expect("archived");
+        assert_eq!(names(), (false, true));
+        half();
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(archived, Shelf::Archived, now, restore)
+            .expect("restored");
+        assert_eq!(names(), (true, false));
+        half();
+        std::thread::sleep(Duration::from_millis(20));
+        store
+            .change(archived, Shelf::Archived, now, delete)
+            .expect("deleted");
+        assert_eq!(names(), (false, false));
+
+        // Fresh: it may be the move of another process.
+        half();
+        assert!(store.archive_report(active).is_err());
+        assert!(store.restore_report(archived).is_err());
+        assert!(store.delete_report(archived).is_err());
+        assert_eq!(names(), (true, true));
+        let _ = fs::remove_dir_all(&base);
+    }
 }

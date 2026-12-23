@@ -94,11 +94,14 @@ Differential cases: `diff/cases_loop_runlog.ts` (`runlog_parse`: coerced and mal
 At commit 8a556f345 (ADR-0845): 13 + 19 tests of `goal_memory.test.ts` and 8 of `goal_memory_files.test.ts`,
 `ts_goal_memory_<area>_<name>`; tests that differ only in the file they use are joined. The 13 are in
 `ts_goal_memory.rs`, the FIFO test there is `char_goal_memory_a_fifo_never_blocks_a_read_or_an_append`. The three
-moves without hard links are unit tests in `src/plain_dir.rs`, where the link and write calls can be replaced.
+moves without hard links are unit tests in `src/plain_dir.rs`, where the rename and write calls can be replaced.
 `char_` tests: the delete guard, traversal, the 1200-unit summary cut, listing order and limit, the run log (order,
 size cap), a relative workspace, a linked home `.omp`, names, and each folder on the way swapped for a link while every
 call runs. Differential cases: `diff/cases_goal_memory.ts` (`goal_parse`, `goal_summary` on any platform; `goal_files`,
-`goal_ops` unix only). Until the original reaches this branch, generate them with
+`goal_ops` unix only). `tests/goal_memory_races.rs` moves one report
+20,000 times while two threads list it, and while a second process moves it as this store does, with link and unlink, or
+with rename. On Windows, junctions and linked files stand in for the links, and a held folder is turned into a junction.
+Until the original reaches this branch, generate the cases with
 `GOAL_MEMORY_TS=<checkout of 8a556f345>/desktop/goal_memory.ts bun native/crates/lucid-jobs/diff/gen.ts`.
 
 ### desktop/loop_preflight.test.ts -> tests/ts_loop_preflight.rs
@@ -155,9 +158,11 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 - loop_runlog: lines are read with `lucid_policy::json::Value` (a lone surrogate becomes U+FFFD; `serde_json` would drop the line). `run_record_line` writes what `JSON.stringify` writes, except that JS lists integer-like `toolsByType` keys first. A parsed record holds `toolsByType` values already coerced with `Number(v) || 0` (the TS keeps them raw and coerces in `aggregateRuns`), so it merges in first-seen order where JS moves index keys (an array `toolsByType`) first. An object with its own `toString` key as `outcomeReason` skips the line in JS; here it prints `[object Object]`. `normalize_budget_str` now shares the `Number()` emulation (`js::string_to_number`).
 
 - goal_memory: `GoalStore::new(workspace)` replaces the `workspace` argument (a relative path is made absolute once), and `with_home` the call to `homedir()`: the caller resolves the home folder. Where the TS returns `null` / `false` the store returns `io::Result`; the two memory appends stay best effort and take a `GoalVerdict`. `archived` is the `Shelf` enum.
-- goal_memory: which files count and how they are read, written and moved is as in the original (ADR-0845). `plain_dir` holds the folder open: on Unix every call goes through its descriptor (`openat`, `renameat`, `linkat`), on Windows the open handle keeps the folder in place. Stricter than the original: an id has to be part of one file name, new files are private to the user (0600) and synced, and a name that cannot be looked at is not written.
+- goal_memory: which files count and how they are read and written is as in the original (ADR-0845). `plain_dir` holds the folder open and every call is relative to it: the `openat` family on Unix, `NtCreateFile` and `NtSetInformationFile` with a root directory on Windows, where no link on the way is followed either. Stricter than the original: an id has to be part of one file name, new files are private to the user (0600) and synced, and a name that cannot be looked at is not written.
+- goal_memory, moves: archive and restore are one rename that never replaces a file (`renameat2` / `renameatx_np` without replacing, `FileRenameInformation` on Windows). Where a file system has no such call the file is copied (bytes, mode, times, synced) and the old name removed if it is still the file that was copied; two different files stay as they are. Changes of reports take one lock, in the process and, on Unix, on the loops folder.
+- goal_memory, a report with a name on both shelves (a store that moves with link and unlink has both for a moment): the list shows it in the archive only. Stricter than the original: listing changes no file. The next archive, restore or delete of that report removes the active name once the file has been left alone for a minute, and is refused before that.
 - goal_memory: the lists hold one file's text at a time and list equal times by name. `GoalMemory` `Debug` leaves out both paths, which hold the goal; on Windows `path` is the canonical (`\\?\`) form. A run log window that starts on a line keeps that line. A report's id is the file name up to its first `-`.
-- goal_memory dependencies: `rustix` (Unix) for calls relative to a folder, `winapi-util` (Windows) for the link count and file identity. Both were already in the lock file.
+- goal_memory dependencies: `rustix` (Unix) and `windows-sys` (Windows) for calls relative to a folder, `winapi-util` (Windows) for the link count and file identity. All were already in the lock file.
 
 - loop_preflight: `scopeOk` is "scope is not blank" (both branches of the TS conditional say that). `relevant_prior_runs` returns borrowed records; the TS default limit (3) is the caller's. `parse_preflight_json` uses `lucid_policy::json::Value` (lone surrogates become U+FFFD; nesting past 512 is refused). `PreflightSpec` and `MaturedFields` have hand-written `Debug` without any text. The suggested command is model output; nothing here runs it.
 

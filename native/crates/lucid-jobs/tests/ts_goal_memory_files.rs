@@ -264,7 +264,7 @@ fn ts_goal_memory_a_report_on_both_shelves_is_listed_once_in_the_archive() {
     fs::hard_link(s.loops.join("archived").join("aaa-a.report.md"), &one).expect("link");
     assert_eq!(s.rels(Shelf::Archived).len(), 2);
     assert_eq!(s.rels(Shelf::Active), [".omp/loops/bbb-b.report.md"]);
-    assert!(!one.exists());
+    assert!(one.exists(), "listing changes no file");
     let kept = s.store.read_report(".omp/loops/archived/aaa-a.report.md");
     assert_eq!(kept.expect("kept"), REPORT);
 }
@@ -623,5 +623,104 @@ mod links {
             assert!(swaps.load(Ordering::Relaxed) > 0, "{swapped}");
             assert_eq!(tree(&s.out), before, "{swapped}");
         }
+    }
+}
+
+/// Links on Windows. A junction needs no privilege; a link to a file does, and is made where the user has it.
+#[cfg(windows)]
+mod junctions {
+    use super::*;
+    use std::os::windows::fs::symlink_file;
+
+    fn junction(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .expect("cmd");
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    #[test]
+    fn char_goal_memory_a_junction_on_the_way_is_refused() {
+        for swapped in [".omp", ".omp/loops", ".omp/loops/archived"] {
+            let s = Scratch::new();
+            let there = s.out.join(".omp").join("loops");
+            fs::create_dir_all(there.join("archived")).expect("outside");
+            fs::write(there.join("a-g.report.md"), REPORT).expect("report");
+            fs::write(there.join("m-g.md"), MEMORY).expect("memory");
+            fs::write(there.join("archived").join("b-g.report.md"), REPORT).expect("archived");
+            s.active("c-g.report.md", REPORT);
+            fs::remove_dir_all(s.ws.join(swapped)).expect("remove");
+            junction(&s.ws.join(swapped), &s.out.join(swapped));
+
+            assert!(s.store.read_report(".omp/loops/a-g.report.md").is_err());
+            assert!(s.store.resume(".omp/loops/m-g.md").is_err());
+            assert_eq!(s.rels(Shelf::Archived).len(), 0, "{swapped}");
+            for rel in [".omp/loops/a-g.report.md", ".omp/loops/c-g.report.md"] {
+                assert!(s.store.archive_report(rel).is_err(), "{swapped}");
+            }
+            let archived = ".omp/loops/archived/b-g.report.md";
+            assert!(s.store.restore_report(archived).is_err(), "{swapped}");
+            assert!(s.store.delete_report(archived).is_err(), "{swapped}");
+            if swapped != ".omp/loops/archived" {
+                assert!(s.store.save_report("n", "g", "x").is_err(), "{swapped}");
+                assert!(s.store.append_run_log(&record("a", 1.0)).is_err());
+            }
+            let count = |dir: &Path| fs::read_dir(dir).expect("outside").count();
+            assert_eq!((count(&there), count(&there.join("archived"))), (3, 1));
+        }
+    }
+
+    #[test]
+    fn char_goal_memory_a_junction_named_like_a_loop_file_is_none() {
+        let s = Scratch::new();
+        for name in ["a-g.report.md", "run-log.jsonl"] {
+            junction(&s.loops.join(name), &s.out);
+        }
+        assert!(s.store.read_report(".omp/loops/a-g.report.md").is_err());
+        assert!(s.store.save_report("a", "g", "x").is_err());
+        assert!(s.store.archive_report(".omp/loops/a-g.report.md").is_err());
+        assert!(s.store.append_run_log(&record("a", 1.0)).is_err());
+        assert_eq!(s.rels(Shelf::Active).len(), 0);
+        assert_eq!(fs::read_dir(&s.out).expect("outside").count(), 0);
+    }
+
+    #[test]
+    fn char_goal_memory_a_linked_omp_folder_is_allowed_in_the_home_folder() {
+        let s = Scratch::new();
+        fs::remove_dir_all(s.ws.join(".omp")).expect("remove");
+        junction(&s.ws.join(".omp"), &s.out);
+        assert!(
+            s.store.save_report("a", "g", REPORT).is_err(),
+            "not the home"
+        );
+        let store = s.store.clone().with_home(&s.ws);
+        store.save_report("a", "g", REPORT).expect("saved");
+        assert_eq!(read(&s.out.join("loops").join("a-g.report.md")), REPORT);
+    }
+
+    #[test]
+    fn char_goal_memory_a_linked_file_is_not_opened() {
+        let s = Scratch::new();
+        let (log, report) = (s.out.join("log"), s.out.join("report"));
+        fs::write(&log, "").expect("outside");
+        fs::write(&report, REPORT).expect("outside");
+        if symlink_file(&log, s.loops.join("run-log.jsonl")).is_err() {
+            return; // no privilege to make one
+        }
+        symlink_file(&report, s.loops.join("a-g.report.md")).expect("link");
+        symlink_file(s.out.join("new"), s.loops.join("n-g.report.md")).expect("link");
+        assert!(s.store.append_run_log(&record("a", 1.0)).is_err());
+        assert!(s.store.save_report("a", "g", "x").is_err());
+        assert!(s.store.save_report("n", "g", "x").is_err());
+        assert!(s.store.read_report(".omp/loops/a-g.report.md").is_err());
+        assert!(s.store.archive_report(".omp/loops/a-g.report.md").is_err());
+        assert_eq!(s.rels(Shelf::Active).len(), 0);
+        assert_eq!(
+            (read(&log), read(&report)),
+            (String::new(), REPORT.to_owned())
+        );
+        assert!(!s.out.join("new").exists());
     }
 }
