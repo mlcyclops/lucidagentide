@@ -6,8 +6,8 @@
 //!
 //! Images and audio live under `~/.omp/kgw/assets` as `<id>` files beside one `assets.json` index. The
 //! id is the first 24 hex characters of the bytes' sha256 plus the sniffed extension. Files are typed
-//! by magic bytes only, and [`read_asset`] sniffs them again: the folder sits under `~/.omp`, which the
-//! contained agent may write. Ids are validated before any path join, nothing is written through a
+//! by magic bytes only, and [`read_asset`] sniffs and hashes them again: the folder sits under `~/.omp`,
+//! which the contained agent may write. Ids are validated before any path join, nothing is written through a
 //! link, and only a regular file is read.
 
 use std::collections::HashSet;
@@ -18,6 +18,7 @@ use std::sync::{Mutex, PoisonError};
 use std::{fmt, fs};
 
 use lucid_policy::json::Value;
+use lucid_session::util::{cmp_utf16, home_dir, is_js_ws, len_utf16, slice_utf16};
 use serde::{Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
@@ -203,13 +204,13 @@ pub fn sniff_asset(b: &[u8]) -> Option<Sniff> {
 /// The default store root, `~/.omp/kgw/assets`.
 #[must_use]
 pub fn kgw_asset_root() -> Option<PathBuf> {
-    Some(js::home_dir()?.join(".omp").join("kgw").join("assets"))
+    Some(home_dir()?.join(".omp").join("kgw").join("assets"))
 }
 
 /// The default upload root, `~/.omp/kgw/imports`.
 #[must_use]
 pub fn kgw_imports_root() -> Option<PathBuf> {
-    Some(js::home_dir()?.join(".omp").join("kgw").join("imports"))
+    Some(home_dir()?.join(".omp").join("kgw").join("imports"))
 }
 
 /// A real directory, never a link or junction a writer could have planted.
@@ -243,7 +244,7 @@ fn valid_entry(v: &Value) -> Option<KgwAsset> {
     Some(KgwAsset {
         id: id.to_owned(),
         kind,
-        name: js::slice_utf16(text("name")?, NAME_MAX).to_owned(),
+        name: slice_utf16(text("name")?, NAME_MAX).to_owned(),
         mime: text("mime")?.to_owned(),
         bytes,
         created_at: text("createdAt")?.to_owned(),
@@ -251,22 +252,18 @@ fn valid_entry(v: &Value) -> Option<KgwAsset> {
     })
 }
 
-/// The index. Missing, not a regular file or not JSON reads as empty; an index that exists and cannot
-/// be read (too large included) is an error, so that it is not overwritten.
+/// The index; a missing one is empty. One that exists and cannot be read (not a regular file, too
+/// large, not JSON, nested too deep) is an error, so that it is never overwritten.
 fn read_index(root: &Path) -> io::Result<Vec<KgwAsset>> {
-    let path = root.join(INDEX);
-    let file = match real_file::open(&path) {
+    let file = match real_file::open(&root.join(INDEX)) {
         Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound || !real_entry(&path) => {
-            return Ok(Vec::new());
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
     let max = u64::try_from(MAX_INDEX_BYTES).unwrap_or(u64::MAX);
     let bytes = real_file::read_capped(file, max)?;
-    let Ok(raw) = Value::parse(&String::from_utf8_lossy(&bytes)) else {
-        return Ok(Vec::new());
-    };
+    let raw = Value::parse(&String::from_utf8_lossy(&bytes))
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
     let Some(Value::Array(list)) = raw.get("assets") else {
         return Ok(Vec::new());
     };
@@ -277,6 +274,9 @@ fn read_index(root: &Path) -> io::Result<Vec<KgwAsset>> {
         .filter(|a| seen.insert(a.id.clone()))
         .collect())
 }
+
+/// The words for an index [`read_index`] refuses.
+const UNREADABLE: &str = "the asset index could not be read.";
 
 #[derive(Serialize)]
 struct Index<'a> {
@@ -339,7 +339,7 @@ fn sanitize_name(raw: &str) -> Option<String> {
     };
     let kept: String = last.chars().filter(|c| !dropped(c)).collect();
     // Runs of white space become one space, and the ends are trimmed.
-    let words: Vec<&str> = kept.split(js::is_ws).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = kept.split(is_js_ws).filter(|w| !w.is_empty()).collect();
     let joined = words.join(" ");
     let mut name = joined.trim_end_matches(['.', ' ']).to_owned();
     if name.is_empty() {
@@ -349,20 +349,20 @@ fn sanitize_name(raw: &str) -> Option<String> {
         Some(dot) if dot > 0 => &name[..dot],
         _ => &name,
     };
-    if reserved_device(stem.trim_matches(js::is_ws)) {
+    if reserved_device(stem.trim_matches(is_js_ws)) {
         name.insert(0, '_');
     }
-    if js::len_utf16(&name) > NAME_MAX {
+    if len_utf16(&name) > NAME_MAX {
         let ext = match name.rfind('.') {
             Some(dot) if dot > 0 => name[dot + 1..].to_lowercase(),
             _ => String::new(),
         };
-        let tail = if !ext.is_empty() && js::len_utf16(&ext) <= 16 {
+        let tail = if !ext.is_empty() && len_utf16(&ext) <= 16 {
             format!(".{ext}")
         } else {
             String::new()
         };
-        let head = js::slice_utf16(&name, NAME_MAX - js::len_utf16(&tail));
+        let head = slice_utf16(&name, NAME_MAX - len_utf16(&tail));
         name = format!("{}{tail}", head.trim_end_matches(['.', ' ']));
     }
     Some(name)
@@ -392,8 +392,21 @@ impl fmt::Debug for NewAsset<'_> {
     }
 }
 
+/// The first 24 hex characters of the bytes' sha256, the name part of an id.
+fn content_name(data: &[u8]) -> String {
+    js::hex(&Sha256::digest(data)[..12])
+}
+
+/// The file at `path` is exactly `data`.
+fn holds(path: &Path, data: &[u8]) -> bool {
+    let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    real_file::open(path)
+        .and_then(|f| real_file::read_capped(f, len))
+        .is_ok_and(|bytes| bytes == data)
+}
+
 fn not_stored(why: &str) -> String {
-    js::slice_utf16(&format!("The asset could not be stored: {why}"), 400).to_owned()
+    slice_utf16(&format!("The asset could not be stored: {why}"), 400).to_owned()
 }
 
 /// Stores one image or audio file. Storing bytes already present returns the existing asset.
@@ -431,8 +444,7 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
             mb(cap)
         ));
     }
-    let hash = Sha256::digest(data);
-    let id = format!("{}.{}", js::hex(&hash[..12]), sniff.ext);
+    let id = format!("{}.{}", content_name(data), sniff.ext);
     let file = root.join(&id);
     fs::create_dir_all(root).map_err(|e| not_stored(&e.to_string()))?;
     if !real_dir(root) {
@@ -440,11 +452,14 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
     }
 
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut index =
-        read_index(root).map_err(|_| not_stored("the asset index could not be read."))?;
+    let mut index = read_index(root).map_err(|_| not_stored(UNREADABLE))?;
     if let Some(existing) = index.iter().find(|a| a.id == id)
         && real_entry(&file)
     {
+        if !holds(&file, data) {
+            lucid_base::atomic_file::write_atomic(&file, data)
+                .map_err(|e| not_stored(&e.to_string()))?;
+        }
         return Ok(existing.clone());
     }
     index.retain(|a| a.id != id);
@@ -492,15 +507,22 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
 }
 
 /// The stored assets (optionally one kind), newest first. Entries whose file is gone are left out.
-#[must_use]
-pub fn list_assets(kind: Option<AssetKind>, root: &Path) -> Vec<KgwAsset> {
+///
+/// # Errors
+/// The words for the user: the index exists and cannot be read.
+pub fn list_assets(kind: Option<AssetKind>, root: &Path) -> Result<Vec<KgwAsset>, String> {
     if !real_dir(root) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut assets = read_index(root).unwrap_or_default();
+    let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut assets = read_index(root).map_err(|_| not_listed())?;
     assets.retain(|a| kind.is_none_or(|k| a.kind == k) && real_entry(&root.join(&a.id)));
-    assets.sort_by(|a, b| js::cmp_utf16(&b.created_at, &a.created_at));
-    assets
+    assets.sort_by(|a, b| cmp_utf16(&b.created_at, &a.created_at));
+    Ok(assets)
+}
+
+fn not_listed() -> String {
+    "The asset index could not be read.".to_owned()
 }
 
 /// One asset's bytes and the type they declare.
@@ -523,7 +545,7 @@ impl fmt::Debug for AssetBytes {
 }
 
 /// The bytes of one asset. `None` when the id is malformed or unknown, the file is not a regular file,
-/// is over its kind's cap, or its bytes no longer sniff as the type its id names.
+/// is over its kind's cap, or its bytes no longer have the hash and the type its id names.
 #[must_use]
 pub fn read_asset(id: &str, root: &Path) -> Option<AssetBytes> {
     if !is_kgw_asset_id(id) || !real_dir(root) {
@@ -536,20 +558,23 @@ pub fn read_asset(id: &str, root: &Path) -> Option<AssetBytes> {
     let file = real_file::open(&root.join(id)).ok()?;
     let data = real_file::read_capped(file, cap).ok()?;
     let sniff = sniff_asset(&data)?;
-    (id.split_once('.')?.1 == sniff.ext).then_some(AssetBytes {
+    let (name, ext) = id.split_once('.')?;
+    (ext == sniff.ext && name == content_name(&data)).then_some(AssetBytes {
         data,
         mime: sniff.mime,
     })
 }
 
 /// Deletes one asset, its file and its index entry. False when the id is malformed or unknown.
-#[must_use]
-pub fn remove_asset(id: &str, root: &Path) -> bool {
+///
+/// # Errors
+/// The words for the user: the index exists and cannot be read. Nothing is deleted then.
+pub fn remove_asset(id: &str, root: &Path) -> Result<bool, String> {
     if !is_kgw_asset_id(id) || !real_dir(root) {
-        return false;
+        return Ok(false);
     }
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let index = read_index(root).unwrap_or_default();
+    let index = read_index(root).map_err(|_| not_listed())?;
     let had = index.iter().any(|a| a.id == id);
     // Removing never follows a link.
     let removed_file = fs::remove_file(root.join(id)).is_ok();
@@ -559,10 +584,10 @@ pub fn remove_asset(id: &str, root: &Path) -> bool {
             .and_then(|json| write_index(root, &json))
             .is_err()
         {
-            return removed_file;
+            return Ok(removed_file);
         }
     }
-    had || removed_file
+    Ok(had || removed_file)
 }
 
 /// Copies `body` into `file`, at most `max` bytes. Returns how many and the first 16.
@@ -592,14 +617,25 @@ fn copy_upload(
     }
 }
 
-/// The first bytes match the extension: a zip opens with `PK`, JSON with `{` or `[`.
+/// The first bytes match the extension: a zip opens with `PK`, JSON with `{` or `[`, either of them
+/// behind an optional byte order mark.
 #[expect(clippy::fn_params_excessive_bools, reason = "one of two extensions")]
 fn opens_as(head: &[u8], zip: bool) -> bool {
     if zip {
-        return head.starts_with(b"PK");
+        let mark = "\u{feff}".as_bytes();
+        return head.strip_prefix(mark).unwrap_or(head).starts_with(b"PK");
     }
     let text = String::from_utf8_lossy(head);
-    text.trim_start_matches(js::is_ws).starts_with(['{', '['])
+    text.trim_start_matches(is_js_ws).starts_with(['{', '['])
+}
+
+/// A new file only its owner reads. One that is already there is refused.
+fn create_private(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 /// Streams one uploaded chat export to `<root>/<random>.<zip|json>`, held 64 KiB at a time and created
@@ -634,11 +670,7 @@ pub fn save_chat_upload(
         return Err("The imports folder is a link, so nothing was written to it.".into());
     }
     let path = root.join(format!("{hex}.{}", if zip { "zip" } else { "json" }));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&path).map_err(unsaved)?;
+    let mut file = create_private(&path).map_err(unsaved)?;
     let copied = copy_upload(body, &mut file, max);
     drop(file);
     let checked = copied.and_then(|(total, head)| {
@@ -662,7 +694,18 @@ pub fn save_chat_upload(
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_name;
+    use super::{create_private, sanitize_name};
+
+    #[test]
+    fn an_upload_never_opens_a_file_that_is_there() {
+        let path = std::env::temp_dir().join(format!("lucid-kgw-new-{}", std::process::id()));
+        std::fs::write(&path, "kept").expect("file");
+        let refused = create_private(&path).map(drop).map_err(|e| e.kind());
+        let kept = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(refused, Err(std::io::ErrorKind::AlreadyExists));
+        assert_eq!(kept.expect("there"), "kept");
+    }
 
     #[test]
     fn names_are_safe_to_write_and_show() {

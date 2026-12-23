@@ -14,6 +14,26 @@ use lucid_skills::kgw_assets::{
     store_asset,
 };
 
+fn listed(kind: Option<AssetKind>, root: &Path) -> Vec<KgwAsset> {
+    list_assets(kind, root).expect("a readable index")
+}
+
+fn removed(id: &str, root: &Path) -> bool {
+    remove_asset(id, root).expect("a readable index")
+}
+
+/// Listing and removing say that the index cannot be read.
+fn refuses_the_index(root: &Path) {
+    let why = "The asset index could not be read.";
+    assert_eq!(
+        list_assets(None, root).err().as_deref(),
+        Some(why),
+        "listing"
+    );
+    let removal = remove_asset("0123456789abcdef01234567.mp3", root);
+    assert_eq!(removal.err().as_deref(), Some(why), "removing");
+}
+
 /// A directory that is removed when dropped.
 struct TempDir(PathBuf);
 
@@ -147,17 +167,17 @@ fn stores_by_content_id_lists_reads_back_dedupes_and_removes() {
 
     let song = Some(AssetOrigin::ElevenlabsMusic);
     add(&root, AssetKind::Audio, "song.mp3", &mp3(), song, 3000).expect("stored");
-    let kinds: Vec<AssetKind> = list_assets(None, &root).iter().map(|a| a.kind).collect();
+    let kinds: Vec<AssetKind> = listed(None, &root).iter().map(|a| a.kind).collect();
     assert_eq!(kinds, [AssetKind::Audio, AssetKind::Image]); // newest first
-    assert_eq!(list_assets(Some(AssetKind::Image), &root).len(), 1);
+    assert_eq!(listed(Some(AssetKind::Image), &root).len(), 1);
 
     let read = read_asset(&a.id, &root).expect("read");
     assert_eq!((read.mime, read.data.len()), ("image/png", 32));
 
-    assert!(remove_asset(&a.id, &root));
+    assert!(removed(&a.id, &root));
     assert!(read_asset(&a.id, &root).is_none());
-    assert_eq!(list_assets(Some(AssetKind::Image), &root), []);
-    assert!(!remove_asset(&a.id, &root));
+    assert_eq!(listed(Some(AssetKind::Image), &root), []);
+    assert!(!removed(&a.id, &root));
 }
 
 #[test]
@@ -202,7 +222,7 @@ fn malformed_ids_never_reach_a_path() {
         "",
     ] {
         assert!(read_asset(bad, &root).is_none(), "{bad}");
-        assert!(!remove_asset(bad, &root), "{bad}");
+        assert!(!removed(bad, &root), "{bad}");
     }
 }
 
@@ -229,7 +249,7 @@ fn a_tampered_index_entry_is_dropped() {
         r#"{"assets":[{"id":"../../evil","kind":"image","name":"x","mime":"text/html","bytes":1,"createdAt":""}]}"#,
     )
     .expect("index");
-    assert_eq!(list_assets(None, &root), []);
+    assert_eq!(listed(None, &root), []);
 }
 
 /// Hands out `parts` one read at a time.
@@ -333,7 +353,7 @@ fn a_root_that_is_a_link_is_never_written_through() {
         add(&link, AssetKind::Audio, "a.ogg", &ogg(), None, 0),
         Err("The asset folder is a link, so nothing was written to it.".into())
     );
-    assert_eq!(list_assets(None, &link), []);
+    assert_eq!(listed(None, &link), []);
     assert_eq!(std::fs::read_dir(&target).expect("target").count(), 0);
 }
 
@@ -358,7 +378,7 @@ fn writes_the_index_bytes_javascript_writes() {
         a.id
     );
     assert_eq!(text, want);
-    assert!(remove_asset(&a.id, &root));
+    assert!(removed(&a.id, &root));
     let text = std::fs::read_to_string(root.join("assets.json")).expect("index");
     assert_eq!(text, "{\n \"assets\": []\n}");
 }
@@ -385,9 +405,9 @@ fn a_half_emoji_keeps_the_index_and_the_total_is_capped() {
         )
     );
     // listed only with its file; the entry itself survived the lone surrogate
-    assert_eq!(list_assets(None, &root), []);
+    assert_eq!(listed(None, &root), []);
     std::fs::write(root.join("0123456789abcdef01234567.mp3"), mp3()).expect("file");
-    assert_eq!(list_assets(None, &root)[0].name, "a\u{fffd}");
+    assert_eq!(listed(None, &root)[0].name, "a\u{fffd}");
 }
 
 #[test]
@@ -402,6 +422,7 @@ fn an_index_too_large_to_read_is_left_alone() {
         stored,
         Err("The asset could not be stored: the asset index could not be read.".into())
     );
+    refuses_the_index(&root);
     assert_eq!(
         std::fs::metadata(&index).expect("kept").len(),
         u64::try_from(MAX_INDEX_BYTES + 1).expect("fits")
@@ -420,12 +441,135 @@ fn a_planted_link_or_a_huge_file_is_not_read() {
     std::fs::remove_file(&file).expect("removed");
     std::os::unix::fs::symlink(&elsewhere, &file).expect("link");
     assert!(read_asset(&a.id, &root).is_none());
-    assert_eq!(list_assets(None, &root), []);
+    assert_eq!(listed(None, &root), []);
     // removing takes the link, not what it points at
-    assert!(remove_asset(&a.id, &root));
+    assert!(removed(&a.id, &root));
     assert!(elsewhere.exists());
     let big = std::fs::File::create(&file).expect("file");
     big.set_len(lucid_skills::kgw_assets::AUDIO_BYTES + 1)
         .expect("sparse");
     assert!(read_asset(&a.id, &root).is_none());
+}
+
+/// A PNG of its own for every `n`.
+fn png_n(n: u32) -> Vec<u8> {
+    let mut b = png();
+    b.extend(n.to_le_bytes());
+    b
+}
+
+#[test]
+fn listing_while_the_store_writes_never_reads_empty() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    add(&root, AssetKind::Image, "a.png", &png(), None, 0).expect("stored");
+    let (mut empty, mut looks) = (0, 0);
+    std::thread::scope(|s| {
+        let writer = s.spawn(|| {
+            // one asset comes and goes, so the index stays small and is replaced often
+            (0..300).all(|_| {
+                add(&root, AssetKind::Image, "n.png", &png_n(1), None, 0)
+                    .is_ok_and(|n| removed(&n.id, &root))
+            })
+        });
+        while !writer.is_finished() {
+            looks += 1;
+            empty += u32::from(listed(None, &root).is_empty());
+        }
+        assert!(writer.join().expect("writer"), "a store failed");
+    });
+    assert_eq!(empty, 0, "of {looks} lists");
+}
+
+#[test]
+fn stores_at_the_same_time_keep_every_entry() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let root = &root;
+            s.spawn(move || {
+                for n in 0..25 {
+                    let data = png_n(t * 100 + n);
+                    add(root, AssetKind::Image, "n.png", &data, None, 0).expect("stored");
+                }
+            });
+        }
+    });
+    assert_eq!(listed(None, &root).len(), 200);
+}
+
+#[test]
+fn an_index_that_cannot_be_parsed_is_never_overwritten() {
+    let deep = format!(
+        r#"{{"x":{}{},"assets":[]}}"#,
+        "[".repeat(600),
+        "]".repeat(600)
+    );
+    for text in [deep.as_str(), "{", ""] {
+        let dir = TempDir::new();
+        let root = dir.root();
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("assets.json"), text).expect("index");
+        add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
+        std::fs::write(root.join("0123456789abcdef01234567.mp3"), mp3()).expect("asset");
+        refuses_the_index(&root);
+        assert!(root.join("0123456789abcdef01234567.mp3").exists());
+        let kept = std::fs::read_to_string(root.join("assets.json")).expect("index");
+        assert_eq!(kept, text);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_index_that_is_not_a_regular_file_is_never_overwritten() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    std::fs::create_dir_all(&root).expect("root");
+    let elsewhere = dir.0.join("index.json");
+    std::fs::write(&elsewhere, r#"{"assets":[]}"#).expect("target");
+    let index = root.join("assets.json");
+    std::os::unix::fs::symlink(&elsewhere, &index).expect("link");
+    add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
+    refuses_the_index(&root);
+    assert_eq!(std::fs::read_link(&index).expect("kept"), elsewhere);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_upload_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new();
+    let path = upload(&dir.root(), "export.json", &[b"[]"], 1 << 20).expect("saved");
+    let mode = std::fs::metadata(path).expect("kept").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_zip_behind_a_byte_order_mark_is_saved() {
+    let dir = TempDir::new();
+    upload(&dir.root(), "e.zip", &[b"\xef\xbb\xbfPK\x03\x04"], 1 << 20).expect("saved");
+}
+
+#[test]
+fn other_bytes_under_an_id_are_not_served_and_storing_again_repairs_the_file() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    let a = add(&root, AssetKind::Image, "a.png", &png(), None, 0).expect("stored");
+    std::fs::write(root.join(&a.id), png_n(7)).expect("swap");
+    assert!(read_asset(&a.id, &root).is_none());
+    let again = add(&root, AssetKind::Image, "b.png", &png(), None, 1).expect("stored");
+    assert_eq!(again, a);
+    assert_eq!(read_asset(&a.id, &root).expect("served").data, png());
+}
+
+#[test]
+fn bytes_of_another_type_than_the_id_names_are_not_served() {
+    let dir = TempDir::new();
+    let root = dir.root();
+    let a = add(&root, AssetKind::Image, "a.png", &png(), None, 0).expect("stored");
+    // the same bytes, so the hash of the id still matches
+    let renamed = a.id.replace(".png", ".ogg");
+    std::fs::write(root.join(&renamed), png()).expect("file");
+    assert!(read_asset(&renamed, &root).is_none());
 }

@@ -4,37 +4,47 @@
 //! Opening a stored file in a folder an agent may write: a regular file, never through a link, never
 //! blocking, and never more than a cap.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-/// The regular file at `path` itself. It is opened first and then checked, so nothing can be swapped in
-/// between.
+/// The regular file at `path` itself. A rename over `path` while it opens gives the old file or the new
+/// one, never a refusal.
+#[cfg(unix)]
 pub(crate) fn open(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
+    open_at(rustix::fs::CWD, path)
+}
+
+/// [`open`] for `path` below the open folder `dir`.
+#[cfg(unix)]
+pub(crate) fn open_at(dir: impl std::os::fd::AsFd, path: &Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
     // Opening a FIFO nobody writes to would block before there is anything to stat.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, 0o4000); // O_NONBLOCK
-    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, 0x0004); // O_NONBLOCK
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    regular(File::from(rustix::fs::openat(
+        dir,
+        path,
+        flags,
+        Mode::empty(),
+    )?))
+}
+
+/// The regular file at `path` itself.
+#[cfg(not(unix))]
+pub(crate) fn open(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    let file = options.open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::other("not a regular file"));
+    regular(options.open(path)?)
+}
+
+fn regular(file: File) -> io::Result<File> {
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::other("not a regular file"))
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        // A link's own entry is not the file that was opened.
-        let entry = path.symlink_metadata()?;
-        if (entry.dev(), entry.ino()) != (meta.dev(), meta.ino()) {
-            return Err(io::Error::other("not a regular file"));
-        }
-    }
-    Ok(file)
 }
 
 /// The bytes of an open file, refusing more than `max`.
@@ -45,4 +55,32 @@ pub(crate) fn read_capped(file: File, max: u64) -> io::Result<Vec<u8>> {
         return Err(io::Error::from(io::ErrorKind::FileTooLarge));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_file_replaced_by_rename_while_it_is_opened_still_opens() {
+        let dir = std::env::temp_dir().join(format!("lucid-real-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let (path, next) = (dir.join("f"), dir.join("next"));
+        std::fs::write(&path, "same").expect("file");
+        let done = AtomicBool::new(false);
+        let mut refused = 0;
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    std::fs::write(&next, "same").expect("next");
+                    // Windows may refuse a rename over an open file; the next round does it.
+                    let _ = std::fs::rename(&next, &path);
+                }
+            });
+            refused = (0..50_000).filter(|_| super::open(&path).is_err()).count();
+            done.store(true, Ordering::Relaxed);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(refused, 0);
+    }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Differential cases for desktop/skill_publish.ts: publish an artifact into an empty registry, then load it
-// back. Resource paths that do not name a file under `res` are not in here: the Rust port leaves them out.
+// back. Resource paths that do not name a file under `res` are covered by the Rust unit tests.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

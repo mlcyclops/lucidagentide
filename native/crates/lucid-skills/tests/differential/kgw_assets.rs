@@ -35,6 +35,21 @@ fn cases(v: &Value) -> &[Value] {
     cases
 }
 
+/// Nothing reads, stores or removes over an index that does not parse.
+fn refused(dir: &std::path::Path, text: &str) {
+    let data = png();
+    let new = NewAsset {
+        kind: AssetKind::Image,
+        name: "new.png",
+        data: &data,
+        origin: None,
+    };
+    assert!(list_assets(None, dir).is_err(), "{text:?}");
+    assert!(store_asset(&new, dir, 0).is_err(), "{text:?}");
+    let kept = std::fs::read_to_string(dir.join("assets.json")).expect("index");
+    assert_eq!(kept, text, "the index was changed");
+}
+
 pub(crate) fn run(m: &Value) {
     for c in cases(&m["sniff"]) {
         let got = sniff_asset(&bytes(c["in"].as_str().expect("hex"))).map(|s| {
@@ -64,8 +79,15 @@ pub(crate) fn run(m: &Value) {
         }
         let index = dir.join("assets.json");
         std::fs::write(&index, input["index"].as_str().expect("index")).expect("index");
-        let listed = list_assets(None, &dir);
-        let audio = list_assets(Some(AssetKind::Audio), &dir);
+        let text = input["index"].as_str().expect("index");
+        // Stricter than the original: an index that does not parse is left alone.
+        if serde_json::from_str::<Value>(text).is_err() {
+            refused(&dir, text);
+            let _ = std::fs::remove_dir_all(&dir);
+            continue;
+        }
+        let listed = list_assets(None, &dir).expect("listed");
+        let audio = list_assets(Some(AssetKind::Audio), &dir).expect("listed");
         let data = png();
         let new = NewAsset {
             kind: AssetKind::Image,
@@ -75,7 +97,8 @@ pub(crate) fn run(m: &Value) {
         };
         let ok = store_asset(&new, &dir, 1_790_000_000_000).is_ok();
         let after_store = std::fs::read_to_string(&index).expect("index");
-        let removed = remove_asset(input["remove"].as_str().expect("remove"), &dir);
+        let removed =
+            remove_asset(input["remove"].as_str().expect("remove"), &dir).expect("removed");
         let after_remove = std::fs::read_to_string(&index).expect("index");
         let got = json!({ "listed": listed, "audio": audio, "ok": ok, "afterStore": after_store,
             "removed": removed, "afterRemove": after_remove });

@@ -13,9 +13,13 @@ encoding_rs = "0.8"
 getrandom.workspace = true
 lucid-base.workspace = true
 lucid-policy.workspace = true
+lucid-session.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [lints]
 workspace = true

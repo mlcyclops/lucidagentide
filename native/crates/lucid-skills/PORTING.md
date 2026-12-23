@@ -7,6 +7,8 @@ Rust port of five modules from `desktop/`. Library only, no async runtime, no UI
 - `url`: WHATWG URL parsing, the same algorithm as the JS `URL` the TS code uses (host normalization, default ports, relative redirect resolution, origin).
 - `regex`: the TS `htmlToText` is a chain of regular expressions. The crate has no backreferences, so each `<(tag)...</\1>` pair is expanded per tag name. Case-insensitivity is written as ASCII classes (`[sS]`) because JS `/i` without the `u` flag folds ASCII here, while Rust `(?i)` folds Unicode (the Kelvin sign would match `k`). `\s` is spelled out as the ECMAScript whitespace set (it includes U+FEFF, and excludes U+0085, unlike Rust's).
 - `encoding_rs`: `TextDecoder(charset)` labels (latin1 and friends). Unknown labels fall back to UTF-8 as in TS; a leading BOM is removed as `TextDecoder` does.
+- `lucid-session` (`util`): the JS string helpers and `os.homedir()`; what it does not export is in `src/js.rs`.
+- `rustix` (Unix only, already in the lock file): opening below an open folder without following a link.
 - `lucid-base` (`path_guard`, `atomic_file`), `lucid-policy` (`json`: `JSON.parse` that keeps an unpaired surrogate as U+FFFD and reads an endless number), `serde` and `serde_json` (writing the files), `sha2` (already in the lock file) and `getrandom` (upload names).
 
 ## desktop/guides_manifest.ts
@@ -88,32 +90,37 @@ Rust tests use scripted `Resolver` and `Transport` in `tests/common/mod.rs`. Two
 
 TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
 
-- Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand with an exponent above 1e21 prints differently.
+- Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand above 2^53, or a fraction below 1e-5, is spelled differently; it reads back equal.
 - `sanitizeAttachName` of `attachments.ts` (not ported) has a private copy here; a half of a surrogate pair at the 120 cut is dropped, where TS keeps it. `lucid-attach` would be its home.
-- Stricter than the original: only a regular file that is not a link is read (opened, then checked); an asset over its kind's cap is not served; the index is read and written up to 2 MiB (some ten thousand assets), and an index that exists and cannot be read is left as it is and nothing is stored.
-- A store's read, change and write hold one lock.
+- Stricter than the original: only a regular file that is not a link is read (opened without following a link, then checked); an asset is served only up to its kind's cap and only when its bytes have the hash and the type its id names, and storing the same bytes again rewrites a file that differs; the index is read and written up to 2 MiB (some ten thousand assets).
+- Stricter than the original: an index that exists and cannot be read (not a regular file, over 2 MiB, not JSON, nested over the parser's 512, an empty file included) is never overwritten. `store_asset`, `list_assets` and `remove_asset` return an error, and nothing is stored or deleted until the file is repaired or removed. `list_assets` and `remove_asset` therefore return a `Result`.
+- A list, a store and a removal each hold one lock, as if single-threaded.
+- A `.zip` upload may start with a byte order mark, as in the original.
 - `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`.
 - `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
 
-Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize and linked files. The Windows branches are type-checked, not run.
+Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize, linked and replaced files, unreadable indexes, upload permissions, concurrent reads and writes. The Windows branches are type-checked, not run.
 
 ## desktop/skill_publish.ts
 
 TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
 
-- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, keyId, resources, publishedAt`), written in that order, each by temp file and rename with the permissions a plain write gives a new file.
+- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, keyId, resources, publishedAt`), written in that order, each by temp file (a short name beside it) and rename. A new file gets the permissions a plain write gives it; on Unix a replaced file keeps its own, as in the original.
 - `publish` is a blocking call. A panic stands for the TS throw ("publisher threw: ..").
 - `publishers_for` takes the managed `skillRegistry` settings (`managed_config.ts` is not ported), and the registered remotes are a `RemotePublishers` value in place of the module global. With no home folder and no `localRoot` there is no local publisher.
 - A relative `localRoot` resolves once against the working directory (TS joins it to itself).
-- Stricter than the original: a resource is written and read only under `res`; a file read back must be a regular file inside the registry; reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and past a bound nothing is returned.
+- Stricter than the original: a resource is written and read only under `res`; every folder below the registry root must be a real folder (the root itself may be a link); a file read back must be a regular file.
+- Stricter than the original: reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and `publish` refuses, before writing anything, a skill that is over a bound.
+- Stricter than the original: a load gives the whole artifact or `None`. A listed resource that is missing, cannot be read, or does not lead to a file under `res` is not skipped.
+- Publishes and loads take turns, as if single-threaded.
 - `RegistrySkillArtifact` of `skills_registry.ts` (not ported) is declared here.
 - `Debug` leaves bodies, signatures and endpoints out.
 
-Tests: all 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the manifest bytes, a write error and a hand-edited registry.
+Tests: all 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the manifest bytes, a write error, a hand-edited registry, the folders, bounds, permissions and a load during publishes.
 
 ## Differential check
 
-`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes); `diff/cases_skill_publish.ts` 25 publishes and load-backs. All equal. Regeneration leaves `git diff` clean.
+`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes; for one that does not parse, the Rust test asserts the refusal described above instead); `diff/cases_skill_publish.ts` 25 publishes and load-backs. All equal. Regeneration leaves `git diff` clean.
 
 Not differentially checkable: wall-clock deadline behavior (timing), covered by the ported unit test instead.
 

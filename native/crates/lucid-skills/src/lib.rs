@@ -12,4 +12,5 @@ pub mod kgw_assets;
 pub mod kgw_url_fetch;
 pub mod mcp;
 mod real_file;
+mod registry_dir;
 pub mod skill_publish;

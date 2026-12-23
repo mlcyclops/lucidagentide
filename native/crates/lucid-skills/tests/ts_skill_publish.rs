@@ -314,7 +314,7 @@ fn a_hand_edited_registry_reads_leniently_and_within_bounds() {
     std::fs::write(v.join("res/a"), "A").expect("res");
     std::fs::write(
         v.join("artifact.json"),
-        r#"{"signature":7,"keyId":"k\ud800","resources":["a",5,"missing","../../x","../SKILL.md"]}"#,
+        r#"{"signature":7,"keyId":"k\ud800","resources":["a",5]}"#,
     )
     .expect("manifest");
     let loaded = load_from_local_registry("t", None, &dir.0).expect("loaded");
@@ -322,6 +322,15 @@ fn a_hand_edited_registry_reads_leniently_and_within_bounds() {
     assert_eq!(loaded.signature, "");
     assert_eq!(loaded.key_id, "k\u{fffd}");
     assert_eq!(loaded.resources, [resource("a", "A")]);
+    // a listed path that does not lead to a file under `res`
+    for rel in ["missing", "../../x", "../SKILL.md", ""] {
+        std::fs::write(
+            v.join("artifact.json"),
+            format!(r#"{{"resources":["a","{rel}"]}}"#),
+        )
+        .expect("manifest");
+        assert_eq!(load_from_local_registry("t", None, &dir.0), None, "{rel}");
+    }
     std::fs::write(v.join("artifact.json"), "{").expect("manifest");
     assert_eq!(load_from_local_registry("t", None, &dir.0), None);
     // one file listed until it outgrows the total
@@ -349,5 +358,170 @@ fn debug_leaves_the_body_and_signature_out() {
     let debug = format!("{a:?} {loaded:?}");
     for secret in ["SIGBYTES", "RESOURCEBODY", "SKILLBODY"] {
         assert!(!debug.contains(secret), "{debug}");
+    }
+}
+
+/// Every entry below `dir`.
+#[cfg(unix)]
+fn entries(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).expect("a folder").count()
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_writes_only_into_real_folders_of_the_registry() {
+    for at in ["t", "t/1", "t/1/res", "t/1/res/sub"] {
+        let dir = TempDir::new();
+        let (root, outside) = (dir.0.join("root"), dir.0.join("outside"));
+        let link = root.join(at);
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("dirs");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::os::unix::fs::symlink(&outside, &link).expect("link");
+        let a = build_skill_artifact("t", "1", "c", vec![resource("sub/key", "K")], None);
+        let publisher = LocalRegistryPublisher::new(root.clone());
+        let r = publisher.publish(&a);
+        assert!(!r.ok, "{at}: {r:?}");
+        assert_eq!(entries(&outside), 0, "{at}");
+        assert_eq!(
+            load_from_local_registry("t", Some("1"), &root),
+            None,
+            "{at}"
+        );
+    }
+    // the root itself may be a link the user made
+    let dir = TempDir::new();
+    let (real, root) = (dir.0.join("real"), dir.0.join("root"));
+    std::fs::create_dir_all(&real).expect("real");
+    std::os::unix::fs::symlink(&real, &root).expect("link");
+    let a = build_skill_artifact("t", "1", "c", vec![resource("a", "A")], None);
+    assert!(LocalRegistryPublisher::new(root.clone()).publish(&a).ok);
+    let loaded = load_from_local_registry("t", None, &root).expect("loaded");
+    assert_eq!(loaded.resources, [resource("a", "A")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_leading_out_of_the_registry_is_not_read() {
+    for at in ["t", "t/1", "t/1/res"] {
+        let dir = TempDir::new();
+        let (root, outside) = (dir.0.join("root"), dir.0.join("outside"));
+        let a = build_skill_artifact("t", "1", "c", vec![resource("a", "A")], None);
+        assert!(LocalRegistryPublisher::new(root.clone()).publish(&a).ok);
+        std::fs::rename(root.join(at), &outside).expect("moved");
+        std::os::unix::fs::symlink(&outside, root.join(at)).expect("link");
+        assert_eq!(
+            load_from_local_registry("t", Some("1"), &root),
+            None,
+            "{at}"
+        );
+    }
+}
+
+#[test]
+fn a_listed_resource_that_cannot_be_read_gives_no_artifact() {
+    let dir = TempDir::new();
+    let a = build_skill_artifact(
+        "t",
+        "1",
+        "c",
+        vec![resource("a", "A"), resource("b", "B")],
+        None,
+    );
+    assert!(LocalRegistryPublisher::new(dir.0.clone()).publish(&a).ok);
+    let load = || load_from_local_registry("t", None, &dir.0);
+    assert_eq!(load().expect("whole").resources.len(), 2);
+    let b = dir.0.join("t/1/res/b");
+    std::fs::remove_file(&b).expect("removed");
+    assert_eq!(load(), None, "missing");
+    std::fs::create_dir(&b).expect("folder");
+    assert_eq!(load(), None, "not a file");
+    std::fs::remove_dir(&b).expect("removed");
+    let big = std::fs::File::create(&b).expect("file");
+    big.set_len((16 << 20) + 1).expect("sparse");
+    assert_eq!(load(), None, "over the bound");
+}
+
+#[test]
+fn a_load_during_publishes_gives_one_publish_whole() {
+    let dir = TempDir::new();
+    let skill = |body: &str| {
+        let resources = (0..4).map(|i| resource(&format!("r{i}"), body)).collect();
+        build_skill_artifact("t", "1", body, resources, None)
+    };
+    let both = [skill("A"), skill("B")];
+    let publisher = LocalRegistryPublisher::new(dir.0.clone());
+    assert!(publisher.publish(&both[0]).ok);
+    let (mut broken, mut loads) = (0, 0);
+    std::thread::scope(|s| {
+        let writer = s.spawn(|| (0..1500).all(|_| both.iter().all(|a| publisher.publish(a).ok)));
+        while !writer.is_finished() {
+            let whole = load_from_local_registry("t", None, &dir.0).is_some_and(|l| {
+                l.resources.len() == 4 && l.resources.iter().all(|r| r.content == l.content)
+            });
+            loads += 1;
+            broken += u32::from(!whole);
+        }
+        assert!(writer.join().expect("writer"), "a publish failed");
+    });
+    assert_eq!(broken, 0, "of {loads} loads");
+}
+
+#[test]
+fn a_long_resource_name_is_published() {
+    let dir = TempDir::new();
+    let name = "n".repeat(250);
+    let a = build_skill_artifact("t", "1", "c", vec![resource(&name, "A")], None);
+    let r = LocalRegistryPublisher::new(dir.0.clone()).publish(&a);
+    assert!(r.ok, "{r:?}");
+    let loaded = load_from_local_registry("t", None, &dir.0).expect("loaded");
+    assert_eq!(loaded.resources, [resource(&name, "A")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn republishing_keeps_the_permissions_of_the_file_it_replaces() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new();
+    let publisher = LocalRegistryPublisher::new(dir.0.clone());
+    assert!(publisher.publish(&artifact("t", "1", "c")).ok);
+    let skill = dir.0.join("t/1/SKILL.md");
+    for mode in [0o600, 0o664] {
+        std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(mode)).expect("mode");
+        assert!(publisher.publish(&artifact("t", "1", "d")).ok);
+        let kept = std::fs::metadata(&skill)
+            .expect("skill")
+            .permissions()
+            .mode();
+        assert_eq!(kept & 0o777, mode);
+    }
+}
+
+#[test]
+fn what_would_not_load_back_is_not_published() {
+    let dir = TempDir::new();
+    let publisher = LocalRegistryPublisher::new(dir.0.clone());
+    let big = "x".repeat((16 << 20) + 1);
+    let with = |resources| build_skill_artifact("t", "1", "c", resources, None);
+    let most = "x".repeat(13 << 20);
+    let long = "p/".repeat(100);
+    for (what, a) in [
+        ("SKILL.md", artifact("t", "1", &big)),
+        ("one resource", with(vec![resource("a", &big)])),
+        (
+            "all resources",
+            with((0..5).map(|i| resource(&format!("r{i}"), &most)).collect()),
+        ),
+        (
+            "the manifest",
+            with(
+                (0..6000)
+                    .map(|i| resource(&format!("{long}{i}"), ""))
+                    .collect(),
+            ),
+        ),
+    ] {
+        let r = publisher.publish(&a);
+        assert!(!r.ok, "{what}");
+        assert!(!dir.0.join("t").exists(), "{what}: something was written");
     }
 }

@@ -10,9 +10,10 @@
 //! unsigned artifact is stored but the signature-gated reader will not install it.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,18 +21,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lucid_base::path_guard::path_within;
 use lucid_policy::json::Value;
+use lucid_session::util::{cmp_utf16, home_dir, slice_utf16};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::registry_dir::{Folder, Missing};
 use crate::{js, real_file};
 
 const MANIFEST: &str = "artifact.json";
+const SKILL: &str = "SKILL.md";
 /// The largest `SKILL.md` or resource read back.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest `artifact.json` read back.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// The most resource bytes read back for one artifact.
 const MAX_RESOURCES_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Publishes and loads take turns, as in the single-threaded TS: a load sees one publish whole.
+static REGISTRY: Mutex<()> = Mutex::new(());
 
 /// A file that ships with a skill.
 #[derive(Clone, PartialEq, Eq)]
@@ -219,13 +226,14 @@ fn valid_version(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
-/// `root` made absolute, as text.
+/// `root` made absolute and normal, as text: what [`inside`] builds on.
 fn absolute(root: &Path) -> Option<String> {
-    std::path::absolute(root)
+    let root = std::path::absolute(root)
         .ok()?
         .into_os_string()
         .into_string()
-        .ok()
+        .ok()?;
+    path_within(&root, &root)
 }
 
 /// `rel` under `dir`, only when it stays strictly inside.
@@ -233,27 +241,25 @@ fn inside(dir: &str, rel: &str) -> Option<String> {
     path_within(dir, &format!("{dir}{MAIN_SEPARATOR}{rel}")).filter(|p| p != dir)
 }
 
-/// Writes through a temp file and a rename, with the permissions a plain write would give a new file.
-fn write_replace(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut random = [0; 4];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(
-        ".{}.{:08x}.tmp",
-        std::process::id(),
-        u32::from_le_bytes(random)
-    ));
-    let tmp = PathBuf::from(name);
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(data))
-        .and_then(|()| lucid_base::atomic_file::with_retry(|| fs::rename(&tmp, path)));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp); // never created or already renamed
-    }
-    written
+/// The files of a resource list, by their path below the version's folder.
+type Files<'a> = Vec<(PathBuf, &'a SkillResource)>;
+
+/// What [`load_from_local_registry`] would read is within its bounds.
+fn loads_back(content: &str, files: &Files<'_>, manifest: &[u8]) -> bool {
+    let len = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    // Every listing of a path reads what was written to it last.
+    let sizes: HashMap<&Path, u64> = files
+        .iter()
+        .map(|(at, r)| (at.as_path(), len(r.content.len())))
+        .collect();
+    len(content.len()) <= MAX_FILE_BYTES
+        && len(manifest.len()) <= MAX_MANIFEST_BYTES
+        && sizes.values().all(|&n| n <= MAX_FILE_BYTES)
+        && files
+            .iter()
+            .filter_map(|(at, _)| sizes.get(at.as_path()))
+            .fold(0, |total: u64, &n| total.saturating_add(n))
+            <= MAX_RESOURCES_BYTES
 }
 
 #[derive(Serialize)]
@@ -278,7 +284,7 @@ fn now_iso() -> String {
 /// The default store of the local registry, `~/.omp/skill-registry`.
 #[must_use]
 pub fn default_local_root() -> Option<PathBuf> {
-    Some(js::home_dir()?.join(".omp").join("skill-registry"))
+    Some(home_dir()?.join(".omp").join("skill-registry"))
 }
 
 #[derive(Debug, Default)]
@@ -309,26 +315,21 @@ impl LocalRegistryPublisher {
         self.counters.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes the files, the manifest last. `dir` is the version's folder.
-    fn write(a: &SkillArtifact, dir: &str) -> io::Result<()> {
-        fs::create_dir_all(dir)?;
-        write_replace(&Path::new(dir).join("SKILL.md"), a.content.as_bytes())?;
+    /// Writes the files, the manifest last, into real folders of the registry `root`. `dir` is the
+    /// version's folder. Nothing is written for a skill that would not load back.
+    fn write(a: &SkillArtifact, root: &str, dir: &str) -> io::Result<()> {
         let res = format!("{dir}{MAIN_SEPARATOR}res");
-        let mut paths = Vec::new();
-        for r in &a.resources {
-            // A path leading out of `res` is left out.
-            let Some(dest) = Some(&r.path)
-                .filter(|p| !p.is_empty())
-                .and_then(|p| inside(&res, p))
-            else {
-                continue;
-            };
-            if let Some(parent) = Path::new(&dest).parent() {
-                fs::create_dir_all(parent)?;
-            }
-            write_replace(Path::new(&dest), r.content.as_bytes())?;
-            paths.push(r.path.as_str());
-        }
+        // A path leading out of `res` is left out.
+        let files: Files<'_> = a
+            .resources
+            .iter()
+            .filter(|r| !r.path.is_empty())
+            .filter_map(|r| {
+                let dest = inside(&res, &r.path)?;
+                Some((Path::new(&dest).strip_prefix(dir).ok()?.to_path_buf(), r))
+            })
+            .collect();
+        let paths: Vec<&str> = files.iter().map(|(_, r)| r.path.as_str()).collect();
         let manifest = Manifest {
             name: &a.name,
             version: &a.version,
@@ -339,7 +340,26 @@ impl LocalRegistryPublisher {
             published_at: now_iso(),
         };
         let json = serde_json::to_vec_pretty(&manifest)?;
-        write_replace(&Path::new(dir).join(MANIFEST), &json)
+        if !loads_back(&a.content, &files, &json) {
+            return Err(io::Error::other(
+                "the skill is over the registry's size limits",
+            ));
+        }
+        fs::create_dir_all(root)?;
+        let below = Path::new(dir)
+            .strip_prefix(root)
+            .map_err(io::Error::other)?;
+        let version = Folder::root(Path::new(root))?.walk(below, Missing::Create)?;
+        version.replace(OsStr::new(SKILL), a.content.as_bytes())?;
+        for (at, r) in &files {
+            let (Some(folder), Some(name)) = (at.parent(), at.file_name()) else {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            };
+            version
+                .walk(folder, Missing::Create)?
+                .replace(name, r.content.as_bytes())?;
+        }
+        version.replace(OsStr::new(MANIFEST), &json)
     }
 }
 
@@ -360,12 +380,18 @@ impl RegistryPublisher for LocalRegistryPublisher {
         if !valid_name(&a.name) || !valid_version(&a.version) {
             return refuse("invalid skill name or version");
         }
-        let dir = absolute(&self.root)
-            .and_then(|root| inside(&root, &format!("{}{MAIN_SEPARATOR}{}", a.name, a.version)));
-        let Some(dir) = dir else {
+        let below = format!("{}{MAIN_SEPARATOR}{}", a.name, a.version);
+        let target = absolute(&self.root).and_then(|root| {
+            let dir = inside(&root, &below)?;
+            Some((root, dir))
+        });
+        let Some((root, dir)) = target else {
             return refuse("unsafe publish path");
         };
-        let written = Self::write(a, &dir);
+        let written = {
+            let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+            Self::write(a, &root, &dir)
+        };
         let mut counters = self.counters();
         match written {
             Ok(()) => {
@@ -374,7 +400,7 @@ impl RegistryPublisher for LocalRegistryPublisher {
                 receipt(a, self.name(), Ok(dir))
             }
             Err(e) => {
-                let why = js::slice_utf16(&e.to_string(), 200).to_owned();
+                let why = slice_utf16(&e.to_string(), 200).to_owned();
                 counters.failed += 1;
                 counters.last_error = Some(why.clone());
                 receipt(a, self.name(), Err(why))
@@ -426,15 +452,9 @@ impl fmt::Debug for RegistrySkillArtifact {
     }
 }
 
-/// A regular file of the registry `root` (not a link, and no linked folder leading out of it), decoded
-/// lossily as Node's `readFileSync(.., "utf8")`.
-fn read_text(root: &Path, path: &str, max: u64) -> io::Result<String> {
-    let path = Path::new(path);
-    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
-    if !fs::canonicalize(folder)?.starts_with(root) {
-        return Err(io::Error::other("outside the registry"));
-    }
-    let bytes = real_file::read_capped(real_file::open(path)?, max)?;
+/// A regular file of an open registry folder, decoded lossily as Node's `readFileSync(.., "utf8")`.
+fn read_text(folder: &Folder, name: &OsStr, max: u64) -> io::Result<String> {
+    let bytes = real_file::read_capped(folder.open(name)?, max)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -444,11 +464,12 @@ fn latest(dir: &str) -> Option<String> {
         .ok()?
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .max_by(|a, b| js::cmp_utf16(a, b))
+        .max_by(|a, b| cmp_utf16(a, b))
 }
 
 /// A published artifact of the local registry. No `version` means the lexically latest. `None` when it
-/// is not there, cannot be read, or is over the size bounds.
+/// is not there, any file it lists cannot be read from a real folder of the registry, or it is over the
+/// size bounds: never a part of one.
 #[must_use]
 pub fn load_from_local_registry(
     name: &str,
@@ -457,6 +478,7 @@ pub fn load_from_local_registry(
 ) -> Option<RegistrySkillArtifact> {
     let root = absolute(root)?;
     let skill_dir = inside(&root, name)?;
+    let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
     let version = match version {
         Some(v) => v.to_owned(),
         None => latest(&skill_dir)?,
@@ -465,9 +487,13 @@ pub fn load_from_local_registry(
         return None;
     }
     let dir = inside(&skill_dir, &version)?;
-    let real_root = fs::canonicalize(&root).ok()?;
-    let file = |name: &str, max| read_text(&real_root, &inside(&dir, name)?, max).ok();
-    let content = file("SKILL.md", MAX_FILE_BYTES)?;
+    let below = Path::new(&dir).strip_prefix(&root).ok()?;
+    let folder = Folder::root(Path::new(&root))
+        .ok()?
+        .walk(below, Missing::Refuse)
+        .ok()?;
+    let file = |name: &str, max| read_text(&folder, OsStr::new(name), max).ok();
+    let content = file(SKILL, MAX_FILE_BYTES)?;
     let manifest = Value::parse(&file(MANIFEST, MAX_MANIFEST_BYTES)?).ok()?;
     let text = |k| {
         manifest
@@ -484,24 +510,18 @@ pub fn load_from_local_registry(
         _ => &[],
     };
     for rel in listed.iter().filter_map(Value::as_str) {
-        let Some(src) = inside(&res, rel) else {
-            continue;
-        };
-        match read_text(&real_root, &src, MAX_FILE_BYTES) {
-            Ok(content) => {
-                total = total.saturating_add(u64::try_from(content.len()).unwrap_or(u64::MAX));
-                if total > MAX_RESOURCES_BYTES {
-                    return None;
-                }
-                resources.push(SkillResource {
-                    path: rel.to_owned(),
-                    content,
-                });
-            }
-            // Too large to be whole: no artifact rather than a part of one.
-            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => return None,
-            Err(_) => {}
+        let src = inside(&res, rel)?;
+        let src = Path::new(&src).strip_prefix(&dir).ok()?;
+        let at = folder.walk(src.parent()?, Missing::Refuse).ok()?;
+        let content = read_text(&at, src.file_name()?, MAX_FILE_BYTES).ok()?;
+        total = total.saturating_add(u64::try_from(content.len()).unwrap_or(u64::MAX));
+        if total > MAX_RESOURCES_BYTES {
+            return None;
         }
+        resources.push(SkillResource {
+            path: rel.to_owned(),
+            content,
+        });
     }
     Some(RegistrySkillArtifact {
         name: name.to_owned(),
