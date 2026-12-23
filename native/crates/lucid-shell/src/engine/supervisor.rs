@@ -634,8 +634,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
     pub fn wait_for_server(&mut self, timeout: Option<Duration>) -> ServerWait {
         let deadline = self.procs.now() + timeout.unwrap_or(SERVER_WAIT);
         while self.procs.now() < deadline {
-            // ponytail: each GET is bounded by 3s (main.ts's fetch has none), so a stalled listener
-            // cannot hang the wait past its deadline.
+            // Stricter than the original: each GET is bounded by 3s.
             match self.verdict(Duration::from_secs(3)) {
                 Ok(HealthVerdict::Ours) => return ServerWait::Ready,
                 Ok(HealthVerdict::NotReady) | Err(_) => {}

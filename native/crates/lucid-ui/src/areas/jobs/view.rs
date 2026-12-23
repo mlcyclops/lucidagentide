@@ -693,8 +693,7 @@ impl CadenceKind {
             Self::Cron => "Cron expression",
         }
     }
-    /// The `<select>` value back; an unknown value is daily (the TS casts it unchecked; the
-    /// only way to reach here with one is a hand-built form).
+    /// The `<select>` value back; an unknown value is daily, kept as in the original.
     pub fn parse(s: &str) -> Self {
         match s {
             "weekly" => Self::Weekly,

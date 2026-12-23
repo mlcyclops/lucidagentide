@@ -400,12 +400,11 @@ fn diff_viz_artifact_gate_frame_docs() {
     }
 }
 
-/// Known, documented difference (spec): JS `trim` strips U+FEFF, Rust `trim` does not, so a BOM-only file
-/// is "no HTML file" in TS and "does not look like HTML" here. Excluded from the fixtures.
+/// JS `trim` strips U+FEFF, so a BOM-only file is "no HTML file" on both sides.
 #[test]
-fn diff_viz_artifact_gate_bom_only_differs_from_js_trim() {
+fn diff_viz_artifact_gate_a_bom_only_file_is_empty_as_in_js_trim() {
     assert_eq!(
         artifact_shape_problem(Some("\u{feff}")).as_deref(),
-        Some("the file does not look like an HTML document")
+        Some("the build produced no HTML file")
     );
 }

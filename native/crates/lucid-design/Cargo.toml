@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1"
+lucid-base.workspace = true
 # Correctly rounded sin, cos, tan, atan2 and cbrt: the same bits on every system.
 pxfm = "0.2"
 serde = { workspace = true }

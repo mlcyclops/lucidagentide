@@ -24,6 +24,12 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/signaling.ts` | `3fb2255c8c336a72d61d24224d8544ad4124ca89` | `src/signaling.rs` |
 | `desktop/controller/store.ts` | `103d2463c5f823d82c1b44ed873b5a4a8d05d0e8` | `src/store.rs` |
 | `desktop/headed_browser_reveal.ts` | `b58294ac0548750b413b1ff7fbc820c4cbae87bc` | `src/headed_browser_reveal.rs` |
+| `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `src/linediff.rs` |
+| `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `src/answer_chips.rs` |
+| `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `src/tool_describe.rs` |
+| `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
+| `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
+| `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -39,6 +45,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 | `aes-gcm`, `pbkdf2`, `hmac` | The PIN-encrypted Drive envelope: PBKDF2-HMAC-SHA256 (210000 iterations) then AES-256-GCM. |
 | `base64` | Standard and URL-safe base64 for the envelope and share links. |
 | `argon2` | Pairing token hashes; PHC strings interoperate with `Bun.password` (Argon2id, m=65536, t=2, p=1). |
+| `lucid-base` | `exe_path`: the absolute paths `netdiag` starts tools by (ADR-0833). |
+| `lucid-policy` | `json::Value`, the `JSON.parse` reader, for tool arguments (half emoji and huge numbers parse as in JS). |
 | `getrandom` | OS randomness for room ids, salts, ivs, tokens. |
 
 ## Behavior notes
@@ -64,7 +72,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
 
-- `relay_auth` (deviation): `ring` verifies RS256 only for 2048 to 8192 bit keys; the TS (`importKey`/`verify`, `relay_auth.ts` ~165-180, no size check) also accepts smaller keys, so a 1024-bit JWK is accepted by TS and refused by Rust ("bad signature", fail-closed). Firebase signing keys are 2048-bit. The old `rsa` crate capped the modulus at 4096 bits, so 4097 to 8192 bit keys were refused before and are verified now (closer to TS). `ring` also requires an odd exponent of at most 33 bits (at least 3); other exponents are refused as "bad signature", where WebCrypto accepts them. Characterized in `tests/char_rsa_1024.rs`. A malformed key (for example an even modulus) is now also reported as "bad signature" rather than a JWK import error; both refuse.
+- `relay_auth`: stricter than the original, `ring` verifies RS256 only for 2048 to 8192 bit keys and an odd exponent of at most 33 bits (at least 3); anything else, a malformed key included, is refused as "bad signature". Firebase signing keys are 2048-bit. Characterized in `tests/char_rsa_1024.rs`.
 
 ## Kept bugs and ambiguities
 
@@ -190,9 +198,7 @@ Source: `desktop/collab/link.test.ts` (13 tests) -> `tests/ts_link.rs` (13 tests
   base64url), formatShareLink 13, formatBrowserLink 10, formatRelayLink 10, formatPwaLink 10, mintRoomLinks 27,
   parseShareLink 35. Error messages are compared except where atob throws (DOMException, recorded as `{error:true}`).
 
-TS oddities kept (atob semantics): `parseShareLink` accepts standard base64 `+` and `/` in the secret, `=` padding, and
-ASCII whitespace inside the secret (atob strips it); a `#` later in the fragment ends up inside the room id
-(`https://r/#a#room.x` gives room id `a#room`); `ftp://x/#...` keeps `ftp://x` as the relay.
+`parse_share_link` reads a link as the original does (atob semantics); the differential cases pin it.
 
 # net_addrs: TS test mapping
 
@@ -338,8 +344,8 @@ iat 1_600_000_000 and exp 4_000_000_000.
   (`typeof [] === "object"`). Array cases are left out of the `decodeJwt` differential; the `verify` differential
   keeps them (TS reasons `alg must be RS256, got undefined` and `token expired`), so the Rust `verify` must treat a
   JSON array like an object without named keys rather than as a malformed token.
-- The differential pins JS runtime behavior the port must reproduce: Bun's lenient `Buffer.from(s, "base64url")`
-  (skips invalid characters, stops at `=`, accepts `+` and `/`), `String(alg)` in the refusal text
+- The differential pins JS runtime behavior the port must reproduce: Bun's `Buffer.from(s, "base64url")`,
+  `String(alg)` in the refusal text
   (`[object Object]`, `RS256` for `["RS256"]`, `1.5`), `for (k of "abc")` iterating a string `keys` value to an
   empty key set, and the WebCrypto JWK import checks listed above.
 
@@ -347,8 +353,6 @@ iat 1_600_000_000 and exp 4_000_000_000.
 
 - A token without `iat` is refused as `token issued in the future` (missing iat defaults to +Infinity).
 - `alg: ["RS256"]` is refused with the confusing reason `alg must be RS256, got RS256`.
-- Non-canonical encodings of a valid signature (`=` padding, junk characters, standard base64 alphabet) are
-  admitted, so one signed token has many accepted spellings.
 - `{"keys":"abc"}` from the JWKS endpoint is silently an empty key set (`unknown signing key`), not an error.
 - `admissionDecision` does not normalize its `allowedEmails` argument; only `createFirebaseVerifier` does.
 - `Cache-Control` `max-age` is matched case-sensitively (`Max-Age=` is ignored and the ttl fallback applies).
@@ -437,7 +441,7 @@ and that assertion is dropped (the type makes the state impossible).
 
 Differential (diff/relay_token_cache.ts): 13 op scripts (clock moves, set, clear, get, present) covering skew
 edges (exactly at skew, skew 0, negative skew), empty token over a live one, past expiry over a live one, clear
-twice, and the clock moving back (a token reads null past expiry, then is served again: `get` never drops it).
+twice, and the clock moving back.
 
 # share_awareness mapping
 
@@ -488,6 +492,133 @@ plus the rewritten file or proof it was untouched).
 Gaps against the typed API (normalized out of the TS side in the differential, listed for PORTING.md):
 - TS keeps an explicit `"readOnly": false` from the file; Rust writes `readOnly` only when true.
 - TS `pair` accepts a non-integer `maxLanes` and rejects it with the range message; Rust `i64` cannot express it.
-- TS `pair` that fails to save throws after pushing the pairing into memory; Rust returns Err (state not pinned).
+- A `pair` whose save fails returns `Err`; the state after it is not compared.
 - Key order in the file follows insertion in TS; compared as parsed JSON, not bytes.
 
+
+# linediff mapping
+
+Source: desktop/renderer/linediff.test.ts (9 tests) -> tests/ts_linediff.rs (9 tests plus the size guard).
+`DiffRow::text` is a `Cow` that borrows the input. `(text ?? "")` has no Rust twin: the caller passes "".
+
+Differential (diff/linediff.ts): lineDiff 155 (seeded random pairs over a 9-line alphabet, trailing newlines,
+`\r`, astral chars), patchLineType 23, patchStat 5.
+
+Duplicate: `lucid-ui-kit/src/widgets/linediff.rs` is an older port of the same file with the same algorithm,
+cell limit and patch rules. This crate cannot depend on `lucid-ui-kit` (egui). See "Duplicate copies" below.
+
+# answer_chips mapping
+
+Source: desktop/renderer/answer_chips.test.ts (10 tests) -> tests/ts_answer_chips.rs (10 tests plus UTF-16
+counting and `Debug` redaction).
+
+- `ToolMark.offset` is a `usize` of UTF-16 units. `interleave_chips` compares it with offsets into the answer after
+  `\r\n` became `\n`. The TS caller (`renderer/app.ts`) passes the raw buffer length, so in an answer with CRLF its
+  anchor lies one unit further on per earlier CRLF; a Rust caller chooses which of the two it sends. The TS also
+  clamps negative and NaN offsets; the type cannot express them.
+- `interleave_chips` takes the marks by value, so payloads move instead of being copied.
+- A detail cut inside a surrogate pair shows U+FFFD where JS keeps a lone surrogate.
+
+Differential (diff/answer_chips.ts): classifyTool 32, toolChip 22, interleaveChips 120 (seeded markdown with
+fences, CRLF, NBSP, BOM and astral chars; also shouldInterleave and chipsInterleave on each result).
+
+Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/answer.rs` (chip half from line
+~143) and `lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/answer.rs` differs from the TS: offsets are bytes,
+the detail cut counts chars, and `str::split_whitespace` / `trim` are not the JS whitespace set.
+
+# tool_describe mapping
+
+Source: desktop/renderer/tool_describe.test.ts (4 tests) -> tests/ts_tool_describe.rs (4 tests plus argument
+parsing and `Debug` redaction).
+
+- Arguments are read with `lucid_policy::json::Value`. It stops at 512 levels of nesting where `JSON.parse` does
+  not: such an object reads as clipped (no subject).
+- A cut inside a surrogate pair shows U+FFFD.
+
+Differential (diff/tool_describe.ts): describeTool 84 (kinds, bare and prose titles, JS whitespace, path
+precedence, every subject key, broken and odd JSON, UTF-16 cuts).
+
+Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/steps.rs` (from line ~14) and
+`lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/steps.rs` differs from the TS: Rust `trim` and
+`char::is_whitespace`, and `serde_json`, which refuses a half emoji anywhere in the arguments.
+
+# lane_transcript mapping
+
+Source: desktop/renderer/lane_transcript.test.ts (30 `it`/`test`) -> tests/ts_lane_transcript.rs (30 tests
+plus the UTF-16 input cap and `Debug` redaction). The twelve-row `hasBody` table is one Rust test. "Keeps
+prefixes separate" and the other `mintId` assertions are unchanged.
+
+- `laneChip` returns `LaneChip { chip, has_body }` instead of a spread object.
+- `images` is a `Vec` (empty for TS `undefined`); `settle_tool_row` takes `ToolOutcome` for "done" / "failed".
+- A diff body borrows its rows from the tool row; only the truncation marker is allocated.
+- A cap inside a surrogate pair shows U+FFFD.
+- `mint_id` writes every digit of a huge sequence number; JS switches to exponent form from 1e21 (`t1e+21`).
+- `Debug` redacts `LaneToolCode::path`, as `ToolCall` does.
+
+Differential (diff/lane_transcript.ts): mintId 6, row (chip, body, doing line, copy text) 80, transcript (all
+turns, each turn, each reply) 40, settle 6.
+
+Duplicate (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/fleet/lane/transcript.rs`, the lane
+card's model, is an older port of this file together with `answer_chips.ts` and `tool_describe.ts`.
+
+# Duplicate copies: the plan
+
+`linediff`, `answer_chips`, `tool_describe` and `lane_transcript` also exist in older copies in the UI crates.
+`lucid-ui` must not depend on this crate: ADR-R001 item 7 lists what it may depend on, its `Cargo.toml` keeps
+engine crates out of the app build, and this crate would bring `ring`, `argon2` and `aes-gcm` with it. The engine
+needs all four (`docs/parity/modules.md`: `fleet_lanes`, `turn_journal`, `pwa_view` import them), so none is
+dropped here. A pull request of its own moves this crate's versions to `lucid-base`, which `lucid-ui-kit` and
+`lucid-ui` already use, then deletes the older copies. `docs/parity/modules.md` already maps pure renderer files
+the engine imports to `lucid-base`. The alternative is an amendment to ADR-R001 item 7.
+
+| Module | Moving it also needs |
+| --- | --- |
+| `linediff` | Delete the `lucid-ui-kit` copy. This version's `Debug` is redacted; the logic is the same. |
+| `answer_chips` | `lucid-ui` switches its anchors from bytes to UTF-16 units (`chat/transcript.rs`, `step.offset = turn.text.len()`). Section splitting and `phase_icon` stay in `chat/answer.rs`. |
+| `tool_describe` | `lucid_policy::json` (std only) moves down to `lucid-base` too. |
+| `lane_transcript` | `lucid-ui` keeps its own parts (seeding, cached glance and body, `human_ms`) around `LaneToolRow`. |
+
+The older copies differ from the TS only off ordinary ASCII input: `trim` and `split_whitespace` keep U+FEFF and
+strip U+0085 (so `interleaveChips` can miss a fence and move a chip), lengths count chars instead of UTF-16 units,
+`serde_json` refuses a half emoji, `1e400` and nesting over 128 (the subject is lost), and the lane copy shows
+`tool` for a blank tool name where the TS shows an empty word.
+
+# netdiag mapping
+
+Source: desktop/netdiag.test.ts (13 tests) -> tests/ts_netdiag.rs (13 tests plus the tick, cap, view, probe,
+public candidate, `Debug` redaction and watcher start/stop branches). Unit tests in `netdiag.rs` cover the bounded
+tool run, the `lsof` sampler against a stand-in (`tests/fixtures/netdiag_bin`), the view's event cap, and the
+sampling loop's record, stop and restart.
+
+The module state of the TS is `NetDiagWatcher` (start, stop, ensure, view) over `WatchLog`. Differences:
+
+- Stricter than the original: `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833).
+- Stricter than the original: each tool run is bounded to 15 s and 4 MiB. A run that reaches either bound is no capture:
+  the last socket snapshot stays instead of reading as "every socket closed".
+- `Debug` of `WatchLog` and `NetDiagView` prints the number of DNS names, not the names.
+- Ticks run one after another, 2 s apart. The TS fires every 2 s and skips a tick while one runs.
+- A port-less socket (`NaN` in the TS, `null` in JSON) sorts last among listeners.
+- `parse_int` saturates at `i64` where JS keeps a float.
+
+Windows: the `netstat`, `tasklist` and `Get-DnsClientCache` sampler is behind `cfg(windows)`. Clippy passes for
+`x86_64-pc-windows-gnu` on Linux with a stand-in C compiler, so it is type-checked, not linked or run. Only its
+parsers are tested.
+The macOS path shares the Linux code and was not run on macOS.
+
+Differential (diff/netdiag.ts): addr 17, netstat 12, lsof 11, tasklist 9, socket 15, diff 4. The watcher is not replayed.
+
+# sync_state mapping
+
+Source: desktop/collab/sync_state.test.ts (28 `it`) -> tests/ts_sync_state.rs (28 tests plus flooring, a
+non-finite window and label order).
+
+- Lengths come in as `f64` (the TS treats a non-finite one as read in full); counts and positions are `u64`.
+- `auto_window_ms` has no default argument: pass `SYNC_AUTO_WINDOW_MS`.
+- Equal counts sort by an approximation of `localeCompare`: punctuation and space, digits, letters ignoring
+  case, lowercase first, then code points. No ICU: accented letters sort after `z`, and punctuation and symbols
+  (emoji included) order among themselves by code point. So these pairs sort the other way round than in the TS:
+  `_` and `-`, `$x` and `+x`, `agent #2` and `agent (2)`, `a/b` and `a:b`, `a'b` and `a-b`, `$x` and an emoji
+  label. Only labels with equal counts are affected, and their order stays stable.
+
+Differential (diff/sync_state.ts): planSync 200 seeded cases (non-finite, negative and fractional lengths, every
+away and window edge, ties broken by plain ASCII labels).

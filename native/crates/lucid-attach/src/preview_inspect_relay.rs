@@ -3,6 +3,7 @@
 
 //! Queue and waiter core that lets the agent's preview tool read the live preview via the renderer.
 
+use crate::js;
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -51,20 +52,6 @@ impl<R> Default for InspectRelay<R> {
     }
 }
 
-/// JS `slice(0, n)` in UTF-16 units; a cut inside a surrogate pair drops the whole pair.
-fn clip(s: Option<&str>, n: usize) -> Option<String> {
-    let s = s?;
-    let mut units = 0;
-    let end = s
-        .char_indices()
-        .find(|(_, c)| {
-            units += c.len_utf16();
-            units > n
-        })
-        .map_or(s.len(), |(i, _)| i);
-    Some(s[..end].to_string())
-}
-
 impl<R> InspectRelay<R> {
     /// An empty relay.
     pub fn new() -> Self {
@@ -80,10 +67,19 @@ impl<R> InspectRelay<R> {
         self.seq += 1;
         let id = format!("insp_{}", self.seq);
         let clean = InspectCommand {
-            selector: clip(command.selector.as_deref(), 400),
-            what: clip(command.what.as_deref(), 40),
-            action: clip(command.action.as_deref(), 20),
-            value: clip(command.value.as_deref(), 2000),
+            selector: command
+                .selector
+                .as_deref()
+                .map(|s| js::clip(s, 400).to_owned()),
+            what: command.what.as_deref().map(|s| js::clip(s, 40).to_owned()),
+            action: command
+                .action
+                .as_deref()
+                .map(|s| js::clip(s, 20).to_owned()),
+            value: command
+                .value
+                .as_deref()
+                .map(|s| js::clip(s, 2000).to_owned()),
         };
         let (tx, rx) = channel();
         self.waiters.insert(id.clone(), tx);

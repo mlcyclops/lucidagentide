@@ -1,9 +1,6 @@
-//! Characterization: a 1024-bit RSA signing key is refused (ring accepts 2048..=8192 bits only).
-//!
-//! TS behavior differs: `crypto.subtle.importKey` + `verify` in `desktop/collab/relay_auth.ts` accept a
-//! 1024-bit key and return `true` for this exact token and JWKS (checked on Bun at authoring time). The token
-//! is a valid RS256 JWT with admissible claims signed by a throwaway 1024-bit key (openssl); the refusal can
-//! only come from the key size. Fail-closed, so the deviation is safe; see PORTING.md.
+//! Characterization: stricter than the original, a 1024-bit RSA signing key is refused (ring accepts
+//! 2048..=8192 bits only). The token is a valid RS256 JWT with admissible claims signed by a throwaway 1024-bit
+//! key (openssl); the refusal can only come from the key size. See PORTING.md.
 use lucid_relay_client::relay_auth::{AuthVerdict, FirebaseVerifier, FirebaseVerifierConfig};
 use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 use std::sync::Arc;
@@ -24,7 +21,7 @@ impl Fetch for Jwks {
 }
 
 #[test]
-fn rsa_1024_bit_key_is_refused_though_ts_webcrypto_accepts_it() {
+fn rsa_1024_bit_key_is_refused_stricter_than_the_original() {
     let mut v = FirebaseVerifier::new(
         FirebaseVerifierConfig {
             project_id: "lucid-agent".into(),

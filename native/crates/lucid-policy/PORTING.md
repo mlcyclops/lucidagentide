@@ -22,15 +22,16 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 ## Dependencies
 
 - `regex`: the 12 redaction rules and a few JS regexes; keeps the rules as patterns instead of hand-written scanners.
+- `lucid-base`: `atomic_file`, for the whitelist write.
 - No other crate. JSON, URL host parsing, punycode, IPv4/IPv6 and ISO dates are std-only code.
 
 ## Kept quirks (TS behavior reproduced)
 
-- account_policy: an OAuth identity literally named `unknown` collapses to the null identity. `""` is falsy for `legacyKey`, `activeId`, `identityKey`. `keyLast4` slices UTF-16 units. `validAccountName` counts UTF-16 units and uses the JS whitespace set (U+FEFF yes, U+0085 no).
+- account_policy: identity, label and account name handling is kept as in the original. String lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
 - gate_audit: `Some("")` option id means "turn ended".
 - judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
 - lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
-- network_whitelist: bare `host:port` parses as a URL with an empty hostname so `normalize_host` returns None (not the regex fallback); the fallback can return `Some("")` (input `[`) and `http://` yields `http`. `match_ip` takes the CIDR bits through JS `Number()`, so `10.0.0.0/` means /0 and `/ 8 ` means /8. `whitelist_match` does not sanitize entries; `upsert_entry` does.
+- network_whitelist: host, CIDR and entry handling is kept as in the original; the fixtures pin every case.
 - incident_report: `incident_id` for an unrepresentable date is `unknown time-xxxx`. Log tails and the issue body clip by UTF-16 units. `issue_url` uses URLSearchParams encoding.
 - incident_store: ids must match `^[0-9TZ]+-[0-9a-z]{4}$`; every field is validated on read and the report is rebuilt, never read from the `.md`.
 
@@ -58,7 +59,8 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 
 ## Hardening and review follow-ups
 
-- Files holding whitelist and incident data are created with mode 0600 at open time (`OpenOptionsExt`, unix); an existing whitelist file is tightened too. The incident tmp file is 0600 and removed when the rename fails. TS wrote then chmod-ed.
+- Files holding whitelist and incident data are created with mode 0600 at open time (`OpenOptionsExt`, unix); a whitelist file over a looser one is 0600 too. The incident tmp file is 0600 and removed when the rename fails.
+- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which `save_whitelist` takes too. Whoever changes what is there uses `update_whitelist`. Another process is not kept out, kept as in the original.
 - `os_home` and `default_whitelist_path` use `std::env::home_dir()` (HOME with passwd fallback on unix, USERPROFILE on Windows), as node `os.homedir()`; not deprecated on this toolchain (1.100).
 - `redact`: the key=value rule counts its 8-character minimum in UTF-16 units like JS (done in a closure, the class matches with `+`).
 - `http_host` delegates domain to ASCII to the `idna` crate (WHATWG config: non-transitional UTS46, CheckBidi, CheckJoiners, no STD3); errors return None (callers deny). Percent-decoding, forbidden code points, IPv4 and IPv6 stay local.
@@ -66,6 +68,6 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - `expand_policy_path` returns None when the result is empty after trimming (TS `!path`).
 - Not differentially checkable (real fs): `load_whitelist`, `save_whitelist`, `write_judgment_overlay`, `atomic_write` and the incident_store file functions are covered by temp-dir tests only; the differential fixture cannot see key order or null-vs-absent, so file bytes are asserted in those tests.
 - The fs functions above are not differentially checkable via `differential.json`; their bytes are pinned by `tests/files.rs` against `fixtures/files.json`, generated from `diff/files.ts`.
-- Documented, not fixed: incident times and pids truncate to `i64` (a fractional `at` loses its fraction and can reorder; pid 1e20 saturates); incident dir `""` means the cwd where TS `!dir` means no folder; `report_path` is not normalized; `judgment_policy` overlay and the whitelist file are written in place (not atomic), a crash can leave a truncated file, which the loader treats as empty (fail closed); `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) on duplicate keys, local files only; `url_scheme_host` accepts `file:` hosts differently from TS (`file://C:/x`), and voice engine names `constructor`/`__proto__` hit Object.prototype in TS (refusal text differs, allowed is false in both).
+- Documented, not fixed, kept as in the original: incident time, pid, folder and report path handling, and how the judgment overlay is written. `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) on duplicate keys, local files only. `url_scheme_host` reads `file:` hosts differently from TS, and voice engine names `constructor`/`__proto__` give a different refusal text (allowed is false in both).
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
 - Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.
