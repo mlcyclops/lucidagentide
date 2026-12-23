@@ -348,7 +348,7 @@ impl Directory<'_> {
                 reason: format!("skill \"{name}\" re-scan blocked: {why}"),
             });
         };
-        // Stricter than the original: a `SKILL.md` that cannot be read whole is never scanned as empty.
+        // Stricter than the original: a `SKILL.md` that cannot be read whole is recorded quarantined.
         let content = within(&skill.base_dir, &skill.file_path)
             .and_then(|f| real_file::real_path(&f).ok())
             .and_then(|f| capped(&f, MAX_SCANNED_BYTES));

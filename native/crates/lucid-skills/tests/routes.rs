@@ -212,7 +212,7 @@ fn a_rescan_without_a_scanner_or_a_readable_file_quarantines() {
     );
     assert!(
         locked(&e.host.scanned).is_empty(),
-        "nothing was scanned as empty"
+        "no scan ran"
     );
 }
 
