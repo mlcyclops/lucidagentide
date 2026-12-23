@@ -7,10 +7,14 @@
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
 pub mod design_doc;
+/// Bounded file reads.
+mod fsread;
 /// Git broker port.
 pub mod git_broker;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
+/// A repo's identity read from its files (port of `desktop/repo_fs.ts`).
+pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
 pub mod repo_identity;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).
