@@ -894,6 +894,22 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 
 **Not on this base**: open PR #912 (P-MODEL.13, targets master) replaces the Claude preference entries with line rules. `lucid-ui` `areas/providers/picker_families.rs` already follows #912; this module follows the TS on staging. When #912 reaches staging, `DEFAULT_MODEL_PREFERENCE` and its tests need the same change.
 
+### ui_pref_keys
+
+Source: `desktop/renderer/ui_pref_keys.ts` @ `d19c2619`. No TS test file: `tests/ts_ui_pref_keys.rs` ports the one assertion in `kgw_tour_model.test.ts` and adds characterization tests of each branch; the differential compares the key list, the bound and `sanitizeUiPrefs`.
+
+- `isUiPrefKey` and `isUiPrefValue` take `&str` (a non-string is excluded by the type). `UiPrefKey` is `&'static str`.
+- `sanitizeUiPrefs` returns `(key, value)` pairs in `UI_PREF_KEYS` order (the TS object's insertion order).
+- The value bound counts UTF-16 units, as `String.length` does.
+
+### image_data_url
+
+Source: `desktop/renderer/image_data_url.ts` @ `d19c2619`. Tests: the four image-data-URL tests of `composer_attachments.test.ts` (`ts_composer_attachments_*`), characterization tests, and a differential over about 300 URLs.
+
+- `parseImageDataUrl` returns a borrow of the payload; its `Debug` prints the length only.
+- `DATA_URL_RE` is not exported: the shape is matched by hand.
+- Other copies of the parser live in `lucid-ui` (`areas/chat/images.rs`, `areas/ask_lucid/image_card.rs`, `areas/fleet/model/lane_view_model.rs`); they can move to this one.
+
 ## Security review notes (parity kept)
 
 - atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).

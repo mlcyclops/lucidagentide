@@ -30501,5 +30501,2055 @@
    "[{\"cloudConnected\":false,\"cloudModelsListed\":true,\"failedIsLocal\":true},{\"strong\":false,\"text\":\"Still not responding? Restart LUCID to refresh your providers and the model list, then try again.\"}]",
    "[{\"cloudConnected\":true,\"cloudModelsListed\":true,\"failedIsLocal\":true},{\"strong\":true,\"text\":\"If you just signed in, your cloud providers may still be loading. Refresh providers below, or restart LUCID, to reload your providers and the model list, then try again.\"}]"
   ]
+ },
+ "ui_pref_keys": {
+  "constants": {
+   "keys": [
+    "lucid.viz.v1",
+    "lucid.viz.backdrop.v1",
+    "lucid.viz.cast.v1",
+    "lucid.viz.flyToApprovals.v1",
+    "lucid.viz.ledger.v1",
+    "lucid.viz.panelSize.v1",
+    "lucid.viz.autoCamera",
+    "lucid.viz.voice.v1",
+    "lucid.worlds.options.v1",
+    "lucid.kgw.v1",
+    "lucid.kgw.music.v1",
+    "lucid.kgw.exports.v1",
+    "lucid.kgw.fish.v1",
+    "lucid.kgw.tour.v1",
+    "lucid.personalNudged",
+    "lucid.provPromptLater",
+    "lucid.suggest.enabled",
+    "lucid.suggest.holiday",
+    "lucid.suggest.news",
+    "lucid.suggest.pin",
+    "lucid.season.auto",
+    "lucid.season.pick",
+    "lucid.season.scene",
+    "lucid.season.where",
+    "lucid.attention.v1",
+    "lucid.reviewNotes.v1"
+   ],
+   "max": 65536
+  },
+  "keys": [
+   [
+    "lucid.viz.v1",
+    true
+   ],
+   [
+    "lucid.viz.backdrop.v1",
+    true
+   ],
+   [
+    "lucid.viz.cast.v1",
+    true
+   ],
+   [
+    "lucid.viz.flyToApprovals.v1",
+    true
+   ],
+   [
+    "lucid.viz.ledger.v1",
+    true
+   ],
+   [
+    "lucid.viz.panelSize.v1",
+    true
+   ],
+   [
+    "lucid.viz.autoCamera",
+    true
+   ],
+   [
+    "lucid.viz.voice.v1",
+    true
+   ],
+   [
+    "lucid.worlds.options.v1",
+    true
+   ],
+   [
+    "lucid.kgw.v1",
+    true
+   ],
+   [
+    "lucid.kgw.music.v1",
+    true
+   ],
+   [
+    "lucid.kgw.exports.v1",
+    true
+   ],
+   [
+    "lucid.kgw.fish.v1",
+    true
+   ],
+   [
+    "lucid.kgw.tour.v1",
+    true
+   ],
+   [
+    "lucid.personalNudged",
+    true
+   ],
+   [
+    "lucid.provPromptLater",
+    true
+   ],
+   [
+    "lucid.suggest.enabled",
+    true
+   ],
+   [
+    "lucid.suggest.holiday",
+    true
+   ],
+   [
+    "lucid.suggest.news",
+    true
+   ],
+   [
+    "lucid.suggest.pin",
+    true
+   ],
+   [
+    "lucid.season.auto",
+    true
+   ],
+   [
+    "lucid.season.pick",
+    true
+   ],
+   [
+    "lucid.season.scene",
+    true
+   ],
+   [
+    "lucid.season.where",
+    true
+   ],
+   [
+    "lucid.attention.v1",
+    true
+   ],
+   [
+    "lucid.reviewNotes.v1",
+    true
+   ],
+   [
+    "",
+    false
+   ],
+   [
+    "lucid.theme",
+    false
+   ],
+   [
+    "LUCID.VIZ.V1",
+    false
+   ],
+   [
+    "lucid.viz.v1 ",
+    false
+   ],
+   [
+    "__proto__",
+    false
+   ],
+   [
+    "constructor",
+    false
+   ],
+   [
+    "toString",
+    false
+   ]
+  ],
+  "values": [
+   [
+    "x",
+    0,
+    true
+   ],
+   [
+    "x",
+    65535,
+    true
+   ],
+   [
+    "x",
+    65536,
+    true
+   ],
+   [
+    "x",
+    65537,
+    false
+   ],
+   [
+    "€",
+    0,
+    true
+   ],
+   [
+    "€",
+    65535,
+    true
+   ],
+   [
+    "€",
+    65536,
+    true
+   ],
+   [
+    "€",
+    65537,
+    false
+   ],
+   [
+    "😀",
+    0,
+    true
+   ],
+   [
+    "😀",
+    32767,
+    true
+   ],
+   [
+    "😀",
+    32768,
+    true
+   ],
+   [
+    "😀",
+    32769,
+    false
+   ]
+  ],
+  "sanitize": [
+   [
+    null,
+    []
+   ],
+   [
+    false,
+    []
+   ],
+   [
+    0,
+    []
+   ],
+   [
+    "lucid.viz.v1",
+    []
+   ],
+   [
+    [],
+    []
+   ],
+   [
+    [
+     "lucid.viz.v1"
+    ],
+    []
+   ],
+   [
+    {},
+    []
+   ],
+   [
+    {
+     "lucid.viz.v1": "v0",
+     "lucid.viz.backdrop.v1": "v1",
+     "lucid.viz.cast.v1": "v2",
+     "lucid.viz.flyToApprovals.v1": "v3",
+     "lucid.viz.ledger.v1": "v4",
+     "lucid.viz.panelSize.v1": "v5",
+     "lucid.viz.autoCamera": "v6",
+     "lucid.viz.voice.v1": "v7",
+     "lucid.worlds.options.v1": "v8",
+     "lucid.kgw.v1": "v9",
+     "lucid.kgw.music.v1": "v10",
+     "lucid.kgw.exports.v1": "v11",
+     "lucid.kgw.fish.v1": "v12",
+     "lucid.kgw.tour.v1": "v13",
+     "lucid.personalNudged": "v14",
+     "lucid.provPromptLater": "v15",
+     "lucid.suggest.enabled": "v16",
+     "lucid.suggest.holiday": "v17",
+     "lucid.suggest.news": "v18",
+     "lucid.suggest.pin": "v19",
+     "lucid.season.auto": "v20",
+     "lucid.season.pick": "v21",
+     "lucid.season.scene": "v22",
+     "lucid.season.where": "v23",
+     "lucid.attention.v1": "v24",
+     "lucid.reviewNotes.v1": "v25"
+    },
+    [
+     [
+      "lucid.viz.v1",
+      "v0"
+     ],
+     [
+      "lucid.viz.backdrop.v1",
+      "v1"
+     ],
+     [
+      "lucid.viz.cast.v1",
+      "v2"
+     ],
+     [
+      "lucid.viz.flyToApprovals.v1",
+      "v3"
+     ],
+     [
+      "lucid.viz.ledger.v1",
+      "v4"
+     ],
+     [
+      "lucid.viz.panelSize.v1",
+      "v5"
+     ],
+     [
+      "lucid.viz.autoCamera",
+      "v6"
+     ],
+     [
+      "lucid.viz.voice.v1",
+      "v7"
+     ],
+     [
+      "lucid.worlds.options.v1",
+      "v8"
+     ],
+     [
+      "lucid.kgw.v1",
+      "v9"
+     ],
+     [
+      "lucid.kgw.music.v1",
+      "v10"
+     ],
+     [
+      "lucid.kgw.exports.v1",
+      "v11"
+     ],
+     [
+      "lucid.kgw.fish.v1",
+      "v12"
+     ],
+     [
+      "lucid.kgw.tour.v1",
+      "v13"
+     ],
+     [
+      "lucid.personalNudged",
+      "v14"
+     ],
+     [
+      "lucid.provPromptLater",
+      "v15"
+     ],
+     [
+      "lucid.suggest.enabled",
+      "v16"
+     ],
+     [
+      "lucid.suggest.holiday",
+      "v17"
+     ],
+     [
+      "lucid.suggest.news",
+      "v18"
+     ],
+     [
+      "lucid.suggest.pin",
+      "v19"
+     ],
+     [
+      "lucid.season.auto",
+      "v20"
+     ],
+     [
+      "lucid.season.pick",
+      "v21"
+     ],
+     [
+      "lucid.season.scene",
+      "v22"
+     ],
+     [
+      "lucid.season.where",
+      "v23"
+     ],
+     [
+      "lucid.attention.v1",
+      "v24"
+     ],
+     [
+      "lucid.reviewNotes.v1",
+      "v25"
+     ]
+    ]
+   ],
+   [
+    {
+     "lucid.reviewNotes.v1": "v0",
+     "lucid.attention.v1": 1,
+     "lucid.season.where": "v2",
+     "lucid.season.scene": 3,
+     "lucid.season.pick": "v4",
+     "lucid.season.auto": 5,
+     "lucid.suggest.pin": "v6",
+     "lucid.suggest.news": 7,
+     "lucid.suggest.holiday": "v8",
+     "lucid.suggest.enabled": 9,
+     "lucid.provPromptLater": "v10",
+     "lucid.personalNudged": 11,
+     "lucid.kgw.tour.v1": "v12",
+     "lucid.kgw.fish.v1": 13,
+     "lucid.kgw.exports.v1": "v14",
+     "lucid.kgw.music.v1": 15,
+     "lucid.kgw.v1": "v16",
+     "lucid.worlds.options.v1": 17,
+     "lucid.viz.voice.v1": "v18",
+     "lucid.viz.autoCamera": 19,
+     "lucid.viz.panelSize.v1": "v20",
+     "lucid.viz.ledger.v1": 21,
+     "lucid.viz.flyToApprovals.v1": "v22",
+     "lucid.viz.cast.v1": 23,
+     "lucid.viz.backdrop.v1": "v24",
+     "lucid.viz.v1": 25
+    },
+    [
+     [
+      "lucid.viz.backdrop.v1",
+      "v24"
+     ],
+     [
+      "lucid.viz.flyToApprovals.v1",
+      "v22"
+     ],
+     [
+      "lucid.viz.panelSize.v1",
+      "v20"
+     ],
+     [
+      "lucid.viz.voice.v1",
+      "v18"
+     ],
+     [
+      "lucid.kgw.v1",
+      "v16"
+     ],
+     [
+      "lucid.kgw.exports.v1",
+      "v14"
+     ],
+     [
+      "lucid.kgw.tour.v1",
+      "v12"
+     ],
+     [
+      "lucid.provPromptLater",
+      "v10"
+     ],
+     [
+      "lucid.suggest.holiday",
+      "v8"
+     ],
+     [
+      "lucid.suggest.pin",
+      "v6"
+     ],
+     [
+      "lucid.season.pick",
+      "v4"
+     ],
+     [
+      "lucid.season.where",
+      "v2"
+     ],
+     [
+      "lucid.reviewNotes.v1",
+      "v0"
+     ]
+    ]
+   ],
+   [
+    {
+     "lucid.viz.v1": null,
+     "lucid.viz.cast.v1": {
+      "a": 1
+     },
+     "lucid.viz.ledger.v1": [
+      "x"
+     ],
+     "lucid.kgw.v1": true,
+     "lucid.theme": "dark",
+     "lucid.season.auto": ""
+    },
+    [
+     [
+      "lucid.season.auto",
+      ""
+     ]
+    ]
+   ]
+  ]
+ },
+ "image_data_url": {
+  "constants": [
+   "image/png",
+   "image/jpeg",
+   "image/webp",
+   "image/gif"
+  ],
+  "parse": [
+   [
+    "data:image/png;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/png;BASE64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/png;Base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/png;base64QUJD",
+    null
+   ],
+   [
+    "data:image/png,QUJD",
+    null
+   ],
+   [
+    "data:image/png;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png;basé64,QUJD",
+    null
+   ],
+   [
+    "data:IMAGE/PNG;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:IMAGE/PNG;BASE64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:IMAGE/PNG;Base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:IMAGE/PNG;base64QUJD",
+    null
+   ],
+   [
+    "data:IMAGE/PNG,QUJD",
+    null
+   ],
+   [
+    "data:IMAGE/PNG;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:IMAGE/PNG;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:IMAGE/PNG;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpeg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpeg;BASE64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpeg;Base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpeg;base64QUJD",
+    null
+   ],
+   [
+    "data:image/jpeg,QUJD",
+    null
+   ],
+   [
+    "data:image/jpeg;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpeg;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpeg;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpg;BASE64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpg;Base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/jpg;base64QUJD",
+    null
+   ],
+   [
+    "data:image/jpg,QUJD",
+    null
+   ],
+   [
+    "data:image/jpg;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpg;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpg;basé64,QUJD",
+    null
+   ],
+   [
+    "data:Image/JpG;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:Image/JpG;BASE64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:Image/JpG;Base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:Image/JpG;base64QUJD",
+    null
+   ],
+   [
+    "data:Image/JpG,QUJD",
+    null
+   ],
+   [
+    "data:Image/JpG;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:Image/JpG;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:Image/JpG;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;Base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;base64QUJD",
+    null
+   ],
+   [
+    "data:image/jpe,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/jpe;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/webp;base64,QUJD",
+    {
+     "mimeType": "image/webp",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/webp;BASE64,QUJD",
+    {
+     "mimeType": "image/webp",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/webp;Base64,QUJD",
+    {
+     "mimeType": "image/webp",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/webp;base64QUJD",
+    null
+   ],
+   [
+    "data:image/webp,QUJD",
+    null
+   ],
+   [
+    "data:image/webp;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/webp;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/webp;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/gif;base64,QUJD",
+    {
+     "mimeType": "image/gif",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/gif;BASE64,QUJD",
+    {
+     "mimeType": "image/gif",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/gif;Base64,QUJD",
+    {
+     "mimeType": "image/gif",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/gif;base64QUJD",
+    null
+   ],
+   [
+    "data:image/gif,QUJD",
+    null
+   ],
+   [
+    "data:image/gif;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/gif;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/gif;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;Base64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;base64QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/svg+xml;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:image/;Base64,QUJD",
+    null
+   ],
+   [
+    "data:image/;base64QUJD",
+    null
+   ],
+   [
+    "data:image/,QUJD",
+    null
+   ],
+   [
+    "data:image/;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/;basé64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;base64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;Base64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;base64QUJD",
+    null
+   ],
+   [
+    "data:text/html,QUJD",
+    null
+   ],
+   [
+    "data:text/html;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:text/html;basé64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;Base64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;base64QUJD",
+    null
+   ],
+   [
+    "data:İmage/png,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:İmage/png;basé64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;Base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;base64QUJD",
+    null
+   ],
+   [
+    "data:image/png ,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png ;basé64,QUJD",
+    null
+   ],
+   [
+    "data:;base64,QUJD",
+    null
+   ],
+   [
+    "data:;BASE64,QUJD",
+    null
+   ],
+   [
+    "data:;Base64,QUJD",
+    null
+   ],
+   [
+    "data:;base64QUJD",
+    null
+   ],
+   [
+    "data:,QUJD",
+    null
+   ],
+   [
+    "data:;charset=utf-8;base64,QUJD",
+    null
+   ],
+   [
+    "data:;base64,;base64,QUJD",
+    null
+   ],
+   [
+    "data:;basé64,QUJD",
+    null
+   ],
+   [
+    "DATA:image/png;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:IMAGE/PNG;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:image/jpeg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:image/jpg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:Image/JpG;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:image/webp;base64,QUJD",
+    {
+     "mimeType": "image/webp",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:image/gif;base64,QUJD",
+    {
+     "mimeType": "image/gif",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "DATA:image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:image/;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:text/html;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:image/png ;base64,QUJD",
+    null
+   ],
+   [
+    "DATA:;base64,QUJD",
+    null
+   ],
+   [
+    "Data:image/png;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:IMAGE/PNG;base64,QUJD",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:image/jpeg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:image/jpg;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:Image/JpG;base64,QUJD",
+    {
+     "mimeType": "image/jpeg",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "Data:image/webp;base64,QUJD",
+    {
+     "mimeType": "image/webp",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:image/gif;base64,QUJD",
+    {
+     "mimeType": "image/gif",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "Data:image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "Data:image/;base64,QUJD",
+    null
+   ],
+   [
+    "Data:text/html;base64,QUJD",
+    null
+   ],
+   [
+    "Data:İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "Data:image/png ;base64,QUJD",
+    null
+   ],
+   [
+    "Data:;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/png;base64,QUJD",
+    null
+   ],
+   [
+    "dataIMAGE/PNG;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/jpeg;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/jpg;base64,QUJD",
+    null
+   ],
+   [
+    "dataImage/JpG;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/webp;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/gif;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/;base64,QUJD",
+    null
+   ],
+   [
+    "datatext/html;base64,QUJD",
+    null
+   ],
+   [
+    "dataİmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "dataimage/png ;base64,QUJD",
+    null
+   ],
+   [
+    "data;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/png;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:IMAGE/PNG;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/jpeg;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/jpg;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:Image/JpG;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/webp;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/gif;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:text/html;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:image/png ;base64,QUJD",
+    null
+   ],
+   [
+    "xdata:;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/png;base64,QUJD",
+    null
+   ],
+   [
+    "daté:IMAGE/PNG;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/jpeg;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/jpg;base64,QUJD",
+    null
+   ],
+   [
+    "daté:Image/JpG;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/webp;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/gif;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/;base64,QUJD",
+    null
+   ],
+   [
+    "daté:text/html;base64,QUJD",
+    null
+   ],
+   [
+    "daté:İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "daté:image/png ;base64,QUJD",
+    null
+   ],
+   [
+    "daté:;base64,QUJD",
+    null
+   ],
+   [
+    "image/png;base64,QUJD",
+    null
+   ],
+   [
+    "IMAGE/PNG;base64,QUJD",
+    null
+   ],
+   [
+    "image/jpeg;base64,QUJD",
+    null
+   ],
+   [
+    "image/jpg;base64,QUJD",
+    null
+   ],
+   [
+    "Image/JpG;base64,QUJD",
+    null
+   ],
+   [
+    "image/jpe;base64,QUJD",
+    null
+   ],
+   [
+    "image/webp;base64,QUJD",
+    null
+   ],
+   [
+    "image/gif;base64,QUJD",
+    null
+   ],
+   [
+    "image/svg+xml;base64,QUJD",
+    null
+   ],
+   [
+    "image/;base64,QUJD",
+    null
+   ],
+   [
+    "text/html;base64,QUJD",
+    null
+   ],
+   [
+    "İmage/png;base64,QUJD",
+    null
+   ],
+   [
+    "image/png ;base64,QUJD",
+    null
+   ],
+   [
+    ";base64,QUJD",
+    null
+   ],
+   [
+    " data:image/png;base64,QUJD ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,QUJD\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "﻿data:image/png;base64,QUJD ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    " data:image/png;base64,QUJD ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/png;base64,QUJD",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD​",
+    null
+   ],
+   [
+    "data:image/png;base64,QQ==",
+    {
+     "mimeType": "image/png",
+     "base64": "QQ=="
+    }
+   ],
+   [
+    " data:image/png;base64,QQ== ",
+    {
+     "mimeType": "image/png",
+     "base64": "QQ=="
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,QQ==\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "QQ=="
+    }
+   ],
+   [
+    "﻿data:image/png;base64,QQ== ",
+    {
+     "mimeType": "image/png",
+     "base64": "QQ=="
+    }
+   ],
+   [
+    " data:image/png;base64,QQ== ",
+    {
+     "mimeType": "image/png",
+     "base64": "QQ=="
+    }
+   ],
+   [
+    "data:image/png;base64,QQ==",
+    null
+   ],
+   [
+    "data:image/png;base64,QQ==​",
+    null
+   ],
+   [
+    "data:image/png;base64,QUI=",
+    {
+     "mimeType": "image/png",
+     "base64": "QUI="
+    }
+   ],
+   [
+    " data:image/png;base64,QUI= ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUI="
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,QUI=\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "QUI="
+    }
+   ],
+   [
+    "﻿data:image/png;base64,QUI= ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUI="
+    }
+   ],
+   [
+    " data:image/png;base64,QUI= ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUI="
+    }
+   ],
+   [
+    "data:image/png;base64,QUI=",
+    null
+   ],
+   [
+    "data:image/png;base64,QUI=​",
+    null
+   ],
+   [
+    "data:image/png;base64,a+/=",
+    {
+     "mimeType": "image/png",
+     "base64": "a+/="
+    }
+   ],
+   [
+    " data:image/png;base64,a+/= ",
+    {
+     "mimeType": "image/png",
+     "base64": "a+/="
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,a+/=\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "a+/="
+    }
+   ],
+   [
+    "﻿data:image/png;base64,a+/= ",
+    {
+     "mimeType": "image/png",
+     "base64": "a+/="
+    }
+   ],
+   [
+    " data:image/png;base64,a+/= ",
+    {
+     "mimeType": "image/png",
+     "base64": "a+/="
+    }
+   ],
+   [
+    "data:image/png;base64,a+/=",
+    null
+   ],
+   [
+    "data:image/png;base64,a+/=​",
+    null
+   ],
+   [
+    "data:image/png;base64,=",
+    {
+     "mimeType": "image/png",
+     "base64": "="
+    }
+   ],
+   [
+    " data:image/png;base64,= ",
+    {
+     "mimeType": "image/png",
+     "base64": "="
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,=\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "="
+    }
+   ],
+   [
+    "﻿data:image/png;base64,= ",
+    {
+     "mimeType": "image/png",
+     "base64": "="
+    }
+   ],
+   [
+    " data:image/png;base64,= ",
+    {
+     "mimeType": "image/png",
+     "base64": "="
+    }
+   ],
+   [
+    "data:image/png;base64,=",
+    null
+   ],
+   [
+    "data:image/png;base64,=​",
+    null
+   ],
+   [
+    "data:image/png;base64,==",
+    {
+     "mimeType": "image/png",
+     "base64": "=="
+    }
+   ],
+   [
+    " data:image/png;base64,== ",
+    {
+     "mimeType": "image/png",
+     "base64": "=="
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,==\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "=="
+    }
+   ],
+   [
+    "﻿data:image/png;base64,== ",
+    {
+     "mimeType": "image/png",
+     "base64": "=="
+    }
+   ],
+   [
+    " data:image/png;base64,== ",
+    {
+     "mimeType": "image/png",
+     "base64": "=="
+    }
+   ],
+   [
+    "data:image/png;base64,==",
+    null
+   ],
+   [
+    "data:image/png;base64,==​",
+    null
+   ],
+   [
+    "data:image/png;base64,",
+    null
+   ],
+   [
+    " data:image/png;base64, ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64, ",
+    null
+   ],
+   [
+    " data:image/png;base64, ",
+    null
+   ],
+   [
+    "data:image/png;base64,",
+    null
+   ],
+   [
+    "data:image/png;base64,​",
+    null
+   ],
+   [
+    "data:image/png;base64,QU JD",
+    null
+   ],
+   [
+    " data:image/png;base64,QU JD ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,QU JD\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,QU JD ",
+    null
+   ],
+   [
+    " data:image/png;base64,QU JD ",
+    null
+   ],
+   [
+    "data:image/png;base64,QU JD",
+    null
+   ],
+   [
+    "data:image/png;base64,QU JD​",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD\n",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    " data:image/png;base64,QUJD\n ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "\n\tdata:image/png;base64,QUJD\n\r\n",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "﻿data:image/png;base64,QUJD\n ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    " data:image/png;base64,QUJD\n ",
+    {
+     "mimeType": "image/png",
+     "base64": "QUJD"
+    }
+   ],
+   [
+    "data:image/png;base64,QUJD\n",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD\n​",
+    null
+   ],
+   [
+    "data:image/png;base64,\nQUJD",
+    null
+   ],
+   [
+    " data:image/png;base64,\nQUJD ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,\nQUJD\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,\nQUJD ",
+    null
+   ],
+   [
+    " data:image/png;base64,\nQUJD ",
+    null
+   ],
+   [
+    "data:image/png;base64,\nQUJD",
+    null
+   ],
+   [
+    "data:image/png;base64,\nQUJD​",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD_-",
+    null
+   ],
+   [
+    " data:image/png;base64,QUJD_- ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,QUJD_-\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,QUJD_- ",
+    null
+   ],
+   [
+    " data:image/png;base64,QUJD_- ",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD_-",
+    null
+   ],
+   [
+    "data:image/png;base64,QUJD_-​",
+    null
+   ],
+   [
+    "data:image/png;base64,QU,JD",
+    null
+   ],
+   [
+    " data:image/png;base64,QU,JD ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,QU,JD\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,QU,JD ",
+    null
+   ],
+   [
+    " data:image/png;base64,QU,JD ",
+    null
+   ],
+   [
+    "data:image/png;base64,QU,JD",
+    null
+   ],
+   [
+    "data:image/png;base64,QU,JD​",
+    null
+   ],
+   [
+    "data:image/png;base64,\"><script>",
+    null
+   ],
+   [
+    " data:image/png;base64,\"><script> ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,\"><script>\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,\"><script> ",
+    null
+   ],
+   [
+    " data:image/png;base64,\"><script> ",
+    null
+   ],
+   [
+    "data:image/png;base64,\"><script>",
+    null
+   ],
+   [
+    "data:image/png;base64,\"><script>​",
+    null
+   ],
+   [
+    "data:image/png;base64,Kimi",
+    null
+   ],
+   [
+    " data:image/png;base64,Kimi ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,Kimi\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,Kimi ",
+    null
+   ],
+   [
+    " data:image/png;base64,Kimi ",
+    null
+   ],
+   [
+    "data:image/png;base64,Kimi",
+    null
+   ],
+   [
+    "data:image/png;base64,Kimi​",
+    null
+   ],
+   [
+    "data:image/png;base64,café",
+    null
+   ],
+   [
+    " data:image/png;base64,café ",
+    null
+   ],
+   [
+    "\n\tdata:image/png;base64,café\r\n",
+    null
+   ],
+   [
+    "﻿data:image/png;base64,café ",
+    null
+   ],
+   [
+    " data:image/png;base64,café ",
+    null
+   ],
+   [
+    "data:image/png;base64,café",
+    null
+   ],
+   [
+    "data:image/png;base64,café​",
+    null
+   ]
+  ],
+  "allowed": [
+   [
+    "image/png",
+    true
+   ],
+   [
+    "IMAGE/PNG",
+    true
+   ],
+   [
+    "image/jpeg",
+    true
+   ],
+   [
+    "image/jpg",
+    false
+   ],
+   [
+    "Image/JpG",
+    false
+   ],
+   [
+    "image/jpe",
+    false
+   ],
+   [
+    "image/webp",
+    true
+   ],
+   [
+    "image/gif",
+    true
+   ],
+   [
+    "image/svg+xml",
+    false
+   ],
+   [
+    "image/",
+    false
+   ],
+   [
+    "text/html",
+    false
+   ],
+   [
+    "İmage/png",
+    false
+   ],
+   [
+    "image/png ",
+    false
+   ],
+   [
+    "",
+    false
+   ]
+  ],
+  "bytes": [
+   [
+    "QUJD",
+    3
+   ],
+   [
+    "QQ==",
+    1
+   ],
+   [
+    "QUI=",
+    2
+   ],
+   [
+    "a+/=",
+    2
+   ],
+   [
+    "=",
+    0
+   ],
+   [
+    "==",
+    0
+   ],
+   [
+    "",
+    0
+   ],
+   [
+    "QU JD",
+    3
+   ],
+   [
+    "QUJD\n",
+    3
+   ],
+   [
+    "\nQUJD",
+    3
+   ],
+   [
+    "QUJD_-",
+    4
+   ],
+   [
+    "QU,JD",
+    3
+   ],
+   [
+    "\"><script>",
+    7
+   ],
+   [
+    "Kimi",
+    3
+   ],
+   [
+    "café",
+    3
+   ],
+   [
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    750
+   ],
+   [
+    "€€€€",
+    3
+   ],
+   [
+    "😀😀=",
+    2
+   ]
+  ]
  }
 }
