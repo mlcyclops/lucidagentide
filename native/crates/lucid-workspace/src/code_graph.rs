@@ -253,7 +253,7 @@ pub fn build_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
     }
 }
 
-/// Build + persist to <root>/.omp/codegraph.json (best effort).
+/// Build + persist to `<root>/.omp/codegraph.json` (best effort).
 pub fn ingest_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
     let g = build_code_graph(root, now_ms);
     let _ = fs::create_dir_all(root.join(".omp")).and_then(|()| {

@@ -232,7 +232,7 @@ impl Mounts {
                         Box::new(move |r| {
                             let data = r
                                 .ok()
-                                .and_then(|b| lucid_api::parse_json(&b).ok())
+                                .and_then(|b| lucid_base::json::parse(&b).ok())
                                 .and_then(|mut j| j.get_mut("data").map(Json::take))
                                 .unwrap_or_default();
                             replies.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(data);

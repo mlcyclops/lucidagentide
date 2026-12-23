@@ -201,7 +201,7 @@ Every `*.test.ts` case has a Rust test with a matching name in the module's `tes
 ### Quirks kept
 
 - `format.ts` `ageStr` computes `epochMs - Date.now()`, so it counts down to a future time ("2h 5m" until, "now" once past), despite the name. `age_str` takes `now_ms` explicitly and does the same.
-- `fmtNum` and `fmtUSD` use JS `toFixed`, which rounds an exact binary tie up (`(1.25).toFixed(1)` is `"1.3"`) and keeps a `-` on a negative that rounds to zero (`"-0.00"`). Rust's `{:.N}` breaks ties to even, so `format::to_fixed` rounds the exact decimal expansion by hand. `Math.round` rounds halves toward positive infinity (`-0.5` gives `"0"`), and `js_round` does the same.
+- `fmtNum` and `fmtUSD` use JS `toFixed`, which rounds an exact binary tie up (`(1.25).toFixed(1)` is `"1.3"`) and keeps a `-` on a negative that rounds to zero (`"-0.00"`). Rust's `{:.N}` breaks ties to even, so `format` uses `lucid_base::number::to_fixed`. `Math.round` rounds halves toward positive infinity (`-0.5` gives `"0"`), and `js_round` does the same.
 - `fmtUSD(Infinity)` is `"$Infinity"`. Kept.
 - `scoreNode` checks `wordStart` against the ORIGINAL title at an index found in the LOWERCASED title. Where lowercasing changes the char count (for example `İ`), the two drift. Kept.
 - `kg_search.ts` `isAlnum` is ASCII only, so a non-ASCII letter before a match counts as a word boundary (`"é"` in `"Été"` after `"Zoë "`). Kept, and it is in the fixture.

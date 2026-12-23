@@ -72,8 +72,17 @@ them with the commit they were taken at.
 never by rebase. After each merge the parity lead diffs `desktop/` between the two `master` commits and adds or
 updates the rows the change touches, so a feature that shipped during the port cannot be lost by the switch.
 
+## The engine
+
+The engine (`desktop/dev.ts`, the desktop modules and `harness/`) moves to Rust too (ADR-R001 amendment 3). What
+a user can observe it do is listed in `engine-behaviors.md`. Those rows are open work and count beside the rows
+of `inventory.md`; a row with nothing on screen is proven by a test in place of the captures. `cargo xtask parity`
+reads only `inventory.md` today, so its totals leave them out.
+
+Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
+HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
+are still open, and their status is corrected in a later change.
+
 ## What the gate does not cover
 
-The engine (`desktop/dev.ts` and the modules listed under "Stays in TypeScript" in `modules.md`, by ADR-R001
-amendment 1) stays TypeScript on Bun and is not a row. The Rust app talks to it over the same loopback HTTP API as the Electron renderer. Herd, the relay and
-the lane holder are separate programs and are out of scope.
+Herd, the relay and the lane holder are separate programs and are out of scope.
