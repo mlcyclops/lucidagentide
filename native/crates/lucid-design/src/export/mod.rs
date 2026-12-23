@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Export-side modules of the Design engine: resize, PNG, and the byte helpers the encoders share.
-//! `assert_frame`, the PNG chunk framing and CRC-32 come from `harness/creator/imaging_core.ts`.
+//! `imaging` holds what they take from `harness/creator/imaging_core.ts`.
 
+mod imaging;
+mod png_stream;
 mod resample;
 
+pub use png_stream::{IDAT_MAX_BYTES, PNG_STREAM_MAX_PIXELS, PngOptions, encode_png_tiled};
 pub use resample::{ResizeRequest, box_blur3, plan_resize, resample_lanczos3, unsharp};
-
-use crate::types::RasterData;
 
 /// Why a resize or an encode was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -24,17 +25,6 @@ pub enum ExportError {
 
 fn invalid(message: impl Into<String>) -> ExportError {
     ExportError::Invalid(message.into())
-}
-
-/// `rgba` must be `width * height * 4` bytes with both sides positive.
-fn assert_frame(f: &RasterData, message: &str) -> Result<(), ExportError> {
-    let bytes = u64::from(f.width)
-        .checked_mul(u64::from(f.height))
-        .and_then(|px| px.checked_mul(4));
-    if f.width == 0 || f.height == 0 || bytes != u64::try_from(f.rgba.len()).ok() {
-        return Err(invalid(message));
-    }
-    Ok(())
 }
 
 /// JavaScript `Math.round`: halves go toward positive infinity.

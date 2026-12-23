@@ -7,7 +7,8 @@
 //! color so transparent pixels never bleed dark fringes. When shrinking, the kernel is stretched by the
 //! downscale factor, which makes it an area (anti-aliasing) filter instead of a point sampler.
 
-use super::{ExportError, assert_frame, dim, invalid, js_round, to_u8};
+use super::imaging::is_frame;
+use super::{ExportError, dim, invalid, js_round, to_u8};
 use crate::limits::{MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::RasterData;
 
@@ -77,6 +78,13 @@ fn build_weights(src_n: usize, dst_n: usize) -> Kernel {
     }
 }
 
+fn check_source(src: &RasterData) -> Result<(), ExportError> {
+    if !is_frame(src) {
+        return Err(invalid("source raster is malformed"));
+    }
+    Ok(())
+}
+
 fn check_target(w: u32, h: u32) -> Result<(), ExportError> {
     if w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE {
         return Err(invalid("resize target must be integers 1..maxSide"));
@@ -99,7 +107,7 @@ fn check_target(w: u32, h: u32) -> Result<(), ExportError> {
     reason = "f64 accumulators are stored into an f32 plane, as the TS Float32Array does"
 )]
 pub fn resample_lanczos3(src: &RasterData, w: u32, h: u32) -> Result<RasterData, ExportError> {
-    assert_frame(src, "source raster is malformed")?;
+    check_source(src)?;
     check_target(w, h)?;
     if src.width == w && src.height == h {
         return Ok(RasterData {
@@ -317,7 +325,7 @@ pub fn box_blur3(plane: &mut [f32], w: usize, h: usize, radius: f64) {
 /// # Errors
 /// The source is malformed, or `amount` / `radius` are not finite (`radius >= 0`).
 pub fn unsharp(src: &RasterData, amount: f64, radius: f64) -> Result<RasterData, ExportError> {
-    assert_frame(src, "source raster is malformed")?;
+    check_source(src)?;
     if !amount.is_finite() || !radius.is_finite() || radius < 0.0 {
         return Err(invalid(
             "unsharp amount and radius must be finite (radius >= 0)",
