@@ -73,6 +73,7 @@ impl Engine for FakeEngine {
             "/api/build-info",
             "/api/settings",
             "/api/auth",
+            "/api/security",
         ]
         .contains(&call.path.as_str())
         {

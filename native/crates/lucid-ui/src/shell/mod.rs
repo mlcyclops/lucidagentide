@@ -8,6 +8,7 @@
 
 mod mounts;
 mod nav;
+mod security;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
@@ -258,15 +259,7 @@ impl Shell {
         Panel::right("lucid-inspector")
             .exact_size(INSPECTOR_W[wide])
             .resizable(false)
-            .show(ui, |ui| {
-                ui.heading("Inspector");
-                one_line_label(ui, "Security, memory and metrics are not ported yet.");
-                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                    .with_prefs(self.prefs.as_ref());
-                for a in &mut self.areas {
-                    a.metrics_ui(ui, &ctx);
-                }
-            });
+            .show(ui, |ui| self.inspector(ui, palette));
 
         let nav = self.nav;
         let Self {
@@ -311,6 +304,25 @@ impl Shell {
         avoid.extend(self.float_ui(ui, palette, window));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.frame_end(ui, palette);
+    }
+
+    /// The right inspector: the Security panel, then the areas' metrics tiles.
+    fn inspector(&mut self, ui: &mut Ui, palette: &'static Palette) {
+        ScrollArea::vertical()
+            .id_salt("lucid-inspector-scroll")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
+                ui.heading("Security");
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                self.mounts.security.ui(ui, &ctx);
+                ui.separator();
+                one_line_label(ui, "Memory and metrics are not ported yet.");
+                for a in &mut self.areas {
+                    a.metrics_ui(ui, &ctx);
+                }
+            });
     }
 
     /// The overlay is an egui `Modal` over the main area (`rect`): Esc (when no popup is open) or
