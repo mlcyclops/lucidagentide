@@ -49,7 +49,7 @@ fn claim(c: &WriteClaims, me: &Claimant, paths: &[&str], cwd: &str) {
 
 fn held(on: Claimant, file: &str, why: HeldWhy) -> WriteVerdict {
     WriteVerdict::Held(Held {
-        on,
+        on: Some(on),
         file: file.to_owned(),
         why,
     })
@@ -57,7 +57,7 @@ fn held(on: Claimant, file: &str, why: HeldWhy) -> WriteVerdict {
 
 fn held_on(v: &WriteVerdict) -> Option<&Claimant> {
     match v {
-        WriteVerdict::Held(h) => Some(&h.on),
+        WriteVerdict::Held(h) => h.on.as_ref(),
         WriteVerdict::Claimed => None,
     }
 }
@@ -308,7 +308,7 @@ fn char_write_claims_a_caller_whose_turn_ended_during_the_probe_is_not_given_the
 #[test]
 fn char_write_claims_refusal_texts_for_deadlock_and_ended() {
     let h = |why| Held {
-        on: who("lane-a", "alpha"),
+        on: Some(who("lane-a", "alpha")),
         file: "x.rs".to_owned(),
         why,
     };
@@ -335,4 +335,30 @@ fn char_write_claims_verdicts_serialize_to_the_ts_shape() {
         serde_json::to_string(&held(main_(), "a.ts", HeldWhy::Busy)).unwrap(),
         r#"{"held":true,"on":{"id":"master","name":"Main"},"file":"a.ts","why":"busy"}"#
     );
+}
+
+/// Stricter than the original: a write of a turn that is over does not run.
+#[test]
+fn char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file() {
+    let c = posix();
+    let again = Arc::clone(&c);
+    // Both turns end while the holder's is asked about.
+    c.set_is_running(move |id| {
+        again.end_turn("lane-a");
+        again.end_turn(id);
+        false
+    });
+    claim(&c, &main_(), &["a.ts"], ROOT);
+    let WriteVerdict::Held(held) = c.acquire(&alpha(), &["a.ts"], ROOT, LONG, |_| {}) else {
+        panic!("the write was let through");
+    };
+    assert_eq!((held.why, held.file.as_str()), (HeldWhy::Ended, "a.ts"));
+    assert_eq!(held.on, None);
+    let text = write_refusal(&held, NONE);
+    assert_eq!(
+        text,
+        "Your turn ended before this write to a.ts could start."
+    );
+    let json = serde_json::to_string(&WriteVerdict::Held(held)).unwrap();
+    assert_eq!(json, r#"{"held":true,"file":"a.ts","why":"ended"}"#);
 }

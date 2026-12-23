@@ -77,7 +77,7 @@ fn diff_write_claims_write_refusal() {
             _ => HeldWhy::Ended,
         };
         let held = Held {
-            on: claimant(&i["on"]),
+            on: Some(claimant(&i["on"])),
             file: text(&i["file"]).to_owned(),
             why,
         };

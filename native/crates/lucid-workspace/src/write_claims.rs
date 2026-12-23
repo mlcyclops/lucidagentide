@@ -114,8 +114,8 @@ pub enum HeldWhy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct Held {
-    /// The session holding the file.
-    pub on: Claimant,
+    /// The session holding the file; `None` when the asker's turn ended and nobody holds it.
+    pub on: Option<Claimant>,
     /// Basename of the held file.
     pub file: String,
     /// Why the write was not admitted.
@@ -127,10 +127,9 @@ pub struct Held {
 #[must_use = "a held verdict must block the write"]
 #[expect(clippy::exhaustive_enums, reason = "held or not")]
 pub enum WriteVerdict {
-    /// The write may run: every file is claimed for the caller, unless the caller's own turn ended
-    /// meanwhile, which leaves nothing claimed.
+    /// The write may run: every file is claimed for the caller.
     Claimed,
-    /// Another session holds one of them; nothing was claimed.
+    /// Another session holds one of them, or the caller's own turn ended; nothing was claimed.
     Held(Held),
 }
 
@@ -141,7 +140,11 @@ impl Serialize for WriteVerdict {
             WriteVerdict::Claimed => s.serialize_field("held", &false)?,
             WriteVerdict::Held(h) => {
                 s.serialize_field("held", &true)?;
-                s.serialize_field("on", &h.on)?;
+                if let Some(on) = &h.on {
+                    s.serialize_field("on", on)?;
+                } else {
+                    s.skip_field("on")?;
+                }
                 s.serialize_field("file", &h.file)?;
                 s.serialize_field("why", &h.why)?;
             }
@@ -154,6 +157,9 @@ impl Serialize for WriteVerdict {
 /// `checkin_send` takes) and what to do instead.
 pub fn write_refusal(held: &Held, waited: Duration) -> String {
     let Held { on, file, why } = held;
+    let Some(on) = on else {
+        return format!("Your turn ended before this write to {file} could start.");
+    };
     let id = &on.id;
     let who = format!("\"{}\" (session id \"{id}\")", on.name);
     match why {
@@ -340,13 +346,18 @@ impl WriteClaims {
                 Some((k, claim.owner.clone(), claim.seq))
             });
             let Some((key, on, seq)) = holder else {
-                // A turn that already ended claims nothing.
-                if !ended {
-                    for key in keys {
-                        let seq = state.ticket();
-                        let owner = me.clone();
-                        state.claims.insert(key.clone(), Claim { owner, seq });
-                    }
+                // Stricter than the original: a turn that already ended claims and writes nothing.
+                if let (true, Some(key)) = (ended, keys.first()) {
+                    return WriteVerdict::Held(Held {
+                        on: None,
+                        file: file_name(key, self.rules),
+                        why: HeldWhy::Ended,
+                    });
+                }
+                for key in keys {
+                    let seq = state.ticket();
+                    let owner = me.clone();
+                    state.claims.insert(key.clone(), Claim { owner, seq });
                 }
                 return WriteVerdict::Claimed;
             };
@@ -365,7 +376,13 @@ impl WriteClaims {
                 continue;
             }
             let file = file_name(key, self.rules);
-            let refuse = |on, file, why| WriteVerdict::Held(Held { on, file, why });
+            let refuse = |on, file, why| {
+                WriteVerdict::Held(Held {
+                    on: Some(on),
+                    file,
+                    why,
+                })
+            };
             if ended {
                 return refuse(on, file, HeldWhy::Ended);
             }
