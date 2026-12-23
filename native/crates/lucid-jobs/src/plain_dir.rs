@@ -8,8 +8,9 @@
 //! The folder is found once, and every call then goes through its descriptor or handle (`openat` and its relatives,
 //! `NtCreateFile` with a root directory). A path that changes meanwhile leads nowhere else.
 //!
-//! A move is one call that never replaces a file, so no reader or other process sees the file twice or not at all.
-//! Where the system has no such call the file is copied, and the old name goes only once the copy is complete.
+//! A move never replaces a file and never leaves it without a name: one rename on Unix, on Windows a new name and the
+//! removal of the old one under a handle that keeps other processes from moving or removing the file. Where the system
+//! has neither the file is copied, and the old name goes only once the copy is complete.
 
 use lucid_base::atomic_file::with_retry;
 use std::fs::{File, FileTimes};
@@ -86,6 +87,14 @@ pub(crate) struct Lock {
 
 fn moving() -> io::Error {
     refused("another move of this file is not finished")
+}
+
+/// There is no move in one call between these folders.
+fn unsupported(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices
+    )
 }
 
 /// A name of this process alone, for a file that is not finished.
@@ -198,7 +207,14 @@ mod os {
                     Open::Append => OFlags::RDWR | OFlags::APPEND,
                     Open::AppendOrCreate => OFlags::RDWR | OFlags::APPEND | OFlags::CREATE,
                 };
-            let fd = rustix::fs::openat(&self.fd, name, flags, PRIVATE)?;
+            let mut tries = 0;
+            let fd = loop {
+                match rustix::fs::openat(&self.fd, name, flags, PRIVATE) {
+                    // macOS says so when another process makes the file at the same time.
+                    Err(Errno::NOENT) if how == Open::AppendOrCreate && tries < 100 => tries += 1,
+                    opened => break opened?,
+                }
+            };
             let info = info(&rustix::fs::fstat(&fd)?);
             if !info.regular || (how != Open::Read && !info.single()) {
                 return Err(refused("not a plain file"));
@@ -283,8 +299,8 @@ mod os {
         FILE_DISPOSITION_POSIX_SEMANTICS, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
         FILE_OPEN_REPARSE_POINT, FILE_RENAME_IGNORE_READONLY_ATTRIBUTE,
         FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FILE_SYNCHRONOUS_IO_NONALERT,
-        FileDispositionInformation, FileDispositionInformationEx, FileRenameInformation,
-        FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
+        FileDispositionInformation, FileDispositionInformationEx, FileLinkInformation,
+        FileRenameInformation, FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
     };
     use windows_sys::Win32::Foundation::{
         ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS,
@@ -310,7 +326,7 @@ mod os {
     /// The longest file name, in UTF-16 units.
     const NAME_UNITS: usize = 255;
 
-    /// `FILE_RENAME_INFORMATION` with room for the name.
+    /// `FILE_RENAME_INFORMATION` and `FILE_LINK_INFORMATION`, which are laid out alike, with room for the name.
     #[repr(C)]
     struct Rename {
         flags: u32,
@@ -404,20 +420,21 @@ mod os {
         })
     }
 
-    /// `newer`, or `older` where the file system does not know it.
-    fn either(newer: io::Result<()>, older: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-        let unknown = [
+    /// The file system does not know the call.
+    fn unknown(e: &io::Error) -> bool {
+        let codes = [
             ERROR_INVALID_FUNCTION,
             ERROR_INVALID_PARAMETER,
             ERROR_NOT_SUPPORTED,
         ];
+        e.raw_os_error()
+            .is_some_and(|c| codes.contains(&c.cast_unsigned()))
+    }
+
+    /// `newer`, or `older` where the file system does not know it.
+    fn either(newer: io::Result<()>, older: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         match newer {
-            Err(e)
-                if e.raw_os_error()
-                    .is_some_and(|c| unknown.contains(&c.cast_unsigned())) =>
-            {
-                older()
-            }
+            Err(e) if unknown(&e) => older(),
             done => done,
         }
     }
@@ -615,9 +632,16 @@ mod os {
             )
         }
 
-        /// Moves a file to the same name in `to` in one step; an existing name is an error.
+        /// Moves a file to the same name in `to`; an existing name is an error.
+        ///
+        /// A Windows rename takes a second name of the same file for no obstacle and joins the two, also without
+        /// replacing. So the file gets the new name and loses the old one through one handle that shares no deletion:
+        /// until it is closed no other process can remove or move the file under either name.
         pub(super) fn rename_new(&self, name: &str, to: &Self) -> io::Result<()> {
-            let file = self.entry(name, DELETE, SHARED)?;
+            let file = self.entry(name, DELETE, HELD)?;
+            if info_of(&file)?.links > 1 {
+                return Err(moving());
+            }
             // As in `rename`: a file in `to`, gone when closed.
             let options = FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE;
             let _keep = open_at(
@@ -629,7 +653,13 @@ mod os {
                 options,
             )?;
             to.real()?;
-            to.rename_to(&file, name, FileRenameInformation, 0)
+            match to.rename_to(&file, name, FileLinkInformation, 0) {
+                // If this fails the file keeps both names, and the next change of it finishes the move.
+                Ok(()) => dispose(&file),
+                // No second names here, so none to join.
+                Err(e) if unknown(&e) => to.rename_to(&file, name, FileRenameInformation, 0),
+                Err(e) => Err(e),
+            }
         }
 
         /// `remove_second` shuts other processes out by itself.
@@ -638,7 +668,7 @@ mod os {
             true
         }
 
-        /// Removes `name` while it is the second name of a file `other` has too. The file is opened unshared, so
+        /// Removes `name` while it is the second name of a file `other` has too. The file is opened without sharing deletion, so
         /// until it is closed no process can move or remove it under either name.
         pub(super) fn remove_second(
             &self,
@@ -646,7 +676,7 @@ mod os {
             other: &Self,
             quiet: Duration,
         ) -> io::Result<()> {
-            let file = self.entry(name, DELETE, 0)?;
+            let file = self.entry(name, DELETE, HELD)?;
             let here = info_of(&file)?;
             if !here.half_moved(&other.info(name)?) || !here.quiet_for(quiet) {
                 return Err(moving());
@@ -802,11 +832,7 @@ impl PlainDir {
             return Err(refused("not a plain file"));
         }
         match with_retry(|| rename_new(self, name, to)) {
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::Unsupported | io::ErrorKind::CrossesDevices
-                ) => {}
+            Err(e) if unsupported(&e) && self.cannot_rename_to(to, &rename_new) => {}
             done => return done,
         }
         // A copy, not a second name: a store that takes two names for a stopped move would remove one of them.
@@ -824,6 +850,21 @@ impl PlainDir {
             Err(e) if e.kind() == io::ErrorKind::NotFound && to.info(name).is_ok() => Ok(()),
             done => done,
         }
+    }
+
+    /// Asks again with a file no one else moves: a system can say `Unsupported` of a file that is moved twice at once.
+    fn cannot_rename_to(
+        &self,
+        to: &Self,
+        rename_new: impl Fn(&Self, &str, &Self) -> io::Result<()>,
+    ) -> bool {
+        let probe = temp_name("move");
+        if self.create_new(&probe).is_err() {
+            return false;
+        }
+        let renamed = rename_new(self, &probe, to);
+        let _ = if renamed.is_ok() { to } else { self }.remove(&probe);
+        renamed.is_err_and(|e| unsupported(&e))
     }
 
     /// Copies bytes, mode and times into a new file, synced, and returns what was copied. A copy that fails is
@@ -1111,6 +1152,17 @@ mod tests {
         assert_eq!(taken.expect_err("taken").kind(), ErrorKind::AlreadyExists);
         assert!(s.active.join(NAME).exists());
         assert!(s.archived.join(NAME).is_dir());
+    }
+
+    #[test]
+    fn a_second_name_of_the_file_itself_is_in_the_way_of_a_move() {
+        let s = Shelves::new("itself");
+        fs::write(s.active.join(NAME), "report").expect("report");
+        fs::hard_link(s.active.join(NAME), s.archived.join(NAME)).expect("link");
+        for (from, to) in [(&s.active, &s.archived), (&s.archived, &s.active)] {
+            assert!(from.rename_new(NAME, to).is_err());
+            assert!(s.active.shares(NAME, &s.archived), "both names stay");
+        }
     }
 
     #[test]

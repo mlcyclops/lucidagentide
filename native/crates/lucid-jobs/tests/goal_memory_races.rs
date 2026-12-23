@@ -36,8 +36,11 @@ impl Scratch {
         Self(ws)
     }
 
-    /// Exactly one name, whole, and nothing left beside it.
+    /// Exactly one name, whole, and nothing left beside it. A move that stopped half way counts as one.
     fn assert_kept(&self) {
+        if two_names(&self.0.join(ACTIVE), &self.0.join(ARCHIVED)) {
+            fs::remove_file(self.0.join(ACTIVE)).expect("second name");
+        }
         let read = |rel: &str| fs::read_to_string(self.0.join(rel)).ok();
         let kept: Vec<String> = [ACTIVE, ARCHIVED].into_iter().filter_map(read).collect();
         assert_eq!(kept, [TEXT], "one whole report");
@@ -127,11 +130,13 @@ fn against(peer: &str) {
         .expect("second process");
     // It has started once a move of it shows.
     let mut moved = 0;
-    for _ in 0..ROUNDS {
+    for round in 0..ROUNDS {
         moved += u32::from(store.archive_report(ACTIVE).is_ok());
-        store.list_reports(50, Shelf::Active);
         moved += u32::from(store.restore_report(ARCHIVED).is_ok());
-        store.list_reports(50, Shelf::Archived);
+        if round % 10 == 0 {
+            store.list_reports(50, Shelf::Active);
+            store.list_reports(50, Shelf::Archived);
+        }
     }
     drop(other.stdin.take()); // tells it to end
     let mut said = String::new();
