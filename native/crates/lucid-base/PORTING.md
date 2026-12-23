@@ -874,6 +874,13 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
 
+### common_lock
+
+Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens.
+
+- The Rust side blocks and answers on a thread; the TypeScript side is asynchronous.
+- `fcntl` locks belong to the process, so the Rust side keeps a list of the files it has locked. In TypeScript SQLite does that.
+
 ## Security review notes (parity kept)
 
 - atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).

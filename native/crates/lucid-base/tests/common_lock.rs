@@ -1,0 +1,503 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The common lock between real processes: this crate, and `desktop/common_lock.ts` under Bun and Node. Every process is
+//! started here, in a temporary folder. Children speak the lines of `desktop/scripts/common_lock_child.ts`.
+//!
+//! Bun must be on the PATH. Node takes part when it can run the module (built-in `SQLite` and TypeScript); every test
+//! prints the systems it ran on.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, mpsc};
+use std::time::{Duration, Instant};
+
+use lucid_base::common_lock::{APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock};
+
+/// Only bounds a failure: no result depends on it.
+const PATIENCE: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_secs(30);
+const SHORT: Duration = Duration::from_millis(300);
+
+/// Into the log of a passing run too: the harness only captures the print macros.
+fn note(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lucid-common-lock-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Self(dir)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Runtime {
+    Rust,
+    Bun,
+    Node,
+}
+
+static RUNTIMES: LazyLock<Vec<Runtime>> = LazyLock::new(|| {
+    let node = Command::new("node")
+        .args(["-e", "process.exit(process.features.typescript && process.getBuiltinModule('node:sqlite') ? 0 : 1)"])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let mut all = vec![Runtime::Rust, Runtime::Bun];
+    if node {
+        all.push(Runtime::Node);
+    }
+    note(&format!("common lock on {}: {all:?}", std::env::consts::OS));
+    all
+});
+
+/// Every holder with every second process.
+fn pairs() -> impl Iterator<Item = (Runtime, Runtime)> {
+    RUNTIMES
+        .iter()
+        .flat_map(|&a| RUNTIMES.iter().map(move |&b| (a, b)))
+}
+
+struct Proc {
+    child: Child,
+    stdin: ChildStdin,
+    said: mpsc::Receiver<String>,
+}
+
+impl Proc {
+    /// A started process that waits for "go".
+    fn new(runtime: Runtime, mode: &str, dir: &Path, wait: Duration, value: &str) -> Self {
+        let mut cmd = if runtime == Runtime::Rust {
+            let mut c = Command::new(std::env::current_exe().expect("test binary"));
+            c.args(["child", "--exact", "--ignored", "--nocapture"]);
+            c
+        } else {
+            let mut c = Command::new(if runtime == Runtime::Bun {
+                "bun"
+            } else {
+                "node"
+            });
+            c.arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../desktop/scripts/common_lock_child.ts"),
+            );
+            c
+        };
+        let ms = wait.as_millis().to_string();
+        let dir = dir.to_str().expect("UTF-8 temp dir");
+        if runtime == Runtime::Rust {
+            cmd.env("COMMON_LOCK_CHILD", [mode, dir, &ms, value].join("\n"));
+        } else {
+            cmd.args([mode, dir, &ms, value]);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(if runtime == Runtime::Node {
+                Stdio::null() // its "SQLite is experimental" warning
+            } else {
+                Stdio::inherit()
+            })
+            .spawn()
+            .unwrap_or_else(|e| panic!("{runtime:?} must be installed: {e}"));
+        let stdin = child.stdin.take().expect("piped");
+        let out = BufReader::new(child.stdout.take().expect("piped"));
+        let (tx, said) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                // The test harness writes "test child ... " before the first line.
+                if let Some((_, l)) = line.split_once("@@") {
+                    let _ = tx.send(l.to_owned());
+                }
+            }
+        });
+        let p = Self { child, stdin, said };
+        assert_eq!(p.hear(), "ready", "{runtime:?}");
+        p
+    }
+    fn say(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").expect("child is alive");
+    }
+    fn hear(&self) -> String {
+        self.said.recv_timeout(PATIENCE).expect("child answers")
+    }
+    /// Starts a process, lets it ask for the lock and returns its answer too.
+    fn ask(r: Runtime, mode: &str, dir: &Path, wait: Duration, value: &str) -> (Self, String) {
+        let mut p = Self::new(r, mode, dir, wait, value);
+        p.say("go");
+        let answer = p.hear();
+        (p, answer)
+    }
+    /// Ends it hard: no destructor, no exit handler.
+    fn kill(mut self) {
+        self.child.kill().expect("kill our own child");
+        self.child.wait().expect("reap our own child");
+    }
+}
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Not a test: the Rust process the others start.
+#[test]
+#[ignore = "started by the other tests"]
+fn child() {
+    // Run by hand with --ignored: nothing to do.
+    let Ok(spec) = std::env::var("COMMON_LOCK_CHILD") else {
+        return;
+    };
+    let say = |s: &str| {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "@@{s}")
+            .and_then(|()| out.flush())
+            .expect("stdout");
+    };
+    let [mode, dir, ms, value] = spec.split('\n').collect::<Vec<_>>()[..] else {
+        panic!("bad spec {spec:?}")
+    };
+    let (dir, wait) = (
+        Path::new(dir),
+        Duration::from_millis(ms.parse().expect("ms")),
+    );
+    let mut group: Option<FileLock> = None;
+    let mut app: Option<AppLock> = None;
+    say("ready");
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        match (line.as_str(), mode) {
+            ("go", "group") => {
+                group = group_lock(dir, value, wait).expect("group lock");
+                say(if group.is_some() { "primary" } else { "held" });
+            }
+            ("go", _) => {
+                let on_second = move |argv: Vec<String>| say(&format!("second {}", argv.join(" ")));
+                let got = app_lock(dir, &[value.to_owned()], wait, on_second).expect("app lock");
+                say(match got {
+                    AppLock::Primary(_) => "primary",
+                    AppLock::HandedOver => "handed-over",
+                    AppLock::Held => "held",
+                });
+                app = Some(got);
+            }
+            ("release", _) => {
+                drop((group.take(), app.take()));
+                say("released");
+            }
+            _ => panic!("unknown line {line:?}"),
+        }
+    }
+}
+
+#[test]
+fn second_app_hands_its_arguments_over_and_the_lock_can_be_released() {
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(a, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary", "{a:?} alone");
+        let link = "lucid://auth?token=t\u{e9}\u{1f600}";
+        let (_second, got) = Proc::ask(b, "app", &dir.0, LONG, link);
+        assert_eq!(got, "handed-over", "{b:?} after {a:?}");
+        assert_eq!(first.hear(), format!("second {link}"), "{b:?} to {a:?}");
+        first.say("release");
+        assert_eq!(first.hear(), "released");
+        assert!(
+            !dir.0.join(APP_ENDPOINT).exists(),
+            "{a:?} removes its endpoint"
+        );
+        // The first process still runs, but no longer holds the lock.
+        let (_third, got) = Proc::ask(b, "app", &dir.0, LONG, "third");
+        assert_eq!(got, "primary", "{b:?} after {a:?} released");
+    }
+}
+
+#[test]
+fn a_killed_holder_leaves_nothing_that_stops_the_next() {
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (first, got) = Proc::ask(a, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        first.kill();
+        assert!(
+            dir.0.join(APP_ENDPOINT).exists(),
+            "a crash leaves the endpoint"
+        );
+        // No waiting time at all: the lock went with the process.
+        let (_next, got) = Proc::ask(b, "app", &dir.0, Duration::ZERO, "next");
+        assert_eq!(got, "primary", "{b:?} after {a:?} was killed");
+    }
+}
+
+/// 200 rounds in one folder. The winner is killed each time, so all but the first start on what a crash left.
+fn race(a: Runtime, b: Runtime) {
+    if !RUNTIMES.contains(&a) || !RUNTIMES.contains(&b) {
+        note(&format!(
+            "skipped: {a:?} or {b:?} cannot run the module here"
+        ));
+        return;
+    }
+    let dir = Dir::new();
+    let mut wins = [0, 0];
+    for round in 0..200_usize {
+        let mut p = [(a, "a"), (b, "b")].map(|(r, name)| Proc::new(r, "app", &dir.0, LONG, name));
+        // Both are up and waiting. Take turns at who hears it first, and move the other's start over the first 4 ms,
+        // so that the rounds cover every overlap of the two. Who wins may depend on it, that one wins may not.
+        let first = round % 2;
+        let offset = Duration::from_micros(20 * u64::try_from(round).expect("small"));
+        p[first].say("go");
+        let told = Instant::now();
+        while told.elapsed() < offset {
+            std::hint::spin_loop();
+        }
+        p[1 - first].say("go");
+        // The winner says "primary" and then "second <name of the other>".
+        let said = [p[0].hear(), p[1].hear()];
+        let winner = said.iter().position(|s| s == "primary");
+        let winner = winner.unwrap_or_else(|| panic!("round {round}: nobody won: {said:?}"));
+        assert_eq!(said[1 - winner], "handed-over", "round {round}: {said:?}");
+        assert_eq!(
+            p[winner].hear(),
+            ["second b", "second a"][winner],
+            "round {round}"
+        );
+        wins[winner] += 1;
+        let [pa, pb] = p;
+        (if winner == 0 { pa } else { pb }).kill();
+    }
+    note(&format!(
+        "200 rounds, won by {a:?} {}, by {b:?} {}",
+        wins[0], wins[1]
+    ));
+}
+
+#[test]
+fn race_rust_bun() {
+    race(Runtime::Rust, Runtime::Bun);
+}
+#[test]
+fn race_rust_node() {
+    race(Runtime::Rust, Runtime::Node);
+}
+#[test]
+fn race_bun_node() {
+    race(Runtime::Bun, Runtime::Node);
+}
+#[test]
+fn race_rust_rust() {
+    race(Runtime::Rust, Runtime::Rust);
+}
+
+/// A stopped process keeps the lock: the second must neither start nor wait forever.
+#[cfg(unix)]
+#[test]
+fn a_suspended_holder_still_holds() {
+    use rustix::process::{Pid, Signal, kill_process};
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (first, got) = Proc::ask(a, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        let pid = Pid::from_child(&first.child);
+        kill_process(pid, Signal::STOP).expect("stop our own child");
+        let (_second, got) = Proc::ask(b, "app", &dir.0, SHORT, "second");
+        assert_eq!(got, "held", "{b:?} while {a:?} is stopped");
+        kill_process(pid, Signal::CONT).expect("continue our own child");
+        let (_third, got) = Proc::ask(b, "app", &dir.0, LONG, "third");
+        assert_eq!(got, "handed-over", "{b:?} after {a:?} went on");
+        // The stopped process may also find what the second sent before it gave up.
+        while first.hear() != "second third" {}
+        kill_process(pid, Signal::STOP).expect("stop our own child");
+        // The fourth is already waiting for the hung holder when that is ended.
+        let mut fourth = Proc::new(b, "app", &dir.0, LONG, "fourth");
+        fourth.say("go");
+        first.kill();
+        assert_eq!(fourth.hear(), "primary", "{b:?} after {a:?} was ended");
+    }
+}
+
+/// The same question without signals, so it also runs on Windows: held, but the port belongs to somebody else.
+#[test]
+fn a_wrong_or_silent_listener_gets_no_arguments() {
+    for &r in RUNTIMES.iter() {
+        for greeting in ["", "not the greeting\n"] {
+            let dir = Dir::new();
+            let _lock = FileLock::try_acquire(&dir.0.join(APP_LOCK))
+                .expect("lock")
+                .expect("free");
+            let stranger = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = stranger.local_addr().expect("addr").port();
+            let hello = "0".repeat(greeting.len().max(2) - 1);
+            let text = format!(r#"{{"v":1,"port":{port},"hello":"{hello}","key":"k"}}"#);
+            std::fs::write(dir.0.join(APP_ENDPOINT), text).expect("endpoint");
+            let mut p = Proc::new(r, "app", &dir.0, SHORT, "secret");
+            p.say("go");
+            let (mut s, _) = stranger.accept().expect("a caller");
+            s.write_all(greeting.as_bytes()).expect("greet");
+            let mut got = Vec::new();
+            // A reset instead of an end is fine too: what counts is what came before it.
+            let _ = std::io::Read::read_to_end(&mut s, &mut got);
+            assert!(got.is_empty(), "{r:?} sent {got:?}");
+            drop(stranger);
+            assert_eq!(p.hear(), "held", "{r:?}");
+        }
+    }
+}
+
+/// Damaged, future and missing endpoints mean "no answer", never "free".
+#[test]
+fn a_bad_endpoint_is_not_a_free_lock() {
+    let dir = Dir::new();
+    let _lock = FileLock::try_acquire(&dir.0.join(APP_LOCK))
+        .expect("lock")
+        .expect("free");
+    for text in [
+        None,
+        Some(""),
+        Some("{"),
+        Some("null"),
+        Some("[]"),
+        Some(r#"{"v":2,"port":1,"hello":"h","key":"k"}"#),
+        Some(r#"{"v":1,"port":70000,"hello":"h","key":"k"}"#),
+        Some(r#"{"v":1,"port":"1","hello":"h","key":"k"}"#),
+        Some(r#"{"v":1,"port":1,"hello":7,"key":"k"}"#),
+    ] {
+        if let Some(t) = text {
+            std::fs::write(dir.0.join(APP_ENDPOINT), t).expect("endpoint");
+        }
+        for &r in RUNTIMES.iter() {
+            let (_p, got) = Proc::ask(r, "app", &dir.0, Duration::from_millis(50), "x");
+            assert_eq!(got, "held", "{r:?} with {text:?}");
+        }
+    }
+}
+
+/// A caller without the key is not heard, and a silent one does not block the next launch.
+#[test]
+fn the_holder_only_takes_arguments_with_the_key() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        let text = std::fs::read_to_string(dir.0.join(APP_ENDPOINT)).expect("endpoint");
+        let port = text
+            .split("\"port\":")
+            .nth(1)
+            .and_then(|t| t.split(',').next());
+        let addr = format!("127.0.0.1:{}", port.expect("port"));
+        let mut forged = std::net::TcpStream::connect(&addr).expect("connect");
+        let line = format!("{}\n{{\"argv\":[\"forged\"]}}\n", "0".repeat(64));
+        forged.write_all(line.as_bytes()).expect("send");
+        let _silent = std::net::TcpStream::connect(&addr).expect("connect");
+        let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "real");
+        assert_eq!(got, "handed-over", "{r:?}");
+        assert_eq!(first.hear(), "second real", "{r:?}");
+    }
+}
+
+#[test]
+fn a_group_has_one_writer_and_groups_do_not_block_each_other() {
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(a, "group", &dir.0, LONG, "run-state");
+        assert_eq!(got, "primary");
+        let (_other, got) = Proc::ask(b, "group", &dir.0, Duration::ZERO, "logs");
+        assert_eq!(got, "primary", "{b:?}: another group is free");
+        let (mut second, got) = Proc::ask(b, "group", &dir.0, SHORT, "run-state");
+        assert_eq!(got, "held", "{b:?} while {a:?} writes");
+        first.say("release");
+        assert_eq!(first.hear(), "released");
+        second.say("go");
+        assert_eq!(second.hear(), "primary", "{b:?} after {a:?} released");
+        second.kill();
+        first.say("go");
+        assert_eq!(first.hear(), "primary", "{a:?} after {b:?} was killed");
+    }
+}
+
+/// `fcntl` locks belong to the process, so this side has to keep count itself.
+#[test]
+fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
+    let dir = Dir::new();
+    let path = dir.0.join("x.lock");
+    let lock = FileLock::try_acquire(&path).expect("lock").expect("free");
+    assert!(FileLock::try_acquire(&path).expect("second").is_none());
+    // Through another name for the same folder too.
+    #[cfg(unix)]
+    {
+        let alias = dir.0.join("alias");
+        std::os::unix::fs::symlink(&dir.0, &alias).expect("symlink");
+        let second = FileLock::try_acquire(&alias.join("x.lock")).expect("alias");
+        assert!(second.is_none());
+    }
+    std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+    drop(lock);
+    let lock = FileLock::try_acquire(&path).expect("lock").expect("free");
+    // Another process still finds it held after our refused tries.
+    std::fs::hard_link(&path, dir.0.join("locks/x.lock")).expect("link");
+    for &r in RUNTIMES.iter() {
+        let (_p, got) = Proc::ask(r, "group", &dir.0, Duration::ZERO, "x");
+        assert_eq!(got, "held", "{r:?}");
+    }
+    drop(lock);
+}
+
+#[test]
+fn bad_input_is_an_error() {
+    let dir = Dir::new();
+    for group in ["", "../x", "A", "a/b", &"a".repeat(65)] {
+        assert!(
+            group_lock(&dir.0, group, Duration::ZERO).is_err(),
+            "{group:?}"
+        );
+    }
+    let long = ["x".repeat(64 * 1024)];
+    assert!(app_lock(&dir.0, &long, Duration::ZERO, |_| {}).is_err());
+    // A data folder that is a file.
+    let file = dir.0.join("file");
+    std::fs::write(&file, "").expect("write");
+    assert!(app_lock(&file, &[], Duration::ZERO, |_| {}).is_err());
+}
+
+/// A folder this user may not write to is an error, never a won lock.
+#[cfg(unix)]
+#[test]
+fn a_foreign_folder_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new();
+    let set = |mode| {
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    set(0o500);
+    let got = app_lock(&dir.0, &[], Duration::ZERO, |_| {});
+    set(0o700);
+    // Root ignores the mode; nothing to check there.
+    if !dir.0.join(APP_LOCK).exists() {
+        assert!(got.is_err(), "{got:?}");
+    }
+}
+
+/// Waiting ends at the limit even when the lock never comes free.
+#[test]
+fn waiting_has_an_end() {
+    let dir = Dir::new();
+    let _lock = group_lock(&dir.0, "x", Duration::ZERO)
+        .expect("lock")
+        .expect("free");
+    let start = Instant::now();
+    let again = group_lock(&dir.0, "x", SHORT).expect("second");
+    assert!(again.is_none() && start.elapsed() >= SHORT);
+}
