@@ -1,0 +1,262 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! A small engine for the tests: raw sockets, so a test sees every byte and decides when each one moves.
+
+#![allow(
+    dead_code,
+    clippy::allow_attributes,
+    clippy::missing_assert_message,
+    reason = "each test file uses its own part of this module"
+)]
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use lucid_engine::engine::EngineState;
+use lucid_engine::owners::OwnerTable;
+use lucid_engine::proxy::{FrontDoor, Limits};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+/// Far longer than anything here takes. It only turns a hang into a failure.
+pub(crate) const HANG: Duration = Duration::from_secs(30);
+
+pub(crate) async fn soon<T>(what: &str, f: impl Future<Output = T>) -> T {
+    timeout(HANG, f)
+        .await
+        .unwrap_or_else(|_| panic!("still waiting: {what}"))
+}
+
+/// One connection, on either side, with what was read past the last message.
+pub(crate) struct Conn {
+    pub(crate) stream: TcpStream,
+    pub(crate) rest: Vec<u8>,
+}
+
+impl Conn {
+    pub(crate) async fn open(addr: SocketAddr) -> Self {
+        Self::new(TcpStream::connect(addr).await.expect("connects"))
+    }
+
+    pub(crate) fn new(stream: TcpStream) -> Self {
+        stream.set_nodelay(true).expect("nodelay");
+        Self {
+            stream,
+            rest: Vec::new(),
+        }
+    }
+
+    pub(crate) async fn send(&mut self, bytes: impl AsRef<[u8]>) {
+        self.stream
+            .write_all(bytes.as_ref())
+            .await
+            .expect("the other side reads");
+    }
+
+    /// More bytes, or false at the end of the connection (an abrupt end counts as well).
+    pub(crate) async fn more(&mut self) -> bool {
+        matches!(self.stream.read_buf(&mut self.rest).await, Ok(n) if n > 0)
+    }
+
+    /// Reads up to and with `end`. None when the connection ends first.
+    pub(crate) async fn until(&mut self, end: &[u8]) -> Option<Vec<u8>> {
+        loop {
+            if let Some(at) = self.rest.windows(end.len()).position(|w| w == end) {
+                let tail = self.rest.split_off(at + end.len());
+                return Some(std::mem::replace(&mut self.rest, tail));
+            }
+            if !self.more().await {
+                return None;
+            }
+        }
+    }
+
+    /// A message head, with its empty line.
+    pub(crate) async fn head(&mut self) -> Option<String> {
+        let head = self.until(b"\r\n\r\n").await?;
+        Some(String::from_utf8(head).expect("ASCII head"))
+    }
+
+    pub(crate) async fn exactly(&mut self, n: usize) -> Vec<u8> {
+        while self.rest.len() < n {
+            assert!(self.more().await, "the connection ended early");
+        }
+        let tail = self.rest.split_off(n);
+        std::mem::replace(&mut self.rest, tail)
+    }
+
+    /// The body `head` announces, with chunks put together.
+    pub(crate) async fn body(&mut self, head: &str) -> Vec<u8> {
+        if header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked")) {
+            let mut body = Vec::new();
+            loop {
+                let size = self.until(b"\r\n").await.expect("a chunk size");
+                let size = std::str::from_utf8(&size).expect("ASCII").trim().to_owned();
+                let size = usize::from_str_radix(&size, 16).expect("hex");
+                let chunk = self.exactly(size + 2).await;
+                if size == 0 {
+                    return body;
+                }
+                body.extend_from_slice(&chunk[..size]);
+            }
+        }
+        let n = header(head, "content-length").map_or(0, |v| v.parse().expect("a length"));
+        self.exactly(n).await
+    }
+
+    /// Everything until the other side closes.
+    pub(crate) async fn rest_of_it(&mut self) -> Vec<u8> {
+        while self.more().await {}
+        std::mem::take(&mut self.rest)
+    }
+
+    /// Sends a request and reads the reply: status, head, body.
+    pub(crate) async fn ask(&mut self, request: impl AsRef<[u8]>) -> (u16, String, Vec<u8>) {
+        self.send(request).await;
+        let head = soon("a reply", self.head()).await.expect("a reply");
+        let body = soon("a reply body", self.body(&head)).await;
+        (status(&head), head, body)
+    }
+}
+
+pub(crate) fn status(head: &str) -> u16 {
+    head.split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .expect("a status line")
+}
+
+pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines()
+        .filter_map(|l| l.split_once(": "))
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
+/// The small engine: `serve` gets each connection. The connection counts as open until `serve` returns.
+pub(crate) struct SmallEngine {
+    pub(crate) addr: SocketAddr,
+    pub(crate) accepted: Arc<AtomicUsize>,
+    pub(crate) open: watch::Receiver<usize>,
+}
+
+impl SmallEngine {
+    pub(crate) async fn start<F, Fut>(serve: F) -> Self
+    where
+        F: Fn(Conn) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("binds");
+        let addr = listener.local_addr().expect("bound");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let (count, open) = watch::channel(0);
+        let count = Arc::new(count);
+        let seen = Arc::clone(&accepted);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                seen.fetch_add(1, Ordering::SeqCst);
+                count.send_modify(|n| *n += 1);
+                let (count, serving) = (Arc::clone(&count), serve(Conn::new(stream)));
+                tokio::spawn(async move {
+                    serving.await;
+                    count.send_modify(|n| *n -= 1);
+                });
+            }
+        });
+        Self {
+            addr,
+            accepted,
+            open,
+        }
+    }
+
+    pub(crate) fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::SeqCst)
+    }
+
+    pub(crate) async fn all_closed(&mut self) {
+        let closed = self.open.wait_for(|n| *n == 0);
+        let _ = soon("the engine's connections to close", closed)
+            .await
+            .expect("the engine runs");
+    }
+}
+
+/// A front door in this process.
+pub(crate) struct Door {
+    pub(crate) addr: SocketAddr,
+    /// `127.0.0.1:<public port>`.
+    pub(crate) host: String,
+    /// Kept so the door keeps its state; a test may change it.
+    pub(crate) engine: watch::Sender<EngineState>,
+}
+
+pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits) -> Door {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("binds");
+    let addr = listener.local_addr().expect("bound");
+    let (engine, state) = watch::channel(engine);
+    tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
+    Door {
+        addr,
+        host: addr.to_string(),
+        engine,
+    }
+}
+
+pub(crate) async fn door_to(engine: SocketAddr) -> Door {
+    door(
+        EngineState::Up(engine),
+        OwnerTable::default(),
+        Limits::default(),
+    )
+    .await
+}
+
+/// The repository root.
+pub(crate) fn repo() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("the repository")
+}
+
+/// Every `/api/...` path that the engine's sources name as a whole string, without the tests.
+pub(crate) fn api_routes() -> Vec<String> {
+    fn walk(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+            let (path, name) = (
+                entry.path(),
+                entry.file_name().to_string_lossy().into_owned(),
+            );
+            if path.is_dir() {
+                if !["node_modules", "renderer", "scripts", "build", "release"]
+                    .contains(&name.as_str())
+                {
+                    walk(&path, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "ts") && !name.contains(".test.") {
+                let text = std::fs::read_to_string(&path).expect("UTF-8 source");
+                for part in text.split('"').filter(|p| p.starts_with("/api/")) {
+                    if part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/-_.".contains(&b))
+                    {
+                        out.insert(part.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(&repo().join("desktop"), &mut out);
+    out.into_iter().collect()
+}

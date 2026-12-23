@@ -1,0 +1,223 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// The front door before the REAL engine (desktop/dev.ts), which it starts itself, with the house fake ACP agent as
+// omp. Home, data root and workspace are temporary folders. Run by hand, since it needs `bun install` in the root and
+// in desktop/, and an engine that reads LUCID_PUBLIC_PORT:
+//
+//   cargo build -p lucid-engine            (in native/)
+//   bun native/crates/lucid-engine/tests/real_engine.ts <path to the lucid-engine binary>
+//
+// "Direct" below is the same request on the engine's private port. LUCID_HOLDER_BIN adds the held lane.
+
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
+
+const REPO = join(import.meta.dir, "..", "..", "..", "..");
+const BINARY = process.argv[2];
+if (!BINARY) throw new Error("usage: bun real_engine.ts <lucid-engine binary>");
+const UI = "ui".padEnd(64, "0");
+
+function check(what: string, ok: unknown, detail: unknown = ""): void {
+  if (!ok) throw new Error(`FAIL: ${what} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+  console.log(`  ok  ${what}`);
+}
+async function until<T>(what: string, probe: () => T | Promise<T>, ms = 60_000): Promise<NonNullable<T>> {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
+    const v = await probe();
+    if (v) return v;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** One request on a connection of its own, byte for byte: the reply without the date. */
+function raw(port: number, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const s = connect(port, "127.0.0.1", () => s.write(request, "latin1"));
+    let got = "";
+    s.on("data", (d) => { got += d.toString("latin1"); });
+    s.on("error", reject);
+    s.on("close", () => resolve(got.replace(/^date: .*\r\n/im, "").replace(/^connection: close\r\n/im, "")));
+  });
+}
+const open = (port: number): Promise<boolean> => new Promise((resolve) => {
+  const s = connect(port, "127.0.0.1", () => { s.destroy(); resolve(true); });
+  s.on("error", () => resolve(false));
+});
+
+const root = mkdtempSync(join(tmpdir(), "lucid-front-door-"));
+const [data, home, ws, bin] = ["data", "home", "ws", "bin"].map((d) => { const p = join(root, d); mkdirSync(p); return p; }) as [string, string, string, string];
+const settings = join(data, "gui.json");
+writeFileSync(settings, JSON.stringify({ workspace: ws }));
+const omp = buildFakeOmp(join(root, "shim"), REPO, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify(process.env));`);
+// A bwrap that never works: the agent runs uncontained, so that it sees this checkout and bun.
+writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+const env: Record<string, string> = {};
+for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
+Object.assign(env, isolatedHome(home), {
+  LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
+  LUCID_MAIN_TOKEN: UI, PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
+  ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : {}),
+});
+
+const probe = createServer();
+await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
+const pub = (probe.address() as AddressInfo).port;
+await new Promise((done) => probe.close(done));
+
+let out = "";
+let err = "";
+const door = Bun.spawn([BINARY, "--port", String(pub), "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
+void drain(door.stdout, (t) => { out += t; });
+void drain(door.stderr, (t) => { err += t; });
+/** The private port of the engine that started last. */
+const privatePort = (): number => Number([...out.matchAll(/listening on private port (\d+), given out as/g)].at(-1)?.[1]);
+
+const base = `http://127.0.0.1:${pub}`;
+const json = { "x-lucid-token": UI, "content-type": "application/json" };
+const post = (path: string, body: unknown, signal?: AbortSignal): Promise<Response> => fetch(base + path, { method: "POST", headers: json, body: JSON.stringify(body), signal });
+const api = async (path: string, body?: unknown): Promise<any> => {
+  const res = body === undefined ? await fetch(base + path, { headers: json }) : await post(path, body);
+  const parsed = await res.json() as { data?: unknown };
+  return parsed.data ?? parsed;
+};
+const chat = async (text: string): Promise<string> => (await post("/api/chat", { text })).text();
+const message = (method: string, target: string, headers: string): string => `${method} ${target} HTTP/1.1\r\nHost: 127.0.0.1:${pub}\r\nConnection: close\r\n${headers}${method === "POST" ? "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}" : "\r\n"}`;
+
+let holder = 0;
+try {
+  const first = await until("the engine", async () => (await fetch(base + "/api/health").catch(() => null))?.ok ? privatePort() : 0);
+  console.log(`engine on ${first}, front door on ${pub}`);
+
+  console.log("\nfiles and the guard");
+  for (const path of ["/", "/app.js", "/styles.css", "/no/such/file", "/design_worker.js"]) {
+    const [a, b] = await Promise.all([fetch(base + path), fetch(`http://127.0.0.1:${first}${path}`, { headers: { host: `127.0.0.1:${pub}` } })]);
+    const [x, y] = [Buffer.from(await a.arrayBuffer()), Buffer.from(await b.arrayBuffer())];
+    check(`${path}: ${a.status}, ${x.length} bytes`, a.status === b.status && x.equals(y) && a.headers.get("content-type") === b.headers.get("content-type"));
+  }
+  for (const [what, request] of [
+    ["another Host", "GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n"],
+    ["a foreign Origin", message("POST", "/api/health", "Origin: http://evil.example\r\n")],
+    ["a body that is not JSON", `POST /api/health HTTP/1.1\r\nHost: 127.0.0.1:${pub}\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nx`],
+  ] as const) {
+    const [a, b] = [await raw(pub, request), await raw(first, request)];
+    check(`${what}: 403, the same as direct`, a.startsWith("HTTP/1.1 403 ") && a.toLowerCase() === b.toLowerCase(), [a, b]);
+  }
+
+  console.log("\nchat, and the agent's call back");
+  check("the agent's call back arrives (agent token)", (await chat("[drain] hello")).includes("(engine callback: 200)"));
+  const agentEnv = readdirSync(root).filter((f) => f.startsWith("child-")).map((f) => JSON.parse(readFileSync(join(root, f), "utf8")) as Record<string, string>).find((e) => e.LUCID_INTERJECT_URL)!;
+  const agent = new URL(agentEnv.LUCID_INTERJECT_URL!);
+  check("the agent was given the public port", agent.port === String(pub));
+  const AGENT = agent.searchParams.get("t")!;
+
+  console.log("\ntokens on every route");
+  const dev = readFileSync(join(REPO, "desktop", "dev.ts"), "utf8");
+  const routes = new Set<string>();
+  for (const f of new Bun.Glob("**/*.ts").scanSync(join(REPO, "desktop"))) {
+    if (/node_modules|^renderer|^scripts|^build|\.test\.ts$/.test(f)) continue;
+    for (const m of readFileSync(join(REPO, "desktop", f), "utf8").matchAll(/"(\/api\/[\w./-]+)"/g)) routes.add(m[1]!);
+  }
+  const block = dev.slice(dev.indexOf("const QUERY_TOKEN_ROUTES"));
+  const agentRoutes = new Set([...block.slice(0, block.indexOf("]);")).matchAll(/"(\/api\/[^"]+)"/g)].map((m) => m[1]!));
+  const pair = await api("/api/controller/pair", { name: "c1", workspace: ws });
+  const controller = String(pair.token);
+  check("a controller is paired", controller.length > 20);
+  // Refusals run no handler, so every route can be asked, with both methods.
+  let asked = 0;
+  const same = async (request: string, status: number | null): Promise<void> => {
+    const [a, b] = await Promise.all([raw(pub, request), raw(first, request)]);
+    if (a.toLowerCase() !== b.toLowerCase() || (status !== null && !a.startsWith(`HTTP/1.1 ${status} `))) throw new Error(`FAIL: ${request}\n${a.slice(0, 400)}\n---\n${b.slice(0, 400)}`);
+    asked++;
+  };
+  // These two decide for themselves who may ask.
+  const guarded = [...routes].filter((r) => r !== "/api/health" && r !== "/api/secret/request" && !r.endsWith("/"));
+  for (const r of guarded) for (const method of ["GET", "POST"]) {
+    await same(message(method, r, ""), 403);
+    await same(message(method, r, `x-lucid-token: ${"0".repeat(64)}\r\n`), 403);
+    if (!agentRoutes.has(r)) await same(message(method, `${r}?t=${AGENT}`, `x-lucid-token: ${AGENT}\r\n`), 403);
+    if (!r.startsWith("/api/controller/")) await same(message(method, r, `x-lucid-token: ${controller}\r\n`), 403);
+  }
+  check(`${asked} refused requests on ${guarded.length} routes answer as direct`, guarded.length > 500, guarded.length);
+  // Accepted tokens: a method that a route does not take passes the token check and then runs no handler.
+  asked = 0;
+  const byMethod = [...new Set([...dev.matchAll(/p === "(\/api\/[\w./-]+)" && req\.method === "/g)].map((m) => m[1]!))].filter((r) => dev.split(`"${r}"`).length === 2);
+  for (const r of byMethod) await same(message("OPTIONS", r, `x-lucid-token: ${UI}\r\n`), 404);
+  for (const r of agentRoutes) if (byMethod.includes(r)) await same(message("OPTIONS", `${r}?t=${AGENT}`, ""), 404);
+  await same(message("GET", "/api/controller/lanes", `x-lucid-token: ${controller}\r\n`), 200);
+  await same(message("GET", `/api/interject/pending?target=master&t=${AGENT}`, ""), 200);
+  await same(message("GET", "/api/settings", `x-lucid-token: ${UI}\r\n`), 200);
+  check(`${asked} accepted requests answer as direct`, asked > 50, asked);
+
+  console.log("\nstreams");
+  const slow = await post("/api/chat", { text: "[slow 65s] wait" });
+  const reader = slow.body!.getReader();
+  const at: number[] = [];
+  let text = "";
+  const begun = Date.now();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    at.push(Date.now() - begun);
+    text += Buffer.from(value).toString();
+  }
+  // The engine reports progress every few seconds while the model is silent.
+  const quiet = at.map((t, n) => t - (at[n - 1] ?? 0));
+  check(`a 65 s turn stays open and arrives in ${at.length} pieces, never more than ${Math.max(...quiet)} ms apart`, at.length > 10 && Math.max(...quiet) < 16_000 && text.includes('"done"') && Date.now() - begun > 60_000, text.slice(0, 500));
+
+  // A client that leaves a turn: the turn goes on, and a second client can listen to it.
+  const gone = new AbortController();
+  const left = await post("/api/chat", { text: "[slow 4s] still here" }, gone.signal);
+  await left.body!.getReader().read();
+  gone.abort();
+  check("a turn goes on when its client leaves", (await api("/api/chat/status")).running === true);
+  check("and another client can listen to its end", (await (await post("/api/chat/attach", {})).text()).includes("still here"));
+
+  if (process.env.LUCID_HOLDER_BIN) {
+    console.log("\na held lane across an engine restart");
+    const holders = join(data, "lane-holders");
+    const record = (): { pid: number } | null => { try { const n = readdirSync(holders).find((x) => x.endsWith(".lane.json")); return n ? JSON.parse(readFileSync(join(holders, n), "utf8")) : null; } catch { return null; } };
+    const id = String((await api("/api/fleet/spawn", { cwd: ws, name: "held" })).lane.id);
+    holder = (await until("the holder", record)).pid;
+    const ask = async (text: string): Promise<string> => {
+      await until("the lane", async () => ["awaiting-input", "done"].includes((await api("/api/fleet/status")).lanes?.find((l: { id: string }) => l.id === id)?.status));
+      const replies = async (): Promise<string[]> => ((await api(`/api/fleet/transcript?laneId=${id}`)).turns ?? []).filter((t: { role: string }) => t.role === "assistant").map((t: { text: string }) => t.text);
+      const before = (await replies()).length;
+      await (await post("/api/fleet/prompt", { laneId: id, text })).text();
+      return until("the reply", async () => { const now = await replies(); return now.length > before ? now.at(-1) : null; });
+    };
+    check("its signed call back holds", (await ask("[drain] one")).includes("(engine callback: 200)"));
+    const engine = Number(Bun.spawnSync(["pgrep", "-P", String(door.pid), "-f", "dev.ts"]).stdout.toString().trim());
+    process.kill(engine, "SIGKILL"); // our own engine, found as the child of our own front door
+    const down = await until("the error", async () => { const r = await fetch(base + "/api/health"); return r.status === 503 ? r.text() : null; });
+    check(`meanwhile: ${down}`, down.includes("it ended with"));
+    await until("the next engine", async () => (await fetch(base + "/api/health")).ok);
+    check("the next engine has another port", privatePort() !== first);
+    check("its signed call back holds after the restart", (await ask("[drain] two")).includes("(engine callback: 200)"));
+    await api("/api/fleet/stop", { laneId: id });
+  }
+
+  console.log("\nthe end");
+  const last = privatePort();
+  door.kill("SIGKILL");
+  await door.exited;
+  const killed = Date.now();
+  await until("the engine to end by itself", async () => !(await open(last)));
+  check(`the engine ends ${Date.now() - killed} ms after a killed front door`, true);
+  check("no token in the front door's own log", !err.split("\n").filter((l) => l.startsWith("[front-door]")).join("\n").match(new RegExp(`${UI}|${AGENT}|${controller}|\\?`)));
+  console.log("\nall passed");
+} catch (e) {
+  console.error(out.slice(-2000), err.slice(-3000));
+  throw e;
+} finally {
+  door.kill("SIGKILL");
+  await door.exited;
+  const last = privatePort();
+  if (last) await until("the engine to end", async () => !(await open(last))).catch(() => {});
+  if (holder) { try { process.kill(holder); } catch { /* it ended */ } }
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
