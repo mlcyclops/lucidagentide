@@ -194,7 +194,10 @@ fn child() {
                 let on_second = move |argv: Vec<String>| {
                     let then = then.lock().expect("then").clone();
                     assert_ne!(then, "throw", "asked to");
-                    let taken = then == "take";
+                    if then == "slow" {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let taken = then != "refuse";
                     let word = if taken { "second" } else { "refused" };
                     say(&format!("{word} {}", argv.join(" ")));
                     taken
@@ -214,7 +217,7 @@ fn child() {
                     Err(e) => say(&format!("error {e}")),
                 }
             }
-            (what @ ("take" | "refuse" | "throw"), _) => {
+            (what @ ("take" | "slow" | "refuse" | "throw"), _) => {
                 what.clone_into(&mut then.lock().expect("then"));
                 say(what);
             }
@@ -569,6 +572,20 @@ fn a_read_only_lock_file_is_an_error() {
     }
 }
 
+/// Neither side takes something that is no file for the lock file.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_no_lock_file() {
+    let dir = Dir::new();
+    let path = dir.0.join(APP_LOCK);
+    let made = Command::new("mkfifo").arg(&path).status().expect("mkfifo");
+    assert!(made.success());
+    for &r in RUNTIMES.iter() {
+        let (_p, got) = Proc::ask(r, "app", &dir.0, Duration::ZERO, "x");
+        assert!(got.starts_with("error "), "{r:?}: {got}");
+    }
+}
+
 /// A holder that ends deletes only the address it wrote itself. Windows does not let the folder of an open file go.
 #[cfg(unix)]
 #[test]
@@ -674,6 +691,75 @@ fn the_holder_only_takes_arguments_with_the_key() {
         let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "real");
         assert_eq!(got, "handed-over", "{r:?}");
         assert_eq!(first.hear(), "second real", "{r:?}");
+    }
+}
+
+/// Many starts at once wait for a callback that takes its time. Each is heard once and gets its answer.
+#[test]
+fn many_starts_at_once_are_each_heard_once() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        first.say("slow");
+        assert_eq!(first.hear(), "slow");
+        let callers: Vec<_> = (0..40)
+            .map(|n| {
+                let dir = dir.0.clone();
+                std::thread::spawn(move || app_lock(&dir, &[format!("{n:02}")], LONG, |_| true))
+            })
+            .collect();
+        for (n, c) in callers.into_iter().enumerate() {
+            let got = c.join().expect("caller").expect("caller");
+            assert!(matches!(got, AppLock::HandedOver), "{r:?}, {n}: {got:?}");
+        }
+        // Whatever was heard comes before the answer to this.
+        first.say("take");
+        let mut heard: Vec<_> = std::iter::from_fn(|| Some(first.hear()))
+            .take_while(|l| l != "take")
+            .collect();
+        heard.sort();
+        let all: Vec<_> = (0..40).map(|n| format!("second {n:02}")).collect();
+        assert_eq!(heard, all, "{r:?}");
+    }
+}
+
+/// `Debug` output ends up in logs, which more people can read than the address file.
+#[test]
+fn debug_output_has_no_token() {
+    let dir = Dir::new();
+    let got = app_lock(&dir.0, &[], LONG, |_| true).expect("first");
+    let text = std::fs::read_to_string(dir.0.join(APP_ENDPOINT)).expect("endpoint");
+    let to: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let AppLock::Primary(guard) = &got else {
+        panic!("{got:?}")
+    };
+    let shown = format!("{got:?} {got:#?} {guard:?} {guard:#?}");
+    assert!(shown.contains(APP_ENDPOINT), "{shown}");
+    for token in ["hello", "key"] {
+        let token = to[token].as_str().expect("token");
+        assert!(!shown.contains(token), "{shown}");
+    }
+}
+
+/// A holder that was killed while it wrote its address leaves a temporary file. The next one deletes it, and nothing else.
+#[test]
+fn the_next_holder_deletes_old_temporary_addresses() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let old = ["1.tmp", "1.0123abcd.tmp"].map(|e| format!("{APP_ENDPOINT}.{e}"));
+        let kept = ["lucid-app.other.1.tmp", "lucid-app.endpoint.txt"];
+        for name in old.iter().map(String::as_str).chain(kept) {
+            std::fs::write(dir.0.join(name), "x").expect("write");
+        }
+        let (_first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        for name in old {
+            assert!(!dir.0.join(&name).exists(), "{r:?} left {name}");
+        }
+        for name in kept {
+            assert!(dir.0.join(name).exists(), "{r:?} deleted {name}");
+        }
     }
 }
 

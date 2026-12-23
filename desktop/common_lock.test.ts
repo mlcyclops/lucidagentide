@@ -9,6 +9,7 @@ import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:chil
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { APP_ENDPOINT, APP_LOCK, appLock, groupLock, tryFileLock } from "./common_lock.ts";
 
@@ -127,3 +128,26 @@ test("a clock that is set back does not make the wait longer", async () => {
   expect(performance.now() - start).toBeLessThan(5_000);
   lock!.release();
 });
+
+for (const answers of [false, true]) {
+  test(`the same for the app lock, with a holder that ${answers ? "greets and then says nothing" : "is not reachable"}`, async () => {
+    const dir = tempDir(), now = Date.now;
+    const lock = (await tryFileLock(join(dir, APP_LOCK)))!;
+    let heard = "";
+    const holder = createServer((s) => { s.on("data", (d) => { heard += d; }); s.on("error", () => { /* the caller left */ }); s.write("h\n"); });
+    if (answers) {
+      await new Promise<void>((ok) => holder.listen(0, "127.0.0.1", ok));
+      const { port } = holder.address() as { port: number };
+      writeFileSync(join(dir, APP_ENDPOINT), JSON.stringify({ v: 1, port, hello: "h", key: "k" }));
+    }
+    const start = performance.now();
+    try {
+      const second = appLock(dir, ["x"], () => true, 200);
+      Date.now = () => now() - 10_000;
+      expect((await second).kind).toBe("held");
+    } finally { Date.now = now; holder.close(); }
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(heard).toBe(answers ? 'k\n{"argv":["x"]}\n' : "");
+    lock.release();
+  }, 30_000);
+}

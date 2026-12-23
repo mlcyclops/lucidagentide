@@ -12,6 +12,7 @@
 //! - Never delete a lock file: a second file under the same name is a second lock.
 //! - Never open a held lock file elsewhere in the holding process.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -33,7 +34,8 @@ const ANSWER: Duration = Duration::from_secs(1);
 const MESSAGE_MAX: usize = 64 * 1024;
 /// Largest address file worth reading; ours has about 170 bytes.
 const ENDPOINT_MAX: u64 = 4096;
-/// Connections answered side by side. One more closes the oldest, so silent ones cannot shut out a real launch.
+/// Connections that may be open without having shown the key. One more closes the oldest of them. A launch that has shown
+/// the key does not count and is never closed for this: it would send its arguments again.
 const CALLERS_MAX: usize = 32;
 
 /// A held lock on a file; dropping it, or the end of the process, releases it.
@@ -76,12 +78,18 @@ impl FileLock {
             .truncate(false)
             .mode(0o600)
             .open(path)?;
+        let m = file.metadata()?;
+        if !m.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the lock file is not a regular file",
+            ));
+        }
         match fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
             Err(Errno::AGAIN | Errno::ACCESS) => return Ok(None),
             Err(e) => return Err(e.into()),
         }
-        let m = file.metadata()?;
         let id = (m.dev(), m.ino());
         held.push(id);
         Ok(Some(Self {
@@ -217,21 +225,36 @@ impl AppGuard {
     }
 }
 
+struct Caller {
+    id: u64,
+    stream: Arc<TcpStream>,
+    /// It has shown the key.
+    known: bool,
+}
+
 /// The open connections, and whether the holder has let go.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Callers {
     stopped: bool,
     next_id: u64,
-    open: Vec<(u64, Arc<TcpStream>)>,
+    open: Vec<Caller>,
 }
 
-#[derive(Debug)]
 struct Serving {
     endpoint: PathBuf,
     /// What we wrote there.
     text: String,
     addr: SocketAddr,
     callers: Arc<Mutex<Callers>>,
+}
+
+/// Without the tokens: they must not get into a log.
+impl fmt::Debug for Serving {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Serving")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for Serving {
@@ -242,8 +265,8 @@ impl Drop for Serving {
         }
         let mut callers = lock(&self.callers);
         callers.stopped = true;
-        for (_, s) in callers.open.drain(..) {
-            let _ = s.shutdown(Shutdown::Both);
+        for c in callers.open.drain(..) {
+            let _ = c.stream.shutdown(Shutdown::Both);
         }
         drop(callers);
         // Wakes the listening thread, which then ends.
@@ -259,8 +282,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Become the one app of `data_dir`, or hand `argv` to the one that is running.
 ///
 /// `on_second` gets the arguments of later launches, one at a time on a background thread, and returns whether it took
-/// them. On false (still starting, already quitting) or a panic the later launch gets no answer and tries again until
-/// its time is up, so it takes over if this process ends meanwhile.
+/// them. It only puts them in a queue and returns at once: a launch whose time runs out while it waits gets
+/// [`AppLock::Held`] although its arguments are still used. On false (still starting, already quitting) or a panic the
+/// later launch gets no answer and tries again until its time is up, so it takes over if this process ends meanwhile.
 ///
 /// # Errors
 /// The folder or the lock file cannot be used, or another app holds the lock and `argv` is too long to hand over.
@@ -323,6 +347,7 @@ fn serve<F: Fn(Vec<String>) -> bool + Send + 'static>(
 ) -> io::Result<Serving> {
     // What a crashed holder left. If it cannot go, publishing fails too or replaces it.
     let _ = std::fs::remove_file(&endpoint);
+    remove_old_temp_files(&endpoint);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let addr = listener.local_addr()?;
     let (hello, key) = (token()?, token()?);
@@ -344,6 +369,24 @@ fn serve<F: Fn(Vec<String>) -> bool + Send + 'static>(
     };
     crate::atomic_file::write_atomic(&serving.endpoint, serving.text.as_bytes())?;
     Ok(serving)
+}
+
+/// Deletes what holders that were killed while they wrote their address left behind. Only the holder of the lock writes
+/// such files, so none of them is in use.
+fn remove_old_temp_files(endpoint: &Path) {
+    let Some(files) = endpoint.parent().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let name = name.as_encoded_bytes();
+        if name
+            .strip_prefix(APP_ENDPOINT.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b".") && rest.ends_with(b".tmp"))
+        {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 /// What the threads that answer share.
@@ -370,28 +413,39 @@ fn listen<F: Fn(Vec<String>) -> bool + Send + 'static>(
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        if callers.open.len() >= CALLERS_MAX {
-            let (_, oldest) = callers.open.remove(0);
-            let _ = oldest.shutdown(Shutdown::Both);
+        if callers.open.iter().filter(|c| !c.known).count() >= CALLERS_MAX
+            && let Some(oldest) = callers.open.iter().position(|c| !c.known)
+        {
+            let _ = callers.open.remove(oldest).stream.shutdown(Shutdown::Both);
         }
         let id = callers.next_id;
         callers.next_id += 1;
-        callers.open.push((id, Arc::clone(&s)));
+        callers.open.push(Caller {
+            id,
+            stream: Arc::clone(&s),
+            known: false,
+        });
         drop(callers);
         let on_thread = Arc::clone(holder);
         let started = std::thread::Builder::new().spawn(move || {
-            answer(&s, &on_thread);
-            lock(&on_thread.callers).open.retain(|(i, _)| *i != id);
+            answer(&s, id, &on_thread);
+            lock(&on_thread.callers).open.retain(|c| c.id != id);
         });
         if started.is_err() {
-            lock(&holder.callers).open.retain(|(i, _)| *i != id);
+            lock(&holder.callers).open.retain(|c| c.id != id);
         }
     }
 }
 
 /// Takes one launch's arguments and says `ok`, unless they were refused or the holder has let go.
-fn answer<F: Fn(Vec<String>) -> bool>(mut s: &TcpStream, holder: &Holder<F>) {
-    let Ok(argv) = receive(s, &holder.hello, &holder.key) else {
+fn answer<F: Fn(Vec<String>) -> bool>(mut s: &TcpStream, id: u64, holder: &Holder<F>) {
+    // False once the limit or the release has closed it: then nothing it sent counts, and it tries again.
+    let admit = || {
+        let mut callers = lock(&holder.callers);
+        let caller = callers.open.iter_mut().find(|c| c.id == id);
+        caller.map(|c| c.known = true).is_some()
+    };
+    let Ok(argv) = receive(s, &holder.hello, &holder.key, admit) else {
         return;
     };
     let on_second = lock(&holder.on_second);
@@ -407,14 +461,19 @@ fn answer<F: Fn(Vec<String>) -> bool>(mut s: &TcpStream, holder: &Holder<F>) {
     }
 }
 
-/// The holder's half of a handover.
-fn receive(mut s: &TcpStream, hello: &str, key: &str) -> io::Result<Vec<String>> {
+/// The holder's half of a handover. `admit` is asked once the caller has shown the key.
+fn receive(
+    mut s: &TcpStream,
+    hello: &str,
+    key: &str,
+    admit: impl FnOnce() -> bool,
+) -> io::Result<Vec<String>> {
     let deadline = Instant::now() + ANSWER;
     s.set_write_timeout(Some(ANSWER))?;
     s.write_all(format!("{hello}\n").as_bytes())?;
     let mut buf = Vec::new();
     let sent_key = read_line(s, &mut buf, key.len(), deadline)?;
-    if !same(&sent_key, key.as_bytes()) {
+    if !same(&sent_key, key.as_bytes()) || !admit() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let message = read_line(s, &mut buf, MESSAGE_MAX, deadline)?;

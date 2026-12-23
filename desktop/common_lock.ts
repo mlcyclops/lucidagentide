@@ -15,10 +15,10 @@
 //
 // Runs under Bun, Node and Electron: no Bun globals here.
 
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 export const APP_LOCK = "lucid-app.lock";
 /** Where the holder of the app lock listens: `{"v":1,"port":..,"hello":..,"key":..}`. Only means something while the lock is held. */
@@ -86,7 +86,9 @@ export async function groupLock(folder: string, group: string, waitMs: number): 
 
 /** Become the one app of `dataDir`, or hand `argv` to the one that is running. `onSecond` gets the arguments of later
  *  launches and returns whether it took them. On false (still starting, already quitting) or a throw the later launch gets
- *  no answer and tries again until its time is up, so it takes over if this process ends meanwhile. */
+ *  no answer and tries again until its time is up, so it takes over if this process ends meanwhile. `onSecond` only puts
+ *  the arguments in a queue and returns at once: a launch whose time runs out while it waits gets "held" although its
+ *  arguments are still used. */
 export async function appLock(dataDir: string, argv: string[], onSecond: (argv: string[]) => boolean, waitMs = 5000): Promise<AppLock> {
   // A lone surrogate is not valid JSON for the Rust side.
   const message = JSON.stringify({ argv: argv.map((a) => a.toWellFormed()) });
@@ -162,6 +164,7 @@ async function publish(endpoint: string, text: string): Promise<void> {
   const tmp = `${endpoint}.${process.pid}.tmp`;
   try {
     try { rmSync(endpoint, { force: true }); } catch { /* what a crashed holder left; the rename replaces it or fails */ }
+    removeOldTempFiles(endpoint);
     writeFileSync(tmp, text, { mode: 0o600 });
     for (let left = 9; ; left--) {
       try { return renameSync(tmp, endpoint); } catch (e) {
@@ -171,6 +174,15 @@ async function publish(endpoint: string, text: string): Promise<void> {
       await new Promise((r) => setTimeout(r, 15));
     }
   } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
+
+/** Deletes what holders that were killed while they wrote their address left behind. Only the holder of the lock writes
+ *  such files, so none of them is in use. */
+function removeOldTempFiles(endpoint: string): void {
+  const dir = dirname(endpoint);
+  try {
+    for (const f of readdirSync(dir)) if (f.startsWith(`${basename(endpoint)}.`) && f.endsWith(".tmp")) rmSync(join(dir, f), { force: true });
+  } catch { /* they do no harm */ }
 }
 
 /** The address file, or null when it is missing or not a small regular file. Never waits, whatever lies there. */

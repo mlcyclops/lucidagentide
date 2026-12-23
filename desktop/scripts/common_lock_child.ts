@@ -5,7 +5,7 @@
 // native/crates/lucid-base/tests/common_lock.rs (whose Rust child speaks the same lines).
 // Arguments: app|group <dir> <waitMs> <argument or group name>.
 // It says @@ready, starts on "go", says the outcome, releases on "release" and ends when stdin closes. "take" (the start
-// value), "refuse" and "throw" set what it does with the arguments of later launches.
+// value), "slow" (take after 20 ms), "refuse" and "throw" set what it does with the arguments of later launches.
 
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -19,8 +19,9 @@ let then = "take";
 
 function onSecond(argv: string[]): boolean {
   if (then === "throw") throw new Error("asked to");
-  say(`${then === "take" ? "second" : "refused"} ${argv.join(" ")}`);
-  return then === "take";
+  if (then === "slow") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  say(`${then === "refuse" ? "refused" : "second"} ${argv.join(" ")}`);
+  return then !== "refuse";
 }
 
 async function take(): Promise<string> {
@@ -38,7 +39,7 @@ createInterface({ input: process.stdin })
   .on("line", (line) => {
     if (line === "go") take().then(say, (e) => say(`error ${e}`));
     if (line === "release") { release(); say("released"); }
-    if (["take", "refuse", "throw"].includes(line)) { then = line; say(line); }
+    if (["take", "slow", "refuse", "throw"].includes(line)) { then = line; say(line); }
   })
   .on("close", () => process.exit(0));
 // Load SQLite before "ready", so that two processes told to go at once really try at once.
