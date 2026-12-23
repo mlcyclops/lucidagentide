@@ -75,9 +75,8 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
 - Not ported (ADR-R001 amendment 1, rule d): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
   They decide trust and whether a skill may be enabled; the UI reads `trust` and `enableable`
   per skill from `/api/skills` instead. A missing or non-boolean `enableable` means not
-  enableable. Engine follow-up: `listSkills()` in `desktop/skills_data.ts` must add
-  `enableable: trustEnableable(trust)` to each row; until it does, every discovered skill shows
-  locked in the Rust UI. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
+  enableable. `listSkills()` in `desktop/skills_data.ts` sends `trustEnableable(trust)` on each
+  row. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
 - `bundled.rs` and the generated `bundled_table.rs`: `INSTALLED_SKILLS`, `installedSkills`,
   `taskProforma`. Regenerate with `bun native/fixtures/lucid-ui/skills_plugins/gen.ts` after
   editing skills.ts; the golden test fails until you do.

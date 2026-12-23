@@ -764,7 +764,7 @@ impl Client {
             .map_err(ApiError::from_reqwest)?;
         let status = res.status().as_u16();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let r: Authz = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let r: Authz = lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         if r.ok == Some(true) {
             Ok(())
         } else {
@@ -919,7 +919,7 @@ impl Client {
 pub type CollabP2PConfigReply = Value;
 
 fn parse_frame(line: &[u8]) -> Option<CollabGuestFrame> {
-    let v: Value = crate::json::from_slice(line.trim_ascii()).ok()?;
+    let v: Value = lucid_base::json::from_slice(line.trim_ascii()).ok()?;
     if v.get("type").and_then(Value::as_str) == Some("ping") {
         return None;
     }

@@ -603,7 +603,7 @@ fn ask_line(
     on_phase: &mut impl FnMut(&str, Option<&str>),
     reply: &mut Option<AskReply>,
 ) {
-    let Ok(mut v) = crate::json::from_slice::<Value>(line) else {
+    let Ok(mut v) = lucid_base::json::from_slice::<Value>(line) else {
         return;
     };
     match v.get("type").and_then(Value::as_str) {
@@ -669,7 +669,8 @@ impl Client {
             return Ok(None);
         }
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let envelope: ListEnvelope = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let envelope: ListEnvelope =
+            lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         let list = |sessions| SessionList {
             sessions,
             ingest: Vec::new(),
@@ -1023,7 +1024,7 @@ impl Client {
             let Ok(bytes) = res.bytes().await else {
                 return Ok(None);
             };
-            return Ok(crate::json::from_slice::<Envelope>(&bytes)
+            return Ok(lucid_base::json::from_slice::<Envelope>(&bytes)
                 .ok()
                 .and_then(|e| e.data));
         }
@@ -1097,7 +1098,7 @@ fn classify_switch(status: u16, body: &[u8]) -> SessionSwitch {
             SessionSwitch::Failed
         };
     }
-    let r: SwitchRefusal = crate::json::from_slice(body).unwrap_or(SwitchRefusal {
+    let r: SwitchRefusal = lucid_base::json::from_slice(body).unwrap_or(SwitchRefusal {
         busy: None,
         session_id: None,
         held_by: None,

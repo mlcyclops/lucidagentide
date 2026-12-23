@@ -82,9 +82,9 @@ Ported with their `*.test.ts` cases; golden JSON from bun scripts under
 `native/fixtures/lucid-ui/chat/gen_*.ts`, which import the real TS module. Quirks the TS has are
 kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-text label models
 (egui draws text, nothing to escape). JS `toFixed` rounding (ties up) and UTF-16 lengths are
-emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
-and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
-and delete the copy.
+emulated where the TS output depends on them: `to_fixed` is `lucid_base::number::to_fixed`.
+`jsnum.rs` copies the private `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit
+candidate: make it pub there and delete the copy.
 
 ## PR 6: views
 

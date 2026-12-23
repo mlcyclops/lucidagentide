@@ -2375,7 +2375,9 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "url",
 ]
 
@@ -2405,6 +2407,7 @@ name = "lucid-jobs"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "lucid-base",
  "serde_json",
 ]
 
@@ -2412,6 +2415,7 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde",
  "serde_json",
  "url",
