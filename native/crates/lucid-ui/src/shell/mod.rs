@@ -170,6 +170,8 @@ pub struct Shell {
     prompt: Option<AreaId>,
     /// Navigation of the last frame, to see which surface opened.
     last_nav: Nav,
+    /// What had the focus when the overlay opened; it gets it back.
+    opener: Option<Id>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     frame: frame::Frame,
@@ -199,6 +201,7 @@ impl Shell {
             floating: None,
             prompt: None,
             last_nav: Nav::default(),
+            opener: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             frame: frame::Frame::default(),
@@ -357,6 +360,8 @@ impl Shell {
         }
         self.frame.load(self.prefs.as_ref());
         let mut window = ui.max_rect();
+        // Before a dialog that opens in this frame takes it.
+        let focused = ui.memory(egui::Memory::focused);
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(palette, time);
@@ -432,7 +437,7 @@ impl Shell {
         avoid.extend(self.float_ui(ui, palette, whole));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
-        self.frame_end(ui, palette);
+        self.frame_end(ui, palette, focused);
         screen::publish(
             ui.ctx(),
             screen::Layout {
@@ -556,8 +561,8 @@ impl Shell {
         self.mounts.drive_recovery(ui, &ctx, now_ms);
     }
 
-    /// After every area drew: acts on what they asked for.
-    fn frame_end(&mut self, ui: &Ui, palette: &'static Palette) {
+    /// After every area drew: acts on what they asked for. `focused` had the focus before.
+    fn frame_end(&mut self, ui: &Ui, palette: &'static Palette, focused: Option<Id>) {
         // An event raised off a reply must not wait for the next input.
         if self.requests.needs_frame() {
             ui.ctx().request_repaint();
@@ -570,6 +575,9 @@ impl Shell {
         }
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
         if self.nav != self.last_nav {
+            if self.last_nav.overlay().is_none() && self.nav.overlay().is_some() {
+                self.opener = focused;
+            }
             // A side panel gives the chat the sidebar's room (`toggleSidebar(true)`).
             if self.nav.main() != self.last_nav.main() && form(self.nav.main()) == Form::Side {
                 self.frame.show_sidebar(false, self.prefs.as_ref());
@@ -581,6 +589,15 @@ impl Shell {
                 self.areas[slot(AreaId::Ide)].on_event(&ShellEvent::RightSurfaceOpened, &ctx);
                 ui.ctx().request_repaint();
             }
+        }
+        // egui lets nothing under a dialog keep the focus until the frame after it closed.
+        if self.nav.overlay().is_none()
+            && ui.memory(egui::Memory::top_modal_layer).is_none()
+            && let Some(id) = self.opener.take()
+        {
+            ui.memory_mut(|m| m.request_focus(id));
+        } else if self.opener.is_some() && self.nav.overlay().is_none() {
+            ui.ctx().request_repaint();
         }
         for key in self.requests.take_dismissed() {
             self.toasts.dismiss_key(key);

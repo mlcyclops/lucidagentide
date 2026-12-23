@@ -51,7 +51,8 @@ impl ChatArea {
                 "bolt",
                 "LUCID Fleet - hub and agents|Your agents around the Main hub.",
             ) {
-                ctx.open(AreaId::Orbit);
+                // ponytail: the Orbit map once it is ported; the Fleet panel holds the same agents.
+                ctx.open(AreaId::Fleet);
             }
             let t = timeline::toggle_button(ui);
             if t.clicked() {

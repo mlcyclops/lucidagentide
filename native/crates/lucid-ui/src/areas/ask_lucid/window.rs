@@ -6,7 +6,7 @@
 //! buttons, resize handles, header drag with the snap preview, Alt+Arrow keys, the minimized pill
 //! with its unread dot and working state, the header figure, and the warm-up call on open.
 //!
-//! The shell floats it over the window ([`float_rect`], [`float`]). Drawn as an area ([`show`]) the
+//! The shell floats it over the window (`float_rect`, `float`). Drawn as an area (`show`) the
 //! area's own rect stands in for the window viewport and a strip at its top for the title bar.
 
 use std::time::Duration;
