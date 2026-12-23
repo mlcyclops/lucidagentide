@@ -6,6 +6,7 @@
 
 use crate::js;
 use crate::loop_report::{LoopMetrics, LoopOutcome, stall_signature};
+use lucid_base::number::to_fixed;
 use lucid_policy::json::Value;
 use std::collections::HashMap;
 use std::fmt;
@@ -334,10 +335,7 @@ pub fn summarize_run_stats(s: &RunStats) -> String {
     let iters = if s.avg_iters_to_succeed == 0.0 || s.avg_iters_to_succeed.is_nan() {
         String::new()
     } else {
-        format!(
-            " · ~{} iters to win",
-            js::to_fixed(s.avg_iters_to_succeed, 1)
-        )
+        format!(" · ~{} iters to win", to_fixed(s.avg_iters_to_succeed, 1))
     };
     format!(
         "{} run{} · {}% met{iters}",

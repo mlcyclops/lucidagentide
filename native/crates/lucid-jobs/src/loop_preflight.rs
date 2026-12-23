@@ -7,6 +7,7 @@
 use crate::js;
 use crate::loop_report::md_cell;
 use crate::loop_runlog::LoopRunRecord;
+use lucid_base::number::to_fixed;
 use lucid_policy::json::Value;
 use std::collections::HashSet;
 use std::fmt;
@@ -295,7 +296,7 @@ fn prior_line(r: &LoopRunRecord) -> String {
         other => other,
     };
     let spend = if r.has_spend {
-        format!(" · ${}", js::to_fixed(r.spend_usd, 2))
+        format!(" · ${}", to_fixed(r.spend_usd, 2))
     } else {
         String::new()
     };
@@ -420,10 +421,9 @@ pub fn render_loop_design(
         ("Scope", or(&spec.scope, "workspace")),
         (
             "Budget cap",
-            spec.budget_usd.filter(|&b| b > 0.0).map_or_else(
-                || "_none_".to_owned(),
-                |b| format!("${}", js::to_fixed(b, 2)),
-            ),
+            spec.budget_usd
+                .filter(|&b| b > 0.0)
+                .map_or_else(|| "_none_".to_owned(), |b| format!("${}", to_fixed(b, 2))),
         ),
         (
             "Max iterations",

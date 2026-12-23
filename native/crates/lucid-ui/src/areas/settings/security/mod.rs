@@ -80,21 +80,6 @@ pub fn js_round(x: f64) -> f64 {
     if x - f >= 0.5 { f + 1.0 } else { f }
 }
 
-/// `Number.prototype.toFixed(digits)`: ties round up like JavaScript, not to even.
-pub fn to_fixed(x: f64, digits: usize) -> String {
-    // The extra digits make an exact decimal tie visible as a trailing 5 followed by zeros.
-    let wide = format!("{x:.*}", digits + 20);
-    let (head, tail) = wide.split_at(wide.len() - 20);
-    let up = tail.starts_with('5') && tail[1..].bytes().all(|b| b == b'0') && x >= 0.0;
-    if !up {
-        return format!("{x:.digits$}");
-    }
-    // Ties: step one unit in the last kept place away from zero.
-    let unit = 10f64.powi(-i32::try_from(digits).unwrap_or(0));
-    let head_v: f64 = head.parse().unwrap_or(x);
-    format!("{:.digits$}", head_v + unit)
-}
-
 /// A number the way JavaScript's `String(n)` writes it for the values these panels show.
 pub fn js_num(x: f64) -> String {
     if x == 0.0 {
@@ -130,15 +115,11 @@ pub(crate) fn has_any(hay_lower: &str, needles: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{js_round, to_fixed};
+    use super::js_round;
 
     #[test]
     fn rounding_matches_javascript() {
         assert_eq!(js_round(2.5), 3.0);
         assert_eq!(js_round(-2.5), -2.0);
-        assert_eq!(to_fixed(0.25, 1), "0.3");
-        assert_eq!(to_fixed(1.25, 1), "1.3");
-        assert_eq!(to_fixed(1.005, 2), "1.00");
-        assert_eq!(to_fixed(84.0, 1), "84.0");
     }
 }

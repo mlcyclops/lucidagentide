@@ -101,6 +101,7 @@ pub struct AttachKindInfo {
 
 use AttachExtract::{Docx, Image as ImgX, Pdf as PdfX, Pptx, Utf8, Xlsx};
 use AttachKind as K;
+use lucid_base::number::to_fixed;
 
 static EXT: &[(&str, AttachKind, &str, AttachExtract)] = &[
     ("pdf", K::Pdf, "PDF document", PdfX),
@@ -258,21 +259,6 @@ pub fn attach_kind_of(name: &str) -> AttachKindInfo {
 pub fn attach_refusal(name: &str) -> Option<&'static str> {
     let ext = attach_ext(name);
     REFUSED.iter().find(|e| e.0 == ext).map(|e| e.1)
-}
-
-/// JS `Number.prototype.toFixed` for `x >= 1`: exact decimal ties round up, not half-even.
-fn to_fixed(x: f64, digits: usize) -> String {
-    // x >= 1 has at most 52 fractional bits, so 60 decimals print its exact value.
-    let exact = format!("{x:.60}");
-    let frac = exact.split_once('.').map_or("", |(_, f)| f);
-    let tie = frac.as_bytes()[digits] == b'5' && frac[digits + 1..].bytes().all(|b| b == b'0');
-    // One ulp up is never a tie and cannot cross another rounding boundary.
-    let x = if tie {
-        f64::from_bits(x.to_bits() + 1)
-    } else {
-        x
-    };
-    format!("{x:.digits$}")
 }
 
 /// JS number to string for `0 <= n < 1024`.
