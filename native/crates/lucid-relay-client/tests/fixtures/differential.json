@@ -107318,5 +107318,4335 @@
         }
       ]
     }
+  ],
+  "pwa_history": [
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 5,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 7,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 8,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 0
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "thinking",
+          "seq": 9,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 10,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 11,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 0
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 13,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 14,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 15,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 16,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "note",
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 18,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 19,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 20,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 21,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 22,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 23,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 24,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 25,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 0
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        "text",
+        {
+          "kind": "fleet-lanes",
+          "seq": 27,
+          "lanes": []
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 0
+            },
+            "newText": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 28,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 30,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        }
+      ],
+      "since": 2.5,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "user",
+          "seq": 1,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 0
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 5,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 7,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 8,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": -1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 5
+            },
+            "newText": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        }
+      ],
+      "since": -1,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": 8,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "processes",
+          "seq": 1
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 0
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        }
+      ],
+      "since": 0,
+      "posture": {
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        }
+      ],
+      "since": -1,
+      "posture": {},
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 2,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 5,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 5
+            },
+            "newText": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "preview",
+          "seq": 7,
+          "image": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 8,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 10,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 11,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 5
+            },
+            "newText": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 13,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 14,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 5
+            },
+            "newText": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 15,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 16,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "fleet-lanes",
+          "seq": 17,
+          "lanes": []
+        },
+        {
+          "kind": "thinking",
+          "seq": 18,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 19,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 5
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 21,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 22,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 23,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 24,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "answer",
+          "seq": 25,
+          "text": {
+            "rep": "x",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 26,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 27,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        [
+          1
+        ],
+        {
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        }
+      ],
+      "since": 35,
+      "posture": {},
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": -1,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "thinking",
+          "seq": 2,
+          "text": {
+            "rep": "😀",
+            "n": 200
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 200
+          },
+          "streaming": false
+        }
+      ],
+      "since": 3,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:1546d0e28262519f14c67daa5bdf1c0ce4260bd93ac1e5e7e7a4cbb8bac48e8f"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "😀",
+            "n": 200
+          }
+        }
+      ],
+      "since": 8,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:3f7b9dcd20707cd1c38d2858387002e62c5048fd4d81116295e7b59785a0602c"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 5
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":1,\"savedAt\":1700000000000,\"items\":[{\"code\":{\"path\":\"p.ts\",\"oldText\":\"😀😀😀😀😀\",\"newText\":\"😀😀😀😀😀\"},\"kind\":\"tool\",\"seq\":1,\"name\":\"edit\",\"detail\":\"f\",\"ok\":true,\"elapsedMs\":1.5}]}"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 5,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        }
+      ],
+      "since": 9,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "answer",
+          "seq": 1,
+          "text": {
+            "rep": "é",
+            "n": 200
+          },
+          "streaming": false
+        }
+      ],
+      "since": 0,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [],
+      "since": -1,
+      "posture": {
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 2,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 4,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 5,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 0
+            },
+            "newText": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "answer",
+          "seq": 7,
+          "text": {
+            "rep": "é",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 8,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 10,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 11,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "note",
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 13,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "tool",
+          "seq": 15,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "fleet-lanes",
+          "seq": 16,
+          "lanes": []
+        },
+        {
+          "kind": "answer",
+          "seq": 17,
+          "text": {
+            "rep": "x",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 18,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 19,
+          "text": {
+            "rep": "x",
+            "n": 0
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 0
+            },
+            "newText": {
+              "rep": "x",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 21,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 22,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 23,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 24,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 25,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 26,
+          "text": {
+            "rep": "😀",
+            "n": 0
+          },
+          "streaming": false
+        },
+        {
+          "kind": "user",
+          "seq": 27,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 28,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 0
+            },
+            "newText": {
+              "rep": "é",
+              "n": 0
+            }
+          },
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 0
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": 28,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 200
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "note",
+          "text": {
+            "rep": "x",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "preview",
+          "seq": 7,
+          "image": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        [
+          1
+        ],
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 10,
+          "text": {
+            "rep": "x",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 11,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 13,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 14,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 15,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        [
+          1
+        ],
+        {
+          "kind": "fleet-lanes",
+          "seq": 17,
+          "lanes": []
+        },
+        {
+          "kind": "tool",
+          "seq": 18,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 19,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 21,
+          "text": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 22,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 23,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 200
+            },
+            "newText": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "kind": "tool",
+          "seq": 24,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 25,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 26,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "processes",
+          "seq": 27
+        },
+        {
+          "kind": "tool",
+          "seq": 28,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": 28,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "é",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 200
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "answer",
+          "seq": 5,
+          "text": {
+            "rep": "x",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "user",
+          "seq": 6,
+          "text": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 7,
+          "text": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 8,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 10,
+          "text": {
+            "rep": "😀",
+            "n": 200
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 11,
+          "text": {
+            "rep": "é",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 13,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 14,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 15,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 16,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 17,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 18,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 200
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "kind": "tool",
+          "seq": 19,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 21,
+          "text": {
+            "rep": "x",
+            "n": 200
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 22,
+          "text": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 23,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 24,
+          "text": {
+            "rep": "x",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "answer",
+          "seq": 25,
+          "text": {
+            "rep": "x",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "answer",
+          "seq": 27,
+          "text": {
+            "rep": "é",
+            "n": 200
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 28,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        }
+      ],
+      "since": -1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [],
+      "since": -1,
+      "posture": {
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 200
+            },
+            "newText": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "😀",
+            "n": 200
+          }
+        },
+        {
+          "kind": "preview",
+          "seq": 4,
+          "image": {
+            "rep": "x",
+            "n": 200
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 5,
+          "text": {
+            "rep": "é",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 7,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 200
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "user",
+          "seq": 8,
+          "text": {
+            "rep": "😀",
+            "n": 200
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 200
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": 0,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 200
+            },
+            "patch": "p"
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": "{\"v\":1,\"roomId\":\"r\\\"oom\\\\\",\"since\":1,\"savedAt\":1700000000000,\"items\":[{\"kind\":\"tool\",\"seq\":1,\"name\":\"edit\",\"detail\":\"f\",\"code\":{\"content\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"patch\":\"p\"}}]}"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 2,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        }
+      ],
+      "since": -1,
+      "posture": {},
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        [
+          1
+        ],
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "thinking",
+          "seq": 4,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 5,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 7,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 8,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 9,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        }
+      ],
+      "since": 0,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": {
+            "rep": "é",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "preview",
+          "seq": 3,
+          "image": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "processes",
+          "seq": 4
+        },
+        "text",
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 5
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 7,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        [
+          1
+        ],
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 10,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "fleet-lanes",
+          "seq": 11,
+          "lanes": []
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 5
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 13,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 14,
+          "text": {
+            "rep": "x",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "user",
+          "seq": 15,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 16,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 17,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 18,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 19,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "note",
+          "seq": "1",
+          "text": "s"
+        },
+        {
+          "kind": "thinking",
+          "seq": 21,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 22,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 23,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 24,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 25,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "processes",
+          "seq": 26
+        },
+        {
+          "kind": "user",
+          "seq": 27,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 28,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        "text",
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        }
+      ],
+      "since": 28,
+      "posture": {},
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "answer",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 5
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "processes",
+          "seq": 3
+        },
+        {
+          "kind": "answer",
+          "seq": 4,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "answer",
+          "seq": 5,
+          "text": {
+            "rep": "x",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 6,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 7,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "preview",
+          "seq": 8,
+          "image": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 9,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 10,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "tool",
+          "seq": 11,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 12,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 13,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "processes",
+          "seq": 14
+        },
+        {
+          "kind": "user",
+          "seq": 15,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 16,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 17,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 18,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 5
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "processes",
+          "seq": 19
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 5
+            },
+            "newText": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 21,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 22,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 5
+            },
+            "newText": {
+              "rep": "x",
+              "n": 5
+            }
+          },
+          "kind": "tool",
+          "seq": 23,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "user",
+          "seq": 24,
+          "text": {
+            "rep": "x",
+            "n": 5
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 25,
+          "text": {
+            "rep": "é",
+            "n": 5
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 26,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 5
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "thinking",
+          "seq": 27,
+          "text": {
+            "rep": "é",
+            "n": 5
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 28,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 29,
+          "text": {
+            "rep": "😀",
+            "n": 5
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 30,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 5
+            },
+            "patch": "p"
+          }
+        }
+      ],
+      "since": 35,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [],
+      "since": -1,
+      "posture": {
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r\"oom\\",
+      "items": [
+        {
+          "kind": "fleet-lanes",
+          "seq": 1,
+          "lanes": []
+        }
+      ],
+      "since": 6,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 2,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 0
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "é",
+            "n": 0
+          }
+        }
+      ],
+      "since": 2.5,
+      "posture": null,
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "user",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 20000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 2,
+          "text": {
+            "rep": "é",
+            "n": 20000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 20000
+          },
+          "streaming": false
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:ed3db24b4a9827e50884a4b4e1a426641861e7b8fa6403b8aab4c9db3ef3f1fa"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 60000
+            },
+            "newText": {
+              "rep": "é",
+              "n": 60000
+            }
+          },
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "thinking",
+          "seq": 2,
+          "text": {
+            "rep": "x",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 60000
+          },
+          "streaming": false
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:37e278302054793ed497828ab7051287fdc3b775e55a1baae1ce9fcc7b47fed3"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 60000
+            },
+            "patch": "p"
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:f5ebea4d556363d8b1715288dd40051842c6a8e5d567c74ddaa5838f9edcbfc5"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [],
+      "since": 5,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 2,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "😀",
+              "n": 60000
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 60000
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 5,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "preview",
+          "seq": 6,
+          "image": {
+            "rep": "é",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 7,
+          "text": {
+            "rep": "é",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 8,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 60000
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 60000
+            },
+            "patch": "p"
+          }
+        },
+        "text",
+        {
+          "kind": "tool",
+          "seq": 11,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 60000
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "thinking",
+          "seq": 12,
+          "text": {
+            "rep": "x",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 13,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "thinking",
+          "seq": 14,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 15,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 60000
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 16,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 17,
+          "text": {
+            "rep": "é",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 60000
+            },
+            "newText": {
+              "rep": "x",
+              "n": 60000
+            }
+          },
+          "kind": "tool",
+          "seq": 18,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "answer",
+          "seq": 19,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 20,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "é",
+              "n": 60000
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 21,
+          "text": {
+            "rep": "x",
+            "n": 60000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "thinking",
+          "seq": 22,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 23,
+          "text": {
+            "rep": "😀",
+            "n": 60000
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 60000
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 60000
+            }
+          },
+          "kind": "tool",
+          "seq": 24,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        [
+          1
+        ],
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "😀",
+              "n": 60000
+            },
+            "newText": {
+              "rep": "😀",
+              "n": 60000
+            }
+          },
+          "kind": "tool",
+          "seq": 26,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 27,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 60000
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "note",
+          "text": {
+            "rep": "é",
+            "n": 60000
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "é",
+              "n": 60000
+            },
+            "newText": {
+              "rep": "é",
+              "n": 60000
+            }
+          },
+          "kind": "tool",
+          "seq": 29,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        [
+          1
+        ]
+      ],
+      "since": 30,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:e1149b05d3a1bf730211cc2fb6a4aac6b26e1908f6d232c62988b56ac0fc9273"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 20000
+            }
+          },
+          "add": 1,
+          "del": 0
+        }
+      ],
+      "since": 0,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "é",
+              "n": 200000
+            }
+          },
+          "add": 1,
+          "del": 0
+        },
+        {
+          "kind": "answer",
+          "seq": 2,
+          "text": {
+            "rep": "é",
+            "n": 200000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 3,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "😀",
+              "n": 200000
+            }
+          },
+          "add": 1,
+          "del": 0
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:12b4c33184a7e0cfd9e48c90e19091d3a8982a5b336685d895b27687fa1847b7"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [],
+      "since": -1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [],
+      "since": -2,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "thinking",
+          "seq": 1,
+          "text": {
+            "rep": "é",
+            "n": 200000
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:f9b53acdaa91550a383105dc951a8ee200b4d7f39e0acdbd1eab55f0b2a29db3"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "tool",
+          "seq": 1,
+          "name": "edit",
+          "detail": "f",
+          "code": {
+            "content": {
+              "rep": "x",
+              "n": 20000
+            },
+            "patch": "p"
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 2,
+          "text": {
+            "rep": "é",
+            "n": 20000
+          }
+        },
+        {
+          "kind": "thinking",
+          "seq": 3,
+          "text": {
+            "rep": "x",
+            "n": 20000
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 4,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 20000
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "kind": "user",
+          "seq": 5,
+          "text": {
+            "rep": "😀",
+            "n": 20000
+          }
+        },
+        {
+          "kind": "answer",
+          "seq": 6,
+          "text": {
+            "rep": "x",
+            "n": 20000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "tool",
+          "seq": 7,
+          "name": "edit",
+          "detail": {
+            "rep": "x",
+            "n": 20000
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        },
+        {
+          "code": {
+            "path": "p.ts",
+            "oldText": {
+              "rep": "x",
+              "n": 20000
+            },
+            "newText": {
+              "rep": "x",
+              "n": 20000
+            }
+          },
+          "kind": "tool",
+          "seq": 8,
+          "name": "edit",
+          "detail": "f",
+          "ok": true,
+          "elapsedMs": 1.5
+        },
+        {
+          "kind": "tool",
+          "seq": 9,
+          "name": "write",
+          "detail": "f",
+          "code": {
+            "path": "p.ts",
+            "content": {
+              "rep": "x",
+              "n": 20000
+            }
+          },
+          "add": 1,
+          "del": 0
+        }
+      ],
+      "since": -1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "room-abc",
+      "items": [
+        {
+          "kind": "answer",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 20000
+          },
+          "streaming": false
+        },
+        {
+          "kind": "thinking",
+          "seq": 2,
+          "text": {
+            "rep": "é",
+            "n": 20000
+          }
+        },
+        {
+          "kind": "tool",
+          "seq": 3,
+          "name": "edit",
+          "detail": {
+            "rep": "😀",
+            "n": 20000
+          },
+          "code": {
+            "path": "only.ts"
+          }
+        }
+      ],
+      "since": -1,
+      "posture": {
+        "cui": false,
+        "lockdown": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r",
+      "items": [
+        {
+          "kind": "note",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 1048477
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:e23111bcd61f4d81cb3effd357198e10704c58764719f2b9d5eb1dfe0ba4e8c8"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r",
+      "items": [
+        {
+          "kind": "note",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 1048478
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": "sha256:c2faea1efe22ee9206fd646d806ce0def693425c13fb69f0cdcf18c1ea1e67be"
+    },
+    {
+      "fn": "serialize",
+      "roomId": "r",
+      "items": [
+        {
+          "kind": "note",
+          "seq": 1,
+          "text": {
+            "rep": "x",
+            "n": 1048479
+          }
+        }
+      ],
+      "since": 1,
+      "posture": {
+        "cui": false
+      },
+      "now": 1700000000000,
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "null",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "[]",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "1",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{not",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":0,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":-1,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":\"3\",\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":1e400,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":2.5,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[],\"since\":2.5}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":2,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1.0,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":\"1\",\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"other\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"other\",\"since\":3,\"items\":[]}",
+      "roomId": "other",
+      "output": "{\"items\":[],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":{}}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":null}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"a\"},{\"kind\":\"user\",\"seq\":4,\"text\":\"late\"},{\"kind\":\"user\",\"seq\":3,\"text\":\"edge\"},{\"kind\":\"user\",\"seq\":1e400,\"text\":\"inf\"},{\"kind\":\"user\",\"seq\":-1e400,\"text\":\"neg\"}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"a\"},{\"kind\":\"user\",\"seq\":3,\"text\":\"edge\"}],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"a\",\"text\":2},{\"kind\":\"user\",\"seq\":1,\"text\":2,\"text\":\"b\"},{\"text\":\"c\",\"kind\":\"nope\",\"kind\":\"note\",\"seq\":0.5}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"b\"},{\"text\":\"c\",\"kind\":\"note\",\"seq\":0.5}],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"constructor\",\"seq\":1},{\"kind\":\"toString\",\"seq\":1},{\"kind\":7,\"seq\":1},{\"seq\":1},[],null,1,\"s\",{}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\"},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\",\"code\":null},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\",\"code\":[]},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\",\"code\":{\"path\":1}},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\",\"code\":{\"path\":\"p\",\"x\":[1.5,true,null]}},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\"},{\"kind\":\"tool\",\"seq\":1,\"detail\":\"d\"}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\"},{\"kind\":\"tool\",\"seq\":1,\"name\":\"n\",\"detail\":\"d\",\"code\":{\"path\":\"p\",\"x\":[1.5,true,null]}}],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"subagent\",\"seq\":1,\"agent\":\"a\",\"title\":\"t\",\"count\":2},{\"kind\":\"subagent\",\"seq\":1,\"agent\":\"a\",\"title\":\"t\",\"count\":1e400},{\"kind\":\"subagent\",\"seq\":1,\"agent\":\"a\",\"title\":\"t\",\"count\":\"2\"},{\"kind\":\"block\",\"seq\":2,\"reason\":\"r\",\"severity\":\"s\"},{\"kind\":\"block\",\"seq\":2,\"reason\":\"r\"},{\"kind\":\"lane-error\",\"seq\":2,\"message\":\"m\"},{\"kind\":\"lane-error\",\"seq\":2},{\"kind\":\"thinking\",\"seq\":2,\"text\":\"t\"},{\"kind\":\"answer\",\"seq\":2,\"text\":null}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[{\"kind\":\"subagent\",\"seq\":1,\"agent\":\"a\",\"title\":\"t\",\"count\":2},{\"kind\":\"subagent\",\"seq\":1,\"agent\":\"a\",\"title\":\"t\",\"count\":null},{\"kind\":\"block\",\"seq\":2,\"reason\":\"r\",\"severity\":\"s\"},{\"kind\":\"lane-error\",\"seq\":2,\"message\":\"m\"},{\"kind\":\"thinking\",\"seq\":2,\"text\":\"t\"}],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"a\\ud800b\\ud83d\\ude00\\u0000\"}]}",
+      "roomId": "room-abc",
+      "output": "{\"items\":[{\"kind\":\"user\",\"seq\":1,\"text\":\"a�b😀\\u0000\"}],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "﻿{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}",
+      "roomId": "room-abc",
+      "output": null
+    },
+    {
+      "fn": "parse",
+      "raw": "  {\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}\n",
+      "roomId": "room-abc",
+      "output": "{\"items\":[],\"since\":3}"
+    },
+    {
+      "fn": "parse",
+      "raw": "{\"v\":1,\"roomId\":\"room-abc\",\"since\":3,\"items\":[]}x",
+      "roomId": "room-abc",
+      "output": null
+    }
   ]
 }

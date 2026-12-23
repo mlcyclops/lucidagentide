@@ -31,6 +31,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
 | `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
 | `desktop/collab/turn_journal.ts` | `2345cf26fd73d4464020071df9c7c9d02608d10d` | `src/turn_journal.rs` |
+| `desktop/collab/pwa_history.ts` | `d692c99a46acd19a5d39d8506cc20b7a7a03c487` | `src/pwa_history.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -648,3 +649,20 @@ streamed text.
 
 Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
 exact size). Long strings are written as repeats and long outputs compared by SHA-256.
+
+# pwa_history mapping
+
+Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (7 tests plus a lone surrogate and
+`Debug` redaction).
+
+- `ViewItem` (`collab/pwa_view.ts`, not ported) is its JSON object. `posture` is the raw JSON too, so anything
+  but `cui: false` refuses.
+- `Date.now()` is a `saved_at_ms` argument.
+- The envelope is assembled from each item's JSON once; the TS re-serializes everything after every shed or
+  drop. Same bytes.
+- `parse_history` reads with `lucid_policy::json` (`JSON.parse` rules), which stops at 512 levels of nesting. A
+  lone surrogate becomes U+FFFD and a non-finite number inside a kept item becomes `null`.
+- A `null` in the list given to `serialize_history` is skipped; the TS throws.
+
+Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
+shedding and dropping), parse 28.

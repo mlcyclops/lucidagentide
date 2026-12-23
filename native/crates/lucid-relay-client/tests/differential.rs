@@ -27,6 +27,8 @@ mod net_addrs;
 mod netdiag;
 #[path = "differential/preview_snapshot.rs"]
 mod preview_snapshot;
+#[path = "differential/pwa_history.rs"]
+mod pwa_history;
 #[path = "differential/qr.rs"]
 mod qr;
 #[path = "differential/relay_auth.rs"]
