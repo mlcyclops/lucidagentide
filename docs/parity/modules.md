@@ -1,27 +1,28 @@
 # Non-UI module map: desktop/ to Rust crates
 
-Generated from `staging/rust-integration` @ 83896e85 by a static import scan of `desktop/**/*.ts` (renderer/ and build/ excluded). Line counts are physical lines. "Tests" counts `test(`/`it(` calls in `<module>*.test.ts`.
+Generated from `staging/rust-integration` @ 83896e85 by a static import scan of `desktop/**/*.ts` (build/ excluded); the UI, harness and renderer-import classification was redone at 14393900 (see the rules below). Line counts are physical lines. "Tests" counts `test(`/`it(` calls in `<module>*.test.ts`.
 
-- 502 TypeScript source modules scanned; 59 touch Electron or the DOM (UI, owned by LaRustLead), 146 are build/dev scripts (not ported), 297 are non-UI core modules mapped below.
-- A module counts as UI when it imports `electron` or touches `BrowserWindow`, `ipcMain`, `document.` or `window.`. Several of those (for example `main.ts`, settings handling inside it) hold logic worth extracting later; they are listed at the end.
-- The engine boundary is ADR-R001 amendment 1. The 59 modules it keeps in TypeScript are listed under [Stays in TypeScript](#stays-in-typescript) and are not in the crate tables: 52 of the 297 mapped modules moved there, and the crate counts below are what is left (245). `bun tools/parity_engine_boundary.ts --check` fails when this file and `desktop/` disagree; `--write` regenerates the list and the counts.
+- 342 TypeScript source modules outside renderer/ and build/ (scripts/ is QA tooling, not ported). The engine boundary below says which stay TypeScript; every other one has a crate row here or a unit in `plan.md`. Some pure renderer/ files the engine imports are mapped to `lucid-base`, never to `lucid-ui`.
+- A module counts as UI when it imports `electron`, or names `BrowserWindow`, `ipcMain`, `document.` or `window.` in code. Comments, strings and regex literals are blanked first, so prose such as "the result window." or "word/document.xml" does not count. Imports from `renderer/` are part of the graph: a pure renderer/ file an engine module imports is mapped to an engine crate (here `lucid-base`), never to `lucid-ui`.
+- The engine boundary is ADR-R001 amendment 1, listed under [Stays in TypeScript](#stays-in-typescript); `bun tools/parity_engine_boundary.ts --check` fails when that list and `desktop/` disagree (`--write` regenerates it).
+- `bun tools/parity_owners.ts` checks ownership against `desktop/` and `plan.md`: one owner per module, crate rows import only modules in a crate or in that list, the UI list is UI.
 
 ## Proposed crates
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 21 | 3756 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
-| `lucid-attach` | 5 | 890 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
-| `lucid-policy` | 19 | 4056 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
-| `lucid-vault` | 19 | 3804 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 22 | 3428 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-base` | 27 | 5173 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
+| `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
+| `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
+| `lucid-models` | 26 | 4481 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
-| `lucid-media` | 26 | 5813 | lucid-base | whisper/whistle install and runtime, creator pipeline, voice flags |
+| `lucid-media` | 29 | 7243 | lucid-base, lucid-policy | whisper/whistle install and runtime, creator pipeline, voice flags |
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
-| `lucid-relay-client` | 31 | 6324 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
-| `lucid-features` | 45 | 9735 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
+| `lucid-features` | 50 | 10710 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -45,6 +46,7 @@ flowchart BT
   lucid_skills --> lucid_vault
   lucid_skills --> lucid_workspace
   lucid_media --> lucid_base
+  lucid_media --> lucid_policy
   lucid_session --> lucid_base
   lucid_session --> lucid_models
   lucid_session --> lucid_policy
@@ -68,9 +70,9 @@ flowchart BT
 ## Port order
 
 1. Wave 1, no crate deps: `lucid-base`.
-2. Wave 2: `lucid-attach`, `lucid-media` (base only).
+2. Wave 2: `lucid-attach` (base only).
 3. Wave 3: `lucid-policy`.
-4. Wave 4, in parallel: `lucid-vault`, `lucid-models`, `lucid-workspace`.
+4. Wave 4, in parallel: `lucid-vault`, `lucid-models`, `lucid-workspace`, `lucid-media` (needs `creator_registry` in `lucid-policy`).
 5. Wave 5: `lucid-jobs`, `lucid-skills`.
 6. Wave 6: `lucid-session`, `lucid-relay-client`.
 7. Last: `lucid-features`.
@@ -116,9 +118,15 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `version.ts` | 911 | 0 | none | - | compliance_report, controller/openapi, dev, engine_recovery, plugins/intent, plugins/runtime, scripts/demo_p_about_1, session_transfer_routes |
 | `addon_seam.ts` | 149 | 1 | 4 in addon_seam.test.ts | exe_path, repo_root | agent_run, dev, secret_routes, vault_dest_routes, vault_destinations |
 | `build_flavor.ts` | 213 | 1 | 13 in build_flavor.test.ts | build_capabilities | acp_backend, controller/openapi, dev, engine_recovery, local_agent_manifest, main |
-| `mxc_runtime.ts` | 370 | 1 | 16 in mxc_runtime.test.ts | ../harness/runs/mxc_assets, ../harness/runs/sandbox_exec, ../harness/runs/sandbox_mxc, exe_path | acp_backend, dev, lane_holder |
 | `port_guard.ts` | 229 | 1 | 21 in port_guard.test.ts | exe_path | engine_discovery, main, orphan_engine, plugins/runtime, scripts/demo_portguard |
 | `system_profile.ts` | 224 | 1 | 18 in system_profile.test.ts | exe_path | creator_monitor, dev, fleet_lanes, fleet_resources, scripts/demo_p_sysres_1 |
+| `renderer/mcp_catalog.ts` | 310 | 0 | 21 in mcp_catalog.test.ts | - | managed_config, renderer/app, renderer/bridge |
+| `renderer/model_families.ts` | 495 | 0 | 99 in model_families.test.ts | - | acp_backend, checker_model, renderer/agent_flow, renderer/app, settings_store, startup_model, trainer_model |
+| `renderer/net_status.ts` | 237 | 0 | 10 in net_status.test.ts | - | dev, net_probe, renderer/app, renderer/bridge, renderer/net_monitor |
+| `renderer/ui_pref_keys.ts` | 77 | 0 | none | - | attention, renderer/review_notes_store, renderer/ui_prefs_store, settings_store |
+| `native_dialog.ts` | 263 | 1 | 5 in native_dialog.test.ts | exe_path | dev, kg_device_unlock, renderer/bridge |
+| `mxc_runtime.ts` | 370 | 1 | 16 in mxc_runtime.test.ts | ../harness/runs/mxc_assets, ../harness/runs/sandbox_exec, ../harness/runs/sandbox_mxc, exe_path | acp_backend, dev, lane_holder |
+| `renderer/image_data_url.ts` | 35 | 0 | none | - | ask_lucid_service, collab/pwa_view, dev, renderer/ask_image_card, renderer/capture_driver, renderer/chat_images, renderer/composer_attachments |
 
 ### lucid-attach
 
@@ -126,9 +134,11 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 |---|---|---|---|---|---|
 | `attach_kinds.ts` | 155 | 0 | none | - | attachments, kgw_groom_job, managed_config |
 | `fs_browse.ts` | 157 | 0 | 9 in fs_browse.test.ts | - | dev, scripts/demo_p_fs_1 |
-| `image_edit.ts` | 474 | 0 | 29 in image_edit.test.ts | ../harness/creator/design/sniff | ask_lucid_images, dev |
 | `preview_activity.ts` | 39 | 0 | 6 in preview_activity.test.ts | - | acp_backend, scripts/demo_p_preview_6a |
 | `preview_inspect_relay.ts` | 65 | 0 | 6 in preview_inspect_relay.test.ts | - | dev, scripts/demo_p_preview_6b, scripts/demo_p_preview_6c |
+| `ooxml_text.ts` | 466 | 0 | 16 in ooxml_text.test.ts | - | attachments, kgw_groom_job |
+| `preview_pick.ts` | 422 | 0 | 23 in preview_pick.test.ts | - | preview_bridge, renderer/preview_pick_ui |
+| `image_edit.ts` | 474 | 0 | 29 in image_edit.test.ts | ../harness/creator/design/sniff | ask_lucid_images, dev |
 
 ### lucid-policy
 
@@ -141,14 +151,15 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `lockdown_route.ts` | 153 | 0 | 19 in lockdown_route.test.ts | - | acp_backend, checker_model, dev |
 | `network_whitelist.ts` | 301 | 0 | 25 in network_whitelist.test.ts | - | acp_backend, compliance_report, cred_vault, dev, egress_policy, local_providers_runtime, model_endpoints, scripts/demo_p_netwl_1 (+2) |
 | `sandbox_control.ts` | 201 | 0 | 16 in sandbox_control.test.ts | - | acp_backend, dev, sandbox_grants |
-| `sandbox_status.ts` | 108 | 0 | 6 in sandbox_status.test.ts | ../harness/runs/sandbox_exec | acp_backend, dev, egress_audit, scripts/demo_p_sandbox_5 |
 | `cui_policy.ts` | 106 | 1 | 16 in cui_policy.test.ts | creator_registry | creator_registry, dev, scripts/demo_creator_drift |
 | `incident_store.ts` | 266 | 1 | none | incident_report | acp_backend, dev, engine_recovery, main, sandbox_grants |
 | `managed_config.ts` | 851 | 1 | 57 in managed_config.test.ts | attach_kinds, exe_path, renderer/mcp_catalog | acp_backend, audit_export, browser_relay_host, checker_model, compliance_report, controller/openapi, dev, egress_policy (+13) |
-| `thinking_governance.ts` | 30 | 1 | 3 in thinking_governance.test.ts | acp_backend | acp_backend |
 | `egress_policy.ts` | 230 | 2 | 28 in egress_policy.test.ts | managed_config, network_whitelist | acp_backend, compliance_report, dev, plugins/install, preview_file, preview_resolve, scripts/demo_p_egress_2, scripts/demo_p_netwl_1 (+2) |
 | `exec_policy.ts` | 568 | 2 | 71 in exec_policy.test.ts | managed_config | acp_backend, controller/remote_policy, dev, fleet_lanes, loop_report, scripts/demo_office, scripts/demo_p_exec_1, scripts/demo_p_goal_13 |
 | `sandbox_grants.ts` | 378 | 2 | 22 in sandbox_grants.test.ts | exe_path, incident_store, managed_config, sandbox_control | acp_backend, dev |
+| `creator_registry.ts` | 756 | 2 | 34 in creator_registry.test.ts | cui_policy | creator_dgx_avatar, creator_dgx_cad, creator_dgx_vision, creator_drift, creator_mailbox, creator_monitor, creator_probe, cui_policy (+2) |
+| `sandbox_status.ts` | 108 | 0 | 6 in sandbox_status.test.ts | ../harness/runs/sandbox_exec | acp_backend, dev, egress_audit, scripts/demo_p_sandbox_5 |
+| `thinking_governance.ts` | 30 | 1 | 3 in thinking_governance.test.ts | acp_backend | acp_backend |
 | `egress_audit.ts` | 53 | 3 | 6 in egress_audit.test.ts | ../harness/runs/egress_proxy, audit_export, sandbox_status | acp_backend, scripts/demo_p_sandbox_5 |
 | `security_ack.ts` | 109 | 3 | 9 in security_ack.test.ts | audit_export | dev, scripts/demo_p_secack_1 |
 | `explain_command.ts` | 94 | 4 | 1 in explain_command.test.ts | settings_store | dev |
@@ -169,6 +180,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `cred_vault.ts` | 215 | 1 | 16 in cred_vault.test.ts | network_whitelist | cred_engine_client, engine_vault, main, scripts/demo_p_keys_2, scripts/demo_p_netwl_1, scripts/demo_p_vault_v2_1, vault_routes, vault_store |
 | `secret_fallback.ts` | 394 | 1 | 18 in secret_fallback.test.ts | exe_path, synced_path | secret_intake, secret_routes, vault_destinations, vault_lifecycle |
 | `cred_engine_client.ts` | 295 | 2 | none | cred_vault, origin_guard | main, scripts/demo_p_vault_v2_1, vault_lifecycle, vault_routes, vault_store |
+| `meetings_hub.ts` | 430 | 0 | 33 in meetings_hub.test.ts | - | cred_env, dev, renderer/bridge, renderer/meetings_panel, vault_env |
 | `engine_vault.ts` | 739 | 2 | 15 in engine_vault.test.ts | ../harness/crypto/fips_crypto, atomic_file, cred_vault | auth_status, compliance_report, env_file, env_name_policy, job_arm_key, scripts/demo_p_vault_keys_1, secret_intake, settings_store (+5) |
 | `kg_device_unlock.ts` | 385 | 2 | 22 in kg_device_unlock.test.ts | ../harness/crypto/fips_crypto, ../harness/personal/crypto, ../harness/personal/protectors, exe_path, native_dialog | main, scripts/demo_p_kgbio_1, scripts/demo_p_kgpass_1 |
 | `env_file.ts` | 169 | 3 | 13 in env_file.test.ts | engine_vault, git_url | vault_env_import |
@@ -177,6 +189,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `oauth_relogin.ts` | 128 | 5 | 10 in oauth_relogin.test.ts | account_policy, auth_status | dev |
 | `vault_backup.ts` | 179 | 5 | 9 in vault_backup.test.ts | ../harness/crypto/fips_crypto, vault_store | vault_backup_routes |
 | `market_auth_routes.ts` | 92 | 6 | 7 in market_auth_routes.test.ts | market_auth_store, market_token, origin_guard | dev |
+| `market_auth_store.ts` | 106 | 5 | none | market_token, vault_store | market_auth_routes |
 
 ### lucid-models
 
@@ -201,9 +214,13 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `per_call_model.ts` | 63 | 2 | 6 in per_call_model.test.ts | managed_config | acp_backend, scripts/demo_p_model_11, settings_store |
 | `startup_model.ts` | 73 | 3 | 30 in startup_model.test.ts | checker_model, renderer/model_families | acp_backend |
 | `trainer_model.ts` | 76 | 3 | 8 in trainer_model.test.ts | checker_model, renderer/model_families | - |
+| `result_window.ts` | 146 | 0 | 29 in result_window.test.ts | - | acp_backend, dev, renderer/app, renderer/bridge, renderer/chat_events, renderer/local_providers_ui, renderer/result_window_view, result_window_overlay (+1) |
+| `usage_meter.ts` | 401 | 0 | 20 in usage_meter.test.ts | - | dev, ratelimit_probe, renderer/bridge, renderer/usage_meter_seg |
+| `result_window_overlay.ts` | 14 | 1 | none | result_window | acp_backend |
 | `headroom.ts` | 102 | 4 | none | exe_path, settings_store | dev |
 | `mcp_probe.ts` | 146 | 4 | 6 in mcp_probe.test.ts | settings_store | dev |
 | `ratelimit_probe.ts` | 86 | 4 | 4 in ratelimit_probe.test.ts | settings_store, usage_meter | dev |
+| `model_endpoints.ts` | 492 | 1 | 41 in model_endpoints.test.ts | local_providers, network_whitelist, renderer/local_presets | dev, renderer/bridge, renderer/local_providers_ui |
 
 ### lucid-jobs
 
@@ -214,11 +231,11 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `loop_budget.ts` | 52 | 0 | 8 in loop_budget.test.ts | - | acp_backend |
 | `loop_estimate.ts` | 71 | 0 | 7 in loop_estimate.test.ts | - | loop_report |
 | `report_store.ts` | 87 | 1 | none | path_guard | dev |
-| `job_arm_key.ts` | 54 | 3 | none | engine_vault | dev |
 | `loop_report.ts` | 369 | 3 | 26 in loop_report.test.ts | exec_policy, loop_estimate | acp_backend, loop_runlog, scripts/demo_p_goal_13 |
 | `loop_runlog.ts` | 173 | 4 | 13 in loop_runlog.test.ts | loop_report | acp_backend, goal_memory, loop_preflight |
 | `goal_memory.ts` | 237 | 5 | 13 in goal_memory.test.ts | loop_runlog, path_guard | acp_backend, dev, skill_studio |
 | `loop_preflight.ts` | 265 | 5 | 21 in loop_preflight.test.ts | loop_runlog | acp_backend |
+| `job_arm_key.ts` | 54 | 3 | none | engine_vault | dev |
 
 ### lucid-workspace
 
@@ -231,14 +248,14 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `update_schedule.ts` | 80 | 0 | 19 in update_schedule.test.ts | - | update_loop |
 | `workspace_setup.ts` | 221 | 0 | 8 in workspace_setup.test.ts | - | dev |
 | `fleet_boards.ts` | 265 | 1 | 19 in fleet_boards.test.ts | atomic_file | dev |
-| `git_sweep.ts` | 268 | 1 | 18 in git_sweep.test.ts | checkout_owners | checkout_registry |
 | `lane_runtime.ts` | 292 | 1 | 10 in lane_runtime.test.ts | exe_path, repo_root | lane_holder |
 | `leftover_reaper.ts` | 335 | 1 | 13 in leftover_reaper.test.ts | exe_path, run_ledger | acp_backend, call_pulse, call_pulse_proc, dev, fleet_lanes, main, scripts/demo_p_recover_1_leftover_reaper |
 | `repo_identity.ts` | 273 | 1 | 15 in repo_identity.test.ts | git_url | fleet_lanes, repo_fs, repo_probe, scheduled_jobs, scripts/demo_p_repo_1 |
 | `symbol_graph.ts` | 195 | 1 | 7 in symbol_graph.test.ts | code_graph | dev |
-| `write_claims.ts` | 135 | 1 | 9 in write_claims.test.ts | checkout_owners | acp_backend, dev, fleet_lanes |
 | `fleet_resources.ts` | 128 | 2 | 13 in fleet_resources.test.ts | system_profile | fleet_lanes |
 | `repo_fs.ts` | 308 | 2 | 23 in repo_fs.test.ts | repo_identity | repo_probe |
+| `git_sweep.ts` | 268 | 1 | 18 in git_sweep.test.ts | checkout_owners | checkout_registry |
+| `write_claims.ts` | 135 | 1 | 9 in write_claims.test.ts | checkout_owners | acp_backend, dev, fleet_lanes |
 | `repo_probe.ts` | 328 | 3 | none | audit_export, exe_path, git_url, repo_fs, repo_identity | acp_backend, dev, scripts/demo_p_repo_1 |
 | `workspace.ts` | 203 | 4 | 30 in workspace.test.ts, workspace_setup.test.ts | ../harness/runs/sandbox_exec, git_url, settings_store | acp_backend, agent_folder, dev, repo_collect, secret_intake, session_transfer_routes, sessions, skill_studio (+5) |
 | `agent_folder.ts` | 745 | 5 | 45 in agent_folder.test.ts | workspace | dev |
@@ -250,11 +267,11 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 |---|---|---|---|---|---|
 | `guides_manifest.ts` | 36 | 0 | none | - | dev, scripts/demo_p_ux_jev_1 |
 | `kgw_url_fetch.ts` | 298 | 0 | 20 in kgw_url_fetch.test.ts | - | dev, kgw_groom_job |
-| `plugins/fixtures.ts` | 69 | 0 | none | ../harness/kb/pack, ../harness/security/gate, ../tools/build_plugin | scripts/demo_p_plugins_2 |
-| `plugins/installed.ts` | 104 | 0 | none | ../harness/plugins/package | dev, plugins/install, plugins/intent, plugins/ledger, plugins/restore, plugins/runtime, release_cleanup |
 | `plugins/mcp.ts` | 31 | 0 | none | - | plugins/runtime, settings_store |
 | `plugins/ports.ts` | 20 | 0 | none | - | admin_window, main, navigation_policy, plugins/runtime |
 | `plugins/authenticode.ts` | 56 | 1 | none | exe_path | plugins/install |
+| `plugins/fixtures.ts` | 69 | 0 | none | ../harness/kb/pack, ../harness/security/gate, ../tools/build_plugin | scripts/demo_p_plugins_2 |
+| `plugins/installed.ts` | 104 | 0 | none | ../harness/plugins/package | dev, plugins/install, plugins/intent, plugins/ledger, plugins/restore, plugins/runtime, release_cleanup |
 | `plugins/ledger.ts` | 201 | 1 | none | ../harness/kb/pack, ../harness/plugins/package, plugins/installed | plugins/install, plugins/restore |
 | `kgw_assets.ts` | 269 | 2 | 12 in kgw_assets.test.ts | atomic_file, attachments, path_guard | dev |
 | `kb_sources.ts` | 87 | 5 | 5 in kb_sources.test.ts | ../harness/kb/batch_ingest, ../harness/personal/import_adapters, personal | dev, scripts/demo_p_kgpack_3 |
@@ -264,32 +281,35 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 
 | Module | Lines | Level | Tests | Imports (desktop) | Imported by |
 |---|---|---|---|---|---|
-| `creator_image.ts` | 563 | 0 | 26 in creator_image.test.ts | ../harness/creator/comfy_stream, ../harness/creator/imaging | creator_design, creator_drift, creator_hyperframes, creator_openfilm, creator_pipeline, dev, scripts/demo_creator_openfilm |
 | `creator_jobs.ts` | 223 | 0 | 13 in creator_jobs.test.ts | - | creator_blender, creator_hyperframes, creator_openfilm, creator_pipeline, dev, scripts/demo_creator_openfilm |
 | `creator_library.ts` | 283 | 0 | 14 in creator_library.test.ts | - | creator_editor, creator_mixer, dev |
 | `creator_preamble.ts` | 33 | 0 | 6 in creator_preamble.test.ts | - | acp_backend |
-| `fake_comfy_server.ts` | 346 | 0 | none | ../harness/creator/imaging | - |
 | `figma_client.ts` | 85 | 0 | 7 in figma_client.test.ts | - | dev, scripts/demo_p_figma_1 |
 | `voice_flags.ts` | 46 | 0 | 7 in voice_flags.test.ts | - | settings_store |
 | `whisper_binaries.ts` | 91 | 0 | 11 in whisper_binaries.test.ts | - | whisper_binary_stage |
 | `whisper_capability.ts` | 74 | 0 | 5 in whisper_capability.test.ts | - | scripts/demo_p_stt_2, whisper_install, whisper_runtime |
 | `whistle_assets.ts` | 96 | 0 | 7 in whistle_assets.test.ts | - | dev, whistle_stage |
+| `whisper_install.ts` | 127 | 1 | 15 in whisper_install.test.ts | whisper_capability | dev, scripts/demo_p_stt_2, whisper_manager, whisper_runtime |
+| `whisper_runtime.ts` | 269 | 2 | 31 in whisper_runtime.test.ts | whisper_capability, whisper_install, whisper_manager | dev, scripts/demo_p_stt_2, whisper_manager |
+| `creator_monitor.ts` | 513 | 3 | 28 in creator_monitor.test.ts | creator_registry, system_profile | dev |
+| `whisper_manager.ts` | 110 | 3 | 15 in whisper_manager.test.ts | whisper_install, whisper_runtime | dev, scripts/demo_p_stt_2, whisper_runtime |
+| `creator_image.ts` | 563 | 0 | 26 in creator_image.test.ts | ../harness/creator/comfy_stream, ../harness/creator/imaging | creator_design, creator_drift, creator_hyperframes, creator_openfilm, creator_pipeline, dev, scripts/demo_creator_openfilm |
+| `fake_comfy_server.ts` | 346 | 0 | none | ../harness/creator/imaging | - |
 | `creator_blender.ts` | 253 | 1 | 24 in creator_blender.test.ts | ../harness/creator/blender_cli, creator_jobs | creator_hyperframes, creator_openfilm, dev, scripts/demo_creator_openfilm |
 | `whisper_binary_stage.ts` | 94 | 1 | 5 in whisper_binary_stage.test.ts | ../harness/fs_dirs, ../harness/personal/unzip, exe_path, whisper_binaries | dev |
-| `whisper_install.ts` | 127 | 1 | 15 in whisper_install.test.ts | whisper_capability | dev, scripts/demo_p_stt_2, whisper_manager, whisper_runtime |
 | `whistle_stage.ts` | 95 | 1 | 8 in whistle_stage.test.ts | ../harness/fs_dirs, whistle_assets | dev |
 | `creator_hyperframes.ts` | 229 | 2 | 12 in creator_hyperframes.test.ts | creator_blender, creator_image, creator_jobs | creator_openfilm, creator_probe, dev |
 | `creator_mixer.ts` | 449 | 2 | 34 in creator_mixer.test.ts | ../harness/brief/tts_backend, ../harness/creator/mix, ../harness/creator/timeline, creator_editor, creator_library | dev |
-| `whisper_runtime.ts` | 269 | 2 | 31 in whisper_runtime.test.ts | whisper_capability, whisper_install, whisper_manager | dev, scripts/demo_p_stt_2, whisper_manager |
 | `creator_dgx_avatar.ts` | 249 | 3 | none | creator_probe, creator_registry | creator_probe, dev |
 | `creator_dgx_cad.ts` | 214 | 3 | none | creator_probe, creator_registry | creator_probe, dev |
 | `creator_drift.ts` | 287 | 3 | 12 in creator_drift.test.ts | ../harness/creator/comfy_stream, creator_image, creator_registry | creator_probe, dev, scripts/demo_creator_drift |
 | `creator_mailbox.ts` | 60 | 3 | 7 in creator_mailbox.test.ts | ../harness/creator/creator_endpoint, creator_registry | dev |
-| `creator_monitor.ts` | 513 | 3 | 28 in creator_monitor.test.ts | creator_registry, system_profile | dev |
-| `whisper_manager.ts` | 110 | 3 | 15 in whisper_manager.test.ts | whisper_install, whisper_runtime | dev, scripts/demo_p_stt_2, whisper_runtime |
 | `creator_probe.ts` | 442 | 4 | 44 in creator_probe.test.ts | creator_dgx_avatar, creator_dgx_cad, creator_dgx_vision, creator_drift, creator_hyperframes, creator_openfilm, creator_registry | creator_dgx_avatar, creator_dgx_cad, creator_dgx_vision, dev, scripts/demo_creator_drift |
 | `creator_dgx_vision.ts` | 576 | 5 | 20 in creator_dgx_vision.test.ts | ../harness/creator/design/limits, ../harness/creator/design/sniff, ../harness/creator/design/svg_check, creator_probe, creator_registry | creator_design, creator_openfilm, creator_probe, dev |
 | `creator_dev.ts` | 6 | 13 | none | dev | - |
+| `creator_editor.ts` | 472 | 1 | 26 in creator_editor.test.ts | creator_library | creator_mixer, dev |
+| `creator_design.ts` | 403 | 6 | 19 in creator_design.test.ts | creator_dgx_vision, creator_image | dev |
+| `creator_openfilm.ts` | 555 | 6 | 23 in creator_openfilm.test.ts | creator_blender, creator_dgx_vision, creator_hyperframes, creator_image, creator_jobs | creator_probe, dev |
 
 ### lucid-session
 
@@ -300,7 +320,6 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `chat_bg.ts` | 50 | 0 | none | - | dev |
 | `chat_gate.ts` | 34 | 0 | 5 in chat_gate.test.ts | - | acp_backend, scripts/demo_p_kg_ingest_3 |
 | `chat_stream.ts` | 71 | 0 | 6 in chat_stream.test.ts | - | dev |
-| `eval_metrics_log.ts` | 37 | 0 | 3 in eval_metrics_log.test.ts | ../harness/brief/evals, ../harness/memory/eval_metrics_ingest | dev |
 | `preamble.ts` | 66 | 0 | 7 in preamble.test.ts | - | acp_backend, scripts/demo_p_design_1 |
 | `session_owner.ts` | 37 | 0 | 4 in session_owner.test.ts | - | dev, fleet_lanes |
 | `session_steps.ts` | 221 | 0 | 14 in session_steps.test.ts | - | acp_backend, dev, scripts/demo_p_resume_1 |
@@ -310,8 +329,9 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `tool_input.ts` | 58 | 0 | 4 in tool_input.test.ts | - | acp_backend, fleet_lanes |
 | `turn_pending.ts` | 92 | 0 | 7 in turn_pending.test.ts | - | acp_backend, fleet_lanes, scripts/demo_p_stall_2, turn_progress |
 | `interject_store.ts` | 167 | 1 | 15 in interject_store.test.ts | health_watch | acp_backend, dev, scripts/demo_p_sess_search_1, sessions |
-| `ailoc_capture.ts` | 112 | 2 | 13 in ailoc_capture.test.ts | ../harness/runs/loc_count, ailoc_log, ailoc_read | acp_backend, scripts/demo_p_loc_5 |
 | `live_sessions.ts` | 68 | 3 | 2 in live_sessions.test.ts | engine_discovery | dev |
+| `eval_metrics_log.ts` | 37 | 0 | 3 in eval_metrics_log.test.ts | ../harness/brief/evals, ../harness/memory/eval_metrics_ingest | dev |
+| `ailoc_capture.ts` | 112 | 2 | 13 in ailoc_capture.test.ts | ../harness/runs/loc_count, ailoc_log, ailoc_read | acp_backend, scripts/demo_p_loc_5 |
 
 ### lucid-relay-client
 
@@ -334,9 +354,11 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `controller/store.ts` | 220 | 0 | none | - | controller/openapi, controller/routes, dev, scripts/demo_p_ctrl_ro_1a |
 | `headed_browser_reveal.ts` | 165 | 0 | 3 in headed_browser_reveal.test.ts | - | dev |
 | `net_probe.ts` | 57 | 0 | 2 in net_probe.test.ts | renderer/net_status | dev |
-| `collab/frames.ts` | 259 | 1 | none | collab/signaling, renderer/chat_events | collab/crypto, collab/fanout_host, collab/guest, collab/host, collab/manager, collab/prefer_p2p, collab/pwa_view, collab/relay_client (+6) |
 | `netdiag.ts` | 222 | 1 | 13 in netdiag.test.ts | exe_path | dev, scripts/demo_p_netdiag_1 |
 | `browser_relay_host.ts` | 516 | 2 | 42 in browser_relay_host.test.ts | exe_path, managed_config | dev |
+| `collab/sync_state.ts` | 98 | 0 | 28 in sync_state.test.ts | - | - |
+| `collab/relay_server.ts` | 419 | 1 | 9 in relay_server.test.ts | collab/relay_auth, collab/relay_presence | dev |
+| `collab/frames.ts` | 259 | 1 | none | collab/signaling, renderer/chat_events | collab/crypto, collab/fanout_host, collab/guest, collab/host, collab/manager, collab/prefer_p2p, collab/pwa_view, collab/relay_client (+6) |
 | `collab/prefer_p2p.ts` | 83 | 2 | 5 in prefer_p2p.test.ts | collab/frames | collab/webrtc_coordinator |
 | `collab/host.ts` | 475 | 3 | 20 in host.test.ts | collab/frames, collab/turn_journal, renderer/chat_events | collab/fanout_host, collab/manager, collab/webrtc_coordinator, collab/webrtc_session |
 | `collab/pwa_view.ts` | 613 | 3 | 46 in pwa_view.test.ts | collab/fleet_status, collab/frames, collab/guest, process_view, renderer/answer_chips, renderer/chat_events, renderer/image_data_url, renderer/lane_transcript | collab/pwa_history, scripts/demo_p_remote_13 |
@@ -348,6 +370,15 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `collab/remote_entitlement.ts` | 128 | 4 | 21 in remote_entitlement.test.ts | collab/relay_client | - |
 | `collab/webrtc_coordinator.ts` | 109 | 5 | none | collab/fanout_host, collab/frames, collab/guest, collab/host, collab/prefer_p2p, collab/relay_client, collab/signaling, collab/webrtc_transport | collab/webrtc_session |
 | `collab/webrtc_session.ts` | 235 | 6 | none | collab/crypto, collab/guest, collab/host, collab/relay_client, collab/signaling, collab/webrtc_coordinator, collab/webrtc_transport, renderer/collab_p2p | - |
+| `renderer/linediff.ts` | 68 | 0 | 9 in linediff.test.ts | - | renderer/answer_chips, renderer/app, renderer/lane_transcript |
+| `renderer/answer_chips.ts` | 157 | 1 | 10 in answer_chips.test.ts | renderer/linediff | collab/pwa_view, collab/turn_journal, fleet_lanes, renderer/app, renderer/lane_transcript, renderer/lane_view, renderer/tool_describe, renderer/tool_fold (+1) |
+| `renderer/tool_describe.ts` | 76 | 2 | 4 in tool_describe.test.ts | renderer/answer_chips | renderer/app, renderer/lane_transcript |
+| `renderer/lane_transcript.ts` | 270 | 3 | 30 in lane_transcript.test.ts | renderer/answer_chips, renderer/linediff, renderer/tool_describe | collab/pwa_view, renderer/fleet_grid, renderer/lane_view, renderer/viz_view |
+| `renderer/chat_events.ts` | 105 | 4 | none | process_view, result_window, secret_intake_view, turn_progress, turn_recovery, write_claims | collab/frames, collab/guest, collab/host, collab/lane_event_adapter, collab/manager, collab/pwa_view, collab/turn_journal, renderer/app (+5) |
+| `collab/guest.ts` | 434 | 5 | 17 in guest.test.ts | collab/frames, renderer/chat_events | collab/pwa_view, collab/webrtc_coordinator, collab/webrtc_session, dev, renderer/collab_p2p |
+| `collab/turn_journal.ts` | 283 | 5 | 12 in turn_journal.test.ts | collab/frames, renderer/answer_chips, renderer/chat_events | collab/host, fleet_lanes |
+| `renderer/collab_p2p.ts` | 208 | 6 | none | collab/crypto, collab/frames, collab/guest, collab/link, collab/relay_client, collab/webrtc_coordinator, renderer/chat_events | collab/webrtc_session, renderer/app |
+| `controller/openapi.ts` | 390 | 2 | 7 in openapi.test.ts | build_flavor, controller/remote_policy, controller/store, fleet_lanes, managed_config, version | controller/routes |
 
 ### lucid-features
 
@@ -359,27 +390,31 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `ask_lucid_briefing.ts` | 183 | 0 | 28 in ask_lucid_briefing.test.ts | - | agent_buddy_service, agent_talk_service, ask_lucid, ask_lucid_service, scripts/demo_p_asklucid_4 |
 | `ask_lucid_followups.ts` | 57 | 0 | none | - | agent_talk_service, ask_lucid, ask_lucid_service |
 | `ask_lucid_screen.ts` | 193 | 0 | 26 in ask_lucid_screen.test.ts | - | ask_lucid_service, kgw_groom, scripts/demo_p_asklucid_3, session_transfer |
-| `ask_lucid_images.ts` | 103 | 1 | 22 in ask_lucid_images.test.ts | image_edit | dev, main |
 | `fleet_goal.ts` | 201 | 1 | 6 in fleet_goal.test.ts | aos | dev |
 | `attention_center.ts` | 178 | 2 | 15 in attention_center.test.ts | atomic_file, attention | attention_routes, dev |
 | `call_pulse.ts` | 168 | 2 | 8 in call_pulse.test.ts | leftover_reaper | acp_backend, call_pulse_proc, dev, fleet_lanes, turn_progress |
 | `scheduled_jobs.ts` | 306 | 2 | 14 in scheduled_jobs.test.ts | cron, repo_identity | dev, job_os_task, job_scheduler, job_wake, os_schedule |
 | `call_pulse_proc.ts` | 45 | 3 | none | call_pulse, leftover_reaper | acp_backend, fleet_lanes |
-| `compliance_report.ts` | 459 | 3 | 22 in compliance_report.test.ts | ../harness/crypto/fips_crypto, audit_export, egress_policy, engine_vault, exe_path, managed_config, network_whitelist, version | compliance_routes |
-| `os_schedule.ts` | 409 | 3 | 27 in os_schedule.test.ts, os_schedule.win32.test.ts | ../harness/maintainer/os_schedule, cron, scheduled_jobs | dev, job_os_task, job_wake |
 | `preview_resolve.ts` | 257 | 3 | 52 in preview_resolve.test.ts | egress_policy | acp_backend, dev, preview_file, preview_inline, scripts/demo_p_preview_1, scripts/demo_p_preview_2, scripts/demo_p_preview_3, scripts/demo_p_preview_3a (+3) |
 | `turn_progress.ts` | 426 | 3 | 25 in turn_progress.test.ts | call_pulse, turn_pending | acp_backend, eta_backtest, fleet_lanes |
-| `compliance_routes.ts` | 20 | 4 | none | compliance_report | dev |
 | `eta_backtest.ts` | 85 | 4 | 3 in eta_backtest.test.ts | turn_progress | - |
-| `job_os_task.ts` | 150 | 4 | 11 in job_os_task.test.ts | os_schedule, scheduled_jobs | dev |
 | `preview_file.ts` | 154 | 4 | 23 in preview_file.test.ts | egress_policy, preview_resolve | dev, preview_electron, scripts/demo_p_preview_4, scripts/demo_p_ux_jev_1 |
 | `preview_inline.ts` | 455 | 4 | 50 in preview_inline.test.ts | preview_resolve | dev, scripts/demo_p_preview_4c |
+| `ask_lucid_features.ts` | 116 | 0 | 24 in ask_lucid_features.test.ts | - | ask_lucid, ask_lucid_service, renderer/app |
+| `browser_snapshot.ts` | 276 | 0 | 12 in browser_snapshot.test.ts | - | browser_control, dev, main |
+| `console_host.ts` | 154 | 0 | 7 in console_host.test.ts | - | dev |
+| `attention.ts` | 173 | 1 | 36 in attention.test.ts, attention_center.test.ts, attention_notifier.test.ts | collab/fleet_status, renderer/ui_pref_keys | attention_center, attention_notifier, attention_routes, dev, renderer/attention_bell |
+| `browser_control.ts` | 190 | 1 | 12 in browser_control.test.ts | browser_snapshot | dev |
+| `ask_lucid_images.ts` | 103 | 1 | 22 in ask_lucid_images.test.ts | image_edit | dev, main |
+| `compliance_report.ts` | 459 | 3 | 22 in compliance_report.test.ts | ../harness/crypto/fips_crypto, audit_export, egress_policy, engine_vault, exe_path, managed_config, network_whitelist, version | compliance_routes |
+| `os_schedule.ts` | 409 | 3 | 27 in os_schedule.test.ts, os_schedule.win32.test.ts | ../harness/maintainer/os_schedule, cron, scheduled_jobs | dev, job_os_task, job_wake |
+| `compliance_routes.ts` | 20 | 4 | none | compliance_report | dev |
+| `job_os_task.ts` | 150 | 4 | 11 in job_os_task.test.ts | os_schedule, scheduled_jobs | dev |
 | `vault_env.ts` | 157 | 4 | 30 in vault_env_import.test.ts | cred_env, engine_vault, local_providers, local_providers_runtime, meetings_hub, settings_store | acp_backend, dev, vault_backup_routes, vault_destinations, vault_env_import, vault_routes |
 | `attention_routes.ts` | 84 | 5 | none | attention, attention_center, origin_guard, regulated_policy | dev |
 | `collab/lane_event_adapter.ts` | 98 | 5 | 10 in lane_event_adapter.test.ts | fleet_lanes, renderer/chat_events | dev |
 | `controller/lane_store.ts` | 118 | 5 | none | fleet_lanes | controller/routes, dev |
 | `job_scheduler.ts` | 254 | 5 | none | job_wake, scheduled_jobs | dev |
-| `preview_electron.ts` | 94 | 5 | 11 in preview_electron.test.ts | preview_file | dev |
 | `update_lanes.ts` | 157 | 5 | 14 in update_lanes.test.ts | collab/fleet_status, fleet_lanes | dev, main, update_loop, updater |
 | `child_env.ts` | 44 | 6 | none | env_name_policy, settings_store | host_git |
 | `release_cleanup.ts` | 153 | 6 | 8 in release_cleanup.test.ts | plugins/install, plugins/installed | dev, plugins/intent, plugins/runtime |
@@ -398,6 +433,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `vault_routes.ts` | 269 | 8 | none | ../harness/crypto/fips_crypto, cred_engine_client, cred_vault, engine_vault, env_name_policy, origin_guard, vault_dest_routes, vault_env, vault_env_routes, vault_lifecycle, vault_store | dev, secret_intake, vault_env_routes |
 | `secret_intake.ts` | 397 | 9 | 32 in secret_intake.test.ts | ../harness/agent/secret_guard, atomic_file, audit_export, engine_vault, env_name_policy, secret_fallback, secret_intake_view, vault_routes, vault_store, workspace | secret_routes |
 | `secret_routes.ts` | 201 | 10 | none | addon_seam, origin_guard, secret_fallback, secret_intake, secret_intake_view | acp_backend, dev |
+| `job_wake.ts` | 160 | 4 | 17 in job_wake.test.ts | os_schedule, scheduled_jobs | dev, job_scheduler |
 
 <!-- engine-boundary:start (generated by bun tools/parity_engine_boundary.ts --write) -->
 ## Stays in TypeScript
@@ -471,4 +507,16 @@ Harness files that portable modules import (the allowlist; none reaches omp, a h
 
 ## UI modules (not mapped here)
 
-`acp_backend.ts`, `admin_window.ts`, `ask_lucid_features.ts`, `ask_lucid_shot.ts`, `attention.ts`, `attention_notifier.ts`, `browser_control.ts`, `browser_snapshot.ts`, `collab/guest.ts`, `collab/relay_server.ts`, `collab/sync_state.ts`, `collab/turn_journal.ts`, `console_host.ts`, `controller/openapi.ts`, `creator_design.ts`, `creator_editor.ts`, `creator_openfilm.ts`, `creator_registry.ts`, `dev.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `intel_news.ts`, `job_wake.ts`, `main.ts`, `market_auth_store.ts`, `meetings_hub.ts`, `model_endpoints.ts`, `native_dialog.ts`, `navigation_policy.ts`, `ooxml_text.ts`, `preload.ts`, `preview_bridge.ts`, `preview_capture.ts`, `preview_pick.ts`, `renderer_watchdog.ts`, `result_window.ts`, `result_window_overlay.ts`, `runtime.ts`, `scripts/bench_devset.ts`, `scripts/demo_creator_openfilm.ts`, `scripts/demo_p_asklucid_4.ts`, `scripts/demo_p_attach_1.ts`, `scripts/demo_p_ctx_2b.ts`, `scripts/demo_p_fleet_conn_1.ts`, `scripts/demo_p_kgpack_5.ts`, `scripts/demo_p_model_12_window.ts`, `scripts/demo_p_preview_6b.ts`, `scripts/demo_p_preview_6c.ts`, `scripts/demo_p_recover_1_renderer.ts`, `scripts/demo_p_ux_jev_1.ts`, `scripts/demo_p_winboot_1.ts`, `scripts/demo_p_winboot_2.ts`, `settings_store.ts`, `skill_studio.ts`, `splash.ts`, `trivia_seed.ts`, `update_loop.ts`, `updater.ts`, `usage_meter.ts`
+These import `electron` or use the DOM in code; `plan.md` gives each to a unit:
+
+- `attention_notifier.ts`: plan.md OS integration
+- `main.ts`: plan.md Engine supervision and OS integration (split by handler)
+- `navigation_policy.ts`: plan.md Web content (`lucid-webview`, ADR-R002 item 4)
+- `preload.ts`: plan.md OS integration
+- `preview_bridge.ts`: plan.md Web content
+- `preview_electron.ts`: plan.md Web content
+- `runtime.ts`: plan.md Engine supervision
+- `splash.ts`: plan.md Engine supervision
+- `updater.ts`: plan.md Updater
+
+Main-process helpers with no Electron import that only the main process uses also go with those units: `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` (Engine supervision) and `preview_capture.ts` (Web content).
