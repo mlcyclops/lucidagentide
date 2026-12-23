@@ -8,7 +8,6 @@
 //! the original has no counterpart for.
 #![cfg(unix)]
 
-use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -18,12 +17,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lucid_base::exe_path::{is_executable, program_path};
-use lucid_base::repo_root::{RepoResolution, gate_refusal};
+use lucid_base::repo_root::gate_refusal;
 use lucid_models::acp::{AbortSignal, AcpSpawn, ContainedSpawn};
 use lucid_models::omp_bin::OmpProof;
+use lucid_models::omp_start::*;
 use lucid_models::short_answers::*;
 use serde_json::{Value, json};
+
+use omp::{OVERLAYS, bun, package, repo, text};
+
+#[path = "support/omp.rs"]
+mod omp;
 
 fn until(what: &str, pred: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
@@ -31,19 +35,6 @@ fn until(what: &str, pred: impl Fn() -> bool) {
         assert!(Instant::now() < end, "not reached: {what}");
         thread::sleep(Duration::from_millis(5));
     }
-}
-
-fn repo() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).expect("repo")
-}
-
-fn bun() -> String {
-    let env: HashMap<String, String> = std::env::vars().collect();
-    program_path("bun", &env, "linux", is_executable).expect("bun is on PATH")
-}
-
-fn text(path: &Path) -> String {
-    path.to_str().expect("UTF-8 path").to_owned()
 }
 
 /// A folder of its own for one engine, with the scripted omp in it.
@@ -56,69 +47,25 @@ impl Bench {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("lucid-short-rs-{}-{n}", std::process::id()));
-        // "own" is made by the code under test.
-        for dir in ["home/.omp", "ws", "signals"] {
-            fs::create_dir_all(root.join(dir)).expect("bench folder");
-        }
+        fs::create_dir_all(&root).expect("bench folder");
         let bench = Self {
             root: fs::canonicalize(root).expect("bench folder"),
         };
-        let at = |name: &str| text(&bench.root.join(name));
-        let steps = json!({ "agent": agent, "prompts": prompts });
-        fs::write(at("steps.json"), steps.to_string()).expect("steps");
-        let env = json!({
-            "FAKE_ACP_MODE": "steps",
-            "FAKE_ACP_STEPS": at("steps.json"),
-            "FAKE_ACP_TRACE": at("trace"),
-            "FAKE_ACP_DIR": at("signals"),
-        });
-        // As the real one: a script that Bun runs.
-        let script = format!(
-            "#!/usr/bin/env bun\nif (process.argv.includes('--version')) {{ require('node:fs').writeFileSync({}, process.cwd()); process.exit(0); }}\nif (process.argv.includes('--help')) {{ console.log('--cwd=<value>'); process.exit(0); }}\nObject.assign(process.env, {env});\nawait import({});\n",
-            json!(at("probed")),
-            json!(text(&repo().join("harness/mcp/testing/fake_acp_agent.ts"))),
-        );
-        fs::write(at("omp"), script).expect("omp");
-        fs::set_permissions(at("omp"), fs::Permissions::from_mode(0o755)).expect("chmod");
-        for overlay in OVERLAYS {
-            fs::write(bench.overlay(overlay), "{}\n").expect("overlay");
-        }
+        // "own" is made by the code under test.
+        omp::stand_in(&bench.root, &json!({ "agent": agent, "prompts": prompts }));
         bench
     }
 
     fn overlay(&self, name: &str) -> PathBuf {
-        self.root.join("home/.omp").join(name)
+        self.root.join("settings").join(name)
+    }
+
+    fn omp(&self) -> PathBuf {
+        omp::script(&self.root)
     }
 
     fn launch(&self) -> Launch {
-        Launch {
-            omp: text(&self.root.join("omp")),
-            bun: Some(bun()),
-            own_folder: self.root.join("own"),
-            repo: RepoResolution {
-                root: text(&repo()),
-                proven: true,
-                rejected: vec![],
-            },
-            overlays: ConfigOverlays {
-                judgment: self.overlay(OVERLAYS[0]),
-                model_roles: self.overlay(OVERLAYS[1]),
-                result_window: self.overlay(OVERLAYS[2]),
-                per_call_model: self.overlay(OVERLAYS[3]),
-                skills: self.overlay(OVERLAYS[4]),
-            },
-            workspace: text(&self.root.join("ws")),
-            tell_workspace: TellWorkspace::BySession,
-            model: "p/chat".into(),
-            identity: "<host>".into(),
-            identity_source: "workstation".into(),
-            judge_local_providers: vec![],
-            judge_bans: vec![],
-            redact: Redact::Nothing {
-                reason: "the test has no vault".into(),
-            },
-            windows_hide: true,
-        }
+        omp::launch(&self.root, Session::ShortAnswer)
     }
 
     fn engine(&self, limits: Limits, change: impl FnOnce(&mut TestHost)) -> ShortAnswers {
@@ -204,8 +151,8 @@ impl Bench {
         fs::read_dir(self.root.join("own")).map_or(0, Iterator::count)
     }
 
-    /// What the original's run recorded, from this trace. The folder a process starts in differs
-    /// by design, and is checked here.
+    /// What the original's run recorded, from this trace, but for the starts: they differ by design
+    /// (`tests/omp_start.rs`).
     fn recorded(&self) -> Value {
         let pids = self.pids();
         let trace = self.trace();
@@ -220,14 +167,12 @@ impl Bench {
         let all = |key: &str| -> Vec<Value> {
             trace.iter().filter_map(|l| l.get(key).cloned()).collect()
         };
-        let mut starts = all("start");
-        for start in &mut starts {
+        for start in all("start") {
             let own = text(&self.root.join("own/omp-start-"));
             let cwd = start["cwd"].as_str().expect("cwd");
             assert!(cwd.starts_with(&own), "started in {cwd}");
-            start["cwd"] = json!("<root>/ws");
         }
-        let recorded = json!({ "starts": starts, "sent": sent, "replies": all("reply") });
+        let recorded = json!({ "sent": sent, "replies": all("reply") });
         let tidy = recorded
             .to_string()
             .replace(&text(&self.root), "<root>")
@@ -255,14 +200,6 @@ impl Drop for Bench {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-
-const OVERLAYS: [&str; 5] = [
-    "lucid-judgment.yml",
-    "lucid-model-roles.yml",
-    "lucid-result-window.yml",
-    "lucid-per-call-model.yml",
-    "lucid-shopping.json",
-];
 
 type AnswerSandbox = dyn Fn(&AcpSpawn) -> Result<Sandbox, String> + Send + Sync;
 
@@ -313,11 +250,6 @@ impl Host for TestHost {
         (self.on_models)();
         rule
     }
-    fn mcp_servers(&self) -> Vec<Value> {
-        vec![
-            json!({ "type": "http", "name": "docs", "url": "http://127.0.0.1:9/mcp", "headers": [] }),
-        ]
-    }
     fn launch(&self) -> Result<Launch, String> {
         (self.on_launch)();
         self.launch.clone()
@@ -334,7 +266,6 @@ fn question(user: &str) -> Question {
     Question {
         system: "SYSTEM".into(),
         user: user.into(),
-        text_only: true,
         ..Question::default()
     }
 }
@@ -358,7 +289,6 @@ fn ask(bench: &Bench, engine: &ShortAnswers, spec: &Value) -> Vec<(Answer, Vec<V
         model: string(&spec["model"]),
         fallback: string(&spec["fallback"]),
         idle: millis(&spec["idle_ms"]),
-        text_only: spec["text_only"] == true,
         images: spec["images"]
             .as_array()
             .into_iter()
@@ -421,7 +351,7 @@ fn check(name: &str, case: &Value, ts: &Value) {
         if case["gate"] == "missing"
             && let Ok(launch) = &mut host.launch
         {
-            launch.repo.proven = false;
+            launch.base.repo.proven = false;
         }
         if let Some(offered) = case["offered"].as_array() {
             let offered: Vec<&str> = offered.iter().filter_map(Value::as_str).collect();
@@ -456,7 +386,7 @@ fn check(name: &str, case: &Value, ts: &Value) {
     assert_eq!(bench.start_folders(), 0, "{name}: start folders left");
 
     let got = bench.recorded();
-    for key in ["starts", "sent", "replies"] {
+    for key in ["sent", "replies"] {
         assert_eq!(&got[key], want(key), "{name}: {key}");
     }
     let wanted = want("answers").as_array().expect("answers");
@@ -678,7 +608,7 @@ fn an_omp_that_cannot_run_or_a_host_that_refuses_starts_nothing() {
     let bench = Bench::new(&json!({}), &json!({}));
     let gone = bench.engine(Limits::default(), |host| {
         if let Ok(launch) = &mut host.launch {
-            launch.omp = text(&bench.root.join("no-omp"));
+            launch.base.bun = text(&bench.root.join("no-bun"));
         }
     });
     let answer = gone.ask(&question("Q"), |_| {});
@@ -703,37 +633,45 @@ fn every_required_file_that_is_missing_refuses_the_start() {
     let omp_dir = repo.join("harness/omp");
     fs::create_dir_all(&omp_dir).expect("omp dir");
     let gate = omp_dir.join("security_extension.ts");
-    let preview = omp_dir.join("preview_extension.ts");
     let mut files = vec![gate.clone()];
     for name in [
+        "refuse_tools_extension.ts",
         "asksage_extension.ts",
         "azure_entra_extension.ts",
         "vault_redact_extension.ts",
+        "native_session.ts",
+        "native_session.yml",
+        "native_short_answer.yml",
         "acp_config.yml",
+        "start_preload.ts",
+        "dotenv_read.ts",
+        "omp_bun",
+        "empty_bunfig.toml",
+        "empty_tsconfig.json",
+        "../../scanner-sidecar/server.py",
     ] {
         files.push(omp_dir.join(name));
     }
+    fs::create_dir(repo.join("scanner-sidecar")).expect("scanner");
     files.extend(OVERLAYS.map(|o| bench.overlay(o)));
-    for file in files.iter().chain([&preview]) {
+    let write = |file: &Path| {
         fs::write(file, "").expect("file");
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).expect("chmod");
+    };
+    for file in &files {
+        write(file);
     }
     let mut launch = bench.launch();
-    launch.repo.root = text(&repo);
-
-    let with_preview = bench.start(&launch).expect("complete").args;
-    fs::remove_file(&preview).expect("remove");
-    let without = bench
-        .start(&launch)
-        .expect("the preview may be absent")
-        .args;
-    assert_eq!(without.len() + 2, with_preview.len());
-    assert!(!without.contains(&text(&preview)));
+    launch.base.repo.root = text(&repo);
+    bench.start(&launch).expect("complete");
 
     for file in &files {
         fs::remove_file(file).expect("remove");
         let error = bench.start(&launch).expect_err("refused");
         let wanted = if *file == gate {
-            LaunchError::NoGate(gate_refusal(&launch.repo))
+            LaunchError::NoGate(gate_refusal(&launch.base.repo))
+        } else if file.ends_with("server.py") {
+            LaunchError::Missing(repo.join("scanner-sidecar/server.py"))
         } else {
             LaunchError::Missing(file.clone())
         };
@@ -742,11 +680,11 @@ fn every_required_file_that_is_missing_refuses_the_start() {
         fs::create_dir(file).expect("folder");
         bench.start(&launch).expect_err("refused");
         fs::remove_dir(file).expect("remove");
-        fs::write(file, "").expect("file");
+        write(file);
     }
-    launch.repo.proven = false;
+    launch.base.repo.proven = false;
     let error = bench.start(&launch).expect_err("refused");
-    assert_eq!(error, gate_refusal(&launch.repo));
+    assert_eq!(error, gate_refusal(&launch.base.repo));
 }
 
 #[test]
@@ -767,28 +705,30 @@ fn the_names_to_hide_are_sorted_and_named_once() {
 #[test]
 fn find_omp_takes_the_first_program_that_runs() {
     let bench = Bench::new(&json!({}), &json!({}));
-    let omp = text(&bench.root.join("omp"));
-    let home = text(&bench.root.join("home"));
-    let (bun, own) = (bun(), bench.root.join("own"));
-    let find = |bin: &str| find_omp(Some(bin), &home, Some(&bun), &own).expect("a folder");
+    let omp = text(&bench.omp());
+    let mut base = bench.launch().base;
+    // No other omp of this machine.
+    base.environment
+        .user
+        .insert("PATH".into(), "/usr/bin".into());
+    let find = |bin: &str| find_omp(Some(bin), &base).expect("a folder");
     let found = find(&omp);
-    assert_eq!(found.workspace, TellWorkspace::ByFlag);
+    assert_eq!(found.refused, [""; 0]);
     let found = found.resolution;
     assert_eq!((found.bin, found.proof), (omp.clone(), OmpProof::Proven));
     let probed = fs::read_to_string(bench.root.join("probed")).expect("probed");
-    assert!(
-        probed.starts_with(&text(&own.join("omp-start-"))),
-        "{probed}"
-    );
+    let own = text(&bench.root.join("own/omp-start-"));
+    assert!(probed.starts_with(&own), "{probed}");
     assert_eq!(bench.start_folders(), 0);
     let absent = text(&bench.root.join("no-omp"));
     let next = find(&absent);
     assert_eq!(next.resolution.rejected[0], absent);
-    let old = fs::read_to_string(&omp)
-        .expect("omp")
-        .replace("--cwd", "--dir");
-    fs::write(&omp, old).expect("omp");
-    assert_eq!(find(&omp).workspace, TellWorkspace::BySession);
+    fs::remove_file(bench.root.join("probed")).expect("remove");
+    package(&bench.root, "19.7.0");
+    let untested = find(&omp);
+    assert_eq!(untested.resolution.rejected[0], omp);
+    assert!(untested.refused[0].contains("omp 19.7.0, and LUCID was tested with"));
+    assert!(!bench.root.join("probed").exists(), "it ran");
 }
 
 #[test]
@@ -1219,7 +1159,9 @@ fn omp_starts_in_a_new_folder_of_its_own_and_the_session_gets_the_workspace() {
     assert_eq!(folders.len(), 1);
     assert_eq!(start["cwd"], text(&folders[0]));
     let inside: Vec<_> = fs::read_dir(&folders[0]).expect("folder").collect();
-    assert_eq!(inside.len(), 1);
+    assert_eq!(inside.len(), 2);
+    let bunfig = fs::read(folders[0].join("bunfig.toml")).expect("bunfig");
+    assert_eq!(bunfig, b"");
     let tsconfig = fs::read_to_string(folders[0].join("tsconfig.json")).expect("tsconfig");
     assert_eq!(tsconfig, "{}\n");
     let mode = fs::symlink_metadata(&folders[0])
@@ -1262,13 +1204,13 @@ fn a_folder_or_a_link_that_is_there_already_is_never_the_start_folder() {
     for wrong in [
         PathBuf::from("own"),
         bench.root.join("absent/own"),
-        bench.root.join("omp"),
+        bench.omp(),
     ] {
-        launch.own_folder = wrong;
+        launch.base.own_folder = wrong;
         let error = bench.start(&launch).expect_err("refused");
         assert!(error.contains("no folder in"), "{error}");
     }
-    launch.own_folder.clone_from(&own);
+    launch.base.own_folder.clone_from(&own);
     for mode in [0o777, 0o770, 0o1777] {
         fs::set_permissions(&own, fs::Permissions::from_mode(mode)).expect("chmod");
         bench.start(&launch).expect_err("others may write to it");
@@ -1280,36 +1222,42 @@ fn bun_is_run_by_its_own_name_without_env_files() {
     let bench = Bench::new(&json!({}), &json!({}));
     let mut launch = bench.launch();
     let omp = launch.omp.clone();
-    let args = |launch: &Launch| {
+    let preload = text(&repo().join("harness/omp/start_preload.ts"));
+    let runs = |launch: &Launch, script: &str| {
         let start = bench.start(launch).expect("complete");
-        (start.cmd, start.args[..4].to_vec())
+        let own = |flag: &str, file: &str| format!("{flag}={}", text(&start.cwd.join(file)));
+        assert_eq!(start.cmd, bun());
+        let wanted = [
+            own("--config", "bunfig.toml"),
+            "--no-env-file".into(),
+            own("--tsconfig-override", "tsconfig.json"),
+            "--preload".into(),
+            preload.clone(),
+            script.into(),
+            "acp".into(),
+            "--cwd".into(),
+            launch.workspace.clone(),
+        ];
+        assert_eq!(start.args[..wanted.len()], wanted);
     };
-    let acp = "acp".to_owned();
-    let through_bun = |script: &str| {
-        (
-            bun(),
-            vec![
-                "--config=/dev/null".into(),
-                "--no-env-file".into(),
-                script.into(),
-                acp.clone(),
-            ],
-        )
-    };
-    assert_eq!(args(&launch), through_bun(&omp));
+    runs(&launch, &omp);
+    let link = bench.root.join("link");
+    std::os::unix::fs::symlink(&omp, &link).expect("link");
+    launch.omp = text(&link);
+    runs(&launch, &omp);
 
     // A Windows shim, in a project and global.
-    for (shim, script) in [
+    for (shim, package) in [
         (
             "p/node_modules/.bin",
-            "p/node_modules/@oh-my-pi/pi-coding-agent/dist",
+            "p/node_modules/@oh-my-pi/pi-coding-agent",
         ),
         (
             "b/bin",
-            "b/install/global/node_modules/@oh-my-pi/pi-coding-agent/dist",
+            "b/install/global/node_modules/@oh-my-pi/pi-coding-agent",
         ),
     ] {
-        let (shim, script) = (bench.root.join(shim), bench.root.join(script));
+        let (shim, package) = (bench.root.join(shim), bench.root.join(package));
         fs::create_dir_all(&shim).expect("shim folder");
         for file in ["omp.exe", "omp.bunx"] {
             fs::write(shim.join(file), "MZ").expect("shim");
@@ -1317,32 +1265,34 @@ fn bun_is_run_by_its_own_name_without_env_files() {
         launch.omp = text(&shim.join("omp.exe"));
         let error = bench.start(&launch).expect_err("no script");
         assert!(error.contains("shim without omp's script"), "{error}");
-        fs::create_dir_all(&script).expect("script folder");
-        fs::write(script.join("cli.js"), "").expect("script");
-        assert_eq!(args(&launch), through_bun(&text(&script.join("cli.js"))));
+        fs::create_dir_all(package.join("dist")).expect("script folder");
+        let script = package.join("dist/cli.js");
+        fs::write(&script, "").expect("script");
+        fs::copy(
+            bench.root.join("omp/package.json"),
+            package.join("package.json"),
+        )
+        .expect("copy");
+        runs(&launch, &text(&script));
     }
 
     launch.omp.clone_from(&omp);
-    launch.tell_workspace = TellWorkspace::ByFlag;
-    let told = bench.start(&launch).expect("complete").args;
-    assert_eq!(
-        told[3..6],
-        [acp.clone(), "--cwd".into(), launch.workspace.clone()]
-    );
-    for wrong in [None, Some("bun".to_owned())] {
-        launch.bun = wrong;
-        let error = bench.start(&launch).expect_err("refused");
-        assert!(error.contains("where Bun is"), "{error}");
-    }
-    // A program of its own needs no Bun; a script of something else is not known.
+    launch.base.bun = "bun".into();
+    let error = bench.start(&launch).expect_err("refused");
+    assert!(error.contains("where Bun is"), "{error}");
+    launch.base.bun = bun();
+    // Only the script of omp's package can be given what a start needs.
     let other = bench.root.join("other");
     launch.omp = text(&other);
-    fs::write(&other, "\x7fELF").expect("program");
-    let start = bench.start(&launch).expect("complete");
-    assert_eq!((start.cmd, &start.args[0]), (text(&other), &acp));
-    fs::write(&other, "#!/bin/sh\nexec bun cli.js\n").expect("script");
-    bench.start(&launch).expect_err("refused");
+    for content in ["\x7fELF", "#!/bin/sh\nexec bun cli.js\n"] {
+        fs::write(&other, content).expect("program");
+        let error = bench.start(&launch).expect_err("refused");
+        assert!(error.contains("not the script of omp's package"), "{error}");
+    }
     launch.omp = "omp".into();
+    bench.start(&launch).expect_err("refused");
+    launch.omp = omp;
+    launch.workspace = "ws".into();
     bench.start(&launch).expect_err("refused");
 }
 
@@ -1892,11 +1842,97 @@ fn a_process_that_ends_right_after_its_start_is_started_once_per_question() {
         "#!/usr/bin/env bun\nrequire('node:fs').appendFileSync({}, 'x');\nprocess.stdin.once('data', () => {{ require('node:fs').writeSync(1, '{{\"id\":1,\"result\":{{}}}}\\n'); process.exit(0); }});\n",
         json!(text(&started)),
     );
-    fs::write(bench.root.join("omp"), script).expect("omp");
+    fs::write(bench.omp(), script).expect("omp");
     let engine = bench.plain();
     for asked in 1..=2 {
         let end = engine.ask(&question("Q"), |_| {}).end;
         assert!(matches!(end, End::Died(_)), "{end:?}");
         assert_eq!(fs::read(&started).expect("started").len(), asked);
     }
+}
+
+#[test]
+fn a_rule_that_changes_while_a_question_is_prepared_is_followed() {
+    let offered = ["x/old", "x/new"];
+    let denies = |model: &str| {
+        let managed = json!({ "models": { "denied": [model] } });
+        rule(&managed, Lockdown::Off, &offered, None)
+    };
+    let asked = Question {
+        model: Some("x/old".into()),
+        ..question("Q")
+    };
+    // While the process starts: the question goes to the model of now.
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let changed = Arc::new(Mutex::new(None));
+    let engine = bench.engine(Limits::default(), |host| {
+        host.rule = Ok(denies("x/new"));
+        host.changed = Arc::clone(&changed);
+        let (changed, denies) = (Arc::clone(&changed), denies("x/old"));
+        host.on_launch = Box::new(move || {
+            *changed.lock().expect("changed") = Some(denies.clone());
+        });
+    });
+    assert_eq!(engine.ask(&asked, |_| {}).text, "ok");
+    let set = |bench: &Bench| -> Vec<Value> {
+        let trace = bench.trace().into_iter();
+        trace
+            .filter(|l| l["method"] == "session/set_config_option")
+            .map(|l| l["params"]["value"].clone())
+            .collect()
+    };
+    assert_eq!(set(&bench), ["x/new"]);
+
+    // After the model was set: the question does not leave.
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let changed = Arc::new(Mutex::new(None));
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let engine = bench.engine(Limits::default(), |host| {
+        host.rule = Ok(denies("x/new"));
+        host.changed = Arc::clone(&changed);
+        host.refused = Arc::clone(&refused);
+        let (changed, denies) = (Arc::clone(&changed), denies("x/old"));
+        host.on_models = Box::new(move || {
+            // Read when the question is asked and when the process is up.
+            if reads.fetch_add(1, Ordering::SeqCst) == 1 {
+                *changed.lock().expect("changed") = Some(denies.clone());
+            }
+        });
+    });
+    let answer = engine.ask(&asked, |_| {});
+    assert!(matches!(answer.end, End::Refused(_)), "{answer:?}");
+    assert_eq!(set(&bench), ["x/old"]);
+    assert_eq!(bench.count("session/prompt"), 0);
+    assert_eq!(refused.lock().expect("refused").len(), 1);
+}
+
+#[test]
+fn the_text_of_a_question_names_no_file_to_omp() {
+    let sent = "#a (#b) \"#c\" ##d x@y # e\n#~/f".replace('#', "@\u{feff}");
+    let bench = Bench::new(
+        &json!({}),
+        &json!({ sent: [{ "chunk": "see @\u{feff}a" }] }),
+    );
+    let asked = question("@a (@b) \"@c\" @@d x@y @ e\n@~/f");
+    let answer = bench.plain().ask(&asked, |_| {});
+    // Nor does the answer hand the mark on.
+    assert_eq!((answer.text.as_str(), answer.end), ("see @a", End::Done));
+}
+
+#[test]
+fn a_start_for_another_kind_of_session_answers_nothing() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let engine = bench.engine(Limits::default(), |host| {
+        if let Ok(launch) = &mut host.launch {
+            launch.session = Session::Chat {
+                instructions: String::new(),
+                code_graph: false,
+                secrets: std::collections::BTreeMap::new(),
+            };
+        }
+    });
+    let end = engine.ask(&question("Q"), |_| {}).end;
+    assert!(matches!(end, End::NotStarted(_)), "{end:?}");
+    assert_eq!(bench.pids(), [0_u64; 0]);
 }

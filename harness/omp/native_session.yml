@@ -1,0 +1,16 @@
+# harness/omp/native_session.yml - the last settings file of every session the Rust engine starts, so nothing wins over it.
+
+# Sub-agents share the session's thread, and with it the extensions the session started with.
+task:
+  workerThreads: 0
+  isolation:
+    enabled: false
+
+# Which program omp starts by itself is up to the user, the machine and LUCID.
+lsp:
+  projectConfig: false
+  workspaceDiagnostics: false
+python:
+  interpreter: ''
+mcp:
+  enableProjectConfig: false

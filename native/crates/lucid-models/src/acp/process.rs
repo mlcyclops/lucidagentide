@@ -26,6 +26,9 @@ impl Inner {
     /// The child and its pipes; None when this client ended or has its agent already.
     fn spawn_child(&self, spawn: &AcpSpawn) -> std::io::Result<Option<Pipes>> {
         let mut command = Command::new(&spawn.cmd);
+        if !spawn.inherit_env {
+            command.env_clear();
+        }
         command
             .args(&spawn.args)
             .current_dir(&spawn.cwd)
