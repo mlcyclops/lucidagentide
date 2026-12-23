@@ -29,6 +29,8 @@ pub mod model_pricing;
 pub mod model_roles;
 /// Which omp binary to run (port of `desktop/omp_bin.ts`).
 pub mod omp_bin;
+/// The one way omp is started: its folder, variables, extensions, settings and sandbox (port of parts of `desktop/omp_bin.ts`, `start_folder.ts` and `acp_backend.ts`).
+pub mod omp_start;
 mod proc;
 /// Tool-result window sized to the chat model (port of `desktop/result_window.ts` and its overlay writer).
 pub mod result_window;

@@ -1,16 +1,16 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The folder omp starts in: LUCID's own, with nothing of the user's in it. Only the session gets the workspace.
+//! The folder omp starts in: LUCID's own, with nothing of the user's in it. omp goes to the workspace itself.
 
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use super::{LaunchError, locked};
+use super::LaunchError;
 use crate::engine_discovery::pid_alive;
 
 /// `omp-start-<pid>-<n>`.
@@ -20,15 +20,17 @@ const PREFIX: &str = "omp-start-";
 /// by an engine that had the number before, as in a container.
 static MADE: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
-/// What is in it: name and content.
-#[cfg(not(windows))]
-const FILES: [(&str, &str); 1] = [("tsconfig.json", "{}\n")];
-/// What is in it: name and content. Bun on Windows opens neither `/dev/null` nor `NUL` as its
-/// settings, so there they are an empty file.
-#[cfg(windows)]
-const FILES: [(&str, &str); 2] = [("tsconfig.json", "{}\n"), (BUNFIG, "")];
-#[cfg(windows)]
+/// What Bun reads there: two settings files that set nothing.
+const EMPTY: [(&str, &str); 2] = [(BUNFIG, ""), (TSCONFIG, "{}\n")];
 const BUNFIG: &str = "bunfig.toml";
+const TSCONFIG: &str = "tsconfig.json";
+/// The session's rules for shell commands, for a session that has a shell. No name Bun looks for.
+const RULES: &str = "bash-rules.json";
+
+fn made() -> MutexGuard<'static, BTreeSet<u64>> {
+    // Whole between two statements, so a panic elsewhere does not matter.
+    MADE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A folder made for one start. Removed when dropped, with the files made here and no others.
 #[derive(Debug)]
@@ -76,12 +78,12 @@ impl StartFolder {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{PREFIX}{}-{n}", std::process::id()));
             // Before it is there, so no sweep ever takes it for one that was left.
-            locked(&MADE).insert(n);
+            made().insert(n);
             match builder.create(&path) {
                 Ok(()) => break path,
                 // Left by a process that had this pid.
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    locked(&MADE).remove(&n);
+                    made().remove(&n);
                 }
                 Err(e) => return Err(e),
             }
@@ -97,12 +99,8 @@ impl StartFolder {
             let made = folder.open.as_ref().map(File::metadata).transpose()?;
             same_owner(made.map(|made| made.uid()), fs::metadata(&parent)?.uid())?;
         }
-        for (name, content) in FILES {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(folder.path.join(name))?;
-            file.write_all(content.as_bytes())?;
+        for (name, content) in EMPTY {
+            folder.write(name, content)?;
         }
         Ok((folder, parent))
     }
@@ -112,15 +110,28 @@ impl StartFolder {
     }
 
     /// Empty settings for Bun, by an absolute path.
-    #[cfg_attr(
-        not(windows),
-        expect(clippy::unused_self, reason = "a file in it on Windows")
-    )]
-    pub(super) fn bun_settings(&self) -> PathBuf {
-        #[cfg(windows)]
-        return self.path.join(BUNFIG);
-        #[cfg(not(windows))]
-        PathBuf::from("/dev/null")
+    pub(super) fn bunfig(&self) -> PathBuf {
+        self.path.join(BUNFIG)
+    }
+
+    /// The same for its TypeScript settings.
+    pub(super) fn tsconfig(&self) -> PathBuf {
+        self.path.join(TSCONFIG)
+    }
+
+    /// Put the session's rules for shell commands there.
+    pub(super) fn write_rules(&self, rules: &str) -> Result<PathBuf, LaunchError> {
+        self.write(RULES, rules)
+            .map_err(|e| LaunchError::StartFolder(format!("no {RULES}: {e}")))?;
+        Ok(self.path.join(RULES))
+    }
+
+    fn write(&self, name: &str, content: &str) -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join(name))?;
+        file.write_all(content.as_bytes())
     }
 
     /// Whether `path` still leads to the folder that was made.
@@ -176,7 +187,7 @@ fn open(path: &Path) -> io::Result<File> {
 
 /// The files made here, then the folder, which stays when anything else is in it.
 fn remove(folder: &Path) {
-    for (name, _) in FILES {
+    for name in [BUNFIG, TSCONFIG, RULES] {
         let _ = fs::remove_file(folder.join(name));
     }
     let _ = fs::remove_dir(folder);
@@ -201,7 +212,7 @@ fn remove_left(parent: &Path) {
         }
         if pid == std::process::id() {
             // Held across the removal: another sweep could free the name and a start take it.
-            let made = locked(&MADE);
+            let made = made();
             if !made.contains(&n) {
                 remove(&entry.path());
             }
@@ -214,7 +225,11 @@ fn remove_left(parent: &Path) {
 fn only_ours(folder: &Path) -> bool {
     fs::read_dir(folder).is_ok_and(|mut inside| {
         inside.all(|entry| {
-            entry.is_ok_and(|entry| FILES.iter().any(|(name, _)| entry.file_name() == *name))
+            entry.is_ok_and(|e| {
+                [BUNFIG, TSCONFIG, RULES]
+                    .iter()
+                    .any(|name| e.file_name() == *name)
+            })
         })
     })
 }
@@ -231,7 +246,7 @@ pub(super) fn real(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// On every system; what only unix has is in `tests/short_answers.rs`.
+/// On every system; what only unix has is in `tests/omp_start.rs` and `tests/short_answers.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,13 +271,15 @@ mod tests {
         let path = folder.path().to_owned();
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
         assert_eq!(path.parent(), Some(&*real(&parent).expect("parent")));
-        for (name, content) in FILES {
+        for (name, content) in EMPTY {
             let there = fs::read_to_string(path.join(name)).expect("file");
             assert_eq!(there, content);
         }
-        let settings = folder.bun_settings();
-        assert!(settings.is_absolute(), "{settings:?}");
-        assert_eq!(fs::read(&settings).expect("Bun can read it"), b"");
+        for settings in [folder.bunfig(), folder.tsconfig()] {
+            assert!(settings.is_absolute() && settings.is_file(), "{settings:?}");
+        }
+        folder.write_rules("{}").expect("rules");
+        folder.write_rules("{}").expect_err("written once");
         drop(folder);
         assert!(!path.exists(), "{path:?}");
         assert!(parent.is_dir());

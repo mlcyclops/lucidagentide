@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! In which sandbox the side process runs. The host has to say, for every start.
+//! In which sandbox omp runs. The host has to say, for every start.
 
 use std::fmt;
 use std::path::Path;
@@ -100,6 +100,7 @@ pub(super) fn contain(
         args: start.args,
         cwd: inner.cwd,
         env: start.env.into_iter().chain(inner.env).collect(),
+        inherit_env: inner.inherit_env,
         windows_hide: true,
     };
     Ok((wrapped, start.release))

@@ -5,8 +5,8 @@
 //! calls, the questions a person answers, Stop, and the end with its counts (port of a part of
 //! `prompt`, `askUser`, `askExec`, `resolvePermission` and `cancel` in `desktop/acp_backend.ts`).
 //!
-//! Make a [`Turns`], give its [`handlers`](Turns::handlers) to the client, then [`run`](Turns::run)
-//! one turn after the other. `run` blocks and reports events on its own thread;
+//! Make a [`Turns`], give its [`handlers`](Turns::handlers) to the start of omp
+//! ([`lucid_models::omp_start`]), then [`run`](Turns::run) one turn after the other. `run` blocks and reports events on its own thread;
 //! [`answer`](Turns::answer) and [`stop`](Turns::stop) are called from any.
 //!
 //! A tool runs only when a person chose an option that allows it, or the [`Judge`] did, while its
@@ -41,6 +41,7 @@ use lucid_base::step_text::StepTextJoiner;
 use lucid_models::acp::{
     AcpClient, AcpError, Halves, Handlers, Pending, PieceJoiner, RequestOpts, Responder,
 };
+use lucid_models::omp_start::Omp;
 use serde_json::{Value, json};
 
 pub use event::{TurnEvent, Usage};
@@ -836,7 +837,7 @@ impl Turns {
     /// omp ended it, or was ended.
     pub fn run(
         &self,
-        client: &AcpClient,
+        omp: &Omp,
         prompt: Prompt,
         mut observer: impl FnMut(&TurnEvent) -> ControlFlow<()>,
     ) -> Result<TurnEnd, AlreadyRunning> {
@@ -849,7 +850,7 @@ impl Turns {
                 return Err(AlreadyRunning);
             }
             *live = Some(Live {
-                client: client.clone(),
+                client: omp.client().clone(),
                 session: prompt.session.clone(),
                 workspace: prompt.workspace,
                 inbox: Arc::clone(&inbox),
@@ -867,12 +868,13 @@ impl Turns {
                 thought_halves: PieceJoiner::default(),
             });
             // Under the lock, so that Stop comes before this turn is there or after its prompt.
-            client.request("session/prompt", Some(params), RequestOpts::default())
+            omp.client()
+                .request("session/prompt", Some(params), RequestOpts::default())
         };
         let running = Running(&self.inner);
         let watch = Watch {
             inner: Arc::clone(&self.inner),
-            client: client.clone(),
+            client: omp.client().clone(),
             inbox: Arc::clone(&inbox),
             done: false,
         };
