@@ -1910,8 +1910,9 @@ export interface CredMetaView { ref: string; kind: string; label?: string; last4
 // ADR-0221: BYO-embeddings config (non-secret; the key lives in the vault behind vaultRef).
 export interface EmbeddingsConfigView { enabled: boolean; baseUrl: string; model: string; dim: number; authKind: "none" | "bearer" | "apikey"; headerName?: string; vaultRef?: string }
 
-/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles + whether an enterprise policy locks them. */
-export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean }
+/** The egress posture (P-NETWL.5, ADR-0108): the two pre-checked toggles, whether an enterprise policy locks them, and
+ *  `unreadable`: the network store files that could not be read, by path (while there is one, every site asks). */
+export interface EgressPostureView { allowAll: boolean; allowWebSearch: boolean; managedLocked: boolean; unreadable: string[] }
 
 /** A curated network-whitelist entry (P-NETWL.2, ADR-0106). Non-secret: `auth` holds only an opaque
  *  `vaultRef` into the credential vault, never the secret itself. Mirrors network_whitelist.ts WhitelistEntry. */
@@ -2886,7 +2887,7 @@ export const bridge: LucidBridge = {
   whitelistList: async () => (await getData("/api/whitelist")) ?? [], // P-NETWL.2
   whitelistUpsert: (entry) => post("/api/whitelist", entry), // P-NETWL.2
   whitelistRemove: async (id) => { await post("/api/whitelist/remove", { id }); }, // P-NETWL.2
-  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false }, // P-NETWL.5
+  whitelistPosture: async () => (await getData("/api/whitelist/posture")) ?? { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] }, // P-NETWL.5
   setWhitelistPosture: (patch) => post("/api/whitelist/posture", patch), // P-NETWL.5
   capturePreview: (rect) => (shell?.capturePreview ? shell.capturePreview(rect) : Promise.resolve(null)), // P-PREVIEW.1
   previewEgressAllows: async (url) => { const d = await getData(`/api/preview/egress-check?url=${encodeURIComponent(url)}`); return !!(d as { allow?: boolean } | null)?.allow; }, // P-PREVIEW.3b

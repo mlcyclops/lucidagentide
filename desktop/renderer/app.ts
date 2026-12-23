@@ -415,7 +415,7 @@ const state = {
   creds: [] as import("./bridge.ts").CredMetaView[], // P-KEYS.1 (ADR-0107) vault metadata (ref → kind/label/last4)
   localProviders: [] as import("../local_providers.ts").LocalProviderDef[], // P-LOCAL.3 (ADR-0135) self-hosted/custom LLM endpoints
   attachments: [] as Attachment[], // P-VISION.1 (ADR-0136) pasted/dropped images staged for the next message
-  posture: { allowAll: true, allowWebSearch: true, managedLocked: false } as import("./bridge.ts").EgressPostureView, // P-NETWL.5 (ADR-0108)
+  posture: { allowAll: true, allowWebSearch: true, managedLocked: false, unreadable: [] } as import("./bridge.ts").EgressPostureView, // P-NETWL.5 (ADR-0108)
   managed: null as import("./bridge.ts").ManagedPolicy | null, // ADR-0068 (P-ENT.1) enterprise locks
   userRole: null as UserRole | null, // ADR-0088 (P-ROLE.1): chosen role; null until onboarding picks one
   tourSeen: false, // ADR-0089 (P-ROLE.1b): first-run walkthrough already shown (finished or skipped)
@@ -6841,7 +6841,7 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
         <button class="btn-mini danger" data-wl-remove="${esc(e.id)}">${icon("close", 12)} Remove</button>
       </div></div></div>`;
   }).join("")
-    : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
+    : posture.unreadable.length ? "" : `<div class="empty">No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).</div>`;
   const form = `<div class="prov" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name">${icon("plus", 13)} Add to whitelist</span></div>
       <div class="prov-body">
@@ -6893,9 +6893,13 @@ function secWhitelist(entries: import("./bridge.ts").WhitelistEntryView[], creds
       ? `<div class="set-note">${icon("shield", 12)} Managed by your organization - the curated whitelist is enforced. Contact your <b>Support Desk</b> to request a site.</div>`
       : `<div class="set-note">${icon("info", 12)} The curated whitelist below is <b>enforced only when "Allow all" is off</b>. Even with allow-all on, the agent still asks before a public IP or a foreign-country site.</div>`}
   </div>`;
-  const body = p.allowAll && !p.managedLocked
+  // P-POLICY.4 (ADR-0843): a store file that could not be read makes every site ask, whatever the toggles say.
+  const unreadable = p.unreadable.length
+    ? `<div class="set-note warn" id="wlUnreadable">${icon("shield", 12)}<span>Your saved network list could not be read, so every site asks first. File: ${p.unreadable.map((f) => `<code>${esc(f)}</code>`).join(", ")}</span></div>`
+    : "";
+  const body = unreadable + (p.allowAll && !p.managedLocked
     ? toggles + `<div class="wl-standby">${rows + form}</div>` + note
-    : toggles + rows + form + note;
+    : toggles + rows + form + note);
   return setCard("whitelist", "Network Whitelist", "domains · IPs · trust-scoped", body, true);
 }
 function hydrateWhitelist(): void {
@@ -11864,7 +11868,8 @@ function loadPreview(target: string, lane: PrevLane = prevLane): void {
     void bridge.previewEgressAllows(remoteUrl).then((allowed) => {
       if (prevPathByLane[lane] !== target) return; // a newer Open in this lane superseded it
       if (canPreviewRemote(remoteUrl, allowed)) {
-        if (kind) kind.textContent = r.label; frame.src = encodeURI(remoteUrl); frame.hidden = !active; if (active) empty.hidden = true;
+        // Load the parser's own text of the URL that was asked about, so both name the same host.
+        if (kind) kind.textContent = r.label; frame.src = new URL(remoteUrl).href; frame.hidden = !active; if (active) empty.hidden = true;
       } else {
         if (kind) kind.textContent = "";
         showEmpty(`Remote site not approved for preview: ${r.label}. Ask the agent to visit it - you'll get an egress approval prompt, then it can preview here.`);
