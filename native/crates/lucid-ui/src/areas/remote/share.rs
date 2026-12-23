@@ -30,14 +30,20 @@ const NOT_A_WS_URL: &str = "The relay URL must start with wss:// (or ws:// for a
 /// A reply's `data`, or why there is none.
 pub(super) type Answer = Result<Value, String>;
 
+/// A reply as it waits to be applied. It is parsed before it gets here: the engine's raw answer
+/// holds the room key, and only `CollabShareStatus` redacts it from `Debug`.
 #[derive(Debug)]
 enum Reply {
     /// A status read, stamped with the generation it was asked in.
-    Status(u64, Answer),
-    Started(Answer),
-    Stopped(Answer),
-    RelaySaved(Answer),
+    Status(u64, Parsed),
+    Started(Parsed),
+    Stopped(Parsed),
+    /// Whether the answer named the saved relay.
+    RelaySaved(Result<bool, String>),
 }
+
+/// A share status, or why there is none.
+type Parsed = Result<CollabShareStatus, String>;
 
 /// The action in flight; one at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +93,9 @@ pub(super) fn answer(reply: Result<String, EngineError>) -> Answer {
         .to_owned())
 }
 
-fn parse_status(data: Value) -> Result<CollabShareStatus, String> {
-    serde_json::from_value(data).map_err(|_| "The engine's share status was not readable.".into())
+fn parse_status(answer: Answer) -> Parsed {
+    serde_json::from_value(answer?)
+        .map_err(|_| "The engine's share status was not readable.".into())
 }
 
 fn failed(ctx: &AreaCtx<'_>, title: &str, why: String) {
@@ -132,7 +139,7 @@ impl Share {
         self.next_poll = now + POLL_EVERY;
         let generation = self.generation;
         self.send(ctx, EngineCall::get(STATUS), move |a| {
-            Reply::Status(generation, a)
+            Reply::Status(generation, parse_status(a))
         });
     }
 
@@ -150,24 +157,18 @@ impl Share {
             return;
         }
         let body = json!({ "allowEdit": false }).to_string();
-        self.act(
-            ctx,
-            Busy::Starting,
-            EngineCall::post(START, body),
-            Reply::Started,
-        );
+        self.act(ctx, Busy::Starting, EngineCall::post(START, body), |a| {
+            Reply::Started(parse_status(a))
+        });
     }
 
     pub(super) fn stop(&mut self, ctx: &AreaCtx<'_>) {
         if self.busy.is_some() {
             return;
         }
-        self.act(
-            ctx,
-            Busy::Stopping,
-            EngineCall::post(STOP, "{}"),
-            Reply::Stopped,
-        );
+        self.act(ctx, Busy::Stopping, EngineCall::post(STOP, "{}"), |a| {
+            Reply::Stopped(parse_status(a))
+        });
     }
 
     /// Saves the relay form, or says what is wrong with it.
@@ -192,12 +193,9 @@ impl Share {
             return;
         }
         let body = json!({ "url": url, "publicOptIn": public }).to_string();
-        self.act(
-            ctx,
-            Busy::Saving,
-            EngineCall::post(RELAY, body),
-            Reply::RelaySaved,
-        );
+        self.act(ctx, Busy::Saving, EngineCall::post(RELAY, body), |a| {
+            Reply::RelaySaved(a.map(|data| data["relay"].is_object()))
+        });
     }
 
     /// Applies the replies that came in.
@@ -211,7 +209,7 @@ impl Share {
                         continue;
                     }
                     self.polling = false;
-                    match a.and_then(parse_status) {
+                    match a {
                         Ok(status) => {
                             self.status = Some(status);
                             self.unread = None;
@@ -221,7 +219,7 @@ impl Share {
                 }
                 Reply::Started(a) => {
                     self.done();
-                    match a.and_then(parse_status) {
+                    match a {
                         Ok(status) if status.active => {
                             self.apply(status);
                             ctx.toast(
@@ -242,7 +240,7 @@ impl Share {
                 }
                 Reply::Stopped(a) => {
                     self.done();
-                    match a.and_then(parse_status) {
+                    match a {
                         Ok(status) if !status.active => {
                             self.apply(status);
                             ctx.toast(
@@ -268,17 +266,27 @@ impl Share {
                 Reply::RelaySaved(a) => {
                     self.done();
                     match a {
-                        Ok(data) if data["relay"].is_object() => {
+                        Ok(true) => {
                             self.form = RelayForm::default();
                             // The setup form must not flash back while the status is read again.
                             self.status = None;
                         }
-                        Ok(_) => self.form.error = Some("The relay was not saved.".into()),
+                        Ok(false) => self.form.error = Some("The relay was not saved.".into()),
                         Err(why) => self.form.error = Some(why),
                     }
                 }
             }
         }
+    }
+
+    /// The engine is not running: what it last said, links included, may name a room that died
+    /// with it. Read again before showing anything.
+    pub(super) fn forget(&mut self) {
+        self.status = None;
+        self.unread = None;
+        self.generation += 1;
+        self.polling = false;
+        self.next_poll = 0.0;
     }
 
     /// An action was answered: read the status again at once.

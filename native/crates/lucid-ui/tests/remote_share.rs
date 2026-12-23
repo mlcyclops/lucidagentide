@@ -18,6 +18,8 @@ use lucid_ui_kit::widgets::ToastStack;
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const PHONE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y";
+/// The driving link of a browser; a view-only invite must never offer it.
+const DRIVE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y.wr1te";
 const DESKTOP: &str = "wss://192.168.1.5:8790/r/room1.k3yk3yk3yk3yk3yk3yk3y";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -44,6 +46,8 @@ enum Policy {
 /// What the fake engine holds.
 #[derive(Debug, Default)]
 struct World {
+    /// The engine is not running.
+    down: bool,
     /// The configured relay URL.
     relay: Option<String>,
     gated: bool,
@@ -111,7 +115,7 @@ impl World {
             .collect();
         let phone = self.phone.as_deref().unwrap_or(PHONE);
         format!(
-            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","browserLink":"{phone}","browserViewLink":"{phone}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":false,"participantCount":{},"participants":[{}]{relay}}}"#,
+            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","browserLink":"{DRIVE}","browserViewLink":"{phone}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":false,"participantCount":{},"participants":[{}]{relay}}}"#,
             guests.len(),
             guests.join(",")
         )
@@ -168,7 +172,7 @@ impl Engine for Fake {
     }
 
     fn is_running(&self) -> bool {
-        true
+        !lock(&self.0).down
     }
 }
 
@@ -327,6 +331,8 @@ fn start_shows_the_links_and_copy_puts_each_on_the_clipboard() {
     assert!(said(&h, "Sharing started"));
     assert!(has(&h, "Live \u{b7} 192.168.1.5:8790"));
     assert!(has(&h, PHONE) && has(&h, DESKTOP));
+    // The view-only invite is the view link, never the one that drives.
+    assert!(!has(&h, DRIVE));
     // A LAN relay: the phone must be on the same network.
     assert!(has(
         &h,
@@ -455,6 +461,12 @@ fn open_host(h: &mut Harness<'static, State>) {
     h.run_steps(2);
 }
 
+fn open_picker(h: &mut Harness<'static, State>) {
+    h.get_by_role_and_label(Role::ComboBox, "Bind address")
+        .click();
+    h.run_steps(3);
+}
+
 fn replace_text(h: &mut Harness<'static, State>, field: &str, text: &str) {
     h.get_by_role_and_label(Role::TextInput, field).focus();
     h.run_steps(2);
@@ -567,6 +579,126 @@ fn a_live_share_draws_a_qr_code_only_for_a_phone_link_that_fits() {
     lock(&huge.0).phone = Some(format!("https://relay.example/#{}", "k".repeat(400)));
     let h = harness(huge);
     assert!(!has(&h, QR));
+    assert!(!has(&h, "Scan with your phone camera"));
+}
+
+#[test]
+fn hosting_here_while_changing_the_relay_offers_start() {
+    let engine = Fake::configured();
+    let mut h = harness(engine);
+    click(&mut h, "Change relay");
+    open_host(&mut h);
+    click(&mut h, TOGGLE);
+    assert!(has(&h, "Start sharing") && !has(&h, "Save relay"));
+}
+
+#[test]
+fn a_bad_port_does_not_block_turning_the_relay_off() {
+    let engine = Fake::default();
+    let mut h = harness(engine.clone());
+    open_host(&mut h);
+    replace_text(&mut h, "Port", "70000");
+    // Another window turned hosting on; the port field is gone.
+    lock(&engine.0).hosting = true;
+    next_poll(&mut h);
+    click(&mut h, TOGGLE);
+    let sent = engine.sent("/api/collab/relay/serve");
+    assert!(
+        sent.len() == 1 && sent[0].contains("\"enabled\":false"),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn the_address_fields_wait_for_the_engine() {
+    let engine = Fake::default();
+    lock(&engine.0).hold = Some("/api/collab/relay/serve");
+    let mut h = harness(engine);
+    open_host(&mut h);
+    click(&mut h, TOGGLE);
+    assert!(
+        h.get_by_role_and_label(Role::TextInput, "Port")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn the_picker_offers_the_network_the_vpn_and_this_machine() {
+    let mut h = harness(Fake::default());
+    open_host(&mut h);
+    open_picker(&mut h);
+    for label in [
+        "192.168.1.5 - your network (en0)",
+        "100.64.0.2 - VPN (utun3)",
+        "127.0.0.1 - this machine only",
+    ] {
+        assert!(h.query_all_by_label(label).next().is_some(), "{label}");
+    }
+}
+
+#[test]
+fn stop_is_in_view_beside_the_live_line_on_a_narrow_window() {
+    let h = harness_at(Fake::live(), "lucid-dark", NARROW);
+    let stop = h.get_by_label("Stop sharing").rect();
+    let live = h.get_by_label("Live \u{b7} 192.168.1.5:8790").rect();
+    assert!(stop.bottom() <= NARROW.y, "{stop:?}");
+    assert!(stop.y_range().contains(live.center().y), "{stop:?} {live:?}");
+}
+
+#[test]
+fn a_reply_that_has_not_landed_keeps_the_links_out_of_debug() {
+    for path in ["/api/collab/start", "/api/collab/status"] {
+        let engine = Fake::configured();
+        let mut h = harness(engine.clone());
+        lock(&engine.0).live = path.ends_with("status");
+        lock(&engine.0).hold = Some(path);
+        if path.ends_with("start") {
+            click(&mut h, "Start sharing");
+        } else {
+            next_poll(&mut h);
+        }
+        let Held(reply, body) = lock(&engine.0).held.pop().expect("a held reply");
+        assert!(body.contains("k3yk3y"));
+        reply(Ok(body));
+        let debug = format!("{:?}", h.state().area);
+        assert!(!debug.contains("k3yk3y"), "{path}: {debug}");
+    }
+}
+
+#[test]
+fn an_engine_restart_drops_the_old_links() {
+    let engine = Fake::live();
+    let mut h = harness(engine.clone());
+    assert!(has(&h, PHONE));
+    lock(&engine.0).down = true;
+    h.run_steps(2);
+    {
+        let mut w = lock(&engine.0);
+        w.down = false;
+        w.live = false;
+        w.hold = Some("/api/collab/status");
+    }
+    h.run_steps(2);
+    assert!(!has(&h, PHONE) && !has(&h, "Stop sharing"));
+    assert!(has(&h, "Loading\u{2026}"));
+}
+
+#[test]
+fn an_engine_restart_drops_what_the_relay_said() {
+    let engine = Fake::default();
+    lock(&engine.0).hosting = true;
+    let mut h = harness(engine.clone());
+    open_host(&mut h);
+    lock(&engine.0).down = true;
+    h.run_steps(2);
+    {
+        let mut w = lock(&engine.0);
+        w.down = false;
+        w.hold = Some("/api/collab/relay/status");
+    }
+    h.run_steps(2);
+    assert!(!has(&h, "Host the relay here"));
 }
 
 /// After stills in both themes and both widths, with the layout audit.
@@ -580,7 +712,7 @@ fn stills(row: &str, engine: fn() -> Fake, arrange: fn(&mut Harness<'static, Sta
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
             let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
             h.snapshot_options(
-                format!("COLLAB-{row}-after-{theme_id}-{tag}"),
+                format!("{row}-after-{theme_id}-{tag}"),
                 &SnapshotOptions::new().output_path(out),
             );
             results.extend(h.take_snapshot_results());
@@ -590,20 +722,31 @@ fn stills(row: &str, engine: fn() -> Fake, arrange: fn(&mut Harness<'static, Sta
 
 #[test]
 fn stills_of_relay_setup() {
-    stills("073", Fake::default, |_| {});
+    stills("COLLAB-073", Fake::default, |_| {});
 }
 
 #[test]
 fn stills_of_a_ready_share() {
-    stills("077", Fake::configured, |_| {});
+    stills("COLLAB-077", Fake::configured, |_| {});
 }
 
 #[test]
 fn stills_of_a_live_share() {
-    stills("076", Fake::live, |_| {});
+    stills("COLLAB-076", Fake::live, |_| {});
 }
 
 #[test]
 fn stills_of_hosting_here() {
-    stills("117", Fake::default, open_host);
+    stills("COLLAB-117", Fake::default, |h| {
+        open_host(h);
+        open_picker(h);
+    });
+}
+
+#[test]
+fn stills_of_a_running_relay() {
+    stills("APPD-097", Fake::default, |h| {
+        open_host(h);
+        click(h, TOGGLE);
+    });
 }
