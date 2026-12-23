@@ -193,8 +193,8 @@ pub struct AvatarJobStatus {
     pub outputs: AvatarOutputs,
 }
 
-/// Render settings; absent ones are the service's defaults.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+/// Render settings; absent ones are the service's defaults. `Debug` shows no prompt.
+#[derive(Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvatarTuning {
     /// `MuseTalk`'s margin below the face.
@@ -241,8 +241,8 @@ pub struct AvatarTuning {
     pub prompt: Option<String>,
 }
 
-/// Titles and captions to compose on the box.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// Titles and captions to compose on the box. `Debug` shows no text.
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvatarCompose {
     /// Title.
@@ -254,6 +254,23 @@ pub struct AvatarCompose {
     /// Captions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption_text: Option<String>,
+}
+
+impl fmt::Debug for AvatarTuning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AvatarTuning")
+            .field("steps", &self.steps)
+            .field("prompt_bytes", &self.prompt.as_ref().map(String::len))
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for AvatarCompose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AvatarCompose")
+            .field("caption_bytes", &self.caption_text.as_ref().map(String::len))
+            .finish_non_exhaustive()
+    }
 }
 
 /// The `spec` field of a render.
