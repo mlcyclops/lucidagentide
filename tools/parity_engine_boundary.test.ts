@@ -61,6 +61,9 @@ test("docs/parity/modules.md agrees with desktop/ (bun tools/parity_engine_bound
   const root = join(import.meta.dir, "..");
   const a = analyze(root);
   for (const n of Object.keys(GATE_DECIDERS)) expect(a.modules).toContain(`desktop/${n}`);
+  // Rule (d): the scheduler suspends an agent automation whose trust label is not `trusted` (automations.ts
+  // agentAutomationGate), so the module acts on a trust label and stays in the engine (review of #1012).
+  expect(a.stays.has("automations.ts")).toBe(true);
   const md = readFileSync(join(root, "docs/parity/modules.md"), "utf8");
   expect(rewrite(md, a) === md).toBe(true);
 });
