@@ -414,3 +414,13 @@ Deliberate differences (each one refuses or protects where TS would destroy):
 Preserved quirks: `register_local_provider_egress` loads an unreadable or corrupt whitelist as empty and saves over it (as TS `loadWhitelist` does; the result is stricter egress, but the user's entries are lost). An unreadable id list is treated as empty, orphaning earlier LUCID entries.
 
 Differences in order only: LUCID's own providers and the id list are sorted by id (`OmpConfigOverlay` is a BTreeMap); TS keeps definition order. JS also moves integer-like keys first.
+
+## result_window (desktop/result_window.ts c166aeef3482c421fde6dd8e1b4aab0544055153, desktop/result_window_overlay.ts e33970d78339a8475929ca93605e4d955fe860e0)
+
+Rust: `src/result_window.rs` (policy and the overlay writer in one module: the TS split only keeps Node imports out of the renderer bundle), `tests/ts_result_window.rs` (19 TS cases in 18 tests), differential `diff/cases_result_window.ts`.
+
+`chatModelContextWindow` takes `&[LocalProviderDef]` in place of the structural `WindowProvider`. `writeResultWindowOverlay` writes in place through one descriptor, as the TS.
+
+Not ported (10 of the 29 TS cases), each needing a module or runtime this crate does not have: the two `Settings.isolated` cases (omp), the chip line, summary and control cases and the two card cases (`renderer/local_providers_ui.ts`, `renderer/result_window_view.ts`), and the two `renderer/app.ts` source cases. `Bun.YAML.parse` assertions compare the exact text instead; the differential pins the bytes against the TS.
+
+Duplicates: `lucid-api/src/providers.rs` has wire types `ResultWindowSetting` and `ResultWindow`; `lucid-ui/src/areas/chat/steps.rs` has `human_bytes`, `ResultSpill` and `result_window_line`; `lucid-ui/src/areas/providers/local_model.rs` has `RwSetting` (whole KB only, so a stored 2.5 reads as Auto there).
