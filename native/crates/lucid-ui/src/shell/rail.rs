@@ -130,7 +130,8 @@ fn button(ui: &Ui, p: &Palette, rect: Rect, icon: &str, tip: &str, on: bool) -> 
     let hot = r.hovered();
     let painter = ui.painter();
     if on {
-        // `.rail-btn.active` and its bar at the window's edge.
+        // `.rail-btn.active`. Its bar (`left: -10px`) lies just outside the window: only its glow
+        // shows, as in the original.
         let accent = color(p, "accent");
         let (hi, lo) = if hot { (0.22, 0.11) } else { (0.16, 0.08) };
         paint::shadow(painter, rect, 11, (1, 8, 2.0), accent.gamma_multiply(0.14));
@@ -142,8 +143,8 @@ fn button(ui: &Ui, p: &Palette, rect: Rect, icon: &str, tip: &str, on: bool) -> 
             paint::mix(accent, lo, color(p, "bg-1")),
         );
         let bar = Rect::from_min_max(
-            pos2(rect.left() - 7.0, rect.top() + 8.0),
-            pos2(rect.left() - 4.0, rect.bottom() - 8.0),
+            pos2(rect.left() - 10.0, rect.top() + 8.0),
+            pos2(rect.left() - 7.0, rect.bottom() - 8.0),
         );
         paint::shadow(painter, bar, 2, (0, 10, 0.0), accent.gamma_multiply(0.7));
         paint::gradient(painter, bar, 1.5, color(p, "accent-2"), accent);
