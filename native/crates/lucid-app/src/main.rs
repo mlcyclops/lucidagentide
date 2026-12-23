@@ -5,7 +5,8 @@
 //!
 //! Starts the engine through `lucid-shell` ([`boot`]), shows the splash until it answers its
 //! health check with this launch's nonce, then the `lucid-ui` shell over a `lucid-api` client.
-//! An engine that cannot start shows its reason and never a fake success. Closing the window
+//! An engine that cannot start shows its reason and never a fake success. A lock of Electron's in
+//! the data folder is shown first, and the engine waits for it ([`leftover`]). Closing the window
 //! stops the engine tree. Everything that asks the system for processes runs off the window's thread. `--version` prints the version and exits.
 //!
 //! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
@@ -13,6 +14,7 @@
 
 mod boot;
 mod dialogs;
+mod leftover;
 mod prefs;
 mod screens;
 
@@ -167,6 +169,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// A lock in the data folder: nothing else shows, and the engine waits.
+    locked: Option<leftover::Gate>,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -193,6 +197,17 @@ impl App {
 
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if let Some(gate) = &mut self.locked {
+            match egui::CentralPanel::default()
+                .show(ui, |ui| gate.show(ui))
+                .inner
+            {
+                Some(leftover::Choice::Start) => self.locked = None,
+                Some(leftover::Choice::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                None => {}
+            }
+            return;
+        }
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -352,9 +367,14 @@ fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
+    may_start: Option<Receiver<()>>,
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
+        // Closed without a word when the window goes while the lock is still there.
+        if may_start.is_some_and(|open| open.recv().is_err()) {
+            return;
+        }
         let w = wire(&launch, &ctx, &end);
         if let Ok(w) = &w {
             w.settle(wait_ready);
@@ -390,9 +410,14 @@ fn main() -> eframe::Result {
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
+    let (locked, may_start) = launch
+        .as_ref()
+        .ok()
+        .and_then(|l| leftover::Gate::find(&l.user_data, product))
+        .unzip();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone(), may_start);
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
@@ -415,6 +440,7 @@ fn main() -> eframe::Result {
     let relaunch = RelaunchCell::default();
     let mut app = App {
         shell: make_shell(Box::new(NoEngine)),
+        locked,
         arriving,
         make_shell: Box::new(make_shell),
         wire: None,

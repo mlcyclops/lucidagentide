@@ -1,8 +1,9 @@
 # One lock for the Electron app and the Rust app
 
-Status: designed and tested, called by nothing. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
-`native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
-sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
+Status: the common lock is designed and tested, called by nothing. Code: `desktop/common_lock.ts` (Bun, Node, Electron)
+and `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs
+both sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone. In the
+Rust app already: the dialog for a lock of Electron's in the data folder, described under "The button".
 
 Both apps use the same data folder, and each has a lock of its own that the other does not know. There are two questions,
 and they get two kinds of lock.
@@ -85,7 +86,7 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 |---|---|---|
 | Another app holds the lock and does not answer | `Held`, `"held"` | LUCID is already running but does not answer, so it was not started again: close it, or end it in the task manager, and then start LUCID once more. |
 | The lock file cannot be created, opened or locked | an error | LUCID could not start because it cannot use the file `<file>` (`<reason>`): make sure that your user may write to it and that the disk is not full, and then start LUCID once more. |
-| The old lock is left over from a crash (Rust app, step 2) | see "Old versions" | LUCID could not start because it did not end properly last time and left the file `<data folder>/SingletonLock` behind: make sure that no LUCID window is open, delete that file and `SingletonSocket` beside it, and then start LUCID once more. |
+| The old lock is in the data folder (Rust app) | see "The button" | A dialog in the app's own window, with the paths; no exit until the user chooses. |
 | An old Electron version runs (Rust app, step 2) | see "Old versions" | An older LUCID is still open and has taken what you opened: quit it, and then start LUCID once more to use this version. |
 | Another app holds the lock and the arguments are longer than 64 KiB | an error, "arguments too long to hand over" | LUCID is already running, and what you opened is too long to pass on to it: open it from inside LUCID instead. |
 
@@ -153,11 +154,8 @@ that Electron, unmodified, against a small program in the place of the Rust app.
   old app uses them and comes to the front, and the Rust app shows the sentence for it above and ends with exit code 0. On
   `SHUTDOWN`, and without an answer, it tries again until its time is up and then ends as "does not answer". It never ends
   the other app.
-- **A lock is left over from a crash**, of either app. This is the case when `SingletonLock` or `SingletonSocket` is there,
-  nothing answers on the socket until the time is up, and `SingletonLock` names no running LUCID. The Rust app then
-  changes nothing, does not start, and shows the sentence for it above. It never deletes a lock that is not its own: a
-  delete goes by name, and the system has no call that ties it to what the link said a moment before. Deleting the
-  files by hand works, and so does starting the old LUCID once and quitting it, which removes all three.
+- **A lock is left over from a crash**, of either app. The Rust app removes nothing by itself and does not start; see
+  "The button".
 - **The Rust app is quitting.** Callers wait while the engine stops. Then `SingletonLock` goes, then `SingletonSocket`, then
   the socket itself. `SingletonCookie` stays; the next holder uses or replaces it. After that every caller that is still
   connected gets `SHUTDOWN`, and the process ends once all have been answered. Electron takes `SHUTDOWN` as "start
@@ -184,6 +182,31 @@ macOS uses the same scheme in Chromium but was not tried. On Windows, Chromium o
 folder for itself alone, and the system deletes it with the process, so nothing is left over. Holding that file should have
 the same effect, without the handover: there the Rust app would only say that an older LUCID is still open and has to be
 quit first. Not tried.
+
+### The button
+
+Code: `native/crates/lucid-base/src/leftover_lock.rs` and `native/crates/lucid-app/src/leftover.rs`. Linux and macOS; on
+Windows nothing is looked for and nothing changes.
+
+When `SingletonLock` is in the data folder, the Rust app shows a dialog before it starts the engine. `SingletonSocket` or
+`SingletonCookie` without it mean nothing. The dialog offers **Clean up and start** only when all of this holds:
+
+- the lock names this computer (the same host name);
+- no process has the number it names, or the one that has it started more than 2 seconds after the lock was made;
+- nobody answers on the socket.
+
+It then lists the files that are there, by their full paths, and says that no conversation and no setting is touched.
+Otherwise there is no button, and it says which process or computer holds the lock. A lock of another computer is never
+removed.
+
+The click looks again, and removes the files only if each is still the one that was shown: the same file (device and
+inode), made at the same time, leading to the same place. Each is first renamed, which is one step, and then looked at; a
+file that is not the one shown gets its name back. `SingletonLock` goes first, so of two windows at most one gets on. If
+anything differs, or a new `SingletonLock` has appeared by the end, the app says that another program was faster and does
+not start.
+
+The app does not hold this lock yet (step 2); after the removal it starts as it does on a clean folder. A running old
+Electron gets the dialog without the button, and is not sent the arguments of the start.
 
 ### Electron and the old Rust lock
 
