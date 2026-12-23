@@ -25,6 +25,7 @@ import { cases as answer_chips } from "./answer_chips.ts";
 import { cases as tool_describe } from "./tool_describe.ts";
 import { cases as lane_transcript } from "./lane_transcript.ts";
 import { cases as netdiag } from "./netdiag.ts";
+import { cases as sync_state } from "./sync_state.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -48,6 +49,7 @@ const modules = {
   tool_describe,
   lane_transcript,
   netdiag,
+  sync_state,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();

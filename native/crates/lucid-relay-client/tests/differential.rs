@@ -41,6 +41,8 @@ mod share_awareness;
 mod signaling;
 #[path = "differential/store.rs"]
 mod store;
+#[path = "differential/sync_state.rs"]
+mod sync_state;
 #[path = "differential/tool_describe.rs"]
 mod tool_describe;
 
@@ -292,4 +294,15 @@ fn differential_netdiag() {
         c.len()
     );
     netdiag::run(&c);
+}
+
+#[test]
+fn differential_sync_state() {
+    let c = cases("sync_state");
+    assert!(
+        c.len() >= 10,
+        "sync_state needs at least 10 cases, has {}",
+        c.len()
+    );
+    sync_state::run(&c);
 }

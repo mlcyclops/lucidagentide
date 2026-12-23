@@ -29,6 +29,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `src/tool_describe.rs` |
 | `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
 | `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
+| `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -579,3 +580,17 @@ once on Linux by swapping the gates; it has not been built for or run on Windows
 The macOS path shares the Linux code and was not run on macOS.
 
 Differential (diff/netdiag.ts): addr 17, netstat 12, lsof 11, tasklist 9, socket 15, diff 4. The watcher is not replayed.
+
+# sync_state mapping
+
+Source: desktop/collab/sync_state.test.ts (28 `it`) -> tests/ts_sync_state.rs (28 tests plus flooring, a
+non-finite window and label order).
+
+- Lengths come in as `f64` (the TS treats a non-finite one as read in full); counts and positions are `u64`.
+- `auto_window_ms` has no default argument: pass `SYNC_AUTO_WINDOW_MS`.
+- Equal counts sort by an approximation of `localeCompare`: punctuation and space, digits, letters ignoring
+  case, lowercase first, then code points. No ICU: accented letters sort after `z`, and punctuation marks order among themselves by code
+  point (ICU puts `_` before `-`).
+
+Differential (diff/sync_state.ts): planSync 200 seeded cases (non-finite, negative and fractional lengths, every
+away and window edge, ties broken by plain ASCII labels).

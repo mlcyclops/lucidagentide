@@ -25,4 +25,5 @@ pub mod share_awareness;
 pub mod signaling;
 pub mod store;
 pub mod support;
+pub mod sync_state;
 pub mod tool_describe;

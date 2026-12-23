@@ -91733,5 +91733,6978 @@
         }
       ]
     }
+  ],
+  "sync_state": [
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": 1000000,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": "NaN",
+            "seen": 8
+          },
+          {
+            "target": "t3",
+            "label": "lane_1",
+            "total": 1,
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "Ada",
+            "total": 1000000,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "count": 999992,
+            "firstUnseen": 8
+          }
+        ],
+        "totalUnseen": 999992,
+        "auto": true,
+        "summary": "999992 updates in lane_1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "NaN",
+        "window": 0
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 2,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 2.7,
+            "seen": 2
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": 0,
+            "seen": "NaN"
+          }
+        ],
+        "focus": "t1",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 5,
+            "seen": 3
+          }
+        ],
+        "focus": "t1",
+        "away": -5,
+        "window": -5
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "count": 2,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in Ab"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": "Infinity",
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": "NaN",
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 0,
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 3,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "count": 6,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "count": 1,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 7,
+        "auto": true,
+        "summary": "7 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 2.7,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": 2,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 60001,
+        "window": 60001
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in 9 lives"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 5,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "count": 999998,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 1000001,
+        "auto": true,
+        "summary": "1000001 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 60000,
+        "window": 1
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": -4,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": -4,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 2,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": "-Infinity",
+            "seen": 2.7
+          }
+        ],
+        "focus": "t1",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "count": 1,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in lane-1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 8,
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": -4,
+            "seen": 1
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": 60000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "count": 3,
+            "firstUnseen": 5
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 2,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "total": 1,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "total": "-Infinity",
+            "seen": 8
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 60001,
+        "window": 60001
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": "-Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": "NaN",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 5,
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "Ada",
+            "total": 1,
+            "seen": -4
+          }
+        ],
+        "focus": "t0",
+        "away": "NaN",
+        "window": 60000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "ada",
+            "count": 3,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t3",
+            "label": "Ada",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 4,
+        "auto": true,
+        "summary": "4 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 5,
+            "seen": 2
+          }
+        ],
+        "focus": "t2",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 8,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 8,
+            "seen": 3
+          }
+        ],
+        "focus": "t1",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "ada",
+            "count": 5,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 3,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": 5
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 0,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": "-Infinity",
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 1,
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "Bo",
+            "total": 1,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": -4,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 5,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "Lane 2",
+            "total": 2,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 59999,
+        "window": -5
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Lane 2",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": -4,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 3,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": -4,
+            "seen": "NaN"
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 1000000,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 2,
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": 8,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 59999,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "count": 999997,
+            "firstUnseen": 3
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "count": 8,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000007,
+        "auto": true,
+        "summary": "1000007 updates in 3 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": 1000000,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 999998,
+        "auto": true,
+        "summary": "999998 updates in lane_1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": "-Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": 8,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "9 lives",
+            "total": 2.7,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": 1
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "main session",
+            "count": 7,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 7,
+        "auto": true,
+        "summary": "7 updates in main session"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 1,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 2.7,
+            "seen": 1
+          }
+        ],
+        "focus": "gone",
+        "away": 59999,
+        "window": 59999
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "count": 1,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in Cyd"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": "Infinity",
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 1000000,
+            "seen": -4
+          }
+        ],
+        "focus": "t0",
+        "away": 60000,
+        "window": 1
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": false,
+        "summary": "1000000 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": 1000000
+          }
+        ],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": "NaN",
+            "seen": 3
+          }
+        ],
+        "focus": "t1",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 2.7,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": -4,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 1000000,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "total": 5,
+            "seen": 2
+          },
+          {
+            "target": "t4",
+            "label": "lane_1",
+            "total": 1,
+            "seen": "NaN"
+          }
+        ],
+        "focus": "gone",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "main session",
+            "count": 999995,
+            "firstUnseen": 5
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 999998,
+        "auto": true,
+        "summary": "999998 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": "-Infinity",
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 0,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 5,
+            "seen": 0
+          }
+        ],
+        "focus": "t1",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": -4,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t4",
+            "label": "9 lives",
+            "total": 1,
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": -4,
+            "seen": 5
+          }
+        ],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 999998,
+        "auto": true,
+        "summary": "999998 updates in Ab"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1000000,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 1000000,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": -4,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "A b",
+            "count": 999997,
+            "firstUnseen": 3
+          },
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "count": 999992,
+            "firstUnseen": 8
+          }
+        ],
+        "totalUnseen": 1999989,
+        "auto": true,
+        "summary": "1999989 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": "Infinity",
+            "seen": 3
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": 59999
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 1000000,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": "Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 8,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": "Infinity",
+        "window": 59999
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in Zed"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 0,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": "-Infinity",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": "NaN",
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "lane_1",
+            "total": "Infinity",
+            "seen": 2
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 1,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": 2.7,
+            "seen": 2
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 2.7,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 1,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "Ab",
+            "total": 1,
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "Cyd",
+            "total": "NaN",
+            "seen": 0
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in lane_1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 1,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 1,
+            "seen": 0
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 0,
+            "seen": 2.7
+          },
+          {
+            "target": "t4",
+            "label": "Bo",
+            "total": 5,
+            "seen": 1
+          }
+        ],
+        "focus": "t0",
+        "away": 60001,
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "Bo",
+            "count": 4,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": false,
+        "summary": "5 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": "NaN",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 2.7,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "9 lives",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t4",
+            "label": "lane-1",
+            "total": 2.7,
+            "seen": 3
+          }
+        ],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 2.7,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 1000000,
+            "seen": "NaN"
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": 59999
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": 5
+          }
+        ],
+        "focus": "t2",
+        "away": 0,
+        "window": -5
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 0,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "ada",
+            "total": "NaN",
+            "seen": 0
+          }
+        ],
+        "focus": "t0",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": "-Infinity",
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 2",
+            "total": 3,
+            "seen": 0
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": "-Infinity",
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "A b",
+            "total": 5,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "A b",
+            "count": 3,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t2",
+            "label": "Lane 2",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 6,
+        "auto": true,
+        "summary": "6 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 0,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": 3,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 2.7,
+            "seen": "NaN"
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "ada",
+            "total": "Infinity",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in 9 lives"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 2.7,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": "NaN",
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in Zed"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": "NaN",
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": "NaN",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "ada",
+            "total": 2,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "Zed",
+            "total": -4,
+            "seen": 5
+          },
+          {
+            "target": "t4",
+            "label": "lane_1",
+            "total": "NaN",
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "count": 6,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 6,
+        "auto": true,
+        "summary": "6 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "NaN",
+        "window": 60001
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 1000000,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 999998,
+        "auto": true,
+        "summary": "999998 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1000000,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 3,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 8,
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "Bo",
+            "total": 1,
+            "seen": 0
+          }
+        ],
+        "focus": "t2",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "Bo",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in Bo"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 3,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": "Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "Ada",
+            "total": 2,
+            "seen": 0
+          },
+          {
+            "target": "t4",
+            "label": "A b",
+            "total": 1,
+            "seen": 8
+          }
+        ],
+        "focus": "t2",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Ab",
+            "count": 1000000,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t0",
+            "label": "Ada",
+            "count": 2,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t3",
+            "label": "Ada",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000004,
+        "auto": true,
+        "summary": "1000004 updates in 3 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": "-Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 2,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 0,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 1000000,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": 1,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t1",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "count": 999992,
+            "firstUnseen": 8
+          }
+        ],
+        "totalUnseen": 999992,
+        "auto": true,
+        "summary": "999992 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": -4,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 1000,
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 8,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 2,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": "Infinity",
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 0,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 3,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": 1000000,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t1",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Zed",
+            "count": 2,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": 1,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": "Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "Bo",
+            "total": 3,
+            "seen": -4
+          },
+          {
+            "target": "t4",
+            "label": "lane_1",
+            "total": 2.7,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Bo",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Bo"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": 3,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "Ada",
+            "total": 1,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t2",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 2,
+            "seen": 2.7
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": 1
+          }
+        ],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": "-Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 3,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 5,
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "total": "Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t4",
+            "label": "ada",
+            "total": "-Infinity",
+            "seen": 8
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "A b",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 5,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 3,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t1",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 0,
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": 3
+          }
+        ],
+        "focus": "t2",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 1000000,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 2.7,
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "Ab",
+            "total": "NaN",
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t0",
+        "away": 1,
+        "window": 59999
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Ab",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in Ab"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 0,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": 2.7,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 1000000,
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "9 lives",
+            "total": 2,
+            "seen": "NaN"
+          }
+        ],
+        "focus": "t1",
+        "away": 0,
+        "window": -5
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "A b",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": false,
+        "summary": "1000000 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 1,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 3,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": 1000,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": "Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 5,
+            "seen": 8
+          }
+        ],
+        "focus": "gone",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in Cyd"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 0,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 5,
+            "seen": 1
+          },
+          {
+            "target": "t3",
+            "label": "Bo",
+            "total": 1000000,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "count": 4,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t3",
+            "label": "Bo",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 1000002,
+        "auto": false,
+        "summary": "1000002 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": 5,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 2,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 1,
+            "seen": 3
+          },
+          {
+            "target": "t4",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "gone",
+        "away": 59999,
+        "window": 1000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "A b",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 8,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": 1000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "count": 5,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 3
+          }
+        ],
+        "focus": "t1",
+        "away": 60000,
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": "NaN",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 1,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t1",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 1000000,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 2.7,
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in Cyd"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 1,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 8,
+            "seen": 2.7
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 5,
+            "seen": 8
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t4",
+            "label": "lane-1",
+            "total": "NaN",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": 0
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Zed",
+            "count": 6,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 6,
+        "auto": false,
+        "summary": "6 updates in Zed"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": "-Infinity",
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "total": 8,
+            "seen": 2
+          }
+        ],
+        "focus": "t0",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "count": 6,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 6,
+        "auto": true,
+        "summary": "6 updates in lane-1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 3,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": "Infinity",
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 2,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t2",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": 1,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 0,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 2.7,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "total": 8,
+            "seen": 3
+          },
+          {
+            "target": "t4",
+            "label": "Ab",
+            "total": -4,
+            "seen": -4
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "count": 5,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in Cyd"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": "Infinity",
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": 60001,
+        "window": 60001
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "count": 999992,
+            "firstUnseen": 8
+          }
+        ],
+        "totalUnseen": 999992,
+        "auto": true,
+        "summary": "999992 updates in Cyd"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": "-Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 5,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 1000000,
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": -4,
+            "seen": 0
+          },
+          {
+            "target": "t4",
+            "label": "lane-1",
+            "total": 2,
+            "seen": 8
+          }
+        ],
+        "focus": "t1",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "count": 2,
+            "firstUnseen": 3
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000002,
+        "auto": false,
+        "summary": "1000002 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 1,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 2.7,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t4",
+            "label": "Zed",
+            "total": "Infinity",
+            "seen": 8
+          }
+        ],
+        "focus": "t1",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 2.7,
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": "Infinity",
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": -4,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": "-Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "ada",
+            "total": 5,
+            "seen": -4
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "ada",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 2,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 1,
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 2,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": 1000000
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": 2,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 1000000,
+            "seen": 8
+          },
+          {
+            "target": "t4",
+            "label": "Ab",
+            "total": "Infinity",
+            "seen": 5
+          }
+        ],
+        "focus": "t1",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "count": 999992,
+            "firstUnseen": 8
+          }
+        ],
+        "totalUnseen": 999992,
+        "auto": true,
+        "summary": "999992 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 1,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 8,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "total": 1000000,
+            "seen": 1000000
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": "NaN",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t4",
+            "label": "A b",
+            "total": 0,
+            "seen": 0
+          }
+        ],
+        "focus": "t0",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "count": 1000000,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "count": 3,
+            "firstUnseen": 5
+          }
+        ],
+        "totalUnseen": 1000003,
+        "auto": false,
+        "summary": "1000003 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 0,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 5,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 1000000,
+            "seen": 0
+          }
+        ],
+        "focus": "t2",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "ada",
+            "count": 1000000,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "count": 4,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 1000004,
+        "auto": true,
+        "summary": "1000004 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": -4,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 1,
+            "seen": 2
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": "Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": -4,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t0",
+        "away": 1000,
+        "window": 1000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 1,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 0,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 5,
+            "seen": 0
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "ada",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 1000000,
+            "seen": -4
+          }
+        ],
+        "focus": "t0",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "count": 1000000,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 0,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 2,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": 1000000,
+            "seen": 2
+          }
+        ],
+        "focus": "t1",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Bo",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 999998,
+        "auto": true,
+        "summary": "999998 updates in Bo"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 2.7,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": "Infinity",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 1000000,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": 3,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": 60001
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 1000000,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 8,
+            "seen": 3
+          }
+        ],
+        "focus": "gone",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "A b",
+            "count": 5,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 3,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 8,
+            "seen": 1
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "count": 1,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "count": 7,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 8,
+        "auto": true,
+        "summary": "8 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": "Infinity",
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 8,
+            "seen": 0
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 2,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "9 lives",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t4",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 3
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": 59999
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "Cyd",
+            "count": 999997,
+            "firstUnseen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "count": 8,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000005,
+        "auto": true,
+        "summary": "1000005 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 2.7,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": 2,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": "Infinity",
+            "seen": 0
+          },
+          {
+            "target": "t3",
+            "label": "Zed",
+            "total": 8,
+            "seen": 5
+          }
+        ],
+        "focus": "t1",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Zed",
+            "count": 3,
+            "firstUnseen": 5
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Zed"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 2.7,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": 5,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 8,
+            "seen": 0
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "total": 5,
+            "seen": 3
+          }
+        ],
+        "focus": "t1",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "main session",
+            "count": 8,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "count": 2,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 10,
+        "auto": true,
+        "summary": "10 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": "-Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 5,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": "Infinity",
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 1,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in lane_1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": 60001,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 3,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 5,
+            "seen": 1000000
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 1,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t4",
+            "label": "Lane 2",
+            "total": -4,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t1",
+        "away": -5,
+        "window": 60001
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": -4,
+            "seen": 2
+          }
+        ],
+        "focus": "t1",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": "NaN",
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 1,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": "-Infinity",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "ada",
+            "total": 2.7,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 0,
+            "seen": 1
+          }
+        ],
+        "focus": "t2",
+        "away": 59999,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 0,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": 3,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 2,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 0,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": "-Infinity",
+        "window": 1000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 3,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 2,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": 0,
+            "seen": "NaN"
+          },
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 1000000
+          },
+          {
+            "target": "t4",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": "NaN"
+          }
+        ],
+        "focus": "gone",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "A b",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": false,
+        "summary": "2 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": 8,
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": 59999,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": 0,
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": "Infinity",
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 3,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 2,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 2,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "main session",
+            "total": 0,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": "-Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 2,
+            "seen": 1
+          },
+          {
+            "target": "t4",
+            "label": "Ada",
+            "total": "NaN",
+            "seen": 5
+          }
+        ],
+        "focus": "t1",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "ada",
+            "count": 1,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 2.7,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 2.7,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": 2.7,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": 5,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t0",
+        "away": 60000,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": 8,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 3,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": "Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t4",
+            "label": "Bo",
+            "total": 1,
+            "seen": "NaN"
+          }
+        ],
+        "focus": "t1",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": "NaN",
+            "seen": 1000000
+          }
+        ],
+        "focus": "gone",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 5,
+            "seen": 0
+          }
+        ],
+        "focus": "gone",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": 8,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": "NaN",
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": 1,
+            "seen": 1000000
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 2
+          },
+          {
+            "target": "t4",
+            "label": "9 lives",
+            "total": 8,
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": 59999
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "count": 7,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "count": 999998,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 1000005,
+        "auto": true,
+        "summary": "1000005 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": -4,
+            "seen": 0
+          }
+        ],
+        "focus": "t1",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 3,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 0,
+            "seen": 2.7
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": -4,
+            "seen": -4
+          }
+        ],
+        "focus": "t2",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1,
+            "seen": 0
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in lane-1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 1,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": "NaN",
+            "seen": 8
+          }
+        ],
+        "focus": "t2",
+        "away": 0,
+        "window": "Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 1,
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 8,
+            "seen": 3
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Ada",
+            "count": 5,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": true,
+        "summary": "5 updates in Ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": "Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 0,
+            "seen": 5
+          }
+        ],
+        "focus": "t0",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 2.7,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "total": "Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "9 lives",
+            "total": "Infinity",
+            "seen": 2.7
+          },
+          {
+            "target": "t4",
+            "label": "Lane 2",
+            "total": "Infinity",
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 8,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 2,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "9 lives",
+            "total": "-Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 1,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "NaN",
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": "-Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 2.7,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": 0
+          }
+        ],
+        "focus": "t1",
+        "away": "NaN",
+        "window": 59999
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 1000000,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": 3,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": "-Infinity",
+            "seen": 2.7
+          }
+        ],
+        "focus": "t1",
+        "away": 1000,
+        "window": 1000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Ada",
+            "count": 2,
+            "firstUnseen": 1
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in Ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 2,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": 2
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": 8,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": 1000,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "count": 6,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "count": 8,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 14,
+        "auto": true,
+        "summary": "14 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": -4,
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 3,
+            "seen": -4
+          }
+        ],
+        "focus": "t0",
+        "away": -5,
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "count": 3,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in lane-1"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 0,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 2.7,
+            "seen": 5
+          }
+        ],
+        "focus": "t2",
+        "away": "NaN",
+        "window": 1000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 1,
+            "seen": -4
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 0,
+            "seen": 1
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "total": 5,
+            "seen": 1000000
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 2,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in Lane 2"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": 5,
+            "seen": 0
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 5,
+        "auto": false,
+        "summary": "5 updates in main session"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 2,
+            "seen": "-Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": 5,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t2",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": 8,
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 1,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": 8,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": 8,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "count": 7,
+            "firstUnseen": 1
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "count": 6,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 13,
+        "auto": true,
+        "summary": "13 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": "-Infinity",
+        "window": 0
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": 1000000
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 0,
+            "seen": 1000000
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": "Infinity",
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "total": 3,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": "-Infinity",
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t0",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 5,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Ada",
+            "total": "Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": "Infinity",
+            "seen": 0
+          },
+          {
+            "target": "t3",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": 0
+          }
+        ],
+        "focus": "t2",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in 9 lives"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": "Infinity",
+        "window": 1000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 2,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": 2.7,
+            "seen": 3
+          }
+        ],
+        "focus": "gone",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 2,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 5,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 8,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Ab",
+            "total": 8,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "total": 8,
+            "seen": 5
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": 5,
+            "seen": -4
+          }
+        ],
+        "focus": "t1",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Ab",
+            "count": 3,
+            "firstUnseen": 5
+          },
+          {
+            "target": "t0",
+            "label": "Ada",
+            "count": 8,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "count": 5,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t2",
+            "label": "lane-1",
+            "count": 3,
+            "firstUnseen": 5
+          }
+        ],
+        "totalUnseen": 19,
+        "auto": true,
+        "summary": "19 updates in 4 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": "NaN",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": "Infinity",
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "total": -4,
+            "seen": 1
+          },
+          {
+            "target": "t3",
+            "label": "lane-1",
+            "total": 1000000,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t4",
+            "label": "9 lives",
+            "total": "NaN",
+            "seen": -4
+          }
+        ],
+        "focus": "t2",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": -4,
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "lane_1",
+            "total": -4,
+            "seen": 2.7
+          }
+        ],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": "NaN",
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": 0,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 2.7,
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 1000000,
+            "seen": 3
+          }
+        ],
+        "focus": "gone",
+        "away": "NaN",
+        "window": 1
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "ada",
+            "count": 999997,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 999997,
+        "auto": true,
+        "summary": "999997 updates in ada"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "total": 2.7,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": "Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": 0,
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": -4
+          }
+        ],
+        "focus": "gone",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "count": 8,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t0",
+            "label": "9 lives",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 10,
+        "auto": true,
+        "summary": "10 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 1000000,
+            "seen": -4
+          },
+          {
+            "target": "t2",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": 2
+          }
+        ],
+        "focus": "gone",
+        "away": "Infinity",
+        "window": 0
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "count": 1000000,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "count": 1,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000001,
+        "auto": true,
+        "summary": "1000001 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": 59999,
+        "window": "-Infinity"
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "gone",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 3,
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": 1000000,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "total": "-Infinity",
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 2,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": 1,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "A b",
+            "total": 2,
+            "seen": "NaN"
+          },
+          {
+            "target": "t3",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 5
+          }
+        ],
+        "focus": "t2",
+        "away": "Infinity",
+        "window": 1000
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": -4,
+            "seen": 2
+          }
+        ],
+        "focus": "gone",
+        "away": 60000,
+        "window": 59999
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": false,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ab",
+            "total": 8,
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": 8,
+            "seen": 5
+          },
+          {
+            "target": "t2",
+            "label": "Ada",
+            "total": 3,
+            "seen": 2.7
+          },
+          {
+            "target": "t3",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Ada",
+            "count": 1,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t0",
+            "label": "Ab",
+            "count": 5,
+            "firstUnseen": 3
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "count": 3,
+            "firstUnseen": 5
+          }
+        ],
+        "totalUnseen": 9,
+        "auto": true,
+        "summary": "9 updates in 3 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Bo",
+            "total": "NaN",
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "9 lives",
+            "total": "-Infinity",
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": 0,
+            "seen": 0
+          }
+        ],
+        "focus": "t1",
+        "away": -5,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 2",
+            "total": "Infinity",
+            "seen": 8
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": "NaN",
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "Bo",
+            "total": 1,
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "ada",
+            "total": 5,
+            "seen": 5
+          }
+        ],
+        "focus": "gone",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": 3
+          },
+          {
+            "target": "t1",
+            "label": "lane_1",
+            "total": 1000000,
+            "seen": "-Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 5,
+            "seen": 2.7
+          }
+        ],
+        "focus": "t1",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": false,
+        "summary": "3 updates in Lane 10"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Zed",
+            "total": 5,
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "lane-1",
+            "total": "Infinity",
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane_1",
+            "total": "-Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": 3
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": 2.7,
+            "seen": 1000000
+          },
+          {
+            "target": "t3",
+            "label": "Bo",
+            "total": 2.7,
+            "seen": 0
+          }
+        ],
+        "focus": "t1",
+        "away": "-Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Bo",
+            "count": 2,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 2,
+        "auto": true,
+        "summary": "2 updates in Bo"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t0",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "main session",
+            "total": "Infinity",
+            "seen": 1
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 5,
+            "seen": 2
+          },
+          {
+            "target": "t2",
+            "label": "ada",
+            "total": 1,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": 1,
+            "seen": 5
+          },
+          {
+            "target": "t4",
+            "label": "Lane 10",
+            "total": 8,
+            "seen": 2
+          }
+        ],
+        "focus": "gone",
+        "away": "Infinity",
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "Lane 10",
+            "count": 6,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 9,
+        "auto": true,
+        "summary": "9 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Ada",
+            "total": 5,
+            "seen": 0
+          },
+          {
+            "target": "t1",
+            "label": "Lane 10",
+            "total": 1000000,
+            "seen": "NaN"
+          },
+          {
+            "target": "t2",
+            "label": "main session",
+            "total": "-Infinity",
+            "seen": 2
+          },
+          {
+            "target": "t3",
+            "label": "A b",
+            "total": 1,
+            "seen": 5
+          },
+          {
+            "target": "t4",
+            "label": "9 lives",
+            "total": 1000000,
+            "seen": 2
+          }
+        ],
+        "focus": "t2",
+        "away": -5,
+        "window": -5
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t4",
+            "label": "9 lives",
+            "count": 999998,
+            "firstUnseen": 2
+          },
+          {
+            "target": "t0",
+            "label": "Ada",
+            "count": 5,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000003,
+        "auto": false,
+        "summary": "1000003 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": "NaN",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "A b",
+            "total": "NaN",
+            "seen": 2.7
+          }
+        ],
+        "focus": "t0",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t2",
+        "away": "NaN",
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 8,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": 0,
+            "seen": 1000000
+          }
+        ],
+        "focus": "t2",
+        "away": 60001,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "count": 6,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 6,
+        "auto": false,
+        "summary": "6 updates in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": 1000000,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Bo",
+            "total": 5,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "total": 1000000,
+            "seen": 3
+          },
+          {
+            "target": "t3",
+            "label": "Ab",
+            "total": 1000000,
+            "seen": 0
+          },
+          {
+            "target": "t4",
+            "label": "Lane 2",
+            "total": 1000000,
+            "seen": "Infinity"
+          }
+        ],
+        "focus": "t1",
+        "away": "-Infinity",
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Ab",
+            "count": 1000000,
+            "firstUnseen": 0
+          },
+          {
+            "target": "t2",
+            "label": "Zed",
+            "count": 999997,
+            "firstUnseen": 3
+          }
+        ],
+        "totalUnseen": 1999997,
+        "auto": true,
+        "summary": "1999997 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": "Infinity",
+            "seen": 5
+          },
+          {
+            "target": "t1",
+            "label": "Lane 2",
+            "total": "-Infinity",
+            "seen": 1
+          }
+        ],
+        "focus": "t0",
+        "away": 59999,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "ada",
+            "total": "Infinity",
+            "seen": "Infinity"
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 1,
+            "seen": "Infinity"
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "total": 8,
+            "seen": -4
+          },
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "total": 1000000,
+            "seen": 8
+          }
+        ],
+        "focus": "t0",
+        "away": 1000,
+        "window": 60000
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t3",
+            "label": "Cyd",
+            "count": 999992,
+            "firstUnseen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Cyd",
+            "count": 8,
+            "firstUnseen": 0
+          }
+        ],
+        "totalUnseen": 1000000,
+        "auto": true,
+        "summary": "1000000 updates in 2 conversations"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "total": 3,
+            "seen": 2.7
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": "NaN",
+            "seen": 3
+          }
+        ],
+        "focus": "t2",
+        "away": 60000,
+        "window": null
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "A b",
+            "count": 1,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 1,
+        "auto": true,
+        "summary": "1 update in A b"
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [],
+        "focus": "t1",
+        "away": 1,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "lane-1",
+            "total": 1000000,
+            "seen": "NaN"
+          },
+          {
+            "target": "t1",
+            "label": "Zed",
+            "total": 5,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Lane 10",
+            "total": "Infinity",
+            "seen": 2
+          }
+        ],
+        "focus": "t0",
+        "away": 0,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Lane 10",
+            "total": "NaN",
+            "seen": 1000000
+          }
+        ],
+        "focus": "t2",
+        "away": 1000,
+        "window": null
+      },
+      "output": {
+        "unseen": [],
+        "totalUnseen": 0,
+        "auto": true,
+        "summary": ""
+      }
+    },
+    {
+      "fn": "planSync",
+      "input": {
+        "targets": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "total": 5,
+            "seen": 2
+          },
+          {
+            "target": "t1",
+            "label": "Cyd",
+            "total": 3,
+            "seen": 8
+          },
+          {
+            "target": "t2",
+            "label": "Ab",
+            "total": "-Infinity",
+            "seen": -4
+          }
+        ],
+        "focus": "gone",
+        "away": 1000,
+        "window": "NaN"
+      },
+      "output": {
+        "unseen": [
+          {
+            "target": "t0",
+            "label": "Cyd",
+            "count": 3,
+            "firstUnseen": 2
+          }
+        ],
+        "totalUnseen": 3,
+        "auto": true,
+        "summary": "3 updates in Cyd"
+      }
+    }
   ]
 }
