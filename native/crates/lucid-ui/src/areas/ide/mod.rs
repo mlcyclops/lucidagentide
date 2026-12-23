@@ -165,7 +165,15 @@ impl Area for IdeArea {
                 language,
             } => self.open_snippet(title, code, language),
             ShellEvent::RightSurfaceOpened => self.open = false,
-            _ => {}
+            ShellEvent::WorkspaceOpened(_)
+            | ShellEvent::SendToChat(_)
+            | ShellEvent::TurnEnded
+            | ShellEvent::Recovery(_)
+            | ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept
+            | ShellEvent::SettingsTarget(_) => {}
         }
     }
 

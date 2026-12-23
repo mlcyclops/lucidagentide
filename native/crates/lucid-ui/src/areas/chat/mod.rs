@@ -932,7 +932,8 @@ impl Area for ChatArea {
             | ShellEvent::SessionKept => self.on_session_event(event, ctx),
             ShellEvent::OpenInIde { .. }
             | ShellEvent::RightSurfaceOpened
-            | ShellEvent::TurnEnded => {}
+            | ShellEvent::TurnEnded
+            | ShellEvent::SettingsTarget(_) => {}
         }
     }
 

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! How the session list and its search draw (`sessRow`, `sessSkeleton`, `.sess`, `.sess-find`
-//! in `styles.css`).
+//! How the workspace bar (`renderWorkspaceBar`, `.ws-bar`), the session list and its search draw
+//! (`sessRow`, `sessSkeleton`, `.sess`, `.sess-find` in `styles.css`).
 
 use std::collections::HashMap;
 
@@ -10,11 +10,13 @@ use egui::text::LayoutJob;
 use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Key, Label, Layout, Margin, Modifiers, Rect,
     Response, RichText, Role, Sense, Stroke, StrokeKind, TextFormat, TextStyle, Ui, Vec2,
-    WidgetInfo, vec2,
+    WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::Lanes;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
+
+use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
@@ -48,6 +50,116 @@ pub(super) enum State<'a> {
         now_ms: f64,
     },
     SearchFailed,
+}
+
+/// What the workspace bar shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum WsBar {
+    /// The engine has not answered and nothing is cached.
+    Loading,
+    /// The workspace could not be read.
+    Hidden,
+    Ready {
+        name: String,
+        /// Where Main works and where its commits go, only for a hosted repo.
+        repo: Option<(String, String)>,
+    },
+}
+
+/// The pill naming the workspace; true when pressed.
+pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool {
+    if *bar == WsBar::Hidden {
+        return false;
+    }
+    let second = matches!(bar, WsBar::Ready { repo: Some(_), .. });
+    let height = if second { 56.0 } else { 38.0 };
+    let size = vec2(ui.available_width(), height);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let label = match bar {
+        WsBar::Ready {
+            name,
+            repo: Some((left, push)),
+        } => format!("Workspace: {name}, {left} \u{2192} {push}"),
+        WsBar::Ready { name, .. } => format!("Workspace: {name}"),
+        _ => "loading workspace\u{2026}".to_owned(),
+    };
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+
+    let hot = response.hovered() || response.has_focus();
+    let (fill, line) = if hot {
+        ("bg-3", "line-strong")
+    } else {
+        ("bg-2", "line")
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(9),
+        color(palette, fill, ui),
+        Stroke::new(1.0, color(palette, line, ui)),
+        StrokeKind::Inside,
+    );
+    let inner = rect.shrink2(vec2(11.0, 9.0));
+    let top = inner.top() + 10.0;
+    let square = |x: f32, y: f32, size: f32| {
+        egui::Rect::from_min_size(pos2(x, y - size / 2.0), vec2(size, size))
+    };
+    let accent = color(palette, "accent-2", ui);
+    let txt = color(palette, "txt-2", ui);
+    let dim = color(palette, "txt-3", ui);
+    let font = FontId::proportional(12.5);
+    let text_x = inner.left() + 22.0;
+    if let WsBar::Ready { name, repo } = bar {
+        let icon = if repo.is_some() {
+            Glyph::Git
+        } else {
+            Glyph::Folder
+        };
+        glyph::paint(painter, square(inner.left(), top, 14.0), icon, accent);
+        glyph::paint(
+            painter,
+            square(inner.right() - 12.0, top, 12.0),
+            Glyph::Sliders,
+            dim,
+        );
+        let room = inner.right() - 20.0 - text_x;
+        let galley = glyph::one_line(ui, name, font, txt, room);
+        painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, txt);
+        if let Some((left, push)) = repo {
+            let y = inner.bottom() - 7.0;
+            let small = FontId::proportional(11.0);
+            let room = inner.right() - text_x;
+            // The left part keeps at most half when both do not fit.
+            let push_w = glyph::one_line(ui, push, small.clone(), dim, f32::INFINITY)
+                .size()
+                .x;
+            let left = glyph::one_line(
+                ui,
+                left,
+                small.clone(),
+                dim,
+                (room - push_w - 20.0).max(room * 0.5 - 10.0),
+            );
+            let left_w = left.size().x;
+            painter.galley(pos2(text_x, y - left.size().y / 2.0), left, dim);
+            let x = text_x + left_w + 5.0;
+            glyph::paint(
+                painter,
+                square(x, y, 10.0),
+                Glyph::ArrowRight,
+                color(palette, "green", ui),
+            );
+            let x = x + 15.0;
+            let push = glyph::one_line(ui, push, small, dim, inner.right() - x);
+            painter.galley(pos2(x, y - push.size().y / 2.0), push, dim);
+        }
+    } else {
+        let spin = square(inner.left(), top, 12.0);
+        egui::Spinner::new().color(dim).paint_at(ui, spin);
+        let galley = glyph::one_line(ui, &label, font, dim, inner.right() - text_x);
+        painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, dim);
+    }
+    tooltip(response, "Workspace \u{b7} click to change").clicked()
 }
 
 /// The search box and the Agents toggle above the list.
@@ -314,7 +426,7 @@ fn marked(
     job
 }
 
-fn color(palette: &Palette, token: &str, ui: &Ui) -> Color32 {
+pub(super) fn color(palette: &Palette, token: &str, ui: &Ui) -> Color32 {
     palette
         .color(token)
         .unwrap_or_else(|| ui.visuals().text_color())

@@ -20,7 +20,7 @@ Differences from the Electron app:
 - The highlighted row follows `/api/session/busy`'s `sessionId`, then the session a switch confirmed.
 - The empty line also shows when only ingest sessions exist, since their group is not ported.
 - Not ported: ingest and archived groups, row actions (delete, archive, restore).
-- `ShellEvent::WorkspaceOpened` reloads the list; nothing raises it yet.
+- `ShellEvent::WorkspaceOpened` reloads the list; the Settings Workspace card raises it after Open or Clone.
 
 ## Open a session and new session (WORKSPACE-568..586)
 
@@ -57,3 +57,27 @@ Differences from the Electron app:
 - The magnifier and the share glyph are painted; the hidden count is also in the toggle's accessible name.
 - The 200 limit on a query counts characters; the engine counts UTF-16 units and cuts again.
 - A hit is marked archived as a row is, but has no Restore button (row actions are not ported); opening it restores it.
+
+## Workspace bar and repo chip (WORKSPACE-348..356, 366..370, 407, 409..415)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `loadWorkspace`, `repo_chip.ts` `refreshTitlebarRepo` | `repo.rs` |
+| `app.ts` `renderWorkspaceBar`, `.ws-bar` | `view.rs` `workspace_bar` |
+| `repo_chip.ts` `paintRepoChip`, `openRepoDetails`, `titlebar_fit.ts` `trimRepoChip` | `chip.rs` |
+| `repo_chip.ts` `repoChipHtml`, `detailHtml`, `repo_identity.ts` labels | `crate::repo_chip` |
+| `icons.ts` git, folder, sliders, arrowRight | `glyph.rs` (painted; egui draws no SVG) |
+| `#wsBar` click, `openSettingsTo("workspace")` | `ShellEvent::SettingsTarget` |
+| `swr_cache.ts` `lucid.workspace` | `AreaCtx::prefs`, same key, the reply's `data` |
+
+Which repo Main works on stays the engine's answer (`desktop/repo_probe.ts`, `repo_identity.ts`).
+
+Differences from the Electron app:
+
+- The bar is at the top of the Repository and sessions screen. The shell has no persistent left sidebar.
+- `/api/workspace` is asked while that screen is drawn, every 15 s, so a switch made elsewhere shows without an event.
+- The composer cannot attach to a Fleet lane yet, so the chip always speaks for Main and the card's tag reads
+  "Main". The `agent <name>` tag and the lane border (`rc-on-lane`) wait for lane attach.
+- The chip keeps 260 points free for the theme picker at the right of the title bar.
+- The card's two buttons have no icons.
+- egui cannot report a refused clipboard, so "Copy folder path" has no fallback.

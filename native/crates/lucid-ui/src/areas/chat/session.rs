@@ -71,7 +71,8 @@ impl ChatArea {
             | ShellEvent::OpenInIde { .. }
             | ShellEvent::SendToChat(_)
             | ShellEvent::RightSurfaceOpened
-            | ShellEvent::Recovery(_) => return,
+            | ShellEvent::Recovery(_)
+            | ShellEvent::SettingsTarget(_) => return,
         }
         self.hold_send();
     }

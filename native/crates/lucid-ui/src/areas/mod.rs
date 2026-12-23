@@ -310,6 +310,9 @@ pub enum ShellEvent {
     SessionReset,
     /// The switch was refused: nothing changed.
     SessionKept,
+    /// Settings was asked to show a card or category (`openSettingsTo`, app.ts). Raise it with
+    /// [`AreaCtx::open`] of [`AreaId::Settings`].
+    SettingsTarget(&'static str),
 }
 
 /// A step of the shell's recovery run that the conversation carries out.
