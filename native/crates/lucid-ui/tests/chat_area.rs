@@ -73,6 +73,8 @@ impl Engine for FakeEngine {
             "/api/build-info",
             "/api/settings",
             "/api/auth",
+            // The vault area asks for a waiting secret request on every screen.
+            "/api/secret/pending",
         ]
         .contains(&call.path.as_str())
         {
