@@ -8,6 +8,7 @@
 
 mod git_url;
 mod models;
+mod repo_picker;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,7 +23,9 @@ use serde_json::{Map, Value as Json};
 use super::super::{AreaCtx, EngineCall};
 use super::policy::{Policy, PolicyReads};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
+use lucid_api::workspace::GithubVia;
 use models::{ModelOption, fleet_model_options, start_model};
+use repo_picker::{Pick, RepoPicker};
 
 /// `.fleet-spawn-card`: `width: 360px; max-width: 100%`.
 const CARD_W: f32 = 360.0;
@@ -127,6 +130,15 @@ pub(crate) struct SpawnForm {
     cwd: String,
     repo: String,
     pat: String,
+    /// "Find repos".
+    picker: RepoPicker,
+    /// The workspace folder: a GitHub pick clones into it.
+    workspace: String,
+    /// The last GitHub pick: its URL, the folder then held and the sign-in note shown while
+    /// both are unchanged.
+    gh_pick: Option<(String, String, String)>,
+    /// The picked repo's name, the Name placeholder.
+    picked_name: String,
     worktree: bool,
     name: String,
     model: String,
@@ -263,6 +275,7 @@ impl SpawnForm {
         if std::mem::take(&mut self.load) {
             self.send_loads(ctx);
         }
+        self.picker.pump(ctx);
         if self.busy.is_none()
             && let Some(p) = self.pending.as_mut()
         {
@@ -309,10 +322,11 @@ impl SpawnForm {
                 Vault::Off
             };
         }
-        if let Some(cur) = i.workspace.take()
-            && self.cwd.is_empty()
-        {
-            self.cwd = cur;
+        if let Some(cur) = i.workspace.take() {
+            if self.cwd.is_empty() {
+                self.cwd.clone_from(&cur);
+            }
+            self.workspace = cur;
         }
         let Some(out) = i.spawned.take() else {
             return false;
@@ -369,7 +383,8 @@ impl SpawnForm {
     }
 
     /// Reads the folder, the model list and the vault state for a newly opened form.
-    fn send_loads(&self, ctx: &AreaCtx<'_>) {
+    fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
+        self.picker.load(ctx);
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/workspace"),
@@ -456,6 +471,45 @@ impl SpawnForm {
             });
     }
 
+    /// `onPick`: a local folder fills Folder; a GitHub repo fills the URL and clones into the
+    /// workspace with the sign-in that listed it.
+    fn take_pick(&mut self, pick: Pick) {
+        match pick {
+            Pick::Local { path, name } => {
+                self.cwd = path;
+                self.repo.clear();
+                self.gh_pick = None;
+                self.picked_name = name;
+            }
+            Pick::Github {
+                clone_url,
+                slug,
+                name,
+                via,
+            } => {
+                self.cwd.clone_from(&self.workspace);
+                let parent = match self.cwd.trim() {
+                    "" => "the shared LUCID workspaces folder",
+                    s => s,
+                };
+                let how = if via == GithubVia::Token {
+                    "your saved GitHub token"
+                } else {
+                    "your GitHub CLI sign-in"
+                };
+                let note = format!(
+                    "GitHub: {slug} - clones into {parent}, reusing it if already there. Uses {how}; no token needed here."
+                );
+                // Deliberate: a token typed for some other host is dropped, where the TS form
+                // keeps it in its hidden field and sends it with this clone.
+                self.pat.clear();
+                self.repo.clone_from(&clone_url);
+                self.gh_pick = Some((clone_url, self.cwd.clone(), note));
+                self.picked_name = name;
+            }
+        }
+    }
+
     fn fields(&mut self, ui: &mut Ui, p: &Palette, lanes: usize, now: f64) {
         let remote = parse_git_remote(&self.repo);
         let dim = |t: &str| RichText::new(t).size(11.0).color(c(p, "txt-3"));
@@ -482,6 +536,22 @@ impl SpawnForm {
                 .truncate()
                 .show_tooltip_when_elided(true),
         );
+        if let Some(pick) = self.picker.ui(ui, p, &self.cwd) {
+            self.take_pick(pick);
+            // The fields changed under this frame's `remote`.
+            ui.ctx().request_repaint();
+        }
+        let signed_in = self
+            .gh_pick
+            .as_ref()
+            .filter(|(url, cwd, _)| *url == self.repo && *cwd == self.cwd)
+            .map(|(_, _, note)| note.as_str());
+        let gh = signed_in.is_some();
+        if let Some(note) = signed_in {
+            hint_line(ui, note.to_owned(), c(p, "txt-3"));
+        } else if !self.repo.trim().is_empty() {
+            repo_hint(ui, p, remote.as_ref(), &self.cwd);
+        }
         egui::CollapsingHeader::new("Clone from a URL")
             .id_salt("fleet-spawn-more")
             .show(ui, |ui| {
@@ -494,19 +564,23 @@ impl SpawnForm {
                 );
                 submit_on(&r, ui);
             });
-        if !self.repo.trim().is_empty() {
-            repo_hint(ui, p, remote.as_ref(), &self.cwd);
-        }
-        // An ssh remote hides the token row: it authenticates with keys.
-        if remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
+        // An ssh remote hides the token row: it authenticates with keys. So does a repo picked
+        // from the GitHub list, which clones with the sign-in that listed it.
+        if !gh && remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
             let r = self.token_row(ui, p, remote.as_ref().map_or("", |rm| rm.host.as_str()));
             submit_on(&r, ui);
         }
         let wt = labeled_check(ui, &mut self.worktree, "Own worktree", WT_TEXT);
         tooltip(wt, WT_TIP);
         ui.label(dim("Name (optional)"));
-        let r = text_field(ui, &mut self.name, "A name for this agent");
-        r.on_hover_text(format!("Blank names it like agent-{}", lanes + 1));
+        let blank = format!("agent-{}", lanes + 1);
+        let hint = if self.picked_name.is_empty() {
+            &blank
+        } else {
+            &self.picked_name
+        };
+        let r = text_field_hint(ui, &mut self.name, "A name for this agent", hint);
+        r.on_hover_text(format!("Blank names it like {blank}"));
         ui.label(dim("Model"));
         self.model_combo(ui);
         let slow = self.busy.is_some_and(|(at, _)| now - at >= SLOW_S);
@@ -645,20 +719,16 @@ impl SpawnForm {
     }
 }
 
-/// A checkbox whose one-line (ellipsized) words toggle it too, as a `<label>` around an input
-/// does. `name` is the accessible name; returns the words' response for a tooltip.
+/// A checkbox whose words toggle it too, as a `<label>` around an input does. `name` is the
+/// accessible name; the words wrap (`.fleet-spawn-save span`). Returns the words' response for
+/// a tooltip.
 fn labeled_check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> egui::Response {
     ui.horizontal(|ui| {
         let enabled = ui.is_enabled();
         let shown = *on;
         ui.add(Checkbox::new(on, ""))
             .widget_info(|| egui::WidgetInfo::selected(Role::CheckBox, enabled, shown, name));
-        let words = ui.add(
-            Label::new(text)
-                .truncate()
-                .show_tooltip_when_elided(true)
-                .sense(egui::Sense::click()),
-        );
+        let words = ui.add(Label::new(text).wrap().sense(egui::Sense::click()));
         if words.clicked() {
             *on = !*on;
         }
@@ -670,7 +740,7 @@ fn labeled_check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> egui::Re
 /// `paintRepoHint`: what was recognized, where the clone lands and which credential it needs.
 fn repo_hint(ui: &mut Ui, p: &Palette, remote: Option<&git_url::Remote>, cwd: &str) {
     let (text, color) = match remote {
-        None => (BAD_URL_NOTE.to_owned(), c(p, "red")),
+        None => (BAD_URL_NOTE.to_owned(), c(p, "amber")),
         Some(rm) => {
             let parent = match cwd.trim() {
                 "" => "the shared LUCID workspaces folder",
@@ -690,11 +760,12 @@ fn repo_hint(ui: &mut Ui, p: &Palette, remote: Option<&git_url::Remote>, cwd: &s
             (note, c(p, "txt-3"))
         }
     };
-    ui.add(
-        Label::new(RichText::new(text).size(11.0).color(color))
-            .truncate()
-            .show_tooltip_when_elided(true),
-    );
+    hint_line(ui, text, color);
+}
+
+/// `.fleet-spawn-note`: a wrapping block, so the credential hint at its end is read in full.
+fn hint_line(ui: &mut Ui, text: String, color: Color32) {
+    ui.add(Label::new(RichText::new(text).size(11.0).color(color)).wrap());
 }
 
 /// The `data` of an `{ ok: true, data }` reply.
