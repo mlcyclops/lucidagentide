@@ -21,6 +21,17 @@ const GAP: f32 = 4.0;
 /// `.rail-btn`.
 const BUTTON: f32 = 40.0;
 const GLYPH: f32 = 20.0;
+/// About, Search and Settings, under the flexible gap.
+const FOOT: u8 = 3;
+
+/// A button's height in a rail `height` tall. In a low window the buttons give way
+/// (`flex-shrink: 1`) down to their glyph, so Settings stays in sight; the gaps do not. Only below
+/// that does the rail scroll.
+fn button_height(height: f32) -> f32 {
+    let n = f32::from(u8::try_from(ITEMS.len()).unwrap_or(u8::MAX) + FOOT);
+    // `.spacer` is one more child, so there are as many gaps as buttons.
+    ((height - 2.0 * PAD - n * GAP) / n).clamp(GLYPH, BUTTON)
+}
 
 /// What a rail button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,9 +118,6 @@ const ITEMS: &[Item] = &[
         Press::Later,
     ),
 ];
-
-/// Height of the entries, and of the three at the foot.
-const FOOT_H: f32 = 3.0 * BUTTON + 2.0 * GAP;
 
 /// The title of a tip.
 fn name_of(tip: &str) -> &str {
@@ -219,14 +227,16 @@ impl Shell {
             .auto_shrink(false)
             .show(ui, |ui| {
                 lucid_ui_kit::clip::report_clip(ui);
+                let high = button_height(rail.height());
+                let foot = f32::from(FOOT) * (high + GAP) - GAP;
                 let n = f32::from(u8::try_from(ITEMS.len()).unwrap_or(u8::MAX));
-                let need = 2.0 * PAD + n * (BUTTON + GAP) + FOOT_H;
+                let need = 2.0 * PAD + n * (high + GAP) + GAP + foot;
                 let size = vec2(WIDTH, need.max(rail.height()));
                 let (all, _) = ui.allocate_exact_size(size, Sense::hover());
                 let slot = |top: f32| {
                     Rect::from_min_size(
                         pos2(all.left() + (WIDTH - 1.0 - BUTTON) / 2.0, top),
-                        vec2(BUTTON, BUTTON),
+                        vec2(BUTTON, high),
                     )
                 };
                 let mut top = all.top() + PAD;
@@ -247,18 +257,18 @@ impl Shell {
                             }
                         }
                     }
-                    top += BUTTON + GAP;
+                    top += high + GAP;
                 }
-                let mut top = all.bottom() - PAD - FOOT_H;
+                let mut top = all.bottom() - PAD - foot;
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                     .with_prefs(self.prefs.as_ref());
-                let about = egui::UiBuilder::new().max_rect(slot(top).shrink(2.0));
+                let about = egui::UiBuilder::new().max_rect(slot(top).shrink2(vec2(2.0, 1.0)));
                 ui.scope_builder(about, |ui| self.mounts.about_button(ui, &ctx));
-                top += BUTTON + GAP;
+                top += high + GAP;
                 if button(ui, p, slot(top), "command", "Search|/ or Ctrl+K", false).clicked() {
                     self.frame.search.open();
                 }
-                top += BUTTON + GAP;
+                top += high + GAP;
                 let on = self.nav.overlay() == Some(AreaId::Settings);
                 if button(ui, p, slot(top), "sliders", "Settings", on).clicked() {
                     self.open_area(AreaId::Settings);
@@ -297,6 +307,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_low_window_squeezes_the_buttons_before_the_rail_scrolls() {
+        // The rail of a 900 px window, of the smallest one (600 px at 1.08), and a hopeless one.
+        assert!((button_height(763.0) - 40.0).abs() < 0.01);
+        assert!((button_height(485.6) - 25.1).abs() < 0.01);
+        assert!((button_height(200.0) - 20.0).abs() < 0.01);
+    }
 
     #[test]
     fn the_rail_keeps_the_old_order_and_every_name_is_unique() {

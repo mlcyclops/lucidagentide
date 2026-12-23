@@ -212,6 +212,27 @@ fn a_closed_dialog_gives_the_focus_back_to_what_opened_it() {
     assert!(button(&h));
 }
 
+#[test]
+fn settings_is_in_sight_on_the_rail_of_the_smallest_window() {
+    let mut shell = Shell::new(Box::new(NoEngine));
+    let scale = shell.scale();
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::from(lucid_ui::shell::MIN_SIZE) / scale)
+        .with_pixels_per_point(scale)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run_steps(4);
+    let status_bar = h.ctx.content_rect().bottom() - 30.0;
+    let settings = h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings");
+    assert!(
+        settings.rect().bottom() <= status_bar,
+        "{:?}",
+        settings.rect()
+    );
+    press(&mut h, "Settings");
+    h.run_steps(4);
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+}
+
 /// Pictures to look at, not evidence: `LUCID_LOOK=<dir> cargo test -p lucid-ui --test shell look`.
 #[test]
 fn look() {
