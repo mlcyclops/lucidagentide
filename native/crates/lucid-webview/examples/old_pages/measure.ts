@@ -1,189 +1,37 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Old-pages trial: opens each page, uses it, closes it, and writes the numbers.
+// Old-pages trial: opens the old window at each place, uses it, closes it, and writes the numbers.
 //
-//   bun measure.ts rust --bin <lucid-old-pages> [--pages world,viz,game,creator,guide,trainer] [--seconds 30] [--cycles 20] [--out r.json]
+//   bun measure.ts rust --bin <lucid-old-pages> [--pages world,viz,game,creator,guide,trainer,reports] [--seconds 30] [--cycles 20] [--out r.json]
 //   bun measure.ts electron --bin <unpacked app>/lucidagentide-desktop ...
 //
 // Linux: run it with DISPLAY of a private X server that draws with the graphics card, and without WAYLAND_DISPLAY; the
 // use is real mouse and keyboard input (xdotool). Windows and macOS: the use is a script inside the page.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanEnv, GUIDE, HERE, seedHome, startEngine, type Engine } from "./engine.ts";
-import { measure, webkitPids, type Use } from "./processes.ts";
+import { electronApp, rustApp, within, type App, type Kind } from "./apps.ts";
+import { startEngine } from "./engine.ts";
+import type { Use } from "./processes.ts";
 
-type Kind = "world" | "viz" | "game" | "creator" | "guide" | "trainer";
 const [target, ...argv] = process.argv.slice(2);
 const arg = (name: string, or: string): string => { const i = argv.indexOf(`--${name}`); return i < 0 ? or : argv[i + 1]!; };
 const LINUX = process.platform === "linux";
-const PAGES = arg("pages", "world,viz,game,creator,guide,trainer").split(",") as Kind[];
+const PAGES = arg("pages", "world,viz,game,creator,guide,trainer,reports").split(",") as Kind[];
 const SECONDS = Number(arg("seconds", "30")), CYCLES = Number(arg("cycles", "20")), PORT = Number(arg("port", "7823"));
 const SETTLE = Number(arg("settle", "30")) * 1000;
-const BIN = arg("bin", ""), OUT = arg("out", "old-pages.json"), SHOTS = arg("shots", ""), WHOLE = argv.includes("--whole-app");
+/** A script to run in the page before its use is measured, to try out a change. */
+const BEFORE = arg("before", "");
+const BIN = arg("bin", ""), OUT = arg("out", "old-pages.json"), SHOTS = arg("shots", "");
 const sleep = Bun.sleep;
-
-/** One app under test. */
-interface App {
-  pid: number;
-  /** Open the page and return the moment (ms) the driver asked for it. */
-  open(kind: Kind): Promise<number>;
-  close(kind: Kind): Promise<void>;
-  eval<T>(js: string): Promise<T>;
-  use(): Use;
-  /** The page's top left corner in window pixels. */
-  origin: { x: number; y: number };
-  stop(): Promise<void>;
-}
-
-/** The page area Electron gives each page in a 1400 x 940 window, in pixels (null: the whole area under the title bar). */
-const SIZE: Record<Kind, [number, number] | null> = { world: null, viz: null, game: [690, 770], creator: [1036, 900], guide: [690, 770], trainer: null };
-const OPEN_IN_APP: Record<Kind, string> = {
-  world: `document.getElementById("kgWorld").click()`,
-  viz: `document.getElementById("ctViz").click()`,
-  game: `(document.getElementById("prevGames").click(), document.querySelector('[data-arcade="deck-guard"][data-where="preview"]').click())`,
-  guide: `(document.querySelector('[data-rail="preview"]').click(), document.getElementById("prevPath").value = window.__opGuide, document.getElementById("prevOpen").click())`,
-  trainer: `document.querySelector('[data-rail="trainer"]').click()`,
-  creator: `(document.getElementById("railStudio").click(), document.querySelector('[data-studio-tab="design"]').click())`,
-};
-const CLOSE_IN_APP: Record<Kind, string> = {
-  world: `document.querySelector("[data-kgw-close]").click()`, viz: `document.querySelector("[data-viz-close]").click()`,
-  game: `document.getElementById("prevClose").click()`, guide: `document.getElementById("prevClose").click()`,
-  trainer: `document.querySelector('[data-rail="chat"]').click()`, creator: `document.getElementById("studioClose").click()`,
-};
-
-function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  const late = Promise.withResolvers<never>();
-  const timer = setTimeout(() => late.reject(new Error(`no answer in ${ms} ms: ${what}`)), ms);
-  return Promise.race([p, late.promise]).finally(() => clearTimeout(timer));
-}
-
-async function rustApp(engine: Engine): Promise<App> {
-  const known = new Set(webkitPids());
-  const env: Record<string, string> = LINUX ? { ...(process.env as Record<string, string>), GDK_BACKEND: "x11" } : (process.env as Record<string, string>);
-  if (LINUX) delete env.WAYLAND_DISPLAY;
-  const child = Bun.spawn([BIN], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-  const send = (o: unknown): void => { child.stdin.write(`${JSON.stringify(o)}\n`); child.stdin.flush(); };
-  type Ev = { ev: string; started?: boolean; why?: string; value?: { id: number; v?: unknown; error?: string } };
-  const waiting = new Set<{ match: (e: Ev) => boolean; done: (e: Ev) => void }>();
-  void (async () => {
-    let rest = "";
-    for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
-      const lines = (rest + chunk).split("\n");
-      rest = lines.pop()!;
-      for (const l of lines) {
-        if (!l.startsWith("EV ")) continue;
-        const e = JSON.parse(l.slice(3)) as Ev;
-        if (argv.includes("--log") && e.ev !== "answer") console.log(l);
-        for (const w of waiting) if (w.match(e)) { waiting.delete(w); w.done(e); }
-      }
-    }
-  })();
-  const next = (match: (e: Ev) => boolean, what: string, ms = 60_000): Promise<Ev> => {
-    const p = Promise.withResolvers<Ev>();
-    waiting.add({ match, done: p.resolve });
-    return within(p.promise, ms, what);
-  };
-  const up = next((e) => e.ev === "window", "window");
-  send({ engine: engine.url, token: engine.token });
-  await up;
-  let id = 0;
-  const app: App = {
-    pid: child.pid, origin: { x: 0, y: 40 },
-    async open(kind) {
-      const query = kind === "world" ? "?kgwDemo=1" : kind === "viz" ? "?vizDemo=1" : "";
-      const at = Date.now();
-      const committed = next((e) => (e.ev === "load" && !!e.started) || e.ev === "open-failed", "load");
-      send({
-        cmd: "open", url: WHOLE ? `${engine.url}/${query}` : `${engine.url}/old-pages/${kind}.html${query}`, token: WHOLE || (kind !== "game" && kind !== "guide"), size: WHOLE ? null : SIZE[kind],
-        frames: WHOLE ? [] : kind === "trainer" ? [`${engine.url}/trainer.html`] : kind === "game" || kind === "guide" ? [`${engine.url}/old-pages/${kind}-frame.html`] : [],
-      });
-      const e = await committed;
-      if (e.ev === "open-failed") throw new Error(e.why);
-      if (WHOLE) {
-        for (const end = Date.now() + 60_000; Date.now() < end && !(await app.eval<boolean>(`!!document.getElementById("ctViz")`)); ) await sleep(20);
-        await app.eval(`(${OPEN_IN_APP[kind]}, true)`);
-      }
-      return at;
-    },
-    async close() { const done = next((e) => e.ev === "closed", "closed"); send({ cmd: "close" }); await done; },
-    async eval<T>(js: string) {
-      const mine = ++id;
-      const answer = next((e) => e.ev === "answer" && e.value?.id === mine, js.slice(0, 60));
-      send({ cmd: "eval", id: mine, js });
-      const { value } = await answer;
-      if (value?.error) throw new Error(value.error);
-      return value?.v as T;
-    },
-    use: () => measure(child.pid, { notWebkit: known }),
-    async stop() { send({ cmd: "quit" }); await within(child.exited, 10_000, "quit").catch(() => child.kill()); },
-  };
-  return app;
-}
-
-async function electronApp(root: string): Promise<App> {
-  const home = join(root, "electron-home");
-  seedHome(home);
-  const debug = PORT + 1;
-  const env = { ...cleanEnv(home), LUCID_PORT: String(PORT), LUCID_JOB_OS_TASKS: "0" } as Record<string, string>;
-  if (LINUX) delete env.WAYLAND_DISPLAY;
-  const child = Bun.spawn([BIN, `--remote-debugging-port=${debug}`, "--password-store=basic", ...(LINUX ? ["--ozone-platform=x11"] : [])], {
-    env, stdin: "ignore", stdout: Bun.file(join(root, "electron.log")), stderr: Bun.file(join(root, "electron.err")),
-  });
-  let ws = "";
-  for (const end = Date.now() + 120_000; !ws; await sleep(500)) {
-    if (child.exitCode !== null || Date.now() > end) { child.kill(); throw new Error("Electron did not show its page"); }
-    const list = await fetch(`http://127.0.0.1:${debug}/json/list`).then((r) => r.json() as Promise<{ type: string; url: string; webSocketDebuggerUrl: string }[]>).catch(() => []);
-    ws = list.find((t) => t.type === "page" && t.url.startsWith("http://"))?.webSocketDebuggerUrl ?? "";
-  }
-  const sock = new WebSocket(ws);
-  await new Promise((r) => sock.addEventListener("open", r, { once: true }));
-  let id = 0;
-  const calls = new Map<number, PromiseWithResolvers<any>>();
-  const call = (method: string, params: object = {}, sessionId?: string): Promise<any> => {
-    const p = Promise.withResolvers<any>();
-    calls.set(++id, p);
-    sock.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    return within(p.promise, 90_000, method);
-  };
-  const meter = readFileSync(join(HERE, "pages", "meter.js"), "utf8");
-  sock.addEventListener("message", (m) => {
-    const e = JSON.parse(String(m.data));
-    if (e.id) { const p = calls.get(e.id); calls.delete(e.id); if (e.error) p?.reject(new Error(e.error.message)); else p?.resolve(e.result); return; }
-    if (e.method === "Target.attachedToTarget") { // a frame in a process of its own gets the meter before its scripts run
-      const s = e.params.sessionId as string;
-      void Promise.allSettled([call("Page.enable", {}, s), call("Page.addScriptToEvaluateOnNewDocument", { source: meter }, s), call("Runtime.evaluate", { expression: meter }, s), call("Runtime.runIfWaitingForDebugger", {}, s)]);
-    }
-  });
-  await call("Page.enable");
-  await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-  await call("Page.addScriptToEvaluateOnNewDocument", { source: meter });
-  const base = new URL((await call("Runtime.evaluate", { expression: "location.href", returnByValue: true })).result.value).origin;
-  await call("Page.navigate", { url: `${base}/?kgwDemo=1&vizDemo=1` });
-  await sleep(12_000);
-  await call("Runtime.evaluate", { expression: `fetch("/api/guides", { headers: { "x-lucid-token": window.lucid.token() } }).then((r) => r.json()).then((r) => { window.__opGuide = r.data[${JSON.stringify(GUIDE)}]; })`, awaitPromise: true });
-  const app: App = {
-    pid: child.pid, origin: { x: 0, y: 0 },
-    async open(kind) { await app.eval("(__op.reset(), 1)"); const at = Date.now(); await app.eval(`(${OPEN_IN_APP[kind]}, 1)`); return at; },
-    async close(kind) { await app.eval(`(${CLOSE_IN_APP[kind]}, 1)`); },
-    async eval<T>(js: string) {
-      const r = await call("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true, userGesture: true });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-      return r.result.value as T;
-    },
-    use: () => measure(child.pid, LINUX ? { onlyExe: BIN } : {}),
-    async stop() { sock.close(); child.kill(); await within(child.exited, 15_000, "quit").catch(() => child.kill("SIGKILL")); },
-  };
-  return app;
-}
 
 // ---------------------------------------------------------------------------------------------- use
 
 const xdo = async (...a: (string | number)[]): Promise<void> => { await Bun.spawn(["xdotool", ...a.map(String)], { stdout: "ignore", stderr: "ignore" }).exited; };
-const FRAME = "iframe[src]:not([hidden])";
-const STAGE: Record<Kind, string> = { world: ".kgw-canvas", viz: "#vizView canvas", game: FRAME, guide: FRAME, trainer: FRAME, creator: "[data-dsn-overlay]" };
+const FRAME = "#prevFrame";
+const STAGE: Record<Kind, string> = { world: ".kgw-canvas", viz: "#vizView canvas", game: FRAME, guide: FRAME, trainer: "#trainerFrame", reports: ".reports-modal", creator: "[data-dsn-overlay]" };
 
 /** The page's drawing area on the screen. The window sits at 0,0 (sway's rule); the page may be zoomed. */
 async function area(app: App, kind: Kind): Promise<{ x: number; y: number; w: number; h: number }> {
@@ -206,7 +54,7 @@ async function realUse(app: App, kind: Kind, seconds: number): Promise<void> {
       await xdo("mousemove", ...at(l, 0.45), "mousedown", 1, ...sweep(l, r, 0.45), "mouseup", 1, "click", "--repeat", 3, "--delay", 60, n % 2 ? 4 : 5, "sleep", 0.5);
     } else if (kind === "game") {
       await xdo(...sweep(l - 0.2, r + 0.2, 0.8), "key", "Return");
-    } else if (kind === "guide" || kind === "trainer") {
+    } else if (kind === "guide" || kind === "trainer" || kind === "reports") {
       await xdo("mousemove", ...at(l, 0.6), ...(n ? [] : ["click", 1]), "click", "--repeat", 8, "--delay", 60, n % 6 < 3 ? 5 : 4, ...sweep(l, r, 0.5));
     } else {
       await xdo("mousemove", ...at(l, 0.3 + (n % 8) * 0.05), "mousedown", 1, ...sweep(l, r, 0.3 + (n % 8) * 0.05, 0.08), "mouseup", 1, "sleep", 0.1);
@@ -242,7 +90,7 @@ const START_DESIGN = `(async () => {
 
 /** The Trainer asks for a role first: its own sample. Its frame has the page's origin, so the page can reach it. */
 const START_TRAINER = `(async () => {
-  const doc = document.querySelector("iframe[src*=trainer]").contentDocument;
+  const doc = document.getElementById("trainerFrame").contentDocument;
   for (let i = 0; i < 100; i++) { const b = [...doc.querySelectorAll("button")].find((x) => /sample role/i.test(x.textContent) && x.offsetWidth); if (b) { b.click(); return true; } await new Promise((d) => setTimeout(d, 50)); }
   return false;
 })()`;
@@ -269,10 +117,11 @@ async function onePage(app: App, kind: Kind): Promise<object> {
   await sleep(4000);
   if (kind === "creator") await app.eval(START_DESIGN);
   if (kind === "trainer") { await app.eval(START_TRAINER); await sleep(1500); }
+  if (BEFORE) await app.eval(`(${BEFORE}, true)`);
   const stage = await area(app, kind);
   const cpu0 = app.use().cpuSeconds, t0 = Date.now();
   await app.eval("(__op.start(), 1)");
-  if (LINUX) await realUse(app, kind, SECONDS); else if (STAGE[kind] === FRAME) await sleep(SECONDS * 1000); else await app.eval(scriptedUse(kind, SECONDS));
+  if (LINUX) await realUse(app, kind, SECONDS); else if (kind === "game" || kind === "guide" || kind === "trainer") await sleep(SECONDS * 1000); else await app.eval(scriptedUse(kind, SECONDS));
   await shot(`${target}-${kind}`);
   const frames = await app.eval("__op.stop()");
   const open = round(app.use()), wall = (Date.now() - t0) / 1000;
@@ -280,7 +129,7 @@ async function onePage(app: App, kind: Kind): Promise<object> {
   const facts = await app.eval("__op.facts()"), routes = await app.eval("__op.routes()");
   const rights = argv.includes("--rights") ? await app.eval("__op.rights()") : null;
   await app.close(kind);
-  await sleep(30_000);
+  await sleep(argv.includes("--quick") ? 100 : 30_000);
   const after = round(app.use());
   console.log(`${kind}: ${before.mb} -> ${open.mb} -> ${after.mb} MB`, JSON.stringify(frames));
   const cycles: { openMs: number | null; openMb: number; closedMb: number; closedGpuMb: number | null; processes: number }[] = [];
@@ -304,14 +153,14 @@ let failed = false;
 const engine = target === "rust" ? await startEngine(root, PORT) : null;
 try {
   for (const kind of PAGES) { // each page in an app of its own, so "before" has seen no page yet
-    const app = engine ? await rustApp(engine) : await electronApp(root);
+    const app = engine ? await rustApp(BIN, engine, root) : await electronApp(BIN, PORT, root);
     try { results.push(await onePage(app, kind)); }
     catch (e) { failed = true; await shot(`${target}-${kind}-failed`); results.push({ kind, error: String(e) }); console.error(`${kind}: ${e}`); }
     finally { await app.stop(); }
   }
 } finally {
   await engine?.stop();
-  writeFileSync(OUT, JSON.stringify({ target, wholeApp: WHOLE, platform: process.platform, arch: process.arch, date: new Date().toISOString(), results }, null, 1));
+  writeFileSync(OUT, JSON.stringify({ target, platform: process.platform, arch: process.arch, date: new Date().toISOString(), results }, null, 1));
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
 process.exit(failed ? 1 : 0);
