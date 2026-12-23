@@ -24,6 +24,10 @@ pub(super) struct SessionRow {
     live: Option<SessionLive>,
     spoke: Option<String>,
     pub(super) imported: bool,
+    /// Only search finds these; opening one restores it.
+    pub(super) archived: bool,
+    /// The matching conversation text of a search hit.
+    pub(super) snippet: Option<String>,
 }
 
 impl SessionRow {
@@ -39,6 +43,8 @@ impl SessionRow {
             live: v.get("live").and_then(parse_live),
             spoke: text("spoke").filter(|s| !s.is_empty()).map(str::to_owned),
             imported: v.get("imported").and_then(Value::as_bool) == Some(true),
+            archived: v.get("archived").and_then(Value::as_bool) == Some(true),
+            snippet: text("snippet").filter(|s| !s.is_empty()).map(str::to_owned),
         })
     }
 
@@ -52,6 +58,11 @@ impl SessionRow {
             (None, Some(name)) => Some(format!("agent \"{name}\"")),
             _ => None,
         }
+    }
+
+    /// The model id, when the engine sent one.
+    pub(super) fn model_id(&self) -> Option<&str> {
+        Some(self.model.as_str()).filter(|m| !m.is_empty() && *m != "-")
     }
 
     /// The bold model label.
@@ -112,17 +123,34 @@ pub(super) fn rel_time(now_ms: f64, then_ms: Option<f64>) -> String {
 #[derive(Debug)]
 pub(super) struct Listing {
     pub(super) rows: Vec<SessionRow>,
+    /// The throwaway extraction sessions an import or AI learning left, grouped apart.
+    pub(super) ingest: Vec<SessionRow>,
+    /// How many chats are archived.
+    pub(super) archived: u64,
+    /// Sessions fleet agents ran that the engine left out.
+    pub(super) hidden_spokes: u64,
 }
 
 impl Listing {
-    /// The `data` of a list reply, which is also what the cache holds. An engine older than
+    /// The `data` of a list reply, which is also what the cache holds, or of a search reply. An engine older than
     /// P-KG-INGEST.1b sent the bare array of chats.
     pub(super) fn parse(data: &Value) -> Option<Self> {
         let rows = data
             .as_array()
-            .or_else(|| data.get("sessions")?.as_array())?;
+            .or_else(|| data.get("sessions")?.as_array())
+            .or_else(|| data.get("hits")?.as_array())?;
+        let parse = |rows: &[Value]| rows.iter().filter_map(SessionRow::parse).collect();
         Some(Self {
-            rows: rows.iter().filter_map(SessionRow::parse).collect(),
+            rows: parse(rows),
+            ingest: data
+                .get("ingest")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |rows| parse(rows)),
+            archived: data.get("archived").and_then(Value::as_u64).unwrap_or(0),
+            hidden_spokes: data
+                .get("hiddenSpokes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
         })
     }
 }

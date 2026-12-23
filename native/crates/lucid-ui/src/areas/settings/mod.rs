@@ -359,11 +359,22 @@ impl Area for SettingsArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
-        // `adoptWorkspace` renders Settings again: the other cards re-read the new folder. The
-        // Workspace card stays (it keeps this session's git token and reloads itself).
-        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
-            self.cards
-                .retain(|sec, c| *sec == "workspace" || c.reopen());
+        match event {
+            // `adoptWorkspace` renders Settings again: the other cards re-read the new folder. The
+            // Workspace card stays (it keeps this session's git token and reloads itself).
+            ShellEvent::WorkspaceOpened(_) => self
+                .cards
+                .retain(|sec, c| *sec == "workspace" || c.reopen()),
+            ShellEvent::SettingsTarget(target) => self.open_to(target),
+            ShellEvent::OpenInIde { .. }
+            | ShellEvent::SendToChat(_)
+            | ShellEvent::RightSurfaceOpened
+            | ShellEvent::TurnEnded
+            | ShellEvent::Recovery(_)
+            | ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept => {}
         }
     }
 

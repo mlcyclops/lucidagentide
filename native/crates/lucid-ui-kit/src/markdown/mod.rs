@@ -150,6 +150,11 @@ pub enum SpanKind {
     },
     /// A line break (soft or hard: marked runs with `breaks: true`).
     Break,
+    /// A task list marker, drawn as a read-only checkbox. Only [`parse_document`] yields it.
+    Task {
+        /// `[x]`.
+        done: bool,
+    },
 }
 
 /// Parse a reply the way `renderMarkdown` does.
@@ -157,12 +162,40 @@ pub enum SpanKind {
 pub fn parse(text: &str) -> Doc {
     let (marked, store) = math::extract_math(text);
     let src = math::emojify(&marked);
+    build(
+        &src,
+        Builder {
+            store: &store,
+            ..Builder::default()
+        },
+    )
+}
+
+/// Parse a markdown file the way the preview does (`previewMarkdownHtml`, `preview_inline.ts`): no math
+/// or emoji shortcodes, soft breaks join a paragraph, task markers stay, and only http(s), mailto,
+/// anchor and relative links stay links.
+#[must_use]
+pub fn parse_document(text: &str) -> Doc {
+    build(
+        text,
+        Builder {
+            document: true,
+            ..Builder::default()
+        },
+    )
+}
+
+/// `SAFE_HREF` of `preview_inline.ts`.
+fn document_link_allowed(href: &str) -> bool {
+    let lower = href.trim().to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "#", "/", "./", "../"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+}
+
+fn build(src: &str, mut b: Builder<'_>) -> Doc {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut b = Builder {
-        store: &store,
-        ..Builder::default()
-    };
-    for ev in Parser::new_ext(&src, opts) {
+    for ev in Parser::new_ext(src, opts) {
         b.event(ev);
     }
     b.flush_inline();
@@ -205,6 +238,8 @@ struct TableState {
 #[derive(Default)]
 struct Builder<'a> {
     store: &'a [MathSpan],
+    /// A file rather than a reply ([`parse_document`]).
+    document: bool,
     frames: Vec<Frame>,
     inline: Option<(InlineKind, Vec<Span>)>,
     code: Option<(String, String)>,
@@ -306,6 +341,7 @@ impl Builder<'_> {
                 let t = render_sentinels(&t, self.store);
                 self.span(t, SpanKind::Code);
             }
+            Event::SoftBreak if self.document => self.span(" ".to_owned(), SpanKind::Text),
             Event::SoftBreak | Event::HardBreak => self.span(String::new(), SpanKind::Break),
             Event::Rule => {
                 self.flush_inline();
@@ -324,11 +360,15 @@ impl Builder<'_> {
             }
             Event::InlineHtml(h) => {
                 let lower = h.to_ascii_lowercase();
-                if matches!(lower.as_str(), "<br>" | "<br/>" | "<br />") {
+                if !self.document && matches!(lower.as_str(), "<br>" | "<br/>" | "<br />") {
                     self.span(String::new(), SpanKind::Break);
                 } else {
                     self.span(h.into_string(), SpanKind::Text);
                 }
+            }
+            Event::TaskListMarker(done) if self.document => {
+                let text = if done { "[x] " } else { "[ ] " };
+                self.span(text.to_owned(), SpanKind::Task { done });
             }
             // Task list checkboxes: marked emits <input>, which SANITIZE's FORBID_TAGS strips.
             Event::TaskListMarker(_)
@@ -384,8 +424,9 @@ impl Builder<'_> {
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.strike += 1,
             Tag::Link { dest_url, .. } => {
-                self.links
-                    .push(link_href_allowed(&dest_url).then(|| dest_url.into_string()));
+                let ok = link_href_allowed(&dest_url)
+                    && (!self.document || document_link_allowed(&dest_url));
+                self.links.push(ok.then(|| dest_url.into_string()));
             }
             _ => {}
         }
@@ -609,6 +650,36 @@ pub fn show_links(ui: &mut Ui, doc: &Doc) -> Option<String> {
     ui.ctx().data_mut(|d| d.remove_temp::<String>(clicked_id()))
 }
 
+/// A fenced code block the user asked to view ([`show_with_code_action`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodeView {
+    /// First word of the fence info string, empty when none.
+    pub lang: String,
+    /// The block's text.
+    pub text: String,
+}
+
+/// [`show_links`] with a button labelled `action` on every code block that has text; also returns
+/// the block whose button was pressed this frame.
+pub fn show_with_code_action(
+    ui: &mut Ui,
+    doc: &Doc,
+    action: &'static str,
+) -> (Option<String>, Option<CodeView>) {
+    ui.ctx().data_mut(|d| d.insert_temp(action_id(), action));
+    let link = show_links(ui, doc);
+    let code = ui.ctx().data_mut(|d| {
+        d.remove::<&'static str>(action_id());
+        d.remove_temp::<CodeView>(action_id())
+    });
+    (link, code)
+}
+
+/// Where the code action's label and the pressed block are kept during a `show`.
+fn action_id() -> Id {
+    Id::unique("lucid-md-code-action")
+}
+
 /// Where `inline` leaves the link clicked during the current `show`.
 fn clicked_id() -> Id {
     Id::unique("lucid-md-clicked-link")
@@ -642,12 +713,24 @@ fn block(ui: &mut Ui, b: &Block, id: Id, depth: u32) {
             inline(ui, spans, scale, Weight::Strong);
         }
         Block::Paragraph(spans) => inline(ui, spans, 1.0, Weight::Normal),
-        Block::Code { text, .. } => {
+        Block::Code { lang, text } => {
             egui::Frame::new()
                 .fill(ui.visuals().code.bg_color)
                 .inner_margin(8.0)
                 .corner_radius(4.0)
                 .show(ui, |ui| {
+                    let action = ui.ctx().data(|d| d.get_temp::<&'static str>(action_id()));
+                    if let Some(action) = action.filter(|_| !js_trim(text).is_empty()) {
+                        ui.with_layout(Layout::right_to_left(EAlign::Min), |ui| {
+                            if ui.small_button(action).clicked() {
+                                let view = CodeView {
+                                    lang: lang.clone(),
+                                    text: text.clone(),
+                                };
+                                ui.ctx().data_mut(|d| d.insert_temp(action_id(), view));
+                            }
+                        });
+                    }
                     egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
@@ -794,6 +877,15 @@ fn inline(ui: &mut Ui, spans: &[Span], scale: f32, weight: Weight) {
             match s.kind {
                 SpanKind::Break => ui.end_row(),
                 SpanKind::Math { .. } => math_span(ui, s, scale),
+                SpanKind::Task { done } => {
+                    let mut checked = done;
+                    let boxed = ui.add_enabled(false, egui::Checkbox::without_text(&mut checked));
+                    boxed.widget_info(|| {
+                        let name = if done { "Done task" } else { "Open task" };
+                        egui::WidgetInfo::selected(egui::Role::CheckBox, false, done, name)
+                    });
+                    ui.add_space(4.0);
+                }
                 SpanKind::Text | SpanKind::Code => {
                     let size = ui
                         .style()

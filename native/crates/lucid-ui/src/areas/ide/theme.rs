@@ -18,8 +18,7 @@ use syntect::highlighting::{
 
 /// Editor theme, the port of Monaco's `lucid-dark` / `lucid-light`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum EditorTheme {
+pub(super) enum EditorTheme {
     /// `lucid-dark`: background `#0b0e14` (`--bg-editor`).
     #[default]
     Dark,
@@ -57,7 +56,7 @@ fn rgb(c: u32) -> Color {
 
 impl EditorTheme {
     /// Editor and gutter background (`editor.background`, `editorGutter.background`).
-    pub fn background(self) -> Color32 {
+    pub(super) fn background(self) -> Color32 {
         match self {
             Self::Dark => Color32::from_rgb(0x0b, 0x0e, 0x14),
             Self::Light => Color32::WHITE,
@@ -65,7 +64,7 @@ impl EditorTheme {
     }
 
     /// Line-number color, Monaco's `vs-dark` / `vs` defaults.
-    pub fn gutter_text(self) -> Color32 {
+    pub(super) fn gutter_text(self) -> Color32 {
         match self {
             Self::Dark => Color32::from_rgb(0x85, 0x85, 0x85),
             Self::Light => Color32::from_rgb(0x23, 0x78, 0x93),

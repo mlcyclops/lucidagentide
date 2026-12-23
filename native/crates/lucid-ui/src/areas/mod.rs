@@ -7,9 +7,6 @@
 //! is what an area draws, and [`AreaCtx`] is what the shell hands it each frame. An area unit
 //! owns `areas/<module>/` and replaces that module's `area()` constructor; it never edits this
 //! file. There is no plugin system and no dynamic registration: [`create`] is a plain match.
-//!
-//! `ide` is the rejected editor spike of PR #931, built only with the `ide-spike` feature.
-//! [`create`] shows [`NotPorted`] for [`AreaId::Ide`] in every build.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
@@ -28,7 +25,6 @@ pub mod chat;
 pub mod creator;
 pub mod design;
 pub mod fleet;
-#[cfg(feature = "ide-spike")]
 pub mod ide;
 pub mod jobs;
 pub mod kgw;
@@ -79,7 +75,7 @@ pub enum AreaId {
     Remote,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
-    /// The IDE editor (ADR-R003, PR #931).
+    /// The Editor panel, read-only (ADR-R003).
     Ide,
     /// Tour, trivia and seasons.
     Onboarding,
@@ -285,10 +281,38 @@ pub trait Area: fmt::Debug {
 pub enum ShellEvent {
     /// A workspace folder was opened.
     WorkspaceOpened(PathBuf),
+    /// Show a snippet in the Editor panel (`openIde`, "View in IDE" on a chat code block).
+    OpenInIde {
+        /// Panel title.
+        title: String,
+        /// The code.
+        code: String,
+        /// Fence language, empty when none.
+        language: String,
+    },
+    /// Append text to the conversation's composer (the panel's "Send to chat").
+    SendToChat(String),
+    /// The shell opened a surface that shares the right edge (Settings, the knowledge graph,
+    /// Preview, ...), so the Editor panel closes.
+    RightSurfaceOpened,
     /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
     TurnEnded,
     /// What the recovery supervisor needs from the conversation.
     Recovery(RecoveryEvent),
+    /// Main was asked to load or start a session: Send waits for one of the next three.
+    SessionSwitching,
+    /// Main holds this session: the conversation shows it.
+    SessionOpened {
+        /// Session id.
+        id: String,
+    },
+    /// Main holds a new, empty session.
+    SessionReset,
+    /// The switch was refused: nothing changed.
+    SessionKept,
+    /// Settings was asked to show a card or category (`openSettingsTo`, app.ts). Raise it with
+    /// [`AreaCtx::open`] of [`AreaId::Settings`].
+    SettingsTarget(&'static str),
 }
 
 /// A step of the shell's recovery run that the conversation carries out.
@@ -494,7 +518,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::RepoGit => repo_git::area(),
         AreaId::Remote => remote::area(),
         AreaId::Preview => preview::area(),
-        AreaId::Ide => Box::new(NotPorted::new(AreaId::Ide)),
+        AreaId::Ide => ide::area(),
         AreaId::Onboarding => onboarding::area(),
         AreaId::Mascot => mascot::area(),
         AreaId::Orbit => orbit::area(),
@@ -869,6 +893,11 @@ impl Requests {
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
+    }
+
+    /// Whether a queued event or open request needs another frame to take effect.
+    pub fn needs_frame(&self) -> bool {
+        !self.events.borrow().is_empty() || self.open.get().is_some()
     }
 
     /// Takes the toast keys to dismiss.

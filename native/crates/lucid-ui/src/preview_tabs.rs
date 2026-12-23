@@ -84,25 +84,15 @@ fn is_auto_surface(kind: PreviewKind) -> bool {
 }
 
 /// Strips outer whitespace and matched quote pairs from a path string.
-fn unquote(p: &str) -> String {
-    let mut s = p.trim().to_owned();
-    loop {
-        if s.len() >= 2 {
-            let first = s.chars().next().expect("non-empty string");
-            let last = s.chars().last().expect("non-empty string");
-            if first == '"' && last == '"'
-                || first == '\'' && last == '\''
-                || first == '`' && last == '`'
-            {
-                s = s[1..s.len() - 1].trim().to_owned();
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
+pub fn unquote(p: &str) -> String {
+    let mut s = p.trim();
+    while let Some(inner) = ['"', '\'', '`']
+        .iter()
+        .find_map(|&q| s.strip_prefix(q)?.strip_suffix(q))
+    {
+        s = inner.trim();
     }
-    s
+    s.to_owned()
 }
 
 /// The kind `path` renders as by extension, or `None`. A trailing `?query` or `#hash` and
