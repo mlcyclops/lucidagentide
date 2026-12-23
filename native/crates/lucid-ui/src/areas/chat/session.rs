@@ -55,7 +55,9 @@ impl ChatArea {
         match event {
             ShellEvent::SessionSwitching => self.opened.switching = true,
             ShellEvent::SessionKept => self.opened.switching = false,
+            // The switch ended in a new session: "New session" raises nothing else.
             ShellEvent::SessionReset => {
+                self.opened.switching = false;
                 self.leave_view(ctx);
                 self.opened.id = None;
             }
