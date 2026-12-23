@@ -2411,6 +2411,8 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
+ "regex",
  "serde",
  "serde_json",
  "url",

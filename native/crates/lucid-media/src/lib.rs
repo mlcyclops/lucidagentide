@@ -9,6 +9,7 @@ pub mod creator_preamble;
 pub mod figma_client;
 mod jsutil;
 pub mod resample;
+pub mod timeline;
 pub mod tts_backend;
 pub mod voice_flags;
 pub mod whisper_binaries;

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::jsutil::{join, slice_utf16};
+use crate::jsutil::{is_js_ws, join, js_trim, slice_utf16};
 use serde_json::{Value, json};
 
 /// Where a track came from (TS `TrackOrigin`), serialized kebab-case.
@@ -595,25 +595,6 @@ pub fn library_stats(tracks: &[CreatorTrack]) -> LibraryStats {
         st.bytes += t.bytes;
     }
     st
-}
-
-/// JS `\s` / `trim` whitespace set (includes U+FEFF, excludes U+0085).
-fn is_js_ws(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_ws)
 }
 
 fn js_truthy(v: &Value) -> bool {

@@ -13,6 +13,8 @@ mod creator_preamble;
 mod figma_client;
 #[path = "differential/resample.rs"]
 mod resample;
+#[path = "differential/timeline.rs"]
+mod timeline;
 #[path = "differential/tts_backend.rs"]
 mod tts_backend;
 #[path = "differential/voice_flags.rs"]
@@ -91,4 +93,8 @@ fn differential_resample() {
 #[test]
 fn differential_tts_backend() {
     tts_backend::run(&load());
+}
+#[test]
+fn differential_timeline() {
+    timeline::run(&load());
 }

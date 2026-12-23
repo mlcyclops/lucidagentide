@@ -643,6 +643,23 @@ Differences:
 - A ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`. The rate comes from a WAV header: 4 GHz asks TS for a 9 GB kernel table, and in Rust a failed allocation aborts the process.
 - `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
 
+## timeline
+
+TS: `harness/creator/timeline.ts`, sha `95a6214e48638b18b0f330e4670507f23b4f6122`.
+
+Times are `f64` milliseconds (the JS number on the wire; Rust writes `100.0` where TS writes `100`, same value). `OpResult` is `Result<TimelineDoc, String>` with the TS messages. Every export is ported under their snake_case names; differences in shape: `trim_clip(doc, id, head_ms, tail_ms)` takes 0 for an absent trim, `aligned_by` in `doc_from_source` is an `Option`, `span_of`/`delete_span`/`replace_span`/`move_span` take `&[&str]`, `EditHistory` functions take the history by value, and `SourceAudio` owns its bytes.
+
+TS tests: all 50 are `ts_timeline_*`; 5 `char_` tests cover zero-size frames, the render limit, 8-bit reads, `toFixed` ties and a split inside an emoji. Differential: deriveAlignment 28 (with frameEnergy and speechRuns), alignFromMeasured 30, alignFromVendor 10 (with tokenizeWords), 6 random edit sequences (every op, then validateDoc and renderTimeline bytes), waveformPeaks 25, durationOfWav 5.
+
+Differences:
+- `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
+- `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating: clip lengths come from the wire and a failed Rust allocation aborts. A NaN source offset or length is refused (TS renders silence or an empty clip).
+- `duration_of_wav` refuses a zero sample rate or a frame under one byte (TS returns Infinity or NaN). `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame (TS loops forever).
+- `split_item` never cuts a surrogate pair: the whole character goes to the right part.
+- `move_span` breaks equal start times by byte order of the id (TS `localeCompare`; same for the lowercase ids it mints).
+
+New deps: `regex` (workspace; the `\p{L}\p{N}` classes of `normalizeWord`), `icu_normalizer` without default features (NFKC is not in std; already in `Cargo.lock` through `url`, no new crate).
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.
