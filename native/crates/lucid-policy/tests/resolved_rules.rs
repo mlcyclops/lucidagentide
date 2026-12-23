@@ -474,3 +474,22 @@ fn a_text_that_is_not_an_address_holds_the_request_back() {
     let ask = address_verdict("printer.local", "fe80::1%2", lists);
     assert_eq!(ask, Ok(()));
 }
+
+#[test]
+fn an_ipv6_address_reads_the_same_with_a_dotted_tail_and_a_hex_one() {
+    let (ctx, whitelist, egress) = (
+        WhitelistContext::default(),
+        store(EMPTY),
+        EgressStore::default(),
+    );
+    let lists = Lists {
+        ctx: &ctx,
+        managed: None,
+        whitelist: &whitelist,
+        egress: &egress,
+    };
+    let dotted = address_verdict("example.com", "64:ff9b:1:b75f::10.1.2.3", lists);
+    let hex = address_verdict("example.com", "64:ff9b:1:b75f::a01:203", lists);
+    assert!(dotted.is_err());
+    assert_eq!(dotted, hex);
+}
