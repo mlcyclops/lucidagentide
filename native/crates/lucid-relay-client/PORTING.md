@@ -789,9 +789,9 @@ this crate's) -> tests/ts_relay_policy.rs (1 test plus refusals, entry forms and
 
 - A `CollabSocket` takes only a `RelayUrl`, so hosting and joining both pass a check: joining makes one with
   `RelayUrl::authorize`, hosting through an `ApprovedRelay` (next section).
-- The caller passes what it read from the managed configuration; `RelayPolicy::Unreadable` refuses every relay
-  (stricter than the original).
-- Under an allowlist the dialed address is the parsed one.
+- `RelayPolicy::from_config` reads the parsed managed configuration. Stricter than the original: what cannot be read
+  is `RelayPolicy::Unreadable` and refuses every relay.
+- A `RelayUrl` is always a parsed ws(s) address, and that is what is dialed.
 - `split_host_port` and the entry match are also in `native/lucid-relay/src/collab_policy.rs` (the bind half);
   that crate is outside this workspace. `lucid-policy` gets both halves with its `managed_config` module, which is
   not on this branch; once it is, the rules here move there.
@@ -812,7 +812,7 @@ tests/fixtures/hosting_relay/.
   that is not ws or wss is refused at the start.
 - The token rule is applied again where the socket is made (`ApprovedRelay::sends_token`).
 
-Differential (diff/hosting_relay.ts, its own fixture, run with a checkout of that commit): 756 answers (14 policies x
+Differential (diff/hosting_relay.ts, its own fixture, run with a checkout of that commit): 810 answers (15 policies x
 54 addresses) and 71 addresses for the hosted relay, token and ws(s) rules.
 
 # manager mapping

@@ -64,7 +64,7 @@ fn the_original_and_the_port_agree() {
         .collect();
     let index = |v: &Value| usize::try_from(v.as_u64().expect("index")).expect("small");
     let checks = all["check"].as_array().expect("check");
-    assert_eq!(checks.len(), 756);
+    assert_eq!(checks.len(), 810);
     for case in checks {
         let pair = &all["pairs"][index(&case["pair"])];
         let ws_base = pair[0].as_str().expect("wsBase");
@@ -133,7 +133,7 @@ fn an_unreadable_or_damaged_policy_approves_nothing_it_governs() {
             "{list}"
         );
         assert!(
-            authorize_relay_host(OWN, Some(OWN), &policy).is_ok(),
+            authorize_relay_host(OWN, Some(OWN), &policy).is_err(),
             "loopback: {list}"
         );
     }
@@ -141,7 +141,7 @@ fn an_unreadable_or_damaged_policy_approves_nothing_it_governs() {
         let policy = damaged(&format!(r#"{{ "allowServe": {value} }}"#));
         assert_eq!(
             authorize_relay_host(OWN, Some(OWN), &policy).expect_err("refused"),
-            "hosting a collaboration relay is disabled by Acme"
+            "the managed relay policy cannot be read"
         );
     }
     assert!(!HostingPolicy::unmanaged().is_managed());

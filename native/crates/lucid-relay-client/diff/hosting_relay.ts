@@ -24,6 +24,7 @@ const policies: unknown[] = [
   { orgName: "Acme", collab: { allowedRelays: ["127.0.0.1:8790", "[::1]:8790", "RELAY.Corp.Example:8443", "xn--bcher-kva.example"], allowedBinds: ["10.0.0.5:8790", "[FD00::5]:8790", "0.0.0.0:1", "::"] } },
   { orgName: "Acme", collab: { allowedRelays: ["b\u00fccher.example", "relay.c\u043erp.example", " relay.corp.example "], allowedBinds: [" 10.0.0.5 ", "10.0.0.6:"] } },
   { orgName: "Acme", collab: { allowServe: false } },
+  { orgName: "Acme", collab: { allowedRelays: ["relay.corp.example:443.4", "127.0.0.1:0x2256", "b\u00fccher.example:+443"], allowedBinds: ["10.0.0.5:8790.4", "fd00::5", "0.0.0.0:8790.0"] } },
   { orgName: "Acme", collab: { allowServe: true, allowedRelays: [long, long + ".example:443"], allowedBinds: [long] } },
 ];
 const OWN = ["ws://127.0.0.1:8790", "ws://10.0.0.5:8790", "ws://[::1]:8790", "ws://[fd00::5]:8790", "ws://0.0.0.0:8790"];

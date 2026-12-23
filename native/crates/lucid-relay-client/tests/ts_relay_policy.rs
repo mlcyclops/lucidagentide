@@ -4,12 +4,16 @@
 //! Port of the `authorizeRelayConnect` test of `desktop/managed_config.test.ts` (1 test), plus the refusals
 //! around it.
 
+use lucid_policy::json::Value;
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl, authorize_relay_connect};
 
+fn policy(config: &str) -> RelayPolicy {
+    RelayPolicy::from_config(&Value::parse(config).expect("json"))
+}
+
 fn acme() -> RelayPolicy {
-    RelayPolicy::allowlist(
-        Some("Acme".into()),
-        Some(vec!["relay.corp.internal:443".into(), "my.omp.sh".into()]),
+    policy(
+        r#"{"orgName":"Acme","collab":{"allowedRelays":["relay.corp.internal:443","my.omp.sh"]}}"#,
     )
 }
 
@@ -35,7 +39,7 @@ fn refusals_name_the_organization_and_never_the_room() {
     );
     let err = authorize_relay_connect("wss://[", &acme()).expect_err("refused");
     assert_eq!(err, "malformed relay endpoint");
-    let anonymous = RelayPolicy::allowlist(None, Some(vec!["a.example".into()]));
+    let anonymous = policy(r#"{"collab":{"allowedRelays":["a.example"]}}"#);
     let err = authorize_relay_connect("b.example:9", &anonymous).expect_err("refused");
     assert!(err.ends_with("(your organization)"), "{err}");
 }
@@ -45,26 +49,16 @@ fn an_unreadable_policy_refuses_everything_and_an_empty_list_restricts_nothing()
     assert!(authorize_relay_connect("wss://relay.example/r/x", &RelayPolicy::Unreadable).is_err());
     assert!(RelayUrl::authorize("ws://127.0.0.1:1/r/x", &RelayPolicy::Unreadable).is_err());
     assert_eq!(
-        RelayPolicy::allowlist(Some("Acme".into()), Some(vec![])),
+        policy(r#"{"orgName":"Acme","collab":{"allowedRelays":[]}}"#),
         RelayPolicy::Open
     );
-    assert_eq!(
-        RelayPolicy::allowlist(Some("Acme".into()), None),
-        RelayPolicy::Open
-    );
+    assert_eq!(policy(r#"{"orgName":"Acme"}"#), RelayPolicy::Open);
 }
 
 #[test]
 fn entries_match_host_and_optional_port() {
-    let mc = RelayPolicy::allowlist(
-        None,
-        Some(vec![
-            "[::1]:8790".into(),
-            "FE80::1".into(),
-            "10.0.0.5:80".into(),
-            "bad.example:port".into(),
-            "  ".into(),
-        ]),
+    let mc = policy(
+        r#"{"collab":{"allowedRelays":["[::1]:8790","FE80::1","10.0.0.5:80","bad.example:port","h.test:8790.4","  "]}}"#,
     );
     let ok = |url: &str| authorize_relay_connect(url, &mc).is_ok();
     assert!(ok("ws://[::1]:8790/r/x"));
@@ -76,6 +70,7 @@ fn entries_match_host_and_optional_port() {
         !ok("wss://bad.example/r/x"),
         "an unreadable port matches nothing"
     );
+    assert!(!ok("ws://h.test:8790/r/x"), "a port is compared exactly");
     assert!(ok("10.0.0.5:80"), "a bare host:port is read as ws");
 }
 
@@ -92,6 +87,36 @@ fn a_relay_url_dials_exactly_what_was_checked_and_never_prints_it() {
         RelayUrl::authorize("ws://Relay.Test/r/x", &RelayPolicy::Open)
             .expect("open")
             .as_str(),
-        "ws://Relay.Test/r/x"
+        "ws://relay.test/r/x"
     );
+    // Only a ws(s) address becomes one, whatever the policy.
+    for url in [
+        "https://my.omp.sh/r/x",
+        "my.omp.sh/r/x",
+        "my.omp.sh:443",
+        "",
+        "file:///r/x",
+        "wss://",
+    ] {
+        for policy in [&RelayPolicy::Open, &mc] {
+            assert!(RelayUrl::authorize(url, policy).is_err(), "{url}");
+        }
+    }
+}
+
+#[test]
+fn a_value_of_the_wrong_type_is_an_unreadable_policy() {
+    for config in [
+        "7",
+        r#""text""#,
+        "null",
+        r#"{"collab":"text"}"#,
+        r#"{"collab":[]}"#,
+        r#"{"collab":{"allowedRelays":"my.omp.sh"}}"#,
+        r#"{"collab":{"allowedRelays":{"0":"my.omp.sh"}}}"#,
+        r#"{"collab":{"allowedRelays":["my.omp.sh",7]}}"#,
+        r#"{"collab":{"allowedRelays":[null]}}"#,
+    ] {
+        assert_eq!(policy(config), RelayPolicy::Unreadable, "{config}");
+    }
 }

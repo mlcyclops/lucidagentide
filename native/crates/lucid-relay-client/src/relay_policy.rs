@@ -30,14 +30,49 @@ pub enum RelayPolicy {
     Unreadable,
 }
 
+/// A list of strings, `None` when absent or null; an error for anything else.
+fn entries(list: Option<&Value>) -> Result<Option<Vec<String>>, WrongType> {
+    match list {
+        None | Some(Value::Null) => Ok(None),
+        Some(list) => list
+            .as_array()
+            .and_then(|a| a.iter().map(|e| e.as_str().map(str::to_owned)).collect())
+            .map(Some)
+            .ok_or(WrongType),
+    }
+}
+
+/// A key of the managed configuration holds a value of the wrong type.
+struct WrongType;
+
+/// `orgName` and the `collab` section.
+fn sections(config: &Value) -> Result<(Option<String>, Option<&Value>), WrongType> {
+    // A JSON array counts as a configuration with every key absent, as in the original.
+    if !config.is_object() && config.as_array().is_none() {
+        return Err(WrongType);
+    }
+    let collab = config.get("collab").filter(|c| **c != Value::Null);
+    if collab.is_some_and(|c| !c.is_object()) {
+        return Err(WrongType);
+    }
+    let org_name = config.get("orgName").and_then(Value::as_str);
+    Ok((org_name.map(str::to_owned), collab))
+}
+
 impl RelayPolicy {
-    /// From `orgName` and `collab.allowedRelays`; an absent or empty list restricts nothing.
+    /// From the parsed managed configuration (`orgName`, `collab.allowedRelays`). An absent or empty list restricts
+    /// nothing; a value of the wrong type is [`RelayPolicy::Unreadable`].
     #[must_use]
-    pub fn allowlist(org_name: Option<String>, allowed_relays: Option<Vec<String>>) -> Self {
-        match allowed_relays {
-            Some(relays) if !relays.is_empty() => Self::Allow { org_name, relays },
-            _ => Self::Open,
-        }
+    pub fn from_config(config: &Value) -> Self {
+        let read = || {
+            let (org_name, collab) = sections(config)?;
+            let relays = entries(collab.and_then(|c| c.get("allowedRelays")))?;
+            Ok::<_, WrongType>(match relays {
+                Some(relays) if !relays.is_empty() => Self::Allow { org_name, relays },
+                _ => Self::Open,
+            })
+        };
+        read().unwrap_or(Self::Unreadable)
     }
 }
 
@@ -68,7 +103,9 @@ fn split_host_port(entry: &str) -> (String, Option<f64>) {
 
 fn entry_matches(entry: &str, host: &str, port: u16) -> bool {
     let (want, want_port) = split_host_port(entry);
-    !want.is_empty() && want == host && want_port.is_none_or(|p| (p - f64::from(port)).abs() < 0.5)
+    !want.is_empty()
+        && want == host
+        && want_port.is_none_or(|p| p.to_bits() == f64::from(port).to_bits())
 }
 
 fn has_ws_scheme(endpoint: &str) -> bool {
@@ -86,10 +123,14 @@ fn host_port(url: &Url) -> Option<(&str, u16)> {
     Some((bare, url.port_or_known_default()?))
 }
 
-/// The parsed endpoint when `policy` admits it; `None` for an open policy.
-fn admit(endpoint: &str, policy: &RelayPolicy) -> Result<Option<Url>, String> {
+/// May this client connect, as host or guest, to `endpoint` (a `ws(s)://` URL or `host[:port]`)?
+///
+/// # Errors
+///
+/// The refusal text. It names the host and the organization, never the path.
+pub fn authorize_relay_connect(endpoint: &str, policy: &RelayPolicy) -> Result<(), String> {
     let (org_name, relays) = match policy {
-        RelayPolicy::Open => return Ok(None),
+        RelayPolicy::Open => return Ok(()),
         RelayPolicy::Unreadable => {
             return Err("the managed relay policy cannot be read".to_owned());
         }
@@ -108,22 +149,12 @@ fn admit(endpoint: &str, policy: &RelayPolicy) -> Result<Option<Url>, String> {
         .iter()
         .any(|e| entry_matches(e, &bare.to_lowercase(), port))
     {
-        Ok(Some(url))
-    } else {
-        let org = org_or_default(org_name.as_deref());
-        Err(format!(
-            "relay {host} is not in the approved relay list ({org})"
-        ))
+        return Ok(());
     }
-}
-
-/// May this client connect, as host or guest, to `endpoint` (a `ws(s)://` URL or `host[:port]`)?
-///
-/// # Errors
-///
-/// The refusal text. It names the host and the organization, never the path.
-pub fn authorize_relay_connect(endpoint: &str, policy: &RelayPolicy) -> Result<(), String> {
-    admit(endpoint, policy).map(|_| ())
+    let org = org_or_default(org_name.as_deref());
+    Err(format!(
+        "relay {host} is not in the approved relay list ({org})"
+    ))
 }
 
 /// A relay room address (`wss://host[:port]/r/<roomId>`) that passed the managed policy. The room id is part of
@@ -138,15 +169,23 @@ impl std::fmt::Debug for RelayUrl {
 }
 
 impl RelayUrl {
-    /// Checks `ws_url`. Under an allowlist the address kept is the parsed one, so the socket dials what was
-    /// checked.
+    /// Checks `ws_url`, which has to be a ws(s) address. The address kept is the parsed one, so the socket dials
+    /// what was checked.
     ///
     /// # Errors
     ///
-    /// As [`authorize_relay_connect`].
+    /// As [`authorize_relay_connect`], or that the address is not a ws(s) one.
     pub fn authorize(ws_url: &str, policy: &RelayPolicy) -> Result<Self, String> {
-        let parsed = admit(ws_url, policy)?;
-        Ok(Self(parsed.map_or_else(|| ws_url.to_owned(), String::from)))
+        authorize_relay_connect(ws_url, policy)?;
+        Self::parse(ws_url)
+    }
+
+    fn parse(ws_url: &str) -> Result<Self, String> {
+        Url::parse(ws_url)
+            .ok()
+            .filter(is_ws)
+            .map(|url| Self(url.into()))
+            .ok_or_else(|| "a relay address starts with ws:// or wss://".to_owned())
     }
 
     /// The address to dial.
@@ -180,17 +219,6 @@ pub struct HostingPolicy {
     serve: ServePolicy,
 }
 
-/// A list of strings; `None` when absent or null. Anything else is one entry that matches nothing.
-fn entries(list: Option<&Value>) -> Option<Vec<String>> {
-    match list {
-        None | Some(Value::Null) => None,
-        Some(list) => list
-            .as_array()
-            .and_then(|a| a.iter().map(|e| e.as_str().map(str::to_owned)).collect())
-            .or_else(|| Some(vec![String::new()])),
-    }
-}
-
 impl HostingPolicy {
     /// No managed configuration on this device.
     #[must_use]
@@ -210,34 +238,25 @@ impl HostingPolicy {
         }
     }
 
-    /// From a parsed managed configuration. A value of the wrong type approves nothing it governs.
+    /// From the parsed managed configuration. A `collab` key of the wrong type makes what it governs unreadable: no
+    /// relay it would decide about is approved.
     #[must_use]
     pub fn from_config(config: &Value) -> Self {
-        // A JSON array counts as a configuration with every key absent, as in the original.
-        if !config.is_object() && config.as_array().is_none() {
-            return Self::unreadable();
-        }
-        let collab = config.get("collab").filter(|c| **c != Value::Null);
-        if collab.is_some_and(|c| !c.is_object()) {
-            return Self::unreadable();
-        }
-        let key = |name| collab.and_then(|c| c.get(name));
-        let org_name = config
-            .get("orgName")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let serve = match key("allowServe") {
-            None | Some(Value::Null | Value::Bool(true)) => ServePolicy::Binds {
-                org_name: org_name.clone(),
-                binds: entries(key("allowedBinds")).filter(|b| !b.is_empty()),
-            },
-            Some(_) => ServePolicy::Off {
-                org_name: org_name.clone(),
-            },
+        let serve = || {
+            let (org_name, collab) = sections(config)?;
+            let binds = entries(collab.and_then(|c| c.get("allowedBinds")))?;
+            match collab.and_then(|c| c.get("allowServe")) {
+                None | Some(Value::Null | Value::Bool(true)) => Ok(ServePolicy::Binds {
+                    org_name,
+                    binds: binds.filter(|b| !b.is_empty()),
+                }),
+                Some(Value::Bool(false)) => Ok(ServePolicy::Off { org_name }),
+                Some(_) => Err(WrongType),
+            }
         };
         Self {
-            relays: RelayPolicy::allowlist(org_name, entries(key("allowedRelays"))),
-            serve,
+            relays: RelayPolicy::from_config(config),
+            serve: serve().unwrap_or(ServePolicy::Unreadable),
         }
     }
 
@@ -326,7 +345,7 @@ pub struct RelayTarget {
 pub struct ApprovedRelay {
     target: RelayTarget,
     /// The parsed `<wsBase>/r/`, so what is dialed is what was checked.
-    rooms: String,
+    rooms: RelayUrl,
 }
 
 impl ApprovedRelay {
@@ -341,14 +360,14 @@ impl ApprovedRelay {
         policy: &HostingPolicy,
     ) -> Result<Self, String> {
         authorize_relay_host(&target.ws_base, serving, policy)?;
+        RelayUrl::parse(&target.ws_base)?;
         let rooms = format!("{}/r/", target.ws_base.trim_end_matches('/'));
-        if !is_relay_ws_url(&target.ws_base) || !same_origin(&target.ws_base, &rooms) {
-            return Err("a relay address starts with ws:// or wss://".to_owned());
+        if !same_origin(&target.ws_base, &rooms) {
+            return Err("malformed relay endpoint".to_owned());
         }
-        let rooms = Url::parse(&rooms).map_err(|_| "malformed relay endpoint".to_owned())?;
         Ok(Self {
             target,
-            rooms: rooms.into(),
+            rooms: RelayUrl::parse(&rooms)?,
         })
     }
 
@@ -361,7 +380,7 @@ impl ApprovedRelay {
     /// The address of a room minted by [`crate::link::generate_room_id`].
     #[must_use]
     pub(crate) fn room(&self, room_id: &str) -> RelayUrl {
-        RelayUrl(format!("{}{room_id}", self.rooms))
+        RelayUrl(format!("{}{room_id}", self.rooms.as_str()))
     }
 
     /// Whether the socket presents the sign-in token: the relay asks for it and [`token_transport_ok`].
@@ -388,10 +407,12 @@ pub fn token_transport_ok(ws_base: &str) -> bool {
     })
 }
 
+fn is_ws(url: &Url) -> bool {
+    matches!(url.scheme(), "ws" | "wss") && url.host_str().is_some_and(|h| !h.is_empty())
+}
+
 /// A relay address a socket can dial: ws or wss with a host.
 #[must_use]
 pub fn is_relay_ws_url(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|u| {
-        matches!(u.scheme(), "ws" | "wss") && u.host_str().is_some_and(|h| !h.is_empty())
-    })
+    Url::parse(url).is_ok_and(|u| is_ws(&u))
 }
