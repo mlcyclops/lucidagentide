@@ -19,7 +19,7 @@ Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts 
 - a turn, a goal loop or an automation in the chat runs, or a request to omp has no answer yet
 - a question or approval is open
 - a share is on whose guests may drive, or a guest's prompt waits
-- a program runs that omp started after its first prompt
+- a program runs that omp started after its first prompt; the interpreter behind the eval tool is one, and it keeps the variables of the session
 - a sub-agent has no result yet
 - the session file was written to within the idle time, or its last message does not end a turn
 - the processes or the session file cannot be read
