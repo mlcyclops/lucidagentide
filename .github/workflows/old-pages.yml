@@ -1,0 +1,74 @@
+name: Old pages trial
+
+# Opens each web page the Rust app keeps (native/crates/lucid-webview/examples/old_pages) in the system's own web view
+# and prints what it took. By hand only: "Run workflow", or `gh workflow run old-pages.yml --ref <branch>`.
+# windows-latest has no graphics card and nobody at its screen: memory and "it opens" count there, frames do not.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds of use per page
+        default: "30"
+      cycles:
+        description: How often each page is opened and closed again
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: old-pages-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    name: Six pages (${{ matrix.name }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, runs-on: windows-latest }
+          - { name: macos-arm64, runs-on: [self-hosted, macOS, ARM64] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in rust-app.yml: the two Mac runners share a user, so each keeps a cargo folder of its own.
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        run: echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+          components: clippy
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: install
+        run: bun install --frozen-lockfile && cd desktop && bun install --frozen-lockfile
+      - name: clippy, test and build the example
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: measure
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        env:
+          SECONDS_OF_USE: ${{ inputs.seconds || '30' }}
+          CYCLES: ${{ inputs.cycles || '20' }}
+        run: |
+          code=0
+          bun measure.ts rust --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}" \
+            --seconds "$SECONDS_OF_USE" --cycles "$CYCLES" --settle 10 --rights --log --out old-pages.json || code=$?
+          bun table.ts old-pages.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '--- raw'; cat old-pages.json
+          exit "$code"
+      - name: give the disk back (macOS)
+        if: always() && runner.os == 'macOS'
+        run: rm -rf native/crates/lucid-webview/examples/old_pages/target node_modules desktop/node_modules
