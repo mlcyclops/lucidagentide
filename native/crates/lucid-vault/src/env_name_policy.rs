@@ -8,7 +8,8 @@
 //! change what runs or where traffic goes. The one exception is a name Settings > Providers configures:
 //! the user typed it there.
 //!
-//! Stricter than the original: the `STRICTER_*` names are reserved as well.
+//! Stricter than the original: the `STRICTER_*` names are reserved as well, and every `CARGO_` name
+//! that is not a registry token.
 
 use std::collections::BTreeSet;
 
@@ -47,21 +48,35 @@ const RESERVED_NAMES: [&str; 17] = [
 ];
 const RESERVED_SUFFIXES: [&str; 3] = ["_PROXY", "_BASE_URL", "_ENDPOINT"];
 
-const STRICTER_PREFIXES: [&str; 2] = ["NPM_CONFIG_", "ELECTRON_"];
-const STRICTER_NAMES: [&str; 35] = [
+const STRICTER_PREFIXES: [&str; 4] = ["NPM_CONFIG_", "ELECTRON_", "CORECLR_", "LUA_INIT"];
+const STRICTER_NAMES: [&str; 51] = [
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "AWS_CONFIG_FILE",
     "BASHOPTS",
     "BROWSER",
     "CLASSPATH",
+    "DOCKER_HOST",
     "DOTNET_STARTUP_HOOKS",
     "EDITOR",
     "GCONV_PATH",
+    "GNUMAKEFLAGS",
+    "GOENV",
     "GOFLAGS",
+    "GOPROXY",
+    "GOTOOLCHAIN",
+    "GRADLE_OPTS",
+    "JAVA_HOME",
+    "_JAVA_OPTIONS",
     "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS",
-    "_JAVA_OPTIONS",
+    "KUBECONFIG",
     "LESSCLOSE",
     "LESSOPEN",
+    "MAKEFILES",
     "MAKEFLAGS",
+    "MANPAGER",
+    "MAVEN_OPTS",
+    "OPENAI_TTS_URL",
     "OPENSSL_CONF",
     "OPENSSL_ENGINES",
     "OPENSSL_MODULES",
@@ -69,13 +84,15 @@ const STRICTER_NAMES: [&str; 35] = [
     "PERL5DB",
     "PERL5LIB",
     "PERL5OPT",
+    "PHP_INI_SCAN_DIR",
+    "PIP_CONFIG_FILE",
     "PS4",
     "PSMODULEPATH",
     "RUBYLIB",
     "RUBYOPT",
     "RUSTC",
-    "RUSTC_WRAPPER",
     "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTC_WRAPPER",
     "RUSTFLAGS",
     "SHELLOPTS",
     "SSH_ASKPASS",
@@ -85,7 +102,7 @@ const STRICTER_NAMES: [&str; 35] = [
     "XDG_CONFIG_HOME",
     "ZDOTDIR",
 ];
-const STRICTER_SUFFIXES: [&str; 1] = ["_API_BASE"];
+const STRICTER_SUFFIXES: [&str; 5] = ["_API_BASE", "_BROWSER", "_EDITOR", "_INDEX_URL", "_PAGER"];
 const STRICTER_INFIXES: [&str; 1] = ["_ENDPOINT_URL"];
 
 /// The primary key env of every provider in `auth_status.ts` (`GATEWAY`, `MAJORS`, `OTHERS`).
@@ -140,6 +157,12 @@ pub fn is_reserved_env_name(name: &str) -> bool {
         || suffixed(&STRICTER_SUFFIXES)
         || n.contains("_CA_")
         || STRICTER_INFIXES.iter().any(|i| n.contains(i))
+        || (n.starts_with("CARGO_") && !is_cargo_registry_token(&n))
+}
+
+/// The `CARGO_` names that hold a credential; every other one configures the build.
+fn is_cargo_registry_token(n: &str) -> bool {
+    n == "CARGO_REGISTRY_TOKEN" || (n.starts_with("CARGO_REGISTRIES_") && n.ends_with("_TOKEN"))
 }
 
 /// The provider key slots (`key:<ENV>`): the only names an agent may store as a global env secret.

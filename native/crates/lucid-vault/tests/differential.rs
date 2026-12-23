@@ -1094,8 +1094,8 @@ fn diff_annotate_relogin() {
 struct MemVault(Rc<RefCell<BTreeMap<String, String>>>);
 
 impl market_auth_store::MarketVault for MemVault {
-    fn get(&self, reference: &str) -> Option<String> {
-        self.0.borrow().get(reference).cloned()
+    fn get(&self, reference: &str) -> io::Result<Option<String>> {
+        Ok(self.0.borrow().get(reference).cloned())
     }
     fn put(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
         self.0

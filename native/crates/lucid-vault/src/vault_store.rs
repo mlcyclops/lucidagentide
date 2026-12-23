@@ -731,8 +731,10 @@ impl From<VaultError> for io::Error {
 
 /// The vault of the LUCID store sign-in ([`crate::market_auth_store`]).
 impl MarketVault for Arc<VaultStore> {
-    fn get(&self, reference: &str) -> Option<String> {
-        VaultStore::get(self, reference).map(|s| s.expose().to_owned())
+    fn get(&self, reference: &str) -> io::Result<Option<String>> {
+        let entries = self.readable()?;
+        let entry = entries.get(reference);
+        Ok(entry.map(|e| e.value.expose().to_owned()))
     }
 
     fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {

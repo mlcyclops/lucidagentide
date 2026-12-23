@@ -71,11 +71,11 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | env_file.test.ts | 13 | tests/ts_env_file.rs | 13 `ts_env_file_*`, 6 `char_env_file_*` |
 | oauth_relogin.test.ts | 10 | tests/ts_oauth_relogin.rs | 10 `ts_oauth_relogin_*`, 6 `char_oauth_relogin_*` |
 | (none) env_name_policy.ts | 0 | tests/ts_env_name_policy.rs | 8 `char_env_name_policy_*` |
-| market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 11 `char_market_auth_store_*`. The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
+| market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 17 `char_market_auth_store_*`, plus one unit test in `src/market_auth_store.rs` (concurrent callers share one renewal). The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 27 `char_engine_vault_*`, 4 unit tests in `src/engine_vault*`. No recorded cases: 6 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). |
-| vault_v2.test.ts | 7 of 10 | tests/ts_vault_store.rs | 7 `ts_vault_v2_*`, 9 `char_vault_store_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` that makes the same 29 calls to the TS under Bun. The other 3 (HTTP routes, `dev.ts` wiring) belong to the port of `vault_routes.ts`, and so do the reply checks of the "no backend" and "unreadable" tests; the `settings_store` load in two tests belongs to that module. |
+| vault_v2.test.ts | 7 of 10 | tests/ts_vault_store.rs | 7 `ts_vault_v2_*`, 9 `char_vault_store_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` that makes the same 31 calls to the TS under Bun. The other 3 (HTTP routes, `dev.ts` wiring) belong to the port of `vault_routes.ts`, and so do the reply checks of the "no backend" and "unreadable" tests; the `settings_store` load in two tests belongs to that module. |
 | vault_backup.test.ts | 5 of 9 | tests/ts_vault_backup.rs | 5 `ts_vault_backup_*`, 3 `char_vault_backup_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` (each side opens the other's file). The other 4 belong to the port of `vault_backup_routes.ts`. |
 | harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 76 `diff_*`, one per public function, >= 10 cases each |
@@ -185,7 +185,8 @@ Differences from TS:
 ## env_name_policy
 
 - `is_env_name` and `VaultKind` live in `vault_types`, which `engine_vault` re-exports.
-- Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
+- Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`, and every `CARGO_` name except `CARGO_REGISTRY_TOKEN` and `CARGO_REGISTRIES_*_TOKEN`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
+- Upgrade effect: a `.env` import blanks the file, so a value already stored under a name only this port reserves is left in the vault alone and would stop reaching sessions. The port of `workspaceSecretEnv` should report such entries.
 - The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (not ported yet; when it is, this copy goes and the tables are used from there). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
 - Nothing calls it yet.
 
@@ -210,8 +211,10 @@ Differences from TS:
 ## market_auth_store
 
 - The vault is the `MarketVault` trait (`get`, `put`, `delete`). `Arc<VaultStore>` implements it.
-- Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
+- Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. A renewal that found no record reads again under the lock, so a sign-in that landed in between is reported. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
 - The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
+- `MarketVault::get` returns `io::Result<Option<String>>`. TS `vaultGet` answers the same for absent and unreadable; here an unreadable vault gives a renewal `Unavailable` with no view, and makes `write_receipts` fail without writing.
+- The caller sets `RenewOptions::now`. TS falls back to `Date.now()`; `Default` leaves 0, under which an expired token reads as live.
 - `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
 - `constructor` is an ordinary receipt id.
 - A lone surrogate escape in a stored value reads as U+FFFD. A number outside the f64 range (`1e999`) makes the whole receipts value read as empty.

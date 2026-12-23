@@ -7,6 +7,7 @@
 //!
 //! The vault is the [`MarketVault`] trait; [`crate::vault_store::VaultStore`] implements it.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -51,8 +52,12 @@ impl std::fmt::Debug for VaultWrite<'_> {
 
 /// The three `vault_store` calls this module makes.
 pub trait MarketVault {
-    /// `vaultGet`: `None` when the ref is absent or the vault is unreadable.
-    fn get(&self, reference: &str) -> Option<String>;
+    /// `vaultGet`: `Ok(None)` when the ref is absent.
+    ///
+    /// # Errors
+    ///
+    /// The vault could not be read, so whether the ref is held is unknown.
+    fn get(&self, reference: &str) -> io::Result<Option<String>>;
     /// `vaultPut`.
     ///
     /// # Errors
@@ -118,6 +123,21 @@ fn signed_out() -> RenewReply {
     }
 }
 
+fn ok(rec: &TokenRecord) -> RenewReply {
+    RenewReply {
+        status: RenewStatus::Ok,
+        view: Some(view_of(rec)),
+    }
+}
+
+/// The vault could not be read: nothing is known about the sign-in, so nothing is changed.
+fn unreadable() -> RenewReply {
+    RenewReply {
+        status: RenewStatus::Unavailable,
+        view: None,
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // Neither lock guards data a panic could leave half changed.
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -150,8 +170,12 @@ impl<V: MarketVault> MarketAuthStore<V> {
 
     /// The held record; `None` when there is none or the vault holds something that is not one.
     pub fn read_market_auth(&self) -> Option<TokenRecord> {
+        self.try_read_market_auth().ok().flatten()
+    }
+
+    fn try_read_market_auth(&self) -> io::Result<Option<TokenRecord>> {
         let raw = self.vault.get(MARKET_AUTH_REF)?;
-        parse_token_record(&js::parse_json(&raw)?)
+        Ok(raw.and_then(|raw| parse_token_record(&js::parse_json(&raw)?)))
     }
 
     /// Holds `rec` (a sign-in, a migrated record, a renewal).
@@ -209,10 +233,18 @@ impl<V: MarketVault> MarketAuthStore<V> {
         fetch: &mut dyn FnMut(&FetchRequest) -> Result<FetchResponse, FetchError>,
     ) -> RenewReply {
         let renewed = self
-            .read_market_auth()
-            .map(|rec| (renew_record(&rec, options, fetch), rec));
+            .try_read_market_auth()
+            .map(|held| held.map(|rec| (renew_record(&rec, options, fetch), rec)));
         let _writes = lock(&self.writes);
-        let reply = renewed.map_or_else(signed_out, |(result, rec)| self.commit(&rec, result));
+        let reply = match renewed {
+            Err(_) => unreadable(),
+            Ok(Some((result, rec))) => self.commit(&rec, result),
+            // A sign-in may have landed since that read, which did not hold the write lock.
+            Ok(None) => match self.try_read_market_auth() {
+                Err(_) => unreadable(),
+                Ok(current) => current.as_ref().map_or_else(signed_out, ok),
+            },
+        };
         // Retired under the write lock: a call made after a later sign-out starts a new renewal.
         *lock(&self.flight) = None;
         reply
@@ -220,20 +252,17 @@ impl<V: MarketVault> MarketAuthStore<V> {
 
     /// Stores what the renewal of `rec` found. The caller holds the write lock.
     fn commit(&self, rec: &TokenRecord, result: RenewResult) -> RenewReply {
-        let ok = |rec: &TokenRecord| RenewReply {
-            status: RenewStatus::Ok,
-            view: Some(view_of(rec)),
-        };
         // A sign-in that landed while Google answered is newer than this renewal: leave it and report it.
-        match self.read_market_auth() {
-            None => return signed_out(),
-            Some(current)
+        match self.try_read_market_auth() {
+            Err(_) => return unreadable(),
+            Ok(None) => return signed_out(),
+            Ok(Some(current))
                 if current.refresh_token != rec.refresh_token
                     || current.id_token != rec.id_token =>
             {
                 return ok(&current);
             }
-            Some(_) => {}
+            Ok(Some(_)) => {}
         }
         match result {
             RenewResult::SignedOut => {
@@ -258,41 +287,52 @@ impl<V: MarketVault> MarketAuthStore<V> {
 
     /// Every held receipt as `(worldId, at)`; empty when there is none or it is unreadable.
     pub fn read_receipts(&self) -> Vec<(String, f64)> {
-        let Some(Value::Object(held)) = self
-            .vault
-            .get(MARKET_RECEIPTS_REF)
-            .and_then(|raw| js::parse_json(&raw))
-        else {
-            return Vec::new();
+        self.try_read_receipts().unwrap_or_default()
+    }
+
+    fn try_read_receipts(&self) -> io::Result<Vec<(String, f64)>> {
+        let raw = self.vault.get(MARKET_RECEIPTS_REF)?;
+        let Some(Value::Object(held)) = raw.and_then(|raw| js::parse_json(&raw)) else {
+            return Ok(Vec::new());
         };
-        held.into_iter()
+        Ok(held
+            .into_iter()
             .filter_map(|(id, at)| {
                 let at = stamp(&at)?;
                 is_receipt_id(&id).then_some((id, at))
             })
-            .collect()
+            .collect())
     }
 
     /// Merges receipt changes in one vault write. Returns the count held.
     ///
     /// # Errors
     ///
-    /// The vault refused; the held receipts are unchanged.
+    /// The vault could not be read or refused the write; the held receipts are unchanged.
     pub fn write_receipts(&self, patch: &ReceiptPatch) -> io::Result<usize> {
         let _writes = lock(&self.writes);
-        let mut all = self.read_receipts();
-        for (id, at) in &patch.set {
-            let Some(at) = stamp(at).filter(|_| is_receipt_id(id)) else {
-                continue;
-            };
-            match all.iter_mut().find(|(held, _)| held == id) {
-                Some((_, held)) => *held = held.max(at),
-                None => all.push((id.clone(), at)),
+        let mut all = self.try_read_receipts()?;
+        // Hashed, so a large patch over many receipts stays linear under the write lock.
+        let mut set: HashMap<&str, f64> = patch
+            .set
+            .iter()
+            .filter(|(id, _)| is_receipt_id(id))
+            .filter_map(|(id, at)| Some((id.as_str(), stamp(at)?)))
+            .collect();
+        for (id, held) in &mut all {
+            if let Some(at) = set.remove(id.as_str()) {
+                *held = held.max(at);
             }
         }
-        for id in patch.drop.iter().filter_map(Value::as_str) {
-            all.retain(|(held, _)| held != id);
-        }
+        // What is left is new, and keeps the request's order.
+        all.extend(
+            patch
+                .set
+                .keys()
+                .filter_map(|id| Some((id.clone(), *set.get(id.as_str())?))),
+        );
+        let dropped: HashSet<&str> = patch.drop.iter().filter_map(Value::as_str).collect();
+        all.retain(|(id, _)| !dropped.contains(id.as_str()));
         // Stable, so equal stamps keep their order.
         all.sort_by(|a, b| b.1.total_cmp(&a.1));
         all.truncate(MAX_RECEIPTS);
@@ -312,5 +352,88 @@ impl<V: MarketVault> MarketAuthStore<V> {
             label: "LUCID store world receipts",
         })?;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    const DEADLINE: Duration = Duration::from_secs(30);
+
+    /// Holds one expired sign-in and keeps it: renewals are forced, so what is stored does not matter.
+    struct OneRecord;
+
+    impl MarketVault for OneRecord {
+        fn get(&self, _: &str) -> io::Result<Option<String>> {
+            Ok(Some(
+                r#"{"idToken":"ID","expiresAt":1,"refreshToken":"R"}"#.into(),
+            ))
+        }
+        fn put(&self, _: &VaultWrite<'_>) -> io::Result<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn char_market_auth_store_concurrent_callers_share_one_renewal() {
+        let s = MarketAuthStore::new(OneRecord);
+        let forced = RenewOptions {
+            api_key: "public-web-key".into(),
+            force: true,
+            ..RenewOptions::default()
+        };
+        let calls = AtomicUsize::new(0);
+        let google = |_: &FetchRequest| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(FetchResponse {
+                status: 200,
+                body: r#"{"id_token":"RENEWED","expires_in":"3600"}"#.into(),
+            })
+        };
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            // Owned here, so a failed assert drops it and lets the leader go.
+            let release = release;
+            let (s, forced, google) = (&s, &forced, &google);
+            let leader = scope.spawn(move || {
+                s.renew_market_auth(forced, &mut |req| {
+                    entered_tx.send(()).unwrap();
+                    let _ = held.recv_timeout(DEADLINE);
+                    google(req)
+                })
+            });
+            entered.recv_timeout(DEADLINE).unwrap();
+            // Forced, so a caller that did not join the flight would have to ask Google itself.
+            let followers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(move || s.renew_market_auth(forced, &mut |req| google(req))))
+                .collect();
+            // The flight slot, the leader and each follower hold one reference.
+            let joined = 2 + followers.len();
+            let start = Instant::now();
+            while lock(&s.flight).as_ref().map_or(0, Arc::strong_count) < joined {
+                assert!(start.elapsed() < DEADLINE, "a follower did not join");
+                thread::yield_now();
+            }
+            release.send(()).unwrap();
+            let first = leader.join().unwrap();
+            assert_eq!(first.status, RenewStatus::Ok);
+            for f in followers {
+                assert_eq!(f.join().unwrap(), first);
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The next call after the flight starts a new one.
+        s.renew_market_auth(&forced, &mut |req| google(req));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

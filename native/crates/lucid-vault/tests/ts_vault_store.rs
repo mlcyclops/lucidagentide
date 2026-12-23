@@ -430,15 +430,19 @@ fn char_vault_store_is_the_vault_of_the_store_sign_in() {
     };
     MarketVault::put(&v, &write).unwrap();
     assert_eq!(
-        MarketVault::get(&v, "market:auth").as_deref(),
+        MarketVault::get(&v, "market:auth").unwrap().as_deref(),
         Some("record")
     );
     assert_eq!(v.list()[0].label, "LUCID store sign-in");
     MarketVault::delete(&v, "market:auth").unwrap();
     MarketVault::delete(&v, "market:auth").expect("absent is fine");
-    assert_eq!(MarketVault::get(&v, "market:auth"), None);
+    assert_eq!(MarketVault::get(&v, "market:auth").unwrap(), None);
     fs::write(s.vault().join(SECRETS_FILE), "{").unwrap();
     assert!(MarketVault::delete(&v, "market:auth").is_err());
+    assert!(
+        MarketVault::get(&v, "market:auth").is_err(),
+        "not the same as absent"
+    );
 }
 
 #[test]
