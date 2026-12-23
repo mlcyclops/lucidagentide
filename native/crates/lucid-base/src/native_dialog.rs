@@ -14,12 +14,11 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::BuildHasher;
-use std::io::{ErrorKind, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::child;
 use crate::exe_path::{absolute_program, is_executable, powershell_exe};
 use crate::jsnode::{host_platform, js_trim, slice_utf16};
 
@@ -247,49 +246,6 @@ const FAILED_RUN: RunOutput = RunOutput {
     stderr: String::new(),
 };
 
-/// Reads a pipe on its own thread, so the caller can stop waiting for it. The thread reads at
-/// most one byte past the cap and stops at the first chunk after `deadline`.
-// ponytail: a thread blocked on a silent pipe that a grandchild holds ends only when it closes;
-// std has no portable read timeout on a pipe.
-fn drain(pipe: Option<impl Read + Send + 'static>, deadline: Instant) -> Receiver<Vec<u8>> {
-    let (tx, rx) = mpsc::channel();
-    let Some(pipe) = pipe else { return rx };
-    let cap = u64::try_from(MAX_OUTPUT_BYTES).map_or(u64::MAX, |c| c.saturating_add(1));
-    std::thread::spawn(move || {
-        let mut pipe = pipe.take(cap);
-        let mut chunk = [0; 8192];
-        while Instant::now() < deadline {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let read = chunk.get(..n).unwrap_or_default().to_vec();
-                    if tx.send(read).is_err() {
-                        break;
-                    }
-                }
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
-    });
-    rx
-}
-
-/// Everything the pipe yields until it closes or `end` passes; `None` past the cap.
-fn collect(rx: &Receiver<Vec<u8>>, end: Instant) -> Option<String> {
-    let mut bytes = Vec::new();
-    while let Ok(chunk) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        bytes.extend(chunk);
-        if bytes.len() > MAX_OUTPUT_BYTES {
-            return None;
-        }
-    }
-    Some(match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    })
-}
-
 /// The process environment, decoded lossily as node does.
 fn host_env() -> HashMap<String, String> {
     std::env::vars_os()
@@ -302,17 +258,32 @@ fn host_env() -> HashMap<String, String> {
         .collect()
 }
 
+/// The child's variables as the program lookup must see them: the overrides win.
+fn lookup_vars(
+    mut vars: HashMap<String, String>,
+    env: &[(&str, Option<&str>)],
+    platform: &str,
+) -> HashMap<String, String> {
+    for (key, value) in env {
+        // The lookup ignores case (`exe_path::env_value`), so an inherited `Path` beside an
+        // override of `PATH` would leave the pick to chance. Windows names ignore case anyway.
+        if platform == "win32" || *key == "PATH" {
+            vars.retain(|k, _| !k.eq_ignore_ascii_case(key));
+        } else {
+            vars.remove(*key);
+        }
+        if let Some(value) = value {
+            vars.insert((*key).to_owned(), (*value).to_owned());
+        }
+    }
+    vars
+}
+
 /// The command for `argv`: a bare program name is resolved on the absolute entries of the
 /// child's `PATH`, never against the working folder.
 fn command(argv: &[String], env: &[(&str, Option<&str>)]) -> Option<Command> {
     let (program, rest) = argv.split_first()?;
-    let mut vars = host_env();
-    for (key, value) in env {
-        match value {
-            Some(value) => vars.insert((*key).to_owned(), (*value).to_owned()),
-            None => vars.remove(*key),
-        };
-    }
+    let vars = lookup_vars(host_env(), env, host_platform());
     let program = absolute_program(program, &vars, host_platform(), is_executable).ok()?;
     let mut command = Command::new(program);
     command.args(rest);
@@ -328,60 +299,27 @@ fn command(argv: &[String], env: &[(&str, Option<&str>)]) -> Option<Command> {
     Some(command)
 }
 
-/// Waits for the child until `deadline`, then kills it.
-fn wait_until(child: &mut Child, deadline: Instant) -> Option<i32> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.code(),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => {
-                // Already gone is fine: the wait below reaps it either way.
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-}
-
 /// Runs `argv` to completion and returns what it printed. Blocks the calling thread.
 pub fn run_to_text(argv: &[String], options: RunOptions<'_>) -> RunOutput {
-    let Some(mut command) = command(argv, options.env) else {
+    let Some(command) = command(argv, options.env) else {
         return FAILED_RUN;
     };
-    command
-        .stdin(if options.stdin_text.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let Ok(mut child) = command.spawn() else {
-        return FAILED_RUN;
+    let limits = child::Limits {
+        stdin: options.stdin_text,
+        timeout: options.timeout,
+        max: MAX_OUTPUT_BYTES,
+        grace: DRAIN_GRACE,
+        hold: false,
     };
-    let deadline = Instant::now() + options.timeout;
-    if let (Some(mut stdin), Some(text)) = (child.stdin.take(), options.stdin_text) {
-        let text = text.to_owned();
-        // A thread, so a child that never reads cannot block the deadline; killing it ends the write.
-        std::thread::spawn(move || {
-            // The child closing stdin early is its business: the exit code tells.
-            let _ = stdin.write_all(text.as_bytes());
-        });
-    }
-    let out = drain(child.stdout.take(), deadline + DRAIN_GRACE);
-    let err = drain(child.stderr.take(), deadline + DRAIN_GRACE);
-    let code = wait_until(&mut child, deadline);
-    let end = Instant::now() + DRAIN_GRACE;
-    match (collect(&out, end), collect(&err, end)) {
-        (Some(stdout), Some(stderr)) => RunOutput {
-            exit_code: code.unwrap_or(-1),
-            stdout,
-            stderr,
+    match child::run(command, limits) {
+        Ok(done) => RunOutput {
+            // A child killed at the timeout has no code; Windows reports 1 there, which is
+            // a cancel to the pickers.
+            exit_code: done.status.code().filter(|_| !done.timed_out).unwrap_or(-1),
+            stdout: child::text(done.stdout),
+            stderr: child::text(done.stderr),
         },
-        _ => FAILED_RUN,
+        Err(_) => FAILED_RUN,
     }
 }
 
@@ -599,3 +537,31 @@ public static class LucidFolderPicker
 $picked = [LucidFolderPicker]::Pick([string]$env:LUCID_PICK_TITLE, [string]$env:LUCID_PICK_OK)
 if ($picked) { [Console]::Out.Write('LUCID_PICKED::' + $picked) } else { [Console]::Out.Write('LUCID_CANCELLED::') }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn an_override_of_path_is_the_only_spelling_the_lookup_sees() {
+        let host = vars(&[("Path", "old")]);
+        let set = lookup_vars(host.clone(), &[("PATH", Some("new"))], "win32");
+        assert_eq!(set, vars(&[("PATH", "new")]));
+        assert_eq!(
+            lookup_vars(host.clone(), &[("PATH", None)], "win32"),
+            vars(&[])
+        );
+        let set = lookup_vars(host, &[("PATH", Some("new"))], "linux");
+        assert_eq!(set, vars(&[("PATH", "new")]));
+        // Elsewhere names are case sensitive: another spelling is another variable.
+        let set = lookup_vars(vars(&[("PATH", "p")]), &[("Path", Some("x"))], "linux");
+        assert_eq!(set, vars(&[("PATH", "p"), ("Path", "x")]));
+    }
+}

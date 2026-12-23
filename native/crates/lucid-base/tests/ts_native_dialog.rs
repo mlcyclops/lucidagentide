@@ -417,7 +417,11 @@ mod run_to_text {
         let cwd = std::env::current_dir().expect("cwd");
         let mut relative = "../".repeat(cwd.components().count() - 1);
         relative.push_str(dir.to_str().expect("utf-8").trim_start_matches('/'));
-        assert!(std::path::Path::new(&relative).join("lucid-rel-tool").is_file());
+        assert!(
+            std::path::Path::new(&relative)
+                .join("lucid-rel-tool")
+                .is_file()
+        );
 
         let run = |path: &str| {
             let env = [("PATH", Some(path))];
