@@ -504,5 +504,66 @@
   {"n":0.30000000000000004,"expected":"0.30000000000000004"},
   {"n":0.5,"expected":"0.5"},
   {"n":1e-7,"expected":"1e-7"}
+],
+"brief_save": [
+  {"id":"1","role":"Product Owner","expected":"1-product-owner.md"},
+  {"id":"1","role":"  -- QA / Test --  ","expected":"1-qa-test.md"},
+  {"id":"1","role":"","expected":"1-brief.md"},
+  {"id":"1","role":"!!!","expected":"1-brief.md"},
+  {"id":"1","role":"日本","expected":"1-brief.md"},
+  {"id":"1","role":"Kelvin K","expected":"1-kelvin-k.md"},
+  {"id":"1","role":"İstanbul","expected":"1-i-stanbul.md"},
+  {"id":"1","role":"a very long role name that goes past the cap","expected":"1-a-very-long-role-name-th.md"},
+  {"id":"1","role":"twenty-three characters -x","expected":"1-twenty-three-characters-.md"},
+  {"id":"abc","role":"dev","expected":"abc-dev.md"},
+  {"id":"../../x","role":"dev","expected":null},
+  {"id":"..","role":"dev","expected":"..-dev.md"},
+  {"id":"a/b","role":"dev","expected":"a/b-dev.md"},
+  {"id":"","role":"dev","expected":"-dev.md"},
+  {"id":"1","role":"Straße ΑΣ","expected":"1-stra-e.md"},
+  {"id":"1","role":"42","expected":"1-42.md"}
+],
+"brief_list": [
+  {"files":[{"name":"1-t.md","text":"## Sub\n# Top","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Top","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#NoSpace\r\n# Real\r\nmore","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Real","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"  # indented","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"﻿# after a BOM","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"x # after a line separator","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"after a line separator","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"x# after NEL","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#  ","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"# ","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#\n","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#\n\n  Spans  \nlines","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Spans","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#\n \n","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#\t tabbed  \r","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"tabbed","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"#nel","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"# 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"# aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"Engineering Update","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"1-t.md","text":"# one\n# two","secs":7}],"limit":50,"archived":false,"expected":[{"id":"1","role":"t","title":"one","updatedAt":7000,"rel":"1-t.md"}]},
+  {"files":[{"name":"100-dev.md","text":"# 100-dev.md","secs":100},{"name":"200-po-lead.md","text":"# 200-po-lead.md","secs":99},{"name":"notes.md","text":"# notes.md","secs":98},{"name":"A1B-X.md","text":"# A1B-X.md","secs":97},{"name":"-x.md","text":"# -x.md","secs":96},{"name":"1-.md","text":"# 1-.md","secs":95},{"name":".md","text":"# .md","secs":94},{"name":"é-x.md","text":"# é-x.md","secs":93},{"name":"a_b-c.md","text":"# a_b-c.md","secs":92},{"name":"1-a b.md","text":"# 1-a b.md","secs":91}],"limit":50,"archived":false,"expected":[{"id":"100","role":"dev","title":"100-dev.md","updatedAt":100000,"rel":"100-dev.md"},{"id":"200","role":"po-lead","title":"200-po-lead.md","updatedAt":99000,"rel":"200-po-lead.md"},{"id":"notes.md","role":"","title":"notes.md","updatedAt":98000,"rel":"notes.md"},{"id":"A1B","role":"X","title":"A1B-X.md","updatedAt":97000,"rel":"A1B-X.md"},{"id":"-x.md","role":"","title":"-x.md","updatedAt":96000,"rel":"-x.md"},{"id":"1-.md","role":"","title":"1-.md","updatedAt":95000,"rel":"1-.md"},{"id":".md","role":"","title":".md","updatedAt":94000,"rel":".md"},{"id":"é-x.md","role":"","title":"é-x.md","updatedAt":93000,"rel":"é-x.md"},{"id":"a_b-c.md","role":"","title":"a_b-c.md","updatedAt":92000,"rel":"a_b-c.md"},{"id":"1-a b.md","role":"","title":"1-a","updatedAt":91000,"rel":"1-a b.md"}]},
+  {"files":[{"name":"1-a.md","text":"# old","secs":10},{"name":"2-a.md","text":"# new","secs":30},{"name":"3-a.md","text":"# mid","secs":20},{"name":"skip.txt","text":"# no","secs":7},{"name":"X.MD","text":"# no","secs":7}],"limit":2,"archived":false,"expected":[{"id":"2","role":"a","title":"new","updatedAt":30000,"rel":"2-a.md"},{"id":"3","role":"a","title":"mid","updatedAt":20000,"rel":"3-a.md"}]},
+  {"files":[{"name":"c-x.md","text":"# c","secs":1},{"name":"a-x.md","text":"# a","secs":3},{"name":"B-x.md","text":"# B","secs":2}],"limit":50,"archived":false,"expected":[{"id":"a","role":"x","title":"a","updatedAt":3000,"rel":"a-x.md"},{"id":"B","role":"x","title":"B","updatedAt":2000,"rel":"B-x.md"},{"id":"c","role":"x","title":"c","updatedAt":1000,"rel":"c-x.md"}]},
+  {"files":[{"name":"1-a.md","text":"# t","secs":7}],"limit":0,"archived":false,"expected":[]},
+  {"files":[{"name":"1-a.md","text":"# active","secs":7},{"name":"2-b.md","text":"# gone","secs":9,"archived":true}],"limit":50,"archived":true,"expected":[{"id":"2","role":"b","title":"gone","updatedAt":9000,"rel":"2-b.md"}]},
+  {"files":[{"name":"1-a.md","text":"# active","secs":7},{"name":"2-b.md","text":"# gone","secs":9,"archived":true}],"limit":50,"archived":false,"expected":[{"id":"1","role":"a","title":"active","updatedAt":7000,"rel":"1-a.md"}]},
+  {"files":[],"limit":50,"archived":false,"expected":[]}
+],
+"brief_ops": [
+  {"ops":[["delete","1-a.md"],["archive","1-a.md"],["archive","1-a.md"],["read","1-a.md"],["read","1-a.md",true],["restore","1-a.md"],["archive","1-a.md"],["delete","1-a.md"],["delete","1-a.md"]],"expected":[false,true,false,null,"# t",true,true,true,false],"tree":[[],[]]},
+  {"ops":[["restore","1-a.md"]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["archive","missing.md"],["restore","missing.md"],["delete","missing.md"],["read","missing.md"]],"expected":[false,false,false,null],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["read","../../outside.md"]],"expected":[null],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["read","/1-a.md"]],"expected":["# t"],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["read","x/../1-a.md"]],"expected":["# t"],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["read",""]],"expected":[null],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["read",".."]],"expected":[null],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["archive",""]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["restore",""]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["delete",""]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["archive","../../outside.md"]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["delete","../1-a.md"]],"expected":[false],"tree":[[["1-a.md","# t"]],[]]},
+  {"ops":[["archive","/1-a.md"],["delete","/1-a.md"]],"expected":[true,true],"tree":[[],[]]},
+  {"ops":[["archive","1-a.md"],["delete","x/../1-a.md"]],"expected":[true,true],"tree":[[],[]]}
 ]
 }

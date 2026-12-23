@@ -2404,6 +2404,7 @@ name = "lucid-jobs"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "lucid-base",
  "serde_json",
 ]
 
@@ -2464,6 +2465,7 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde_json",
 ]
 

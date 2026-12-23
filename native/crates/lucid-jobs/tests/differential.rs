@@ -7,6 +7,7 @@ use lucid_jobs::cron::*;
 use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
 use lucid_jobs::loop_estimate::*;
+use lucid_jobs::report_store::{BriefStore, Shelf};
 use serde_json::Value;
 
 fn fixture(section: &str) -> Vec<Value> {
@@ -269,5 +270,159 @@ fn diff_format_tokens() {
             format_tokens(num(&c["n"])),
             c["expected"].as_str().unwrap().to_string(),
         )
+    });
+}
+
+/// A brief store in a fresh temp home, removed on drop.
+struct BriefHome(std::path::PathBuf);
+
+impl BriefHome {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("lucid-jobs-diff-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp home");
+        Self(dir)
+    }
+
+    fn shelf_dir(&self, which: Shelf) -> std::path::PathBuf {
+        let root = self.0.join(".omp").join("lucid-briefs");
+        match which {
+            Shelf::Archived => root.join("archived"),
+            _ => root,
+        }
+    }
+
+    fn put(&self, name: &str, text: &str, secs: u64, which: Shelf) {
+        let dir = self.shelf_dir(which);
+        std::fs::create_dir_all(&dir).expect("brief dir");
+        std::fs::write(dir.join(name), text).expect("write");
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .expect("open")
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .expect("mtime");
+    }
+}
+
+impl Drop for BriefHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The fixture's `archived` flag.
+fn shelf(archived: &Value) -> Shelf {
+    if archived.as_bool() == Some(true) {
+        Shelf::Archived
+    } else {
+        Shelf::Active
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_brief_save() {
+    run("brief_save", |c| {
+        let home = BriefHome::new("save");
+        let store = BriefStore::under_home(&home.0);
+        let got = store
+            .save(
+                c["id"].as_str().expect("id"),
+                c["role"].as_str().expect("role"),
+                "# T",
+            )
+            .ok();
+        let want = c["expected"].as_str();
+        (got.as_deref() == want)
+            .then_some(())
+            .ok_or_else(|| format!("{c}: got {got:?}"))
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_brief_list() {
+    run("brief_list", |c| {
+        let home = BriefHome::new("list");
+        for f in c["files"].as_array().expect("files") {
+            home.put(
+                f["name"].as_str().expect("name"),
+                f["text"].as_str().expect("text"),
+                f["secs"].as_u64().expect("secs"),
+                shelf(&f["archived"]),
+            );
+        }
+        let limit = usize::try_from(c["limit"].as_u64().expect("limit")).expect("fits");
+        let which = shelf(&c["archived"]);
+        let got = BriefStore::under_home(&home.0).list(limit, which);
+        let want = c["expected"].as_array().expect("expected");
+        let equal = got.len() == want.len()
+            && got.iter().zip(want).all(|(g, w)| {
+                w["id"] == g.id.as_str()
+                    && w["role"] == g.role.as_str()
+                    && w["title"] == g.title.as_str()
+                    && w["rel"] == g.rel.as_str()
+                    && same(num(&w["updatedAt"]), g.updated_at_ms)
+            });
+        equal
+            .then_some(())
+            .ok_or_else(|| format!("{c}: got {got:?}"))
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_brief_ops() {
+    run("brief_ops", |c| {
+        let home = BriefHome::new("ops");
+        home.put("1-a.md", "# t", 7, Shelf::Active);
+        std::fs::write(home.0.join("outside.md"), "secret").expect("outside");
+        let store = BriefStore::under_home(&home.0);
+        let got: Vec<Value> = c["ops"]
+            .as_array()
+            .expect("ops")
+            .iter()
+            .map(|o| {
+                let rel = o[1].as_str().expect("rel");
+                match o[0].as_str().expect("op") {
+                    "read" => store
+                        .read(rel, shelf(&o[2]))
+                        .map_or(Value::Null, Value::from),
+                    "archive" => Value::from(store.archive(rel).is_ok()),
+                    "restore" => Value::from(store.restore(rel).is_ok()),
+                    _ => Value::from(store.delete(rel).is_ok()),
+                }
+            })
+            .collect();
+        let tree: Vec<Value> = [Shelf::Active, Shelf::Archived]
+            .into_iter()
+            .map(|which| {
+                let dir = home.shelf_dir(which);
+                let mut names: Vec<String> = std::fs::read_dir(&dir).map_or_else(
+                    |_| Vec::new(),
+                    |entries| {
+                        entries
+                            .map(|e| e.expect("entry").file_name().into_string().expect("utf8"))
+                            .filter(|n| n != "archived")
+                            .collect()
+                    },
+                );
+                names.sort_unstable();
+                names
+                    .into_iter()
+                    .map(|n| {
+                        let text = std::fs::read_to_string(dir.join(&n)).expect("text");
+                        serde_json::json!([n, text])
+                    })
+                    .collect()
+            })
+            .collect();
+        let got_all = serde_json::json!({"results": got, "tree": tree});
+        let want = serde_json::json!({"results": c["expected"], "tree": c["tree"]});
+        (got_all == want)
+            .then_some(())
+            .ok_or_else(|| format!("{}: got {got_all} want {want}", c["ops"]))
     });
 }

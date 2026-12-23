@@ -22,6 +22,19 @@ pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(is_ws)
 }
 
+/// `s.slice(0, units)` in UTF-16 code units. A surrogate pair split by the cut is dropped whole
+/// (JS would keep a lone surrogate, which Rust strings cannot hold).
+pub(crate) fn head(s: &str, units: usize) -> &str {
+    let mut used = 0;
+    for (i, c) in s.char_indices() {
+        used += c.len_utf16();
+        if used > units {
+            return &s[..i];
+        }
+    }
+    s
+}
+
 /// `Math.round`: ties toward +Infinity.
 pub(crate) fn round(x: f64) -> f64 {
     let f = x.floor();

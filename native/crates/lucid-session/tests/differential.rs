@@ -806,3 +806,71 @@ fn diff_live_turn() {
         json!({"logs": logs, "probes": probes})
     });
 }
+
+#[test]
+fn diff_interject_store() {
+    use lucid_session::interject_store::{InterjectStore, PeerNote, PeerReply, TargetState};
+    use std::time::Duration;
+    fn text(v: &Value) -> String {
+        match v {
+            Value::Array(a) => {
+                let n = usize::try_from(a[1].as_u64().unwrap()).unwrap();
+                format!("{}{}", s(&a[0]).repeat(n), s(&a[2]))
+            }
+            v => s(v).into(),
+        }
+    }
+    fn note(n: Option<PeerNote>) -> Value {
+        n.map_or(
+            Value::Null,
+            |n| json!({"from": n.from, "name": n.name, "text": n.text}),
+        )
+    }
+    check("interject_store", |input| {
+        let store = InterjectStore::new();
+        let mut pending: HashMap<u64, PeerReply<'_>> = HashMap::new();
+        let mut out = vec![];
+        for o in input["ops"].as_array().unwrap() {
+            let t = s(&o["t"]);
+            let from = s(&o["from"]);
+            match s(&o["op"]) {
+                "add" => {
+                    let state = o.get("state").map(|st| TargetState {
+                        running: st["running"].as_bool(),
+                        live: st["live"].as_bool().unwrap(),
+                    });
+                    out.push(match store.add_interject(t, &text(&o["text"]), state) {
+                        Ok(()) => json!({"ok": true}),
+                        Err(e) => json!({"ok": false, "code": e.code(), "reason": e.to_string()}),
+                    });
+                }
+                "drain" => out.push(json!(store.drain_interjects(t))),
+                "carry" => out.push(json!(store.carry_pending_notes(t))),
+                "count" => out.push(json!(store.pending_interject_count(t))),
+                "peer" => out.push(
+                    match store.add_peer_note(t, from, s(&o["name"]), &text(&o["text"])) {
+                        Ok(()) => json!({"ok": true}),
+                        Err(e) => json!({"ok": false, "reason": e.to_string()}),
+                    },
+                ),
+                "drainPeer" => out.push(Value::Array(
+                    store
+                        .drain_peer_notes(t)
+                        .into_iter()
+                        .map(|n| note(Some(n)))
+                        .collect(),
+                )),
+                "await" => out.push(note(store.await_peer_reply(t, from).wait(Duration::ZERO))),
+                "expect" => {
+                    pending.insert(o["key"].as_u64().unwrap(), store.await_peer_reply(t, from));
+                }
+                "take" => {
+                    let reply = pending.remove(&o["key"].as_u64().unwrap()).unwrap();
+                    out.push(note(reply.wait(Duration::ZERO)));
+                }
+                x => panic!("{x}"),
+            }
+        }
+        Value::Array(out)
+    });
+}
