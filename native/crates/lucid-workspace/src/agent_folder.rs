@@ -10,7 +10,7 @@
 //! Every walk, copy, check and delete blocks the calling thread; `FolderChanges` is shared so another
 //! thread can read the progress and ask for a stop. One change at a time for one user: a lock the
 //! operating system holds covers the whole change and the whole recovery, in every engine that uses it
-//! ([`lock_folder_changes`]). Engines may keep their journals in different places.
+//! (`lock_folder_changes`). Engines may keep their journals in different places.
 //!
 //! # Steps
 //!
@@ -41,7 +41,7 @@
 //! | none | | new, and old after a copy | |
 //!
 //! After recovery the journal stays until the host says that the user has seen the answer
-//! ([`recovery_shown`]): a stop before that brings the answer again.
+//! (`recovery_shown`): a stop before that brings the answer again.
 //!
 //! "Finish" writes the state, notes `committed`, ties git's worktrees of a move and repoints the files;
 //! each can run twice. A failed state write takes the disk change back: the rename is reversed, or the
@@ -3370,24 +3370,6 @@ pub fn recovery_shown<H: FolderHost>(host: &H, answer: &Recovered) -> io::Result
     }
 }
 
-/// `j` with the two folders as the user named them, while those names lead to the same two; the real
-/// ones are then its other spelling.
-fn as_named(j: &FolderJournal) -> FolderJournal {
-    let mut named = j.clone();
-    if let Some(from) = &j.typed {
-        let to = j.typed_to.as_ref().unwrap_or(&j.to);
-        let leads_to = |name: &str, real: &str| {
-            let key = |p: &str| same_path_key(p, PathRules::HOST);
-            real_path(name).is_ok_and(|p| key(&p) == key(real))
-        };
-        if leads_to(from, &j.from) && leads_to(to, &j.to) {
-            (named.from, named.to) = (from.clone(), to.clone());
-            (named.typed, named.typed_to) = (Some(j.from.clone()), Some(j.to.clone()));
-        }
-    }
-    named
-}
-
 /// Whether the folder that holds `p` is not there. An error is "cannot tell".
 fn is_parent_missing(p: &str) -> io::Result<bool> {
     Path::new(p)
@@ -3424,8 +3406,6 @@ struct Interrupted<'a, H> {
     there: Stage,
     /// The copy is at the new folder, though the journal still says `copying`.
     landed: bool,
-    /// The journal as it is stored; `j` may use other spellings.
-    stored: &'a FolderJournal,
 }
 
 /// At engine start: finishes or undoes a change the last engine was killed in, as the table at the top
@@ -3435,7 +3415,7 @@ struct Interrupted<'a, H> {
 pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
     // Held until recovery is over.
     let lock = host.lock();
-    let stored = match host.read_journal() {
+    let j = match host.read_journal() {
         Ok(Some(j)) => j,
         Ok(None) => {
             if matches!(lock, Ok(Some(_))) {
@@ -3446,7 +3426,6 @@ pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
         }
         Err(e) => return Some(Recovered::told(unreadable_journal(&e))),
     };
-    let j = as_named(&stored);
     let running = || Recovered::told(format!("{BUSY_ELSEWHERE_MSG} Nothing was changed."));
     match &lock {
         Ok(Some(_)) => {}
@@ -3470,17 +3449,11 @@ pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
             )));
         }
     }
-    resume(host, &j, &stored, &host.places()?)
+    resume(host, &j, &host.places()?)
 }
 
-/// Finishes or undoes the change of `j`, whose maker is gone. `stored`: the same journal as it is on
-/// disk.
-fn resume<H: FolderHost>(
-    host: &H,
-    j: &FolderJournal,
-    stored: &FolderJournal,
-    places: &Places,
-) -> Option<Recovered> {
+/// Finishes or undoes the change of `j`, whose maker is gone.
+fn resume<H: FolderHost>(host: &H, j: &FolderJournal, places: &Places) -> Option<Recovered> {
     let (from, to) = (&j.from, &j.to);
     let by_copy = j.phase == JournalPhase::Copying || j.how == Some(How::Copy);
     let stage = stage_for(to);
@@ -3508,7 +3481,6 @@ fn resume<H: FolderHost>(
         stage,
         there,
         landed,
-        stored,
     };
     if let Some(bad) = bad {
         let done = format!(
@@ -3599,7 +3571,7 @@ impl<H: FolderHost> Interrupted<'_, H> {
         Recovered {
             done,
             main_moved: false,
-            over: Some((self.stored.id.clone(), self.stored.at)),
+            over: Some((self.j.id.clone(), self.j.at)),
         }
     }
 
@@ -3763,7 +3735,7 @@ impl<H: FolderHost> Interrupted<'_, H> {
             main_moved = commit_state(&names, *mode, self.host).ok()?.main;
             // From here on the new folder is changed: without this note a second recovery would take
             // that for somebody else's work.
-            let mut journal = self.stored.clone();
+            let mut journal = self.j.clone();
             journal.phase = JournalPhase::Committed;
             journal.how = Some(if self.by_copy { How::Copy } else { How::Rename });
             journal.stage = None;
@@ -3820,4 +3792,41 @@ fn lacks(to: &str, old: &str) -> Option<String> {
     all.iter()
         .find(|e| fs::symlink_metadata(at(Path::new(to), &e.rel)).is_err())
         .map(|e| format!("{} is missing", e.rel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The new folder loses a file after it was found whole.
+    #[test]
+    fn an_original_goes_only_while_its_copy_is_there() {
+        let root = std::env::temp_dir().join(format!("lw-originals-{}", new_id()));
+        let (old, new) = (root.join("old"), root.join("new"));
+        for folder in [&old, &new] {
+            fs::create_dir_all(folder.join("d")).expect("made");
+            for name in ["a", "d/b", "z"] {
+                fs::write(at(folder, name), "text").expect("written");
+            }
+        }
+        let listed = walk_tree(&old, &|| false).unwrap_or_default();
+        assert_eq!(listed.len(), 4);
+        let names = |folder: &Path| -> Vec<String> {
+            let all = walk_tree(folder, &|| false).unwrap_or_default();
+            all.into_iter().map(|e| e.rel).collect()
+        };
+        fs::remove_file(at(&new, "d/b")).expect("removed");
+        let kept = remove_originals(&old, &new, &listed, &|_| false);
+        assert!(matches!(kept, Err(Fail::Said(why)) if why == "d/b is missing"));
+        assert_eq!(names(&old), ["a", "d", "d/b"]);
+        // Another size counts only when LUCID did not write the file.
+        fs::write(at(&new, "d/b"), "longer text").expect("written");
+        let listed = walk_tree(&old, &|| false).unwrap_or_default();
+        let kept = remove_originals(&old, &new, &listed, &|_| false);
+        assert!(matches!(kept, Err(Fail::Said(why)) if why == "d/b is missing"));
+        assert!(remove_originals(&old, &new, &listed, &|rel| rel == "d/b").is_ok());
+        assert!(!old.exists());
+        assert_eq!(names(&new), ["a", "d", "d/b", "z"]);
+        fs::remove_dir_all(&root).expect("removed");
+    }
 }

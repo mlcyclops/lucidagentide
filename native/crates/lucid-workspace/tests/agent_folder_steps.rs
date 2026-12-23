@@ -1471,6 +1471,20 @@ fn steps_a_file_written_into_the_old_folder_after_its_check_is_kept() {
     assert_eq!(fs::read_to_string(late).unwrap(), "late");
 }
 
+/// A process that runs until the test is over.
+struct Sleeper(std::process::Child);
+impl Sleeper {
+    fn start() -> Sleeper {
+        Sleeper(Command::new("sleep").arg("600").spawn().unwrap())
+    }
+}
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn steps_the_change_of_a_process_that_still_runs_is_left_alone() {
     let t = Tmp::new("steps");
@@ -1487,9 +1501,9 @@ fn steps_the_change_of_a_process_that_still_runs_is_left_alone() {
     let ours = engine.journal().unwrap();
     assert_eq!(ours.pid, Some(std::process::id()));
     assert!(ours.pid_started_at.is_some());
-    let mut maker = Command::new("sleep").arg("600").spawn().unwrap();
+    let maker = Sleeper::start();
     let mut theirs = ours;
-    theirs.pid = Some(maker.id());
+    theirs.pid = Some(maker.0.id());
     theirs.pid_started_at = None;
     *engine.journal.lock().unwrap() = Some(theirs.clone());
     let said = recover(&engine);
@@ -1506,12 +1520,10 @@ fn steps_the_change_of_a_process_that_still_runs_is_left_alone() {
     assert_eq!(engine.journal(), Some(theirs.clone()));
     assert!(there(&stage_for(&to)));
     // Another process has the number now.
-    theirs.pid = Some(maker.id());
+    theirs.pid = Some(maker.0.id());
     theirs.pid_started_at = Some(1_000_000);
     *engine.journal.lock().unwrap() = Some(theirs);
     let said = recover(&engine);
-    maker.kill().unwrap();
-    maker.wait().unwrap();
     assert!(said.contains("undone"), "{said}");
     assert!(!there(&stage_for(&to)));
     assert_eq!(engine.journal(), None);
@@ -1611,21 +1623,22 @@ fn steps_a_stopped_recovery_asks_for_no_folder_to_be_deleted() {
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
     put(&from, "b.txt", "b");
-    for (phase, gone) in [
-        ("journal commit done", "b.txt"),
-        ("journal committed done", "b.txt"),
-    ] {
-        let engine = killed(
-            &from,
-            &to,
-            FolderMode::Move,
-            Engine::in_folder(&from).across(),
-            (phase, 1),
-        );
-        fs::remove_file(format!("{to}/{gone}")).unwrap();
+    // (killed at, what `b.txt` in the new folder is by then)
+    let cases = [
+        ("journal commit done", None),
+        ("journal commit done", Some("written after the stop")),
+        ("journal committed done", None),
+    ];
+    for (at, text) in cases {
+        let engine = Engine::in_folder(&from).across();
+        let engine = killed(&from, &to, FolderMode::Move, engine, (at, 1));
+        match text {
+            Some(text) => put(&to, "b.txt", text),
+            None => fs::remove_file(format!("{to}/b.txt")).unwrap(),
+        }
         let said = recover(&engine);
         assert!(said.contains(&from) && said.contains(&to), "{said}");
-        assert!(!said.contains("delete it yourself"), "{phase}: {said}");
+        assert!(!said.contains("delete it yourself"), "{at}: {said}");
         fs::remove_dir_all(&to).unwrap();
     }
 }
@@ -1748,6 +1761,15 @@ fn steps_a_link_is_not_taken_as_the_new_folder() {
             error.contains("is a link") && error.contains("real"),
             "{error}"
         );
+        // The user hears it before the change starts.
+        let request = FolderChangeRequest {
+            from: from.clone(),
+            to: link.clone(),
+            mode,
+            rewrite: true,
+        };
+        let early = check_folder_change(&request, engine.places().as_ref());
+        assert_eq!(early, Some(error));
     }
     // One that appears after the checks.
     let late = format!("{root}/late");
