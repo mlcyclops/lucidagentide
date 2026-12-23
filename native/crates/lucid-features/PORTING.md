@@ -78,3 +78,11 @@ Tests: all 12 of `browser_snapshot.test.ts`. The 2 "parses as a JS expression" t
 - `lucid-api::remote::BrowserStatusView` is the client's view of the status route.
 
 Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Debug`.
+
+## console_host (`desktop/console_host.ts`)
+
+- `bun:ffi` becomes `extern "system"` declarations of the same kernel32 and user32 calls under `cfg(windows)` (no new dependency); the reasons "FFI unavailable" and "probe threw" cannot happen.
+- The Windows sequence runs against a `Console` trait, so its branches are tested on any platform. `ConsoleEvidence` carries `windows` for TS `platform`, and the terminal flag of `shouldAllocateConsole`.
+- Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
+
+Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.
