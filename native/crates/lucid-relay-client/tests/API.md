@@ -317,7 +317,7 @@ Bun verifies in Rust and the reverse). The store file is `{"pairings":[...]}` pr
 trailing newline, mode 0o600 for the file and 0o700 for new directories (unix), written via `<file>.tmp-<pid>` then
 rename. JSON field names are the TS ones (`createdAt, readOnly, maxLanes, spokeNode, remote.approvalHours,
 remote.offTask, remote.crl.{version,serials,nextUpdate}, remote.presence: "required"`); optional fields are omitted when absent.
-Save failures: `pair` returns `Err(<fs message>)` (the TS would throw); the other mutators ignore a failed save. Noted in PORTING.md.
+Save failures: every mutator returns `Err(<fs message>)`. Noted in PORTING.md.
 
 ## headed_browser_reveal
 

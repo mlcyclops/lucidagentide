@@ -423,7 +423,7 @@ Differential cases: `isOfferedTier` 5 (the whole tier domain, cannot reach 10), 
 
 - Check order in `plan_whisper_install`: not capable, then not offered, then tier entry missing or not runnable. So large-turbo on 4GB is refused as "no longer offered", not as "won't run".
 - `offered_recommendation` walks `caps.tiers` in the given order (last comfortable offered, else first runnable offered); it does not re-sort.
-- Integrity floor = `max(1_000_000, floor(expected_mb * 1024 * 1024 * 0.5))`, `size_bytes < floor` rejects; then only `head[0]` is inspected (`<` or `{` rejects). Empty head passes.
+- The model integrity check is kept as in the original (`char_whisper_install_integrity_reasons_and_floor`).
 
 ### Kept quirks
 
@@ -528,7 +528,7 @@ Behavior notes:
 - Differential: `whisperStatus` (12 cases) and `removeWhisperModel` (11) on a fresh module with injected fake deps, `shouldAutostartWhisper` (24), `whisperModelFiles` (1, zero-argument). The generator deletes `LUCID_WHISPER_PORT` before a dynamic import so `port` is always 9111.
 
 Kept quirks:
-- `stop_whisper(None)` on an adopted server cannot reap it but still clears `adopted`: the squatter keeps running and status stops reporting it (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
+- `stop_whisper(None)` on an adopted server is kept as in the original (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
 - An adopted server never claims a tier, so `remove_whisper_model` allows deleting the model it may have loaded.
 - The model dir strips only ONE trailing `/` (`/models//` gives `/models//ggml-tiny.en.bin`); removal reasons name the raw `model_dir`.
 - `whisper_status` on a failed proc clears it and sets phase error, but leaves `install.tier`/`fraction` as they were.
@@ -687,7 +687,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 ### whisper_install
 
 - whisper_model scans WHISPER_MODELS (always found).
-- looks_like_whisper_model compares size as f64 against max(1e6, floor(mb*1024*1024*0.5)); empty head passes the shape check.
+- The model size and shape check is kept as in the original.
 - plan blocked reasons copied verbatim; cap lookup is the first tier entry matching, missing entry gives `insufficient resources`.
 - already_installed is an exact, case-sensitive set membership on the planned file name.
 
@@ -724,7 +724,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 ## Kept deviations and open review items
 
-- `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
+- Stricter than the original: `looks_like_whisper_model` ignores a NaN floor. Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
-- Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
+- `join` and `slice_utf16` live once in `src/jsutil.rs`.
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).

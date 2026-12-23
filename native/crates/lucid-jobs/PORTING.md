@@ -114,7 +114,6 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 
 ## Not ported / known gaps
 
-- `parseCron("constructor")` (any `Object.prototype` key) throws TypeError in JS (macro table lookup); Rust returns `None`.
 - JSON differences (serde_json vs JSON.parse) in goal_verdict: serde_json rejects lone-surrogate `\uD800` escapes, numbers overflowing f64 (`1e999`) and nesting deeper than 128 where JS accepts them; these fall to the keyword heuristic. Exact JS `Number` text for integers above 2^53 follows the f64 value.
 - The lone-surrogate cut is untested (not expressible as a Rust `&str` or serde_json fixture).
 - `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.

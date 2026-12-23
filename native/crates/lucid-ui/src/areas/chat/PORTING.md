@@ -101,9 +101,8 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
   dock above the composer.
 - `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
 - Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
-  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing (each try carries the
-  engine token, and the port may belong to another program); it goes on once the new engine passed the
-  nonce check. Electron keeps trying there. Only when the stream gave up does the banner show;
+  most (`ndjson_stream.ts`). Stricter than the original: while the engine is marked down it sends nothing;
+  it goes on once the new engine passed the nonce check. Only when the stream gave up does the banner show;
   Reconnect checks `GET /api/chat/status` first, then attaches (`StreamCall::Attach`).
 - Stop ends the read at once and asks the engine (`EngineStream::cancel`, bridge.ts `cancelChat`).
   `StreamItem::Stopped` brings the answer: a confirmed Stop settles the turn, a refused one shows the

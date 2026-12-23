@@ -37,7 +37,7 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - `nextThree` and `runLine` format dates with `toLocaleDateString` / `toLocaleString`; the port writes the en-US form (`10/9/2026`, `10/8/2026, 2:00:00 PM`) the goldens were taken in, whatever the user's locale.
 - `jobFormRead` turns a non-numeric Cap into `NaN` (sent to the engine as `null`). The port keeps the default 60; the egui field is a 1 to 720 number so it cannot happen from the form.
 - The prompt preview cuts at 180 UTF-16 units in the TS; the port cuts at 180 characters (differs only for astral characters).
-- `cadenceToCron` casts any `kind` string unchecked; `CadenceKind::parse` reads an unknown kind as daily.
+- An unknown `cadenceToCron` kind reads as daily (`CadenceKind::parse`), kept as in the original.
 - The tile hides while no job exists, so the original offers no way to add the first job from the rail. The area shows an "Add a scheduled job" button in that state.
 - Local time is a fixed offset (`tz_offset_min`); `JobsArea::new` takes it from the system time zone at the current instant through `jiff`; when the system names no zone it uses UTC and the area, the sheet and the hover card say "Times are shown in UTC.". The cron's DST branches (spring gap, fall-back repeat) cannot occur at a fixed offset and are not ported, so a fire across a DST change is drawn at the current offset.
 - The shell has no metrics rail yet, so the area's `ui()` draws the tile and opens the sheet as an egui `Modal` (Esc and backdrop close it, as `#jobsModal` does).

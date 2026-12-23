@@ -55,7 +55,7 @@ const PROMPT_MAX: usize = 8000;
 const CONTRACT_MAX: usize = 1000;
 /// Most checks of a task.
 const CHECKS_MAX: usize = 10;
-/// Bytes a verdict search may read in all, so unmatched braces cannot make it quadratic.
+/// Bytes a verdict search may read in all (stricter than the original).
 const VERDICT_SCAN_BUDGET: usize = 4 << 20;
 
 /// A `Copy` enum with its wire names, serialized as them.

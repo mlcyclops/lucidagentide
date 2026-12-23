@@ -122,9 +122,8 @@ pub struct ApiAuthInput<'a> {
     pub channel_routes: Option<&'a HashSet<String>>,
 }
 
-/// May this /api request proceed? The UI token works in the header everywhere and as `?t=` on the query
-/// routes. The agent token works ONLY on agent routes (the query form on any agent route: kept quirk). A
-/// controller token works ONLY on controller routes. Anything else is refused (fail-closed).
+/// May this /api request proceed? Each token opens its own kind of route (UI, agent, controller) and anything
+/// else is refused (fail-closed). Where `?t=` is read is kept as in the original.
 pub fn api_authorized(i: &ApiAuthInput<'_>) -> bool {
     let query = if i.query_routes.contains(i.path) {
         i.query_token

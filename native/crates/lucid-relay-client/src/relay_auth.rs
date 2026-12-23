@@ -59,8 +59,7 @@ impl std::fmt::Debug for Jwt {
 const GOOGLE_SECURETOKEN_JWKS: &str =
     "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
-/// Node `Buffer.from(s, "base64url")`: lenient, both alphabets accepted, stops at the first `=`,
-/// invalid characters skipped, leftover bits dropped.
+/// Node `Buffer.from(s, "base64url")` as the original reads it.
 fn buffer_b64url(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
