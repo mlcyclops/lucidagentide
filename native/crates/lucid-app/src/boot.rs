@@ -742,9 +742,15 @@ mod tests {
         until(&mut h, "Start sharing", |h| {
             h.query_by_label("Start sharing").is_some()
         });
+        // Folded, it leaves the options in view.
+        h.get_by_label("Host the relay here").click();
+        h.run_steps(5);
+        h.get_by_label("Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.")
+            .click();
+        h.run_steps(3);
         h.get_by_label("Start sharing").click();
         until(&mut h, "the live share", |h| {
-            h.query_by_label("Participants (0)").is_some()
+            h.query_by_label("can edit").is_some()
         });
 
         let status = call(EngineCall::get("/api/collab/status"));
@@ -756,12 +762,38 @@ mod tests {
         let mut heard = String::new();
         until(&mut h, "the guest in the roster", |h| {
             read(&guest, &mut heard);
-            h.query_by_label("Participants (1)").is_some()
+            h.query_by_label("Connected participants: 1").is_some()
         });
         until(&mut h, "the guest's welcome", |_| {
             read(&guest, &mut heard);
             heard.contains("welcome")
         });
+        // The view link never sends a prompt.
+        let refused = call(EngineCall::post(
+            "/api/collab/guest-prompt",
+            r#"{"text":"from a view link"}"#,
+        ));
+        assert_eq!(refused["ok"], serde_json::json!(false), "{refused}");
+
+        // An edit guest and a second one after a break, as a phone would (COLLAB-078, 092, 093,
+        // 096..098, 107): `guest.ts` checks every frame it gets, the window runs the prompt.
+        let edit = status["data"]["fullLink"].as_str().expect("edit link");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/lucid-app/share_guest.ts");
+        let bun = resolve_bun(&std::env::home_dir().expect("home")).expect("bun");
+        let mut phone = std::process::Command::new(bun)
+            .arg(script)
+            .env("LUCID_SHARE_LINK", edit)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the scripted guest");
+        until(&mut h, "the scripted guest", |_| {
+            phone.try_wait().expect("its status").is_some()
+        });
+        let out = phone.wait_with_output().expect("its words");
+        let words = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{words}");
+        assert!(words.contains("guest: all checks passed"), "{words}");
 
         h.get_by_label("Stop sharing").click();
         // The guest's reason is the host's bye or the relay's "room closed", whichever it reads
