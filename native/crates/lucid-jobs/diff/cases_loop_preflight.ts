@@ -47,7 +47,7 @@ export default function (): Record<string, unknown[]> {
       const digest = i % 3 === 0 ? "Prior runs of similar loops:\n- x" : "";
       return { spec, readiness: { summary: readiness.summary, score: readiness.score }, checks: readiness.checks.map((c) => [c.key, c.label, c.ok, c.weight, c.nudge ?? null]), goal, criteria: p.successCriteria(spec), digest, prompt: p.preflightUserPrompt(spec, digest), design: p.renderLoopDesign(spec, readiness, goal) };
     }),
-    preflight_system: Array.from({ length: 10 }, () => ({ expected: p.preflightSystemPrompt() })),
+    preflight_system: [{ expected: p.preflightSystemPrompt() }],
     preflight_history: HISTORY.map(([goal, limit, count]) => {
       const log = RUNS.slice(0, count).map(runRecordLine).join("\n");
       const records = parseRunLog(log);

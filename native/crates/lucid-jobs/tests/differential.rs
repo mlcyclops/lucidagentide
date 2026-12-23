@@ -887,9 +887,17 @@ fn diff_preflight_spec() {
             text(&c["design"]),
         )
     });
-    run("preflight_system", |c| {
-        eq(preflight_system_prompt(), text(&c["expected"]))
-    });
+}
+
+#[test]
+fn diff_preflight_system_prompt() {
+    // One value, so not through `fixture`, which wants ten cases.
+    let all: Value = serde_json::from_str(include_str!("fixtures/differential.json"))
+        .expect("fixture is valid JSON");
+    assert_eq!(
+        preflight_system_prompt(),
+        text(&all["preflight_system"][0]["expected"])
+    );
 }
 
 #[test]
