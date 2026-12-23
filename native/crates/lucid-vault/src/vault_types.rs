@@ -6,11 +6,15 @@
 
 /// JS `isEnvName`: `^[A-Za-z_][A-Za-z0-9_]*$`, at most 128 long.
 pub fn is_env_name(s: &str) -> bool {
+    s.len() <= 128 && is_identifier(s)
+}
+
+/// `^[A-Za-z_][A-Za-z0-9_]*$`, any length.
+pub(crate) fn is_identifier(s: &str) -> bool {
     let mut bytes = s.bytes();
-    s.len() <= 128
-        && bytes
-            .next()
-            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 

@@ -17,8 +17,8 @@ use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
-    device_code, env_name_policy, market_token, meetings_hub, oauth_failure, oscrypt_seed,
-    secret_intake_view, vault_hint,
+    device_code, env_file, env_name_policy, market_token, meetings_hub, oauth_failure,
+    oscrypt_seed, secret_intake_view, vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -900,4 +900,64 @@ fn diff_provider_envs() {
         fx["provider_config_envs"][0]["expected"],
         "provider_config_envs differs from auth_status.ts"
     );
+}
+
+// ---- env_file ----
+
+fn assignment_json(a: &env_file::DotEnvAssignment) -> Value {
+    json!({"name": a.name, "value": a.value, "startLine": a.start_line, "endLine": a.end_line, "exported": a.exported})
+}
+
+#[test]
+fn diff_parse_dot_env() {
+    check("parse_dot_env", |i| {
+        let p = env_file::parse_dot_env(s(i));
+        json!({
+            "assignments": p.assignments.iter().map(assignment_json).collect::<Vec<_>>(),
+            "entries": p.entries().into_iter().map(assignment_json).collect::<Vec<_>>(),
+            "problems": p.problems.iter().map(|x| json!({"line": x.line, "reason": x.reason})).collect::<Vec<_>>(),
+        })
+    });
+}
+
+#[test]
+fn diff_blank_dot_env() {
+    check("blank_dot_env", |i| {
+        let names = i["names"].as_array();
+        json!(env_file::blank_dot_env(s(&i["text"]), |a| {
+            names.is_none_or(|n| n.iter().any(|x| s(x) == a.name))
+        }))
+    });
+}
+
+#[test]
+fn diff_guess_kind() {
+    check("guess_kind", |i| {
+        json!(env_file::guess_kind(s(&i["name"]), s(&i["value"])).as_str())
+    });
+}
+
+#[test]
+fn diff_map_env_name() {
+    let providers = std::collections::BTreeSet::from(["OPENAI_API_KEY", "PATH"]);
+    check("map_env_name", |i| {
+        let slot = env_file::map_env_name(s(&i["name"]), s(&i["value"]), &providers, |n| {
+            format!("ws:0123456789abcdef:{n}")
+        });
+        match slot {
+            Err(e) => json!({"error": e.to_string()}),
+            Ok(x) => {
+                let kind = match x.slot {
+                    env_file::EnvSlotKind::GitHost => "git-host",
+                    env_file::EnvSlotKind::ProviderKey => "provider-key",
+                    env_file::EnvSlotKind::Workspace => "workspace",
+                };
+                let mut v = json!({"slot": kind, "ref": x.reference, "envName": x.env_name, "kind": x.kind.as_str()});
+                if let Some(host) = x.host {
+                    v["host"] = json!(host);
+                }
+                v
+            }
+        }
+    });
 }

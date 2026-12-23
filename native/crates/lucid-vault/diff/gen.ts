@@ -19,6 +19,7 @@ import credVaultCases from "./cases_cred_vault.ts";
 import meetingsHubCases from "./cases_meetings_hub.ts";
 import credEnvCases from "./cases_cred_env.ts";
 import authVaultCases from "./cases_auth_vault.ts";
+import envFileCases from "./cases_env_file.ts";
 import envNamePolicyCases from "./cases_env_name_policy.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
@@ -251,6 +252,9 @@ authVaultCases(add);
 
 // ---- env_name_policy ----
 envNamePolicyCases(add);
+
+// ---- env_file ----
+envFileCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);
