@@ -1,0 +1,73 @@
+{
+ "tracks": [
+  {
+   "id": "id8",
+   "title": "A voice-over with a title long enough that it has to be cut off with an ellipsis on a narrow window",
+   "origin": "elevenlabs",
+   "file": "id8.mp3",
+   "mime": "audio/mpeg",
+   "bytes": 512000,
+   "createdAt": 1791468009000,
+   "updatedAt": 1791468009000,
+   "prompt": "",
+   "lyrics": "",
+   "tags": [],
+   "rating": null,
+   "review": "",
+   "parentId": null,
+   "kind": "original"
+  },
+  {
+   "id": "id7",
+   "title": "Neon harbour (remix)",
+   "origin": "suno",
+   "file": "id7.mp3",
+   "mime": "audio/mpeg",
+   "bytes": 4404019,
+   "createdAt": 1791468008500,
+   "updatedAt": 1791468008500,
+   "prompt": "",
+   "lyrics": "",
+   "tags": [],
+   "rating": null,
+   "review": "",
+   "parentId": "id6",
+   "kind": "remix"
+  },
+  {
+   "id": "id6",
+   "title": "Neon harbour",
+   "origin": "suno",
+   "file": "id6.mp3",
+   "mime": "audio/mpeg",
+   "bytes": 3355443,
+   "createdAt": 1791468007500,
+   "updatedAt": 1791468008000,
+   "prompt": "slow synthwave with a harbour bell",
+   "lyrics": "",
+   "tags": [
+    "synthwave",
+    "demo",
+    "night",
+    "slow",
+    "harbour",
+    "bell",
+    "seventh-tag"
+   ],
+   "rating": 4,
+   "review": "Bell is too loud after the bridge.",
+   "parentId": null,
+   "kind": "original"
+  }
+ ],
+ "stats": {
+  "tracks": 3,
+  "remixes": 1,
+  "reviewed": 1,
+  "bytes": 8271462,
+  "origins": {
+   "elevenlabs": 1,
+   "suno": 2
+  }
+ }
+}
