@@ -2382,6 +2382,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucid-design"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "pxfm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lucid-features"
 version = "0.1.0"
 dependencies = [
