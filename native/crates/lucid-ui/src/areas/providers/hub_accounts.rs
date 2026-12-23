@@ -311,7 +311,8 @@ pub fn accounts_block(
             let id = id.clone();
             let mut close = false;
             ui.horizontal(|ui| {
-                ui.spacing_mut().text_edit_width = (ui.available_width() - 150.0).max(100.0);
+                // As wide as the "Account name" field under it (stacked fields share a width).
+                ui.spacing_mut().text_edit_width = ((ui.available_width() - 120.0) / 2.0).max(90.0);
                 hinted(ui, ctx, text_field, text, ("Name", "e.g. Work"));
                 if button(ui, "Save").clicked() {
                     let name = text.trim().to_owned();

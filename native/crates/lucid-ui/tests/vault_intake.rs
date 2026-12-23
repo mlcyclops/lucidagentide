@@ -398,6 +398,27 @@ fn text_file_fallback_waits_then_stores() {
     h.get_by_label(&editor("OpenAI API key is in the vault as OPENAI_API_KEY (ends in WXYZ). LUCID read the text file, overwrote it with zeros and deleted it. Close the your text editor tab without keeping it."));
 }
 
+/// SETTINGS-141, -143, -146, -148: the states of the enter and wait steps.
+#[test]
+fn evidence_enter_and_wait_states() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
+    engine.reply(
+        "/api/secret/submit",
+        r#"{"ok":false,"error":"nothing was captured","code":"empty"}"#,
+    );
+    click(&mut h, "Save to vault");
+    evidence("SETTINGS-148-request-error-dark-wide-after", &mut h);
+    engine.reply("/api/secret/fallback", r#"{"ok":false,"error":"no text editor could be opened on this computer","code":"fallback"}"#);
+    click(&mut h, "Use a text file instead");
+    evidence("SETTINGS-146-request-refused-dark-wide-after", &mut h);
+    engine.reply(
+        "/api/secret/fallback",
+        r#"{"ok":true,"data":{"path":"/run/user/1000/lucid-secret-fake/paste-OpenAI-here.txt"}}"#,
+    );
+    click(&mut h, "Use a text file instead");
+    evidence("SETTINGS-143-request-wait-dark-wide-after", &mut h);
+}
+
 #[test]
 fn manager_answer_with_azure_fields() {
     let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
@@ -422,6 +443,7 @@ fn manager_answer_with_azure_fields() {
         serde_json::json!({"vaultName":"fake-kv","cloud":"public","auth":"azure-cli"})
     );
     h.get_by_label("Copying secrets to Azure Key Vault is an Enterprise feature and the LUCID Enterprise add-on is not installed.");
+    evidence("SETTINGS-154-request-outcome-dark-wide-after", &mut h);
     click(&mut h, "Close");
     assert!(h.query_by_label("A secret is needed").is_none());
 }

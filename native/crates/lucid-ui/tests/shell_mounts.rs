@@ -400,6 +400,21 @@ fn a_secret_request_hides_web_views() {
     assert!(h.state().main_rect().is_none());
 }
 
+/// SETTINGS-149: a request that ended while Settings is open says so.
+#[test]
+fn an_ended_secret_request_toasts_over_settings() {
+    let engine = Fake::default();
+    let mut h = dark(engine.clone());
+    go(&mut h, AreaId::Settings);
+    *lock(&engine.secret) = true;
+    wait(&mut h, 4);
+    h.get_by_label("A secret is needed");
+    *lock(&engine.secret) = false;
+    wait(&mut h, 4);
+    assert!(h.query_by_label("A secret is needed").is_none());
+    assert!(h.query_all_by_label_contains("Secret request ended").count() > 0);
+}
+
 /// Escape answers the secret dialog only: the add form under it stays.
 #[test]
 fn escape_on_the_secret_dialog_keeps_the_form_under_it() {

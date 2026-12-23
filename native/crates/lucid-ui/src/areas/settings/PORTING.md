@@ -203,63 +203,63 @@ Differences from the Electron app, all deliberate:
 | SECURITY-162 | Show-code device login for OpenAI Codex (openai-codex-device, stored as openai-codex) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SECURITY-248 | Command palette entry "Open AI-authored code ledger" opens Memory with the section expanded | left: command palette and memory surface |
 | SETTINGS-001 | AskSage gateway key card "AskSage · Gov gateway" (ASKSAGE_API_KEY password box, Save, Clear), shown inside... | done (asksage_key_row_saves_and_refuses, not_saved_toast_lasts_and_clear_empties_the_field, debug_redacts_the_typed_key) |
-| SETTINGS-002 | Providers card listing the U.S. frontier providers as collapsible per-provider cards, subtitle "U.S. fronti... | partial: summary lines and empty state done; per-provider collapsible cards are provCard in port/ui-providers (providers_lists_majors_with_status_and_custody) |
-| SETTINGS-003 | "OpenAI · ChatGPT" card: OPENAI_API_KEY box, "Connect via OAuth" (openai-codex) and "Connect with a device... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-004 | "Google · Gemini" card, key only (GEMINI_API_KEY), no OAuth button | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-005 | "Google · Antigravity (AI Pro / Ultra)" card, OAuth only, no key box, button "Sign in with Antigravity CLI"... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-006 | "Google · AI Ultra plan (pilot)" card, OAuth only, button "Sign in with Google (AI Ultra)" (risk-gated, LUC... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-007 | "Anthropic · Claude" card: ANTHROPIC_API_KEY box plus "Connect via OAuth" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-002 | Providers card listing the U.S. frontier providers as collapsible per-provider cards, subtitle "U.S. fronti... | done (providers_lists_majors_with_status_and_custody, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-003 | "OpenAI · ChatGPT" card: OPENAI_API_KEY box, "Connect via OAuth" (openai-codex) and "Connect with a device... | done (providers_device_code_connect_posts_device_id_and_shows_code_box, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-004 | "Google · Gemini" card, key only (GEMINI_API_KEY), no OAuth button | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-005 | "Google · Antigravity (AI Pro / Ultra)" card, OAuth only, no key box, button "Sign in with Antigravity CLI"... | done (providers_risk_gated_sign_in_uses_engine_copy, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-006 | "Google · AI Ultra plan (pilot)" card, OAuth only, button "Sign in with Google (AI Ultra)" (risk-gated, LUC... | done (providers_risk_gated_sign_in_uses_engine_copy, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-007 | "Anthropic · Claude" card: ANTHROPIC_API_KEY box plus "Connect via OAuth" | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-008 | "xAI · Grok" card: XAI_API_KEY box plus OAuth (xai-oauth, paste-the-device-code flow: "Paste device code he... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-009 | "GitHub · Copilot" card, OAuth only: "GitHub Enterprise domain (blank for github.com)" input + "Start Copil... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-010 | "Azure · OpenAI" card, AZURE_OPENAI_API_KEY box | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-011 | Azure "Sign-in" select: "API key" (default) / "Microsoft Entra ID: managed identity (Azure VM)" / "Microsof... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-012 | Azure "Managed identity client ID (optional)" field, placeholder "user-assigned identity; blank = the VM's... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-013 | Azure "Resource name" field, placeholder "my-resource → my-resource.openai.azure.com" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-014 | Azure "…or full base URL" field (AZURE_OPENAI_BASE_URL) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-015 | Azure "API version" field, placeholder "v1 (default)" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-016 | Azure "Deployment map (optional)" field, placeholder "gpt-4o=my-deploy,o3=my-o3" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-017 | "Google Cloud · Gemini Enterprise" card, GOOGLE_CLOUD_API_KEY box | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-018 | Vertex "GCP project ID" field (GOOGLE_CLOUD_PROJECT) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-019 | Vertex "Location" field, placeholder "us-central1 (or global)" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-020 | Vertex "Service-account JSON (blank = gcloud OAuth / ADC)" field (GOOGLE_APPLICATION_CREDENTIALS) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-021 | Vertex "Private CA bundle (air-gapped / GDC zone CA)" field (NODE_EXTRA_CA_CERTS) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-022 | "Perplexity · Sonar" card, key only (PERPLEXITY_API_KEY), OAuth button hidden | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-023 | "Amazon · Bedrock" card, AWS_BEARER_TOKEN_BEDROCK box; Bedrock models stay hidden in the picker until a key... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-024 | Bedrock "Access key ID" field, secret (masked, last4 only), placeholder "AKIA…" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-025 | Bedrock "Secret access key" field, secret, placeholder "wJalr…" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-026 | Bedrock "Region (optional)" field, placeholder "us-east-1" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-027 | "More providers" card listing the third-party providers, hidden behind "Type ACKNOWLEDGE to reveal" + "Reve... | done (more_providers_reveal_needs_the_exact_word) |
-| SETTINGS-028 | "OpenRouter" card: OPENROUTER_API_KEY plus OAuth | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-029 | "DeepSeek" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-030 | "Moonshot · Kimi" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-031 | "Alibaba · Qwen" card: QWEN_PORTAL_API_KEY plus OAuth (qwen-portal) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-032 | "Z.AI · GLM" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-033 | "MiniMax" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-034 | "Groq" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-009 | "GitHub · Copilot" card, OAuth only: "GitHub Enterprise domain (blank for github.com)" input + "Start Copil... | partial: the GitHub Enterprise domain field is named but paints no placeholder text |
+| SETTINGS-010 | "Azure · OpenAI" card, AZURE_OPENAI_API_KEY box | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-011 | Azure "Sign-in" select: "API key" (default) / "Microsoft Entra ID: managed identity (Azure VM)" / "Microsof... | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-012 | Azure "Managed identity client ID (optional)" field, placeholder "user-assigned identity; blank = the VM's... | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-013 | Azure "Resource name" field, placeholder "my-resource → my-resource.openai.azure.com" | partial: mounted in the Settings card, but the placeholder's U+2192 has no glyph in the current font |
+| SETTINGS-014 | Azure "…or full base URL" field (AZURE_OPENAI_BASE_URL) | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-015 | Azure "API version" field, placeholder "v1 (default)" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-016 | Azure "Deployment map (optional)" field, placeholder "gpt-4o=my-deploy,o3=my-o3" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-017 | "Google Cloud · Gemini Enterprise" card, GOOGLE_CLOUD_API_KEY box | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-018 | Vertex "GCP project ID" field (GOOGLE_CLOUD_PROJECT) | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-019 | Vertex "Location" field, placeholder "us-central1 (or global)" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-020 | Vertex "Service-account JSON (blank = gcloud OAuth / ADC)" field (GOOGLE_APPLICATION_CREDENTIALS) | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-021 | Vertex "Private CA bundle (air-gapped / GDC zone CA)" field (NODE_EXTRA_CA_CERTS) | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-022 | "Perplexity · Sonar" card, key only (PERPLEXITY_API_KEY), OAuth button hidden | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-023 | "Amazon · Bedrock" card, AWS_BEARER_TOKEN_BEDROCK box; Bedrock models stay hidden in the picker until a key... | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-024 | Bedrock "Access key ID" field, secret (masked, last4 only), placeholder "AKIA…" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-025 | Bedrock "Secret access key" field, secret, placeholder "wJalr…" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-026 | Bedrock "Region (optional)" field, placeholder "us-east-1" | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-027 | "More providers" card listing the third-party providers, hidden behind "Type ACKNOWLEDGE to reveal" + "Reve... | done (more_providers_reveal_needs_the_exact_word, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-028 | "OpenRouter" card: OPENROUTER_API_KEY plus OAuth | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-029 | "DeepSeek" card, key only | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-030 | "Moonshot · Kimi" card, key only | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-031 | "Alibaba · Qwen" card: QWEN_PORTAL_API_KEY plus OAuth (qwen-portal) | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-032 | "Z.AI · GLM" card, key only | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-033 | "MiniMax" card, key only | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-034 | "Groq" card, key only | done (providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-036 | "TypeSafe · Jev judgment" key card in the Judgment card; whether its key is saved drives the judge chain (t... | done (judgment_select_reset_and_typesafe_key, judge_chain_follows_a_typesafe_key_save) |
-| SETTINGS-037 | Per-provider status badges "OAuth active", "key ••<last4>", "configured" (only extra fields set), "not set" | partial: badges on the summary line; card header is provCard (providers_lists_majors_with_status_and_custody) |
-| SETTINGS-038 | Saved fields pre-fill: non-secret values fill the input; secret fields show placeholder "saved ••<last4> -... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-037 | Per-provider status badges "OAuth active", "key ••<last4>", "configured" (only extra fields set), "not set" | done (providers_lists_majors_with_status_and_custody) |
+| SETTINGS-038 | Saved fields pre-fill: non-secret values fill the input; secret fields show placeholder "saved ••<last4> -... | done (providers_card_badges_and_extra_fields_post_and_clear, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-039 | A connected card shows the OAuth identity (identity_key) or "connected" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-040 | Key custody note from the auth snapshot: "Keys are encrypted by the OS vault (Windows DPAPI / macOS Keychai... | done (providers_lists_majors_with_status_and_custody) |
-| SETTINGS-041 | Risk-gated sign-in box inside the card: "Reading the account-risk warning…", then copy title, warning text,... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-041 | Risk-gated sign-in box inside the card: "Reading the account-risk warning…", then copy title, warning text,... | done (providers_risk_gated_sign_in_uses_engine_copy, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-045 | When omp's warning text cannot be read, the fixed copy is shown with "LUCID could not read omp's own warnin... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-046 | Continue stays disabled until the box is ticked; the engine refuses without acceptance: "This sign-in needs... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-047 | Gated paste step: "Finish in your browser, then paste the code here", copy.paste text, input "Paste the aut... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-048 | After the code is sent, the card shows copy.waiting ("Code sent. Waiting for Google… This card updates on i... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-046 | Continue stays disabled until the box is ticked; the engine refuses without acceptance: "This sign-in needs... | done (providers_risk_gated_sign_in_uses_engine_copy, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-047 | Gated paste step: "Finish in your browser, then paste the code here", copy.paste text, input "Paste the aut... | partial: the code field is named but paints no placeholder text |
+| SETTINGS-048 | After the code is sent, the card shows copy.waiting ("Code sent. Waiting for Google… This card updates on i... | done (providers_risk_gated_sign_in_uses_engine_copy, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-052 | Gated cards have no "Add another account" button | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-053 | A Login click from the re-login notice or picker for a gated, device-code or Copilot provider opens the Pro... | left: Provider Hub modal belongs to the providers area |
 | SETTINGS-054 | Card note "Sign-in failed: <reason> <next step>" on a not-connected card for 15 minutes after a failed attempt | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-055 | Persistent toast "<Provider>: sign-in failed" with reason plus hint and an OK button | left: sign-in poll toasts belong to the providers area sign-in flow |
 | SETTINGS-061 | Sign-in poll (2 s, about 5 min, re-checks when the window becomes visible) ends with toast "Connected - mod... | left: sign-in poll toasts belong to the providers area sign-in flow |
 | SETTINGS-063 | Always-visible "Sign out of all providers" button with tip "Delete EVERY saved OAuth login - all providers,... | done (sign_out_all_confirms_first) |
-| SETTINGS-064 | Confirm toast "Sign out of all providers?" with "Sign out of all" / "Cancel"; then "Signed out of all provi... | done (sign_out_all_confirms_first) |
-| SETTINGS-066 | Per-provider account list: row with active dot, name plus dim " · <identity>" or "••<last4>", "parked" badg... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-067 | Provider accordion summary pill "<N> account(s) · <active name>" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-068 | Switch account by clicking its dot (aria "Switch to this account" / "Active: omp is using this account"): O... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-069 | Add a named API-key account: "Name, e.g. Work" + "Paste <ENV>…" + "Add account"; toasts "Name and key requi... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-070 | Rename account prompt "Rename account", label "Name", placeholder "e.g. Work"; toasts "Account renamed" / "... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-071 | Remove account confirm: OAuth "Disconnect this account from omp: remove "<name>"?", key "Remove "<name>" an... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-075 | Account hint note: "Add another account below signs in a second subscription account without signing out th... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
+| SETTINGS-064 | Confirm toast "Sign out of all providers?" with "Sign out of all" / "Cancel"; then "Signed out of all provi... | partial: the confirmation is an inline box, not a toast |
+| SETTINGS-066 | Per-provider account list: row with active dot, name plus dim " · <identity>" or "••<last4>", "parked" badg... | done (providers_accounts_block_switch_add_rename_remove, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-067 | Provider accordion summary pill "<N> account(s) · <active name>" | done (providers_golden_hub) |
+| SETTINGS-068 | Switch account by clicking its dot (aria "Switch to this account" / "Active: omp is using this account"): O... | done (providers_accounts_block_switch_add_rename_remove, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-069 | Add a named API-key account: "Name, e.g. Work" + "Paste <ENV>…" + "Add account"; toasts "Name and key requi... | done (providers_accounts_block_switch_add_rename_remove, every_provider_card_opens_in_settings_with_its_controls) |
+| SETTINGS-070 | Rename account prompt "Rename account", label "Name", placeholder "e.g. Work"; toasts "Account renamed" / "... | partial: mounted in the Settings card; the name is edited in the row, not in a "Rename account" prompt |
+| SETTINGS-071 | Remove account confirm: OAuth "Disconnect this account from omp: remove "<name>"?", key "Remove "<name>" an... | partial: mounted in the Settings card; the confirmation is an inline row, not a confirm toast |
+| SETTINGS-075 | Account hint note: "Add another account below signs in a second subscription account without signing out th... | done (providers_accounts_block_switch_add_rename_remove, every_provider_card_opens_in_settings_with_its_controls) |
 | SETTINGS-079 | "Continue on" click: toast "A turn is still running" if busy; "The account did not switch" on failure; on s... | left: usage-limit card is in chat |
 | SETTINGS-086 | Re-login re-check (throttled to 15 s) on boot, window focus and every config adopt | left: shell background re-check |
 | SETTINGS-091 | After a re-login the displaced model comes back, toast "Back on <model>" / "You logged in to <provider> aga... | left: shell re-login restore toast |
@@ -277,7 +277,7 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-194 | Models category footer note "Keys are stored on this machine and passed to omp as env vars - never sent any... | left: Models category footer is drawn by the Settings frame |
 | SETTINGS-266 | Providers card mount (skeleton, then hydrated; "Open the Provider Hub", "Sign out of all providers") | partial: mount and hub button done; skeleton is the shared fetch spinner (providers_lists_majors_with_status_and_custody) |
 | SETTINGS-267 | AskSage gov gateway card mount, plus the unlisted monthly-tokens strip shown only when configured | done (asksage_status_note_and_quota_strip_follow_configured) |
-| SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | partial: mount is a note plus Open Providers; the local providers UI module lives in the providers area and needs mounting at integration (local_providers_mount_opens_providers) |
+| SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | done (local_providers_card_lists_and_adds) |
 | SETTINGS-269 | "More providers" gate: danger note + "Type ACKNOWLEDGE to reveal" input, "Reveal" enabled only for exact te... | done (more_providers_relock) |
 | SETTINGS-270 | "Restricted-origin models" card (only when China-origin models exist): "<n> hidden" + "Type ACKNOWLEDGE to... | partial: header subtitle stays static nav text, count shown in body (sovereignty_counts_and_unlocks) |
 | SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | done (subagents_select_and_clamp, subagents_org_model_policy_note) |
@@ -285,12 +285,12 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-273 | Token compression card: "Compress context with headroom" toggle with "running · :<port>" badge when install... | done (compression_toggle_posts_and_toasts) |
 | SETTINGS-409 | Model list re-loaded once the link stabilizes during boot (at most every 15 s); engine probe recovery hides... | left: shell boot model reload |
 | SETTINGS-434 | Ask Lucid action open_view "local-models" opens Settings at Local Providers | left: Ask Lucid open_view handler, Ask Lucid area |
-| SETTINGS-442 | Enclave toggle toasts: "Marked as a DGX enclave host", "Enclave attestation removed", or "Couldn't save the... | left: local providers UI, providers area module |
-| SETTINGS-444 | Reachability toasts: "Testing connection…", "Endpoint reachable" ("HTTP n · auth required (the key is sent... | left: local providers UI, providers area module |
-| SETTINGS-446 | Row Discover toasts: "Asking the endpoint…", "Not reachable", "The endpoint refused the key", "No models re... | left: local providers UI, providers area module |
-| SETTINGS-448 | Inline key field "Paste the key/token → OS-encrypted vault" plus "Save key" stores it in the vault; toasts... | left: local providers UI, providers area module |
-| SETTINGS-454 | Tool output window save toasts "Tool output window saved" ("It applies the next time LUCID starts.") or "Co... | left: local providers UI, providers area module |
-| SETTINGS-457 | Preset chip click appends its model id to Model ids (deduped), switches auth from none to Bearer token, nam... | left: local providers UI, providers area module |
+| SETTINGS-442 | Enclave toggle toasts: "Marked as a DGX enclave host", "Enclave attestation removed", or "Couldn't save the... | done (providers_local_rows_show_pills_and_toggles_post, local_providers_card_lists_and_adds, local_provider_toasts_in_settings) |
+| SETTINGS-444 | Reachability toasts: "Testing connection…", "Endpoint reachable" ("HTTP n · auth required (the key is sent... | done (providers_local_form_test_and_discover_post_and_toast, local_providers_card_lists_and_adds, local_provider_toasts_in_settings) |
+| SETTINGS-446 | Row Discover toasts: "Asking the endpoint…", "Not reachable", "The endpoint refused the key", "No models re... | done (providers_local_form_test_and_discover_post_and_toast, local_providers_card_lists_and_adds, local_provider_toasts_in_settings) |
+| SETTINGS-448 | Inline key field "Paste the key/token → OS-encrypted vault" plus "Save key" stores it in the vault; toasts... | done (providers_local_key_posts_to_vault_clears_and_esc_closes, local_providers_card_lists_and_adds) |
+| SETTINGS-454 | Tool output window save toasts "Tool output window saved" ("It applies the next time LUCID starts.") or "Co... | done (providers_local_window_select_posts_setting, local_providers_card_lists_and_adds, local_provider_toasts_in_settings) |
+| SETTINGS-457 | Preset chip click appends its model id to Model ids (deduped), switches auth from none to Bearer token, nam... | done (providers_local_preset_chip_then_add_stores_key_then_saves, local_providers_card_lists_and_adds) |
 | SETTINGS-479 | Discover-models toasts: "Enter a base URL first", "Asking the endpoint…", "Not reachable", "This endpoint n... | left: local providers UI, providers area module |
 | SETTINGS-496 | Endpoint add result toasts: "Confirm the host first", "Already added", "Couldn't add the endpoint", "Local... | left: local providers UI, providers area module |
 | SETTINGS-498 | Mailbox file rejections shown as reasons: credential-like field, unsupported version, bad id slug, baseUrl... | left: local providers UI, providers area module |
@@ -308,6 +308,18 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-560 | Hub local preset tiles (one per preset, badge = params such as "~120B MoE") open Settings > Local Providers... | left: Provider Hub tile, providers area hub |
 | SETTINGS-561 | Hub tile "Add a custom endpoint" (badge "manual") opens Settings > Local Providers | left: Provider Hub tile, providers area hub |
 | SETTINGS-696 | Local Providers: models.yml is rewritten with vault-held keys and LUCID_LP_<ID>_KEY is set. A provider rebo... | left: engine-side vault env rewrite, no Settings surface |
+
+### Provider cards in Settings (review of PR #1110)
+
+- `HubUi::embed` draws one full-width row per provider (`provAccordion`), with the status words and the account
+  pill on the row, and any number of rows open. The hub modal keeps its tile grid.
+- `Card::background` lands replies and runs the sign-in poll while Settings is closed, and `reopen` keeps the
+  Providers and More providers cards while `HubUi::pending` or their own call is. The poll asks for no frame of
+  its own while not drawn: it rides the frames the shell already draws (the secret request poll, every 3 s).
+- The key custody note and the frontier list come from the hub's own `/api/auth` status.
+- The secret request dialog consumes Escape, and `Shell::main_rect` is `None` while it is open.
+- Not ported: the subscription notice and the per-card plan guide link (APPA-557, APPA-568); the placeholder text
+  of the Copilot domain field and of the pasted code field (SETTINGS-009, -047).
 
 ## PR 5: Connectors, Knowledge, Voice (32 rows)
 
