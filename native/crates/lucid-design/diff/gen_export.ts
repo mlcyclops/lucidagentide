@@ -9,8 +9,9 @@ import gif from "./cases_gif.ts";
 import png from "./cases_png.ts";
 import psd from "./cases_psd.ts";
 import resample from "./cases_resample.ts";
+import svgExport from "./cases_svg_export.ts";
 
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "tests", "fixtures", "export.json");
-const all = { resample: resample(), png: await png(), gif: gif(), psd: psd() };
+const all = { resample: resample(), png: await png(), gif: gif(), psd: psd(), svg_export: svgExport() };
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(all) + "\n");

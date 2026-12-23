@@ -16,8 +16,8 @@ use export_common::{chunks, inflate};
 use lucid_design::doc::validate_doc;
 use lucid_design::export::{
     Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, PsdOptions, ResizeRequest,
-    box_blur3, encode_animated_gif, encode_apng, encode_png_tiled, plan_resize, quantize_rgba,
-    resample_lanczos3, unsharp, write_psd,
+    SvgOptions, box_blur3, encode_animated_gif, encode_apng, encode_png_tiled, export_svg,
+    plan_resize, quantize_rgba, resample_lanczos3, unsharp, write_psd,
 };
 use lucid_design::types::RasterData;
 use serde_json::Value;
@@ -239,5 +239,23 @@ fn psd() {
         };
         let bytes = write_psd(&doc, |id| rasters.get(id), opts).expect("psd");
         assert!(bytes == unhex(&f[key]), "{key}: bytes differ");
+    }
+}
+
+#[test]
+fn svg_export() {
+    let f = &FIXTURE["svg_export"];
+    let doc = validate_doc(&f["doc"]).expect("doc");
+    let href = f["href"].as_str().expect("href");
+    for c in list(f, "out") {
+        let opts = SvgOptions {
+            animate: c["animate"].as_bool().expect("flag"),
+            precision: c["precision"]
+                .as_u64()
+                .map(|p| u32::try_from(p).expect("small")),
+            id_prefix: c["prefix"].as_str(),
+        };
+        let svg = export_svg(&doc, |_| Some(href.to_owned()), opts).expect("svg");
+        assert_eq!(svg, c["svg"].as_str().expect("svg"));
     }
 }

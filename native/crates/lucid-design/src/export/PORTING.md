@@ -10,6 +10,7 @@ Encoders, importers and pixel resizing of `harness/creator/design/*.ts`. Byte pr
 | `export::apng` | `apng.ts` | `tests/ts_apng.rs` (the 4 of `apng.test.ts`), `differential_export.rs` |
 | `export::gif` | `gif.ts` | `tests/ts_gif.rs` (the 12 of `gif.test.ts`), `differential_export.rs` (bytes equal) |
 | `export::psd` | `psd.ts` | `tests/ts_psd.rs` (the 7 of `psd.test.ts`, plus layer refusals and a group cycle), `differential_export.rs` (bytes equal) |
+| `export::svg_export` | `svg_export.ts` | `tests/ts_svg_export.rs` (the 5 of `svg_export.test.ts`, plus the size cap), `differential_export.rs` (text equal) |
 | `export::imaging` | `imaging_core.ts` (frame check, chunk framing, LZW) | through the encoders |
 
 Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid-design/diff/gen_export.ts`.
@@ -34,3 +35,5 @@ Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid
   TypeScript would write a truncated length.
 - `write_psd` takes any `Borrow<RasterData>` from `get_raster`; `opts.composite` and `psb` are `PsdOptions`.
   An unknown blend mode is unrepresentable. A negative or zero document side cannot be written beyond 0.
+- `export_svg` takes `raster_href` and `SvgOptions`; `precision` is `u32`, so a negative one cannot be asked.
+  Line caps, joins and blend modes are enums, so the TypeScript's re-checks of them have no counterpart.
