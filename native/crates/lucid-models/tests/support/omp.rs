@@ -118,5 +118,6 @@ pub(crate) fn launch(root: &Path, session: Session) -> Launch {
             reason: "the test has no vault".into(),
         },
         windows_hide: true,
+        max_cost_cents: None,
     }
 }

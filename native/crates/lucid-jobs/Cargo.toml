@@ -8,9 +8,12 @@ publish.workspace = true
 
 [dependencies]
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 lucid-base.workspace = true
 lucid-policy.workspace = true
+# The agent of a goal loop: one turn (lucid-session) on an omp started by omp_start (lucid-models).
+lucid-models.workspace = true
+lucid-session.workspace = true
 
 # Folder-relative file calls and link counts, which std does not have. Both were already in the lock file.
 [target.'cfg(unix)'.dependencies]

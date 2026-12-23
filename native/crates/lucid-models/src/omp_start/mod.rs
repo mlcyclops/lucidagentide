@@ -26,6 +26,7 @@ mod sandbox;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -220,6 +221,9 @@ pub struct Launch {
     pub redact: Redact,
     /// Windows: start without a console window.
     pub windows_hide: bool,
+    /// Cents this omp and its sub-agents may spend (`--max-cost`): omp sends no model request once
+    /// they are spent. The argument comes last and stands above every settings file. None: no cap.
+    pub max_cost_cents: Option<NonZeroU32>,
 }
 
 /// Why nothing was started.
@@ -425,6 +429,13 @@ impl Launch {
                 args.push(format!("--append-system-prompt={instructions}"));
             }
             Session::ShortAnswer => args.push("--tools=".into()),
+        }
+        if let Some(cents) = self.max_cost_cents {
+            args.push(format!(
+                "--max-cost={}.{:02}",
+                cents.get() / 100,
+                cents.get() % 100
+            ));
         }
         let mut spawn = AcpSpawn::new(cmd, args, folder.path());
         spawn.env = environment;

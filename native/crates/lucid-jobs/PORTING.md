@@ -185,3 +185,34 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 
 - `jiff` (std, bundled tzdb; no default features): `Zoned` and `TimeZone` for the DST emulation and named zones in tests. Replaces chrono and chrono-tz (RUSTSEC-2026-0543, RUSTSEC-2026-0555, both unmaintained). MIT OR Unlicense.
 - `serde_json` (feature `float_roundtrip`): a normal dependency (the spec listed it dev-only), because `parse_goal_verdict` needs `JSON.parse`; the feature makes number parsing correctly rounded like JS `Number`.
+
+## Goal loops and scheduled runs (`src/run/`)
+
+Not line-for-line ports: the loop of `runGoal` and `checkGoal` (`desktop/acp_backend.ts`), the list of `desktop/automations.ts`, and a timer in place of the 30 second tick. Nothing calls them yet; the engine routes come with the Rust engine. The design (who owns a run when the window closes, omp ends, the engine ends, the machine sleeps, two engines share a folder) is the module text of `src/run/mod.rs`.
+
+| Rust | TS source | Tests |
+| --- | --- | --- |
+| `run/goal.rs` | `runGoal`, `checkGoal`, `cancelGoal` | `tests/run_goal.rs` (14) |
+| `run/proof.rs` | none | `tests/run_proof.rs` (13) |
+| `run/owner.rs` | none | `tests/run_goal.rs` (`one_workspace_has_one_run`, `a_run_that_ended_by_itself_is_not_found_as_cut_off`) |
+| `run/automations.rs` | `automations.ts` (store, `isDue`, `nextDueAutomation`) | `tests/run_schedule.rs`, `ts_automations_*` port `automations.test.ts` |
+| `run/timer.rs` | `startAutomationScheduler`, `tickAutomations` | `tests/run_schedule.rs`, `the_timer_*` |
+| `run/omp.rs` | none: the loop on `omp_start`, `agent_turn` and `short_answers` | not run yet, see below |
+
+Intended differences, all stricter than the original or kept as in the original where not listed:
+
+- A run needs a budget of at least a cent; `Refused::NoBudget` otherwise (`a_run_without_a_budget_is_refused_and_nothing_starts`). The agent of a run is an omp started for the run with the budget as `--max-cost` (`Launch::max_cost_cents` in `lucid-models/src/omp_start`), so omp itself sends no model request once it is spent.
+- Spend is the cost omp reports for the session, counted once (`what_omp_reports_as_the_sessions_cost_is_counted_once`).
+- A verification command counts by the tool calls omp reports (`run/proof.rs`), and the checker, which has no tools, has to agree (`a_command_counts_only_by_the_run_omp_reported`).
+- A loop asks nobody: what the judge of the chat would ask a person is refused. There is no permission mode of its own for a loop.
+- One run per workspace, by an operating system lock in the engine's data folder; a run whose engine ended is found by the next claim (`one_workspace_has_one_run`).
+- A schedule needs a budget to be switched on, and runs only as it was when it was switched on in this app (`only_a_schedule_switched_on_here_and_unchanged_since_is_due`). The list is written whole (temporary file and rename).
+- The two prompt sentences that had a long dash have a colon.
+- When omp ends during a run the run ends with `loop error` and its report.
+
+Not ported, open:
+
+- `omp.rs` compiles and is not run by a test: no run with the real omp or the scripted one yet, so no comparison of events with recorded runs of the original.
+- Schedules of built agents (`kind: "agent"`) are listed and never due. `job_scheduler.ts` (lane jobs) and `checker_model.ts` (which model checks) are not ported; a lane job source would implement `timer::Source`.
+- The lines-changed figure of the report needs the host's git (`Host::lines_changed`); without it the report says none.
+- The dial is handed to the host (`AgentAsk::dial`) and blocked calls come back through `Agent::blocks`; the judge that uses them is `port/turn-judge`.

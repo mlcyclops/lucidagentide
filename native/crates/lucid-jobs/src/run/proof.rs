@@ -176,7 +176,10 @@ impl CommandWatch {
             call.end = end_of(status, update);
         }
         // What came before a run of the command is what that run tested.
-        let (seq, run) = self.calls.get(id).map_or((0, false), |c| (c.seq, self.is_run(c)));
+        let (seq, run) = self
+            .calls
+            .get(id)
+            .map_or((0, false), |c| (c.seq, self.is_run(c)));
         if announced && run && seq == self.seq {
             self.calls.retain(|_, c| c.seq == seq);
             self.too_many = false;
