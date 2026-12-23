@@ -173,6 +173,10 @@ pub struct ToolChip<'a> {
 }
 
 /// Draws a tool chip that is a button; the caller shows the panel under it.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
+)]
 pub fn tool_chip(ui: &mut Ui, id: Id, chip: &ToolChip<'_>) -> Response {
     const ICON: f32 = 12.0;
     let l = look(ui.ctx());
@@ -363,6 +367,11 @@ impl<'a> Fold<'a> {
     }
 
     /// Draws the window; true when the head was pressed.
+    #[expect(
+        clippy::many_single_char_names,
+        clippy::too_many_lines,
+        reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
+    )]
     pub fn show(self, ui: &mut Ui, open: Open, body: impl FnOnce(&mut Ui)) -> bool {
         const CHEVRON: f32 = 14.0;
         let l = look(ui.ctx());
@@ -475,7 +484,7 @@ impl<'a> Fold<'a> {
         }
         p.set(bg, Shape::Vec(shapes));
         if r.hovered() {
-            let corner = u8::try_from(crate::paint::to_u8(part.rest.radius - 1.0)).unwrap_or(0);
+            let corner = crate::paint::to_u8(part.rest.radius - 1.0);
             let bottom = if open == Open::Yes { 0 } else { corner };
             let round = CornerRadius {
                 nw: corner,

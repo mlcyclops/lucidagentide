@@ -93,6 +93,10 @@ impl FoldRow<'_> {
     }
 
     /// Draws the row under a hairline; true when pressed.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "one box drawn top to bottom; x, w, p, g and l are its own names"
+    )]
     pub(super) fn show(&self, ui: &mut Ui) -> bool {
         let l = look(ui.ctx());
         let h = PAD.y * 2.0 + ROW.line_px();
@@ -146,6 +150,10 @@ fn state_width(ui: &Ui, s: RowState<'_>) -> f32 {
     }
 }
 
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one box drawn top to bottom; x, w, p, g and l are its own names"
+)]
 fn paint_state(ui: &Ui, left: egui::Pos2, s: RowState<'_>) {
     let l = look(ui.ctx());
     let at = Rect::from_center_size(pos2(left.x + MARK / 2.0, left.y), Vec2::splat(MARK));
@@ -345,6 +353,10 @@ pub(in super::super) fn close_button(ui: &mut Ui, tip: &str) -> bool {
 }
 
 /// A button drawn as `part`: an optional glyph and its label, one line.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one box drawn top to bottom; x, w, p, g and l are its own names"
+)]
 pub(in super::super) fn part_button(
     ui: &mut Ui,
     part: &Part,

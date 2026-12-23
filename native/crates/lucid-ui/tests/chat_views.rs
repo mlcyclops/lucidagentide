@@ -567,6 +567,76 @@ fn settled_turn_views() {
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+/// CHAT-109, APPA-271: a chip opens to what the call did, its tool and time, and its arguments.
+#[test]
+fn a_chip_opens_to_its_call() {
+    let mut h = direct(RouteEngine::new(Some(CHIPS)), 0.25);
+    type_enter(&mut h, "test it");
+    let chip = "bash cargo test -p lucid-ui";
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label("Running the chat tests").is_some());
+    assert!(h.query_by_label_contains("Tool: bash").is_some());
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label_contains("Tool: bash").is_none());
+}
+
+const REPORT: &str = "Generate engineering report";
+
+/// APPA-274, APPA-275, APPA-352: the footer of a settled turn with tools counts its steps, sends what
+/// was observed, and offers the saved report.
+#[test]
+fn a_run_report_is_written_and_opens() {
+    let saved =
+        r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
+    let text = r##"{"ok":true,"data":{"kind":"brief","rel":"7-evals.md","markdown":"# Run"}}"##;
+    let engine = RouteEngine::new(Some(TURN))
+        .route("/api/subagents", RUNS)
+        .route("/api/eval/report", saved)
+        .route("/api/report?kind=brief&rel=7-evals.md", text);
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "fix the parser");
+    assert!(
+        h.query_by_label("\u{b7} 3 steps \u{b7} 0 files").is_some(),
+        "the run's figures"
+    );
+    h.get_by_label(REPORT).click();
+    h.run();
+    let at = engine
+        .paths()
+        .iter()
+        .position(|p| p == "/api/eval/report")
+        .expect("the report was asked for");
+    let body = engine.body(at);
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(3));
+    assert_eq!(body["failures"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["subagents"], 1);
+    assert!(h.query_by_label("Run report ready:").is_some());
+    h.get_by_label("Open report").click();
+    h.run();
+    let opened = h.state().requests.take_events().into_iter().any(
+        |e| matches!(e, lucid_ui::areas::ShellEvent::OpenInIde { code, .. } if code == "# Run"),
+    );
+    assert!(opened, "the report shows in the editor");
+}
+
+/// A report that could not be saved says so, and the button is back for another try.
+#[test]
+fn a_failed_report_can_be_asked_for_again() {
+    let engine = RouteEngine::new(Some(CHIPS)).route(
+        "/api/eval/report",
+        r#"{"ok":false,"error":"could not save report"}"#,
+    );
+    let mut h = direct(engine, 0.25);
+    type_enter(&mut h, "test it");
+    h.get_by_label(REPORT).click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts[0].title, "Could not generate report");
+    assert!(h.query_by_label(REPORT).is_some());
+}
+
 /// Opens the settled step window by its summary ("5 steps ...").
 fn open_steps<S: 'static>(h: &mut Harness<'static, S>) {
     h.get_by(|n| {

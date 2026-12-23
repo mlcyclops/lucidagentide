@@ -21,6 +21,10 @@ const COUNT: TypeStyle = MICRO.weight(700.0).line(1.0).spacing(0.0).mono();
 const TITLE: TypeStyle = MICRO.weight(600.0).spacing(0.5).upper();
 
 /// Draws the badge and, when open, the list. `id` must be unique to the group.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one box drawn top to bottom; x, w, p, g and l are its own names"
+)]
 pub fn toolfail_ui(ui: &mut Ui, id: Id, entries: &[ToolFailEntry]) {
     const ICON: f32 = 15.0;
     let l = look(ui.ctx());

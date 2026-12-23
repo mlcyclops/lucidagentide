@@ -39,7 +39,7 @@ pub enum Part {
         doc: Doc,
     },
     /// A tool chip and what its panel shows.
-    Chip(ChipPart),
+    Chip(Box<ChipPart>),
 }
 
 /// A chip in the answer with the panel behind it.
@@ -70,8 +70,8 @@ impl ChipPart {
         .doing;
         let mut tool = format!("Tool: {}", chip.k);
         if let Some(ms) = step.elapsed_ms {
-            let took = if chip.failed { "failed after" } else { "took" };
-            let _ = write!(tool, " \u{b7} {took} {}", human_ms(ms));
+            let verb = if chip.failed { "failed after" } else { "took" };
+            let _ = write!(tool, " \u{b7} {verb} {}", human_ms(ms));
         }
         let text = [step.input.as_deref(), Some(&step.detail)]
             .into_iter()
@@ -120,7 +120,9 @@ pub fn build_parts(text: &str, tools: &[ToolStep]) -> Vec<Part> {
             .into_iter()
             .flat_map(|p| match p {
                 TurnPart::Prose(md) => sections_of(&md),
-                TurnPart::Chip { chip, data } => vec![Part::Chip(ChipPart::new(chip, data))],
+                TurnPart::Chip { chip, data } => {
+                    vec![Part::Chip(Box::new(ChipPart::new(chip, data)))]
+                }
             })
             .collect();
     }

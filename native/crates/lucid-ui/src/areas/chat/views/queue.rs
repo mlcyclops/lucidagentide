@@ -43,7 +43,8 @@ pub enum QueueAct {
 /// Draws the stack; nothing when `items` is empty. `running`: a turn streams now.
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "app.ts reads turnInFlight() and stopHoldsQueue, two flags"
+    clippy::too_many_lines,
+    reason = "app.ts reads turnInFlight() and stopHoldsQueue, two flags; one pill, measured and then drawn"
 )]
 pub fn stack_ui(
     ui: &mut Ui,

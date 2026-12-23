@@ -183,8 +183,8 @@ pub fn judgment_ui(ui: &mut Ui, id: Id, reports: &[JudgmentReport], phase: TurnP
     .max_height(ui.ctx().content_rect().height() * 0.7)
     .show(ui, open, |ui| {
         for r in &lines {
-            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            hairline(ui.painter(), line, l.line_soft);
+            let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            hairline(ui.painter(), rule, l.line_soft);
             padded(ui, vec2(12.0, 8.0), |ui| r.show(ui));
         }
     });

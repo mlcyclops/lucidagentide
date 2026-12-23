@@ -863,6 +863,10 @@ impl Hud {
 
     /// `.hud`: glyph, clock, phase, tokens, context and, while the turn runs, Details and Check in, in one
     /// line from the left. Only the phase gives way in a narrow window.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line, measured and then drawn left to right"
+    )]
     fn line_ui(&mut self, ui: &mut Ui, now: f64, swap: f64) {
         const GAP: f32 = 6.0;
         let l = look(ui.ctx());
@@ -889,61 +893,46 @@ impl Hud {
         };
         let button_w =
             |ui: &Ui, t: &str| text_width(ui, push.text, t) + push.margin().sum().x + 2.0 * GAP;
-        let mut taken = 12.0 + GAP + words(ui, &clock) + GAP + words(ui, "\u{b7}") + GAP;
+        let mut facts_w = 12.0 + GAP + words(ui, &clock) + GAP + words(ui, "\u{b7}") + GAP;
         for (t, _) in facts.iter().filter(|(t, _)| !t.is_empty()) {
-            taken += words(ui, t) + GAP;
-        }
-        if running {
-            taken += button_w(ui, "Check in");
+            facts_w += words(ui, t) + GAP;
         }
         let ring = self
             .progress
             .as_ref()
             .filter(|_| running)
             .map(|(p, at)| p.aged((now - at) * 1000.0));
-        if ring.is_some() {
-            taken += RING + 8.0 + GAP;
+        let mut tools_w = 0.0;
+        if running {
+            tools_w += button_w(ui, "Check in");
         }
         if self.details_shown() {
-            taken += button_w(ui, details);
+            tools_w += button_w(ui, details);
         }
+        if ring.is_some() {
+            tools_w += RING + 8.0 + GAP;
+        }
+        let room = ui.available_width();
+        let phase_w = words(ui, &self.phase).ceil();
+        // The phase gives way first; once little of it would be left, the buttons take a line of their own.
+        let one_line = room - facts_w - tools_w - GAP >= phase_w.min(PHASE_MIN);
+        let taken = if one_line { facts_w + tools_w } else { facts_w };
         let h = if running { 18.0 } else { 12.0 };
-        let row = vec2(ui.available_width(), h);
-        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            let room = ui.available_width();
-            self.status_icon(ui);
-            HUD.line_label(ui, &clock, l.txt_2);
-            HUD.line_label(ui, "\u{b7}", alpha(l.txt_2, 0.6));
-            #[expect(
-                clippy::as_conversions,
-                clippy::cast_possible_truncation,
-                reason = "an opacity in 0..=1"
-            )]
-            let ink = l.txt_2.gamma_multiply(swap as f32);
-            if !self.phase.is_empty() {
-                let w = words(ui, &self.phase).ceil();
-                let w = w.min((room - taken - GAP).max(30.0));
-                let size = vec2(w, h);
-                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_min_width(w);
-                    HUD.line_label(ui, &self.phase, ink);
-                });
-            }
-            for (t, ink) in facts.iter().filter(|(t, _)| !t.is_empty()) {
-                HUD.line_label(ui, t, *ink);
-            }
-            if self.details_shown() {
-                ui.add_space(GAP);
-                if pill(
+        let phase = self.phase.clone();
+        let done = self.ended.is_some();
+        let mut tools = |ui: &mut Ui, first: f32| {
+            ui.add_space(first);
+            if self.details_shown()
+                && pill(
                     ui,
                     details,
                     "Details|How far along the turn is, whether the agent is alive, and who else is working in this folder",
-                ) {
-                    self.detail_open = !self.detail_open;
-                }
+                )
+            {
+                self.detail_open = !self.detail_open;
             }
             if running {
-                ui.add_space(GAP);
+                ui.add_space(if self.details_shown() { GAP } else { 0.0 });
                 if pill(
                     ui,
                     "Check in",
@@ -956,7 +945,36 @@ impl Hud {
                 ui.add_space(8.0);
                 ring_ui(ui, p);
             }
+        };
+        let line = Layout::left_to_right(Align::Center);
+        ui.allocate_ui_with_layout(vec2(room, h), line, |ui| {
+            Self::status_icon(ui, done);
+            HUD.line_label(ui, &clock, l.txt_2);
+            HUD.line_label(ui, "\u{b7}", alpha(l.txt_2, 0.6));
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_possible_truncation,
+                reason = "an opacity in 0..=1"
+            )]
+            let ink = l.txt_2.gamma_multiply(swap as f32);
+            if !phase.is_empty() {
+                let w = phase_w.min((room - taken - GAP).max(30.0));
+                ui.allocate_ui_with_layout(vec2(w, h), line, |ui| {
+                    ui.set_min_width(w);
+                    HUD.line_label(ui, &phase, ink);
+                });
+            }
+            for (t, ink) in facts.iter().filter(|(t, _)| !t.is_empty()) {
+                HUD.line_label(ui, t, *ink);
+            }
+            if one_line {
+                tools(ui, GAP);
+            }
         });
+        if !one_line {
+            ui.add_space(6.0);
+            ui.allocate_ui_with_layout(vec2(room, h), line, |ui| tools(ui, 0.0));
+        }
     }
 
     /// `.hud-progress`: the bar, the progress line, the liveness pill and the age of the last signal.
@@ -1025,10 +1043,11 @@ impl Hud {
     }
 
     /// The leading mark: a breathing bolt while the turn runs, a check once settled.
-    fn status_icon(&self, ui: &mut Ui) {
+    #[expect(clippy::fn_params_excessive_bools, reason = "the turn's one flag")]
+    fn status_icon(ui: &mut Ui, done: bool) {
         let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
         let l = look(ui.ctx());
-        if self.ended.is_some() {
+        if done {
             paint_icon(ui.painter(), rect, "check", l.green);
             return;
         }
@@ -1091,6 +1110,8 @@ impl Hud {
     }
 }
 
+/// The least of the phase worth keeping on one line with the buttons.
+const PHASE_MIN: f32 = 120.0;
 /// `.hud-ring svg`: 15px of a 22-unit box.
 const RING: f32 = 15.0;
 

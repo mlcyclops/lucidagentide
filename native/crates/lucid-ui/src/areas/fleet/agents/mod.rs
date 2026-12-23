@@ -160,6 +160,10 @@ pub(super) enum LanesLoaded {
 }
 
 /// The rail's state, kept on the Fleet area.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one view (loaded, first run, shown, ...)"
+)]
 #[derive(Debug, Default)]
 pub(super) struct Agents {
     loaded: bool,
@@ -906,8 +910,15 @@ fn activate_outcome(body: &str, kind: Activate, asked: &str) -> Outcome {
 mod tests {
     use super::*;
 
+    /// The first-run role step.
+    #[derive(Clone, Copy)]
+    enum RoleStep {
+        Done,
+        NotShown,
+    }
+
     /// Whether the rail shows the Agents, and what is stored, after a start with `stored` as the view.
-    fn view_after(stored: Option<&str>, role_step: bool) -> (bool, Option<String>) {
+    fn view_after(stored: Option<&str>, step: RoleStep) -> (bool, Option<String>) {
         let ctx = Context::default();
         let key = Id::unique(store::VIEW_KEY);
         if let Some(v) = stored {
@@ -916,7 +927,7 @@ mod tests {
         let mut a = Agents::default();
         // The rail is on screen behind the role step.
         a.load(&ctx);
-        if role_step {
+        if matches!(step, RoleStep::Done) {
             a.adopt_first_run_default();
         }
         a.load(&ctx);
@@ -925,14 +936,21 @@ mod tests {
 
     #[test]
     fn a_fresh_profile_lands_on_the_agents_after_the_role_step() {
-        assert_eq!(view_after(None, true), (true, Some("agents".to_owned())));
-        assert_eq!(view_after(None, false), (false, None), "metrics otherwise");
+        assert_eq!(
+            view_after(None, RoleStep::Done),
+            (true, Some("agents".to_owned()))
+        );
+        assert_eq!(
+            view_after(None, RoleStep::NotShown),
+            (false, None),
+            "metrics otherwise"
+        );
     }
 
     #[test]
     fn a_chosen_view_stays_through_the_role_step() {
         for (view, agents) in [("metrics", false), ("agents", true)] {
-            let after = view_after(Some(view), true);
+            let after = view_after(Some(view), RoleStep::Done);
             assert_eq!(after, (agents, Some(view.to_owned())));
         }
     }

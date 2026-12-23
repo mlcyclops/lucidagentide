@@ -581,28 +581,6 @@ impl ChatArea {
             ChatEvent::Block {
                 tool,
                 reason,
-                command,
-                quarantined: Some(false),
-                ..
-            } => {
-                let f = report::Failure {
-                    tool: tool.clone(),
-                    reason: reason.clone(),
-                    command: command.clone(),
-                };
-                if let Some(v) = self.live_view() {
-                    v.failures.push(f);
-                }
-            }
-            ChatEvent::Subagent { .. } => {
-                if let Some(v) = self.live_view() {
-                    v.agents += 1;
-                }
-            }
-            ChatEvent::Done { model: Some(m), .. } => self.model.clone_from(m),
-            ChatEvent::Block {
-                tool,
-                reason,
                 severity,
                 findings,
                 quarantined,
@@ -632,6 +610,7 @@ impl ChatArea {
             }
             _ => {}
         }
+        self.note_run(e);
         if let Some(v) = self.live_view() {
             v.hud.apply(e, now);
         }
@@ -640,6 +619,29 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
+        }
+    }
+
+    /// Keeps what the turn's report tells: failed calls, delegations, the model.
+    fn note_run(&mut self, e: &ChatEvent) {
+        if let ChatEvent::Done { model: Some(m), .. } = e {
+            self.model.clone_from(m);
+        }
+        let Some(v) = self.live_view() else { return };
+        match e {
+            ChatEvent::Block {
+                tool,
+                reason,
+                command,
+                quarantined: Some(false),
+                ..
+            } => v.failures.push(report::Failure {
+                tool: tool.clone(),
+                reason: reason.clone(),
+                command: command.clone(),
+            }),
+            ChatEvent::Subagent { .. } => v.agents += 1,
+            _ => {}
         }
     }
 
@@ -1027,6 +1029,10 @@ impl Area for ChatArea {
         self.each_part(|p, chat| p.on_shell_event(chat, event, ctx));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the thread and what each press in it sets off"
+    )]
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);

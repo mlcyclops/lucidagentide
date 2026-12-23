@@ -70,7 +70,7 @@ pub fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> ProseOutput {
             out: &mut out,
             measure: MEASURE.min(width),
             color: l.txt,
-            italics: false,
+            slant: Slant::Upright,
         };
         let lead = (ends == Ends::Keep).then_some(0.0);
         let rest = flow.blocks(ui, &doc.blocks, salt, 0, lead);
@@ -81,13 +81,20 @@ pub fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> ProseOutput {
     out
 }
 
+/// Whether a text stands or leans (a quote).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slant {
+    Upright,
+    Italic,
+}
+
 struct Flow<'a> {
     l: &'static Look,
     out: &'a mut ProseOutput,
     /// The widest a line of text gets, from the column's left edge.
     measure: f32,
     color: Color32,
-    italics: bool,
+    slant: Slant,
 }
 
 /// `(margin-top, margin-bottom)`.
@@ -164,13 +171,13 @@ impl Flow<'_> {
                 let edge = mix(l.accent, 0.6, l.line_strong);
                 let all = ui.available_rect_before_wrap();
                 let room = Rect::from_min_max(all.min + vec2(18.0, 6.0), all.max);
-                let (color, italics, measure) = (self.color, self.italics, self.measure);
-                (self.color, self.italics) = (l.txt_2, true);
+                let (color, slant, measure) = (self.color, self.slant, self.measure);
+                (self.color, self.slant) = (l.txt_2, Slant::Italic);
                 self.measure = (measure - 18.0).max(40.0);
                 let r = ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
                     self.blocks(ui, inner, id, depth + 1, Some(0.0));
                 });
-                (self.color, self.italics, self.measure) = (color, italics, measure);
+                (self.color, self.slant, self.measure) = (color, slant, measure);
                 let bottom = r.response.rect.bottom() + 6.0;
                 let bar = Rect::from_min_max(all.min, pos2(all.left() + 3.0, bottom));
                 ui.painter().rect_filled(bar, 0.0, edge);
@@ -218,7 +225,15 @@ impl Flow<'_> {
                 ..PROSE
             };
             let measure = self.measure;
-            let line = layout(ui.ctx(), self.l, &[s], style, self.color, false, measure);
+            let line = layout(
+                ui.ctx(),
+                self.l,
+                &[s],
+                style,
+                self.color,
+                Slant::Upright,
+                measure,
+            );
             let left = ((measure - line.galley.size().x) / 2.0).max(0.0);
             ui.horizontal(|ui| {
                 ui.add_space(left);
@@ -240,11 +255,11 @@ impl Flow<'_> {
         id: Id,
     ) {
         let width = width.min(ui.available_width());
-        let line = layout(ui.ctx(), self.l, spans, style, color, self.italics, width);
+        let line = layout(ui.ctx(), self.l, spans, style, color, self.slant, width);
         self.put(ui, &line, id);
     }
 
-    /// Paints a laid out line with its code boxes and links.
+    /// Paints a laid-out line with its code boxes and links.
     fn put(&mut self, ui: &mut Ui, line: &Line, id: Id) {
         let g = &line.galley;
         let sense = if ui.input(egui::InputState::any_touches) {
@@ -403,6 +418,10 @@ impl Flow<'_> {
     }
 
     /// `pre`, with Copy and View in IDE while the pointer or the focus is in it.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
+    )]
     fn code(&mut self, ui: &mut Ui, lang: &str, text: &str, id: Id) {
         const EDGE: f32 = 3.0;
         const CODE: TypeStyle = TypeStyle::new(13.0).line(1.65).spacing(0.07).mono();
@@ -504,6 +523,11 @@ impl Flow<'_> {
     }
 
     /// A table: content-sized columns that give way by their words, in a frame as wide as the column.
+    #[expect(
+        clippy::many_single_char_names,
+        clippy::too_many_lines,
+        reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
+    )]
     fn table(&mut self, ui: &mut Ui, t: &Table, id: Id) {
         let l = self.l;
         let ctx = ui.ctx().clone();
@@ -522,16 +546,16 @@ impl Flow<'_> {
                 (TABLE, l.txt_2)
             }
         };
-        let lay = |spans: &[Span], head: bool, width: f32| {
+        let fit = |spans: &[Span], head: bool, width: f32| {
             let (style, color) = styled(head);
-            layout(&ctx, l, spans, style, color, false, width)
+            layout(&ctx, l, spans, style, color, Slant::Upright, width)
         };
         let mut most = vec![0.0_f32; columns];
         let mut least = vec![0.0_f32; columns];
         for (r, row) in rows.iter().enumerate() {
             for c in 0..columns {
                 let spans = row.get(c).map_or(none, |s| &s[..]);
-                let natural = lay(spans, r == 0, f32::INFINITY);
+                let natural = fit(spans, r == 0, f32::INFINITY);
                 let w = natural.galley.size().x + natural.tail;
                 most[c] = most[c].max(w);
                 let fixed = t.compact.get(c).copied().unwrap_or(false);
@@ -544,35 +568,35 @@ impl Flow<'_> {
             }
         }
         let pads = CELL_PAD.x * 2.0;
-        let cells = |w: &[f32]| w.iter().map(|x| x + pads).sum::<f32>();
+        let span_of = |w: &[f32]| w.iter().map(|x| x + pads).sum::<f32>();
         let inner = ui.available_width() - 2.0;
-        let widths: Vec<f32> = if cells(&most) <= inner {
+        let widths: Vec<f32> = if span_of(&most) <= inner {
             most.iter().map(|w| w.ceil()).collect()
-        } else if cells(&least) >= inner {
+        } else if span_of(&least) >= inner {
             least
         } else {
-            let spare = inner - cells(&least);
+            let spare = inner - span_of(&least);
             let want: f32 = most.iter().zip(&least).map(|(a, b)| a - b).sum();
             most.iter()
                 .zip(&least)
                 .map(|(a, b)| (b + spare * (a - b) / want.max(1.0)).floor())
                 .collect()
         };
-        let total = cells(&widths);
-        let laid: Vec<Vec<Line>> = rows
+        let total = span_of(&widths);
+        let drawn_rows: Vec<Vec<Line>> = rows
             .iter()
             .enumerate()
             .map(|(r, row)| {
                 (0..columns)
                     .map(|c| {
                         let spans = row.get(c).map_or(none, |s| &s[..]);
-                        lay(spans, r == 0, widths[c] + 0.5)
+                        fit(spans, r == 0, widths[c] + 0.5)
                     })
                     .collect()
             })
             .collect();
-        let last = laid.len().saturating_sub(1);
-        let heights: Vec<f32> = laid
+        let final_row = drawn_rows.len().saturating_sub(1);
+        let heights: Vec<f32> = drawn_rows
             .iter()
             .enumerate()
             .map(|(r, row)| {
@@ -580,7 +604,7 @@ impl Flow<'_> {
                     .iter()
                     .map(|c| c.galley.size().y)
                     .fold(TABLE.line_px(), f32::max);
-                let line = if r == last { 0.0 } else { 1.0 };
+                let line = if r == final_row { 0.0 } else { 1.0 };
                 text + 2.0 * CELL_PAD.y + line
             })
             .collect();
@@ -595,7 +619,7 @@ impl Flow<'_> {
                 .show(ui, |ui| {
                     let (area, _) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
                     let mut y = area.top();
-                    for (r, row) in laid.iter().enumerate() {
+                    for (r, row) in drawn_rows.iter().enumerate() {
                         let h = heights[r];
                         let band = Rect::from_min_size(pos2(area.left(), y), vec2(total, h));
                         if r == 0 {
@@ -606,7 +630,7 @@ impl Flow<'_> {
                             };
                             ui.painter().rect_filled(band, corner, l.bg_2);
                         }
-                        if r != last {
+                        if r != final_row {
                             let under = band.with_min_y(band.bottom() - 1.0);
                             let ink = if r == 0 { l.line } else { l.line_soft };
                             hairline(ui.painter(), under, ink);
@@ -614,7 +638,8 @@ impl Flow<'_> {
                         let mut x = area.left();
                         for (c, line) in row.iter().enumerate() {
                             // `th, td { text-align: left }` wins over the column's own alignment.
-                            let text_h = h - 2.0 * CELL_PAD.y - if r == last { 0.0 } else { 1.0 };
+                            let text_h =
+                                h - 2.0 * CELL_PAD.y - if r == final_row { 0.0 } else { 1.0 };
                             let down = (text_h - line.galley.size().y) / 2.0;
                             let at = pos2(x + CELL_PAD.x, y + CELL_PAD.y + down);
                             let cell = Rect::from_min_size(at, line.galley.size());
@@ -650,7 +675,7 @@ fn layout(
     spans: &[Span],
     style: TypeStyle,
     color: Color32,
-    italics: bool,
+    slant: Slant,
     width: f32,
 ) -> Line {
     let mut job = LayoutJob {
@@ -667,7 +692,7 @@ fn layout(
             _ => s.text.clone(),
         };
         let mut code = s.kind == SpanKind::Code;
-        let mut slanted = s.emphasis || italics;
+        let mut slanted = s.emphasis || slant == Slant::Italic;
         if matches!(s.kind, SpanKind::Math { .. }) {
             let font = style.format(ctx, color).font_id;
             match super::tex_to_unicode(&text) {
@@ -740,6 +765,10 @@ fn layout(
 }
 
 /// Where the characters `at` are drawn: per row, their horizontal range and the baseline.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "one box drawn top to bottom; x, y, w, h and l are its own names"
+)]
 fn pieces(g: &Galley, at: &Range<usize>) -> Vec<(egui::Rangef, f32)> {
     let mut out = Vec::new();
     let mut n = 0;

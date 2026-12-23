@@ -218,6 +218,10 @@ impl<'a> Row<'a> {
         self.fixed(ui) + super::common::text_width(ui, NOW, &self.now)
     }
 
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "one box drawn top to bottom; x, w, p, g and l are its own names"
+    )]
     fn show(&self, ui: &mut Ui, l: &Look) {
         let open = is_open(ui, self.id, Open::No);
         let bg = ui.painter().add(egui::Shape::Noop);
