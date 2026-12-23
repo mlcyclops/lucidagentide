@@ -27,7 +27,7 @@ const VIEW_EVENTS: usize = 200;
 const MAX_DNS: usize = 100;
 const INTERVAL: Duration = Duration::from_secs(2);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(600);
-/// Bounds on one tool run. The TS has none.
+/// Bounds on one tool run (stricter than the original).
 const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
 const TOOL_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
