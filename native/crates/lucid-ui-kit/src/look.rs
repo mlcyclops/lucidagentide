@@ -1051,6 +1051,42 @@ look! {
         board_add: Control [".fleet-board-add"] { hover: [".fleet-board-add:hover:not(:disabled)"] };
         /// `.fleet-board-rename`.
         board_rename: Control [".fleet-board-rename"];
+        /// `.goal-modal`: the goal and automations sheet.
+        goal_card: Text [".goal-modal"];
+        /// `.goal-auto`: a saved automation; selected is one that runs.
+        automation: Text [".goal-auto"] { selected: [".goal-auto.on"] };
+        /// `.ga-del`: a button of its row.
+        automation_delete: Control [".ga-run"] { hover: [".ga-del:hover"] };
+        /// `.jobs-card`: the sheet of scheduled jobs.
+        jobs_card: Text [".jobs-card"];
+        /// `.set-close`: the close button of a sheet.
+        sheet_close: Control [".set-close"] { hover: [".set-close:hover"] };
+        /// `.job-row`.
+        job_row: Text [".job-row"];
+        /// `.job-form`.
+        job_form: Text [".job-form"];
+        /// `.dnr-panel`: the review of a lane's changes.
+        review_panel: Text [".dnr-panel"];
+        /// `.dnr-icon-btn`: a button of its head.
+        review_icon: Control [".dnr-icon-btn"] { hover: [".dnr-icon-btn:hover"] };
+        /// `.dnr-file`: one file of the diff.
+        review_file: Text [".dnr-file"];
+        /// `.dnr-st`: what happened to the file.
+        review_state: Text [".dnr-st"];
+        /// `.dnr-hunk`.
+        review_hunk: Text [".dnr-hunk"];
+        /// `.dnr-box`: a note being written.
+        review_box: Text [".dnr-box"];
+        /// `.dnr-input`: its text.
+        review_input: Control [".dnr-input"] { focus: [".dnr-input:focus"] };
+        /// `.dnr-note`: a note kept.
+        review_note: Text [".dnr-note"];
+        /// `.btn-mini.dnr-send`: the buttons of the review's foot.
+        review_send: Control [".btn-mini", ".dnr-send"] { hover: [".btn-mini:hover"] };
+        /// `.gitai-msg`: the commit message.
+        commit_message: Control [".gitai-msg"] { focus: [".gitai-msg:focus"] };
+        /// `.gitai-out`: what a hook printed.
+        commit_output: Text [".gitai-out"];
         /// `#fleetDockPill`: the Fleet put away; selected is an agent that needs you.
         fleet_pill: Text [".share-dock-pill", "#fleetDockPill"]
             { hover: [".share-dock-pill:hover"], selected: ["#fleetDockPill.attn"] };

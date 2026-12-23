@@ -393,7 +393,7 @@ fn commit_esc_closes_only_the_panel_and_hands_focus_back() {
 #[test]
 fn commit_click_outside_closes_only_the_panel() {
     let mut h = opened(Some(STAGED));
-    h.get_by_label("Review changes").click();
+    h.get_by_label("Notes").click();
     h.run();
     assert!(!is_open(&h));
     assert!(has(&h, "Review changes"));

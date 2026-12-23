@@ -126,6 +126,9 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .fleet-jump | .fleet-jump:hover | .fleet-turn-copy | .fleet-turn-copy:hover | .fleet-think | .fleet-attach | .fleet-queue | .fleet-q-btn | .fleet-q-btn:hover
 .fleet-compose | .fleet-input | .fleet-input:focus | .fleet-checkin | .lane-progress | .lane-alive | .lane-alive[data-state="working"] | .lane-alive[data-state="waiting"]
 .lane-alive[data-state="flat"] | .lane-alive[data-state="stuck"] | .fleet-spawn-in | .fleet-spawn-in:focus | .fleet-spawn-err | .fleet-spawn-more | .fleet-next
+.goal-modal | .goal-auto | .goal-auto.on | .ga-run | .ga-run:hover | .ga-del:hover
+.jobs-card | .set-close | .set-close:hover | .job-row | .job-form
+.dnr-panel | .dnr-icon-btn | .dnr-icon-btn:hover | .dnr-file | .dnr-st | .dnr-hunk | .dnr-box | .dnr-input | .dnr-input:focus | .dnr-note | .dnr-commit | .dnr-send | .gitai-msg | .gitai-msg:focus | .gitai-out
 .fleet-boards | .fleet-boards-handle | .fleet-boards-handle:hover | .fleet-board-tab | .fleet-board-tab:hover | .fleet-board-tab.on
 .fleet-board-more | .fleet-board-more:hover | .fleet-board-add | .fleet-board-add:hover:not(:disabled) | .fleet-board-rename
 #fleetDockPill | .share-dock-pill | .share-dock-pill:hover | .share-dock-pill.live | #fleetDockPill.attn

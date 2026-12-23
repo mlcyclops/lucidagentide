@@ -314,6 +314,89 @@ pub(super) fn select<R>(
     .inner
 }
 
+/// A `.prov-key` text area of at least `rows` lines; past `most` px it scrolls.
+pub(super) fn text_area(
+    ui: &mut Ui,
+    text: &mut String,
+    name: &str,
+    hint: &str,
+    (rows, most): (usize, f32),
+) -> Response {
+    let l = look(ui.ctx());
+    let part = &l.input;
+    let slot = ui.painter().add(Shape::Noop);
+    let out = egui::Frame::new()
+        .inner_margin(part.margin())
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt(("area", name))
+                .max_height(most)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .frame(egui::Frame::NONE)
+                            .font(egui::FontId::proportional(part.text.size))
+                            .text_color(l.txt)
+                            .desired_rows(rows)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(hint),
+                    )
+                })
+                .inner
+        });
+    ui.ctx()
+        .accesskit_node_builder(out.inner.id, |n| n.set_label(name));
+    let face = if out.inner.has_focus() {
+        &part.focus
+    } else {
+        &part.rest
+    };
+    lucid_ui_kit::parts::set_face(ui, slot, out.response.rect, face);
+    out.inner
+}
+
+/// A sheet in the middle of the window, drawn as `part`, at most `share` of the window high; what it
+/// holds scrolls. True when Escape or a press beside it asks to close it.
+pub(super) fn sheet(
+    ui: &Ui,
+    id: egui::Id,
+    name: &str,
+    part: &Part,
+    (width, share): (f32, f32),
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    let window = ui.ctx().content_rect();
+    let pad = part.margin().sum();
+    let width = width.min(window.width() * 0.94) - pad.x;
+    let area = egui::Modal::default_area(id)
+        .role(egui::accesskit::Role::Dialog)
+        .accessible_name(name);
+    egui::Modal::new(id)
+        .area(area)
+        .frame(egui::Frame::NONE)
+        .backdrop_color(lucid_ui_kit::parts::Scrim::Dialog.color(look(ui.ctx())))
+        .show(ui.ctx(), |ui| {
+            lucid_ui_kit::parts::surface(ui, part, &part.rest, |ui| {
+                ui.set_width(width);
+                let most = (window.height() * share - pad.y).max(120.0);
+                egui::ScrollArea::vertical()
+                    .max_height(most)
+                    // Or the area keeps the height of its first, still empty frame.
+                    .min_scrolled_height(most)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        lucid_ui_kit::clip::report_clip(ui);
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        add(ui);
+                    });
+            });
+        })
+        .should_close()
+}
+
 /// A checkbox with its sentence, which toggles it too (`<label><input type="checkbox"><span>`): Chromium's
 /// 13 px box in the accent, `gap` before the words, on the first line of them. `name` is the accessible
 /// name; the words wrap (Invariant 11).
@@ -322,7 +405,38 @@ pub(super) fn check(
     on: &mut bool,
     name: &str,
     text: &str,
+    style: (TypeStyle, Color32),
+) -> Response {
+    let l = look(ui.ctx());
+    check_in(ui, on, name, text, style, (l.accent, l.on_fill))
+}
+
+/// [`check`] with the box in the browser's own blue, where the original names no accent.
+pub(super) fn plain_check(
+    ui: &mut Ui,
+    on: &mut bool,
+    name: &str,
+    text: &str,
+    style: (TypeStyle, Color32),
+) -> Response {
+    let tint = if look(ui.ctx()).dark {
+        (
+            Color32::from_rgb(0x99, 0xc8, 0xff),
+            Color32::from_gray(0x3b),
+        )
+    } else {
+        (Color32::from_rgb(0x00, 0x75, 0xff), Color32::WHITE)
+    };
+    check_in(ui, on, name, text, style, tint)
+}
+
+fn check_in(
+    ui: &mut Ui,
+    on: &mut bool,
+    name: &str,
+    text: &str,
     (style, ink): (TypeStyle, Color32),
+    (tint, mark): (Color32, Color32),
 ) -> Response {
     const BOX: f32 = 13.0;
     const GAP: f32 = 6.0;
@@ -341,10 +455,10 @@ pub(super) fn check(
     let at = Rect::from_center_size(pos2(rect.left() + BOX / 2.0, first), Vec2::splat(BOX));
     let p = ui.painter();
     if *on {
-        p.rect_filled(at, 2.5, l.accent);
+        p.rect_filled(at, 2.5, tint);
         let pt = |x: f32, y: f32| at.min + vec2(x, y) * (BOX / 16.0);
         let tick = vec![pt(3.6, 8.4), pt(6.7, 11.4), pt(12.4, 4.9)];
-        p.add(Shape::line(tick, Stroke::new(1.8, l.on_fill)));
+        p.add(Shape::line(tick, Stroke::new(1.8, mark)));
     } else {
         let (fill, edge) = if l.dark {
             (Color32::from_gray(0x3b), Color32::from_gray(0x85))

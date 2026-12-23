@@ -11,7 +11,6 @@ use egui::{
 };
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
-use lucid_ui_kit::parts::form::check;
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
@@ -706,7 +705,20 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
 const PLACEHOLDER: Color32 = Color32::from_gray(0x75);
 
 /// `.modal-desc`.
-const RISK_TEXT: TypeStyle = NOTE.line(1.5);
+const RISK_TEXT: TypeStyle = NOTE.line(1.55);
+const RISK_ALL: TypeStyle = lucid_ui_kit::type_scale::SMALL;
+
+/// A paragraph of the dialog: centered lines, at most 380 px wide.
+fn centered(ui: &mut Ui, text: &str) {
+    let l = look(ui.ctx());
+    let full = ui.available_width();
+    let mut job = RISK_TEXT.job(ui.ctx(), text, l.txt_3, full.min(380.0));
+    job.halign = egui::Align::Center;
+    let g = ui.painter().layout_job(job);
+    let (rect, r) = ui.allocate_exact_size(vec2(full, g.size().y), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    ui.painter().galley(rect.center_top(), g, l.txt_3);
+}
 
 /// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel.
 pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
@@ -718,25 +730,46 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
     Dialog::new(Id::unique("fleet-auto-risk"), title).show(ctx, &mut open, |ui| {
         let l = look(ui.ctx());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let part = &l.dialog_icon;
+        let full = ui.available_width();
+        let (row, _) = ui.allocate_exact_size(vec2(full, 46.0 + 12.0), Sense::hover());
+        let tile = Rect::from_center_size(
+            pos2(row.center().x, row.top() + 23.0),
+            Vec2::splat(46.0),
+        );
+        part.rest.paint(ui.painter(), tile);
+        let glyph = Rect::from_center_size(tile.center(), Vec2::splat(24.0));
+        lucid_ui_kit::paint::paint_icon(ui.painter(), glyph, "bolt", part.rest.text);
         // The dialog is named by it already.
-        let g = TITLE.wrapped(ui.ctx(), title, l.txt, ui.available_width());
-        let (at, _) = ui.allocate_exact_size(g.size(), Sense::hover());
-        ui.painter().galley(at.min, g, l.txt);
+        let g = TITLE.wrapped(ui.ctx(), title, l.txt, full);
+        let (row, _) = ui.allocate_exact_size(vec2(full, g.size().y + 7.0), Sense::hover());
+        let at = pos2(row.center().x - g.size().x / 2.0, row.top());
+        ui.painter().galley(at, g, l.txt);
         for t in [
             "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
             "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
             "By enabling it you accept the risk of the commands the agent chooses to run.",
         ] {
-            ui.add_space(8.0);
-            RISK_TEXT.label(ui, t, l.txt_2);
+            centered(ui, t);
+            ui.add_space(15.0);
         }
-        ui.add_space(10.0);
         let all = "Apply to all agents, including new ones";
-        check(ui, &mut m.all, all, all);
+        let words = (RISK_ALL, l.txt_2);
+        let w = text_width(ui, RISK_ALL, all) + 19.0;
+        ui.horizontal(|ui| {
+            ui.add_space((full - w) / 2.0);
+            super::super::skin::check(ui, &mut m.all, all, all, words);
+        });
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 9.0;
-            let cancel = ui.add(Button::new("Cancel").in_dialog());
+            let cancel = Button::new("Cancel").in_dialog();
+            let go = Button::new("Accept risk and enable")
+                .icon("bolt")
+                .kind(ButtonKind::Danger)
+                .in_dialog();
+            let used = cancel.measure(ui) + go.measure(ui) + 9.0;
+            ui.add_space(((full - used) / 2.0).max(0.0));
+            let cancel = ui.add(cancel);
             if !m.focused {
                 cancel.request_focus();
                 m.focused = true;
@@ -744,13 +777,13 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
             if cancel.clicked() {
                 close = true;
             }
-            let go = Button::new("Accept risk and enable")
-                .kind(ButtonKind::Danger)
-                .in_dialog();
+            ui.add_space(9.0);
             if ui.add(go).clicked() {
                 accept = Some((m.lane.clone(), m.all));
             }
         });
+        // Room for the focus ring, which the dialog's scroll area would cut.
+        ui.add_space(3.0);
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             close = true;
         }

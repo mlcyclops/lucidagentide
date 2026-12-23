@@ -281,7 +281,7 @@ impl Area for FleetArea {
         self.fleet.acts = acts;
         dock::remember(&mut self.fleet, ctx);
         self.fleet.jobs.show(ui, ctx);
-        self.fleet.automations.show(ui, ctx.palette(), ctx);
+        self.fleet.automations.show(ui, ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
         if shots::take_open_preview(ui.ctx()).is_some() {
             ctx.open(super::AreaId::Preview);
