@@ -76,13 +76,14 @@ describe("planLeftovers", () => {
     ];
     const plan = planLeftovers(rows, prev, win);
     expect(plan.engineVerdict).toBe("gone");
-    expect(pids(plan.targets)).toEqual([101]);
+    expect(plan.targets).toEqual([]);
+    expect(pids(plan.unproven)).not.toContain(SELF);
     // A ledger that names the current main itself as the engine selects nothing.
     const self = planLeftovers([row(SELF, 1, "bun.exe", BUN_EXE, T0)], { pid: SELF, startedAt: T0, exe: BUN_EXE }, win);
     expect(self.targets).toEqual([]);
   });
 
-  test("orphaned children of the dead engine are selected with their descendants", () => {
+  test("children of a gone engine are reported as unproven and not selected", () => {
     const rows = [
       row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900),
       row(102, 101, "bun.exe", BUN_EXE, T0 + 950),
@@ -91,17 +92,20 @@ describe("planLeftovers", () => {
     ];
     const plan = planLeftovers(rows, prev, win);
     expect(plan.engineVerdict).toBe("gone");
-    expect(pids(plan.targets)).toEqual([101, 102]);
-    expect(plan.targets.find((t) => t.pid === 101)!.why).toContain("orphaned child");
+    expect(plan.targets).toEqual([]);
+    expect(plan.unproven.find((u) => u.pid === 101)).toMatchObject({ pid: 101, name: "omp.exe", startedAt: T0 + 900 });
   });
 
-  test("when a stranger now holds the engine pid, only orphans created before the stranger are ours", () => {
+  test("when another program holds the engine pid, nothing is selected", () => {
     const rows = [
       row(100, 50, "chrome.exe", "C:\\chrome.exe", T0 + 20_000),
       row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900), // the dead engine's
       row(180, 100, "chrome.exe", "C:\\chrome.exe", T0 + 21_000), // the stranger's own child
     ];
-    expect(pids(planLeftovers(rows, prev, win).targets)).toEqual([101]);
+    const plan = planLeftovers(rows, prev, win);
+    expect(plan.engineVerdict).toBe("pid-reused");
+    expect(plan.targets).toEqual([]);
+    expect(pids(plan.unproven)).toContain(101);
   });
 
   test("no engine record means no claim at all", () => {
@@ -118,6 +122,98 @@ describe("planLeftovers", () => {
     const other = planLeftovers([p(100, 1, "/opt/Lucid Agent/bin/lucid-engine-old", start)], rec, px);
     expect(other.engineVerdict).toBe("pid-reused");
   });
+});
+
+// Fixed process tables, one per engine state, for both platforms. Only a live recorded engine and its
+// strict descendants are selected; children that name a recorded engine pid that is not alive as ours
+// are listed in `unproven` with name, pid and start time, and are not selected.
+const HOUR = 3_600_000;
+const POSIX_EXE = "/opt/Lucid Agent/bin/lucid-engine";
+const px = { selfPid: SELF, platform: "linux" };
+const prx = (pid: number, ppid: number, command: string, startedAt: number | null): ProcRow => {
+  const first = command.split(" ")[0]!;
+  return { pid, ppid, name: first.split("/").pop()!, exe: null, command, startedAt };
+};
+const S0 = Math.floor(T0 / 1000) * 1000;
+const prevPx: EngineRecord = { pid: 100, startedAt: S0, exe: POSIX_EXE };
+
+interface Table { platform: "win32" | "linux"; prev: EngineRecord; rows: ProcRow[] }
+const opts = (t: Table) => (t.platform === "win32" ? win : px);
+const tables = {
+  win32: {
+    alive: [...liveTree(), ...bystanders()],
+    gone: [row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900), row(102, 101, "bun.exe", BUN_EXE, T0 + 950), ...bystanders()],
+    held: [row(100, 50, "notepad.exe", "C:\\Windows\\notepad.exe", T0 + 20_000), row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900), ...bystanders()],
+    // pid 100 was reused by another program that has gone too; 105 is that program's child.
+    reusedGone: [row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900), row(105, 100, "notepad.exe", "C:\\Windows\\notepad.exe", T0 + 30_000), ...bystanders()],
+    // the machine restarted: every process is newer than the boot, and 101 names pid 100 by chance.
+    restart: [row(4, 0, "System", null, T0 + 24 * HOUR), row(100, 4, "svchost.exe", "C:\\Windows\\System32\\svchost.exe", T0 + 24 * HOUR + 1000), row(101, 100, "svchost.exe", "C:\\Windows\\System32\\svchost.exe", T0 + 24 * HOUR + 2000)],
+    restartGone: [row(4, 0, "System", null, T0 + 24 * HOUR), row(101, 100, "notepad.exe", "C:\\Windows\\notepad.exe", T0 + 24 * HOUR + 2000)],
+  },
+  linux: {
+    alive: [prx(100, 1, POSIX_EXE, S0), prx(101, 100, "/home/u/.bun/bin/bun omp acp", S0 + 1000), prx(102, 101, "/usr/bin/python3 scan.py", S0 + 5000)],
+    gone: [prx(101, 1, "/home/u/.bun/bin/bun omp acp", S0 + 1000), prx(103, 100, "/home/u/.bun/bin/bun omp acp", S0 + 1000), prx(104, 103, "/usr/bin/python3 scan.py", S0 + 5000)],
+    held: [prx(100, 1, "/usr/bin/vim notes.txt", S0 + 20_000), prx(103, 100, "/home/u/.bun/bin/bun omp acp", S0 + 1000)],
+    reusedGone: [prx(103, 100, "/home/u/.bun/bin/bun omp acp", S0 + 1000), prx(105, 100, "/bin/sh -c sleep 60", S0 + 30_000)],
+    restart: [prx(1, 0, "/sbin/init", S0 + 24 * HOUR), prx(100, 1, "/usr/sbin/sshd -D", S0 + 24 * HOUR + 1000), prx(103, 100, "/usr/sbin/sshd -D", S0 + 24 * HOUR + 2000)],
+    restartGone: [prx(1, 0, "/sbin/init", S0 + 24 * HOUR), prx(103, 100, "/bin/sh -c sleep 60", S0 + 24 * HOUR + 2000)],
+  },
+};
+const t = (platform: "win32" | "linux", key: keyof typeof tables.win32): Table =>
+  ({ platform, prev: platform === "win32" ? prev : prevPx, rows: tables[platform][key] });
+const plan = (x: Table) => planLeftovers(x.rows, x.prev, opts(x));
+
+describe("planLeftovers: which leftovers are stopped and which are only reported", () => {
+  for (const p of ["win32", "linux"] as const) {
+    test(`${p}: engine alive as ours: it and its strict descendants are selected, nothing is unproven`, () => {
+      const r = plan(t(p, "alive"));
+      expect(r.engineVerdict).toBe("alive-ours");
+      expect(pids(r.targets)).toEqual(p === "win32" ? [100, 101, 102, 103, 104] : [100, 101, 102]);
+      expect(r.unproven).toEqual([]);
+    });
+
+    test(`${p}: engine gone: its children are reported as unproven with name, pid and start time, none selected`, () => {
+      const r = plan(t(p, "gone"));
+      expect(r.engineVerdict).toBe("gone");
+      expect(r.targets).toEqual([]);
+      const child = p === "win32" ? { pid: 101, name: "omp.exe", startedAt: T0 + 900 } : { pid: 103, name: "bun", startedAt: S0 + 1000 };
+      expect(r.unproven.find((u) => u.pid === child.pid)).toMatchObject(child);
+    });
+
+    test(`${p}: engine pid held by another program: nothing selected, the old engine's child is unproven`, () => {
+      const r = plan(t(p, "held"));
+      expect(r.engineVerdict).toBe("pid-reused");
+      expect(r.targets).toEqual([]);
+      expect(pids(r.unproven)).toContain(p === "win32" ? 101 : 103);
+    });
+
+    test(`${p}: engine pid reused by a program that has also gone: nothing selected`, () => {
+      const r = plan(t(p, "reusedGone"));
+      expect(r.engineVerdict).toBe("gone");
+      expect(r.targets).toEqual([]);
+      expect(pids(r.unproven)).toContain(p === "win32" ? 101 : 103);
+    });
+
+    test(`${p}: a restart of the machine in between: nothing selected`, () => {
+      const held = plan(t(p, "restart"));
+      expect(held.engineVerdict).toBe("pid-reused");
+      expect(held.targets).toEqual([]);
+      const gone = plan(t(p, "restartGone"));
+      expect(gone.engineVerdict).toBe("gone");
+      expect(gone.targets).toEqual([]);
+      expect(pids(gone.unproven)).toContain(p === "win32" ? 101 : 103);
+    });
+
+    test(`${p}: an unknown start time never matches the engine and is never selected`, () => {
+      const x = t(p, "alive");
+      const rows = x.rows.map((r) => (r.pid === 100 ? { ...r, startedAt: null } : r));
+      const r = planLeftovers(rows, x.prev, opts(x));
+      expect(r.engineVerdict).not.toBe("alive-ours");
+      expect(r.targets).toEqual([]);
+      const orphan = planLeftovers([...t(p, "gone").rows.map((q) => ({ ...q, startedAt: null }))], x.prev, opts(x));
+      expect(orphan.targets).toEqual([]);
+    });
+  }
 });
 
 describe("parseProcessList", () => {
