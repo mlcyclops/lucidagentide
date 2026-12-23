@@ -464,7 +464,7 @@ fn still_sign_in() {
             e.github = github_list("none", None);
         },
         |h| {
-            search(h, &[GITHUB_BOX]);
+            search(h, &[LOCAL_BOX, GITHUB_BOX]);
             show(h, "Model");
         },
     );
@@ -488,7 +488,9 @@ fn still_github_pick() {
 fn still_url_hint_wraps() {
     stills(
         "310",
-        |_| {},
+        |e| {
+            e.vault = "locked";
+        },
         |h| {
             click(h, "Clone from a URL");
             type_into(h, REPO_URL, URL);
