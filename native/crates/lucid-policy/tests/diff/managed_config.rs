@@ -276,6 +276,10 @@ pub(crate) fn run(m: &Value) {
     let texts = |input: &Value, keys: [&str; 3]| keys.map(|k| s(get(input, k)).map(str::to_owned));
     for (i, c) in arr(get(m, "policies")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
+        // The fixture is made on Linux, where a drive path is relative; `ts_managed_config.rs` has the Windows answer.
+        if cfg!(windows) && s(get(input, "policy")).is_some_and(|t| t.contains(r#""C:\\x""#)) {
+            continue;
+        }
         let case = Case::load(None, s(get(input, "policy")), None);
         let mc = case.loaded.policy.config();
         let mut got = case.value();
