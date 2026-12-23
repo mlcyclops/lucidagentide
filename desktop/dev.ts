@@ -476,25 +476,43 @@ function whisperDeps(): WhisperRuntimeDeps {
     // P-STT.6 (ADR-0267): deletion + on-disk size for the installed-models list in the Voice card.
     removeModel: (f) => { try { rmSync(join(dir, f)); return true; } catch { return false; } },
     modelSizeMB: (f) => { try { return statSync(join(dir, f)).size / (1024 * 1024); } catch { return null; } },
-    // P-STT.5: kill whatever LISTENs on the managed port (an orphan whisper-server from a previous run).
-    // whisper.cpp binds SO_REUSEPORT, so a duplicate would otherwise co-bind and silently split requests
-    // across two model loads. Best-effort: the caller re-probes health and adopts any survivor.
+    // P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the managed port only when its real image path
+    // is the managed whisper-server (whisperListenerAction). whisper.cpp binds SO_REUSEPORT, so a duplicate
+    // would otherwise co-bind and split requests across two model loads. Returns how many listeners were
+    // left running because they are not the managed binary; the caller then reports the port as in use.
     reapPort: async (port) => {
+      const real = (p: string | null): string | null => { try { return p ? realpathSync(p) : null; } catch { return null; } };
+      const pids = new Set<number>();
+      let left = 0;
       try {
         if (process.platform === "win32") {
           const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
           for (const line of out.split("\n")) {
             const m = /TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
-            if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
+            if (m && Number(m[1]) === port) pids.add(Number(m[2]));
           }
         } else {
           const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const pid = Number(line.trim());
-            if (pid > 0 && pid !== process.pid) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
-          }
+          for (const line of out.split("\n")) { const pid = Number(line.trim()); if (pid > 0) pids.add(pid); }
         }
-      } catch { /* best-effort; the caller re-probes health */ }
+        pids.delete(process.pid);
+        left = pids.size; // until proven to be the managed binary and stopped
+        if (!pids.size) return 0;
+        const managed = real(whisperDeps().resolveBin()?.path ?? null);
+        const rows = (await listProcesses(process.platform)).filter((r) => pids.has(r.pid));
+        const stop: ProcRow[] = [];
+        for (const r of rows) {
+          // The listener's own image: win32 ExecutablePath; Linux /proc/<pid>/exe (realpath follows it);
+          // macOS `ps -o comm=` (full path).
+          const image = process.platform === "win32" ? r.exe
+            : process.platform === "linux" ? `/proc/${r.pid}/exe`
+            : Bun.spawnSync(["ps", "-o", "comm=", "-p", String(r.pid)]).stdout.toString().trim() || null;
+          if (whisperListenerAction(real(image), managed, process.platform) === "stop") stop.push(r);
+        }
+        left = rows.length - stop.length;
+        await stopProcesses(stop);
+      } catch { /* counted as left running; the caller re-probes health */ }
+      return left;
     },
   };
 }
@@ -515,7 +533,8 @@ import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executi
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
 import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
-import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
+import { listProcesses, stopProcesses, type ProcRow } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
+import { whisperListenerAction } from "./whisper_reap.ts"; // P-RECOVER.5 (ADR-0848)
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";

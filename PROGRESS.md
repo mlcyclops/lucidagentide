@@ -7188,4 +7188,4 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
 - **shipped (2026-12-23):** P-RECOVER.5 (ADR-0848): leftovers are stopped without asking only when the ledger proves them LUCID's (recorded engine by pid, image and start time, and its strict descendants); processes naming a gone engine's pid are reported as left running; unknown start times are never signalled.
 - **stubbed:** recording the engine's children in the run ledger, so a later launch can prove and stop them, is not done.
-- **next:** whisper reapPort stops only the managed whisper binary (F3 ruling 6), then a Windows run of the recover demo.
+- **next:** a Windows run of the recover demo; whisper reapPort now stops only the managed whisper-server by real image path (whisper_reap.ts).

@@ -30,9 +30,11 @@ export interface WhisperRuntimeDeps {
   /** Point the STT engine at the managed server (set sttUrl + sttProvider=whisper). */
   setSttUrl: (url: string) => void;
   sleep: (ms: number) => Promise<void>;
-  /** P-STT.5: best-effort kill of whatever LISTENs on a port (an orphan from a previous run). Optional:
-   *  when absent or unsuccessful, startWhisper adopts the survivor instead of double-spawning. */
-  reapPort?: (port: number) => Promise<void>;
+  /** P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the port only when it is the managed
+   *  whisper-server. Resolves to how many listeners were left running because they are not; then
+   *  startWhisper reports the port as in use. Optional: when absent, startWhisper adopts a survivor
+   *  instead of double-spawning. */
+  reapPort?: (port: number) => Promise<number | void>;
   /** P-STT.6: delete a model file from `modelDir` (basename only). true = gone. Optional: without it,
    *  removeWhisperModel reports removal as unavailable rather than pretending. */
   removeModel?: (fileName: string) => boolean;
@@ -178,7 +180,12 @@ export async function startWhisper(deps: WhisperRuntimeDeps, opts: { tier?: Whis
   // pids both LISTENing on 9111). Reclaim the port first so the requested tier actually serves; if the
   // squatter survives (no reaper / no permission), adopt it rather than double-spawn.
   if (await deps.health(port)) {
-    await deps.reapPort?.(port);
+    const leftRunning = await deps.reapPort?.(port);
+    if (leftRunning) {
+      const reason = `Port ${port} is in use by another program, which was left running. Close it or choose another port.`;
+      setInstall({ active: false, phase: "error", reason });
+      return { ok: false, reason };
+    }
     await deps.sleep(300);
     if (await deps.health(port)) {
       adopted = true;
