@@ -10,7 +10,7 @@
 | Title bar chip | `Area::titlebar_chip_ui` | `#tbAskLucid` (app.ts:19829) |
 | Metrics rail | `Area::metrics_ui` (in the inspector) | Jobs tile |
 | Global shortcuts | `shell::SHORTCUTS` (Ctrl or Cmd+Shift+L toggles the Ask Lucid float) | app.ts:19838 capture-phase keydown |
-| Shell events | `ShellEvent::WorkspaceOpened`, `AreaCtx::raise`, `Area::on_event` | workspace open |
+| Shell events | `ShellEvent::WorkspaceOpened`, `ShellEvent::TurnEnded` (raised by chat), `AreaCtx::raise`, `Area::on_event` | workspace open; `renderChatTurn` finally (app.ts:17657) |
 | File dialogs | `AreaCtx::file_dialog` returns a `DialogTicket`; `AreaCtx::dialog_result` on a later frame; `FileDialogs` trait, `NoDialogs`, `FakeDialogs` | `lucid:pickFolder`, `lucid:pickFile`, `lucid:saveTextFile` (desktop/main.ts:801-842) |
 | Theme switch | `AreaCtx::set_theme`, `Requests::take_theme`, applied by `Shell::set_theme` | title bar theme menu |
 | In-flight engine tests | `HeldEngine` holds calls until `release` | |
