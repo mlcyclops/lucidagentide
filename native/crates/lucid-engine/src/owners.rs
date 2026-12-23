@@ -1,18 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The owner table: which engine answers which route.
-//!
-//! ```json
-//! { "groups": [{ "name": "guides", "owner": "typescript", "routes": ["/api/guides", "/guides/*"] }] }
-//! ```
-//!
-//! A route is an exact path, or a prefix when it ends in `/*`. Other keys (the state files of a group, notes)
-//! are not the front door's business and are ignored.
+//! Which engine answers a request: `docs/parity/engine-owners.json`, read by the rules in `docs/parity/README.md`,
+//! "Engine owners". `tools/engine_owners.ts` holds the same rules for the TypeScript side.
+
+use std::collections::HashSet;
 
 use serde::Deserialize;
+use serde::de::{Deserializer, Error as _};
 
-/// An engine that can own a route.
+const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json");
+
+/// An engine that can own a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -23,90 +22,252 @@ pub enum Owner {
     Rust,
 }
 
+/// A group of routes and state files that has one owner.
 #[derive(Debug, Clone, Deserialize)]
-struct Group {
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    name: String,
+    #[serde(rename = "step")]
+    _step: u8,
     owner: Owner,
-    #[serde(default)]
-    routes: Vec<String>,
+    routes: Vec<Route>,
+    #[serde(rename = "files")]
+    _files: Vec<StateFile>,
 }
 
-/// Who owns which route. The default table is empty: everything belongs to the TypeScript engine.
-#[derive(Debug, Clone, Default, Deserialize)]
+impl Group {
+    /// Its name in the table.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The engine that answers its routes and writes its files.
+    pub fn owner(&self) -> Owner {
+        self.owner
+    }
+}
+
+/// Read only to refuse a table of another shape; passing requests on needs no files.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateFile {
+    #[serde(rename = "file")]
+    _file: String,
+    #[serde(rename = "by")]
+    _by: Vec<String>,
+}
+
+/// `METHOD /path`. In the path `*` is any run of characters without `/`, and a last `/**` that folder and
+/// everything under it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Route {
+    /// `None` for `ANY`.
+    method: Option<String>,
+    path: String,
+}
+
+impl<'de> Deserialize<'de> for Route {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        Self::parse(&text)
+            .ok_or_else(|| D::Error::custom(format!("{text:?} is not a \"METHOD /path\" route")))
+    }
+}
+
+impl Route {
+    fn parse(text: &str) -> Option<Self> {
+        let (method, path) = text.split_once(' ')?;
+        let method = match method {
+            "ANY" => None,
+            "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" => Some(method.to_owned()),
+            _ => return None,
+        };
+        let known = |b: u8| b.is_ascii_alphanumeric() || b"_.-/*".contains(&b);
+        let folder = path.strip_suffix("**").filter(|f| f.ends_with('/'));
+        let ok = path.starts_with('/')
+            && path.bytes().all(known)
+            && !path.contains("//")
+            && !folder.unwrap_or(path).contains("**");
+        ok.then(|| Self {
+            method,
+            path: path.to_owned(),
+        })
+    }
+
+    /// How closely this route names the request, or `None` when it does not match: an exact path before a pattern,
+    /// then the pattern with more text before its first `*`, then the method before `ANY`.
+    fn rank(&self, method: &str, path: &str) -> Option<(usize, bool)> {
+        let named = match self.method.as_deref() {
+            None => false,
+            Some(m) if m == method => true,
+            Some(_) => return None,
+        };
+        let closeness = match self.path.find('*') {
+            None => (self.path == path).then_some(usize::MAX)?,
+            Some(star) => covers(&self.path, path).then_some(star)?,
+        };
+        Some((closeness, named))
+    }
+}
+
+fn covers(pattern: &str, path: &str) -> bool {
+    let (body, deep) = match pattern.strip_suffix("**") {
+        Some(folder) => (folder, true),
+        None => (pattern, false),
+    };
+    let Some((before, after)) = body.split_once('*') else {
+        return if deep {
+            path.starts_with(body)
+        } else {
+            path == body
+        };
+    };
+    let Some(rest) = path.strip_prefix(before) else {
+        return false;
+    };
+    let after = if deep {
+        format!("{after}**")
+    } else {
+        after.to_owned()
+    };
+    // Every length the star can take, up to the next `/`.
+    let end = rest.find('/').unwrap_or(rest.len());
+    (0..=end).any(|at| rest.is_char_boundary(at) && covers(&after, &rest[at..]))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TableFile {
+    version: u8,
+    groups: Vec<Group>,
+}
+
+/// Who owns which route.
+#[derive(Debug, Clone)]
 pub struct OwnerTable {
     groups: Vec<Group>,
 }
 
 impl OwnerTable {
-    /// Reads the table.
+    /// The table this program was built with.
     ///
-    /// # Errors
-    /// The text is not JSON of this shape, or names an owner that does not exist. There is no fallback: a table
-    /// that cannot be read must not decide who writes a file.
-    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(text)
+    /// # Panics
+    /// The table in the repository is broken, which a test of this crate finds first.
+    pub fn embedded() -> Self {
+        Self::from_json(EMBEDDED).expect("the embedded owner table is valid")
     }
 
-    /// Who answers `path` (without its query). The one place that decides it. An exact route wins over a
-    /// prefix, a longer prefix over a shorter one, and a path in no group is the TypeScript engine's.
-    pub fn owner_of(&self, path: &str) -> Owner {
-        self.groups
-            .iter()
-            .flat_map(|g| g.routes.iter().map(|r| (r.as_str(), g.owner)))
-            .filter_map(|(route, owner)| match route.strip_suffix('*') {
-                Some(prefix) if prefix.ends_with('/') => {
-                    path.starts_with(prefix).then_some((prefix.len(), owner))
-                }
-                _ => (route == path).then_some((usize::MAX, owner)),
-            })
-            .max_by_key(|(len, _)| *len)
-            .map_or(Owner::Typescript, |(_, owner)| owner)
+    /// Reads a table.
+    ///
+    /// # Errors
+    /// The text is not a table of version 1, has a key, an owner or a route that the rules do not know, or names a
+    /// route twice. There is
+    /// no fallback: a table that is only half understood must not decide who writes a file.
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        let file: TableFile = serde_json::from_str(text)?;
+        if file.version != 1 {
+            return Err(serde_json::Error::custom(format!(
+                "version {} is not known",
+                file.version
+            )));
+        }
+        // One route in two groups would have two owners.
+        let mut seen = HashSet::new();
+        for route in file.groups.iter().flat_map(|g| &g.routes) {
+            if !seen.insert(route) {
+                return Err(serde_json::Error::custom(format!(
+                    "the route {} is there twice",
+                    route.path
+                )));
+            }
+        }
+        Ok(Self {
+            groups: file.groups,
+        })
     }
+
+    /// The group a request belongs to: the one place that decides it. `path` is what [`engine_path`] gives. `None`
+    /// when no group names it.
+    pub fn group_of(&self, method: &str, path: &str) -> Option<&Group> {
+        let mut best: Option<((usize, bool), &Group)> = None;
+        for group in &self.groups {
+            for rank in group.routes.iter().filter_map(|r| r.rank(method, path)) {
+                if best.is_none_or(|(b, _)| rank > b) {
+                    best = Some((rank, group));
+                }
+            }
+        }
+        best.map(|(_, group)| group)
+    }
+
+    /// Who answers a request. What belongs to nobody goes to the TypeScript engine, which says that it is not there.
+    pub fn owner_of(&self, method: &str, path: &str) -> Owner {
+        self.group_of(method, path)
+            .map_or(Owner::Typescript, Group::owner)
+    }
+}
+
+/// The path of a request target (`/path?query`) as the engine reads it, `new URL(req.url).pathname`: `.` and `..`
+/// are resolved, `\` is `/`. `None` when that is no URL.
+pub fn engine_path(target: &str) -> Option<String> {
+    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
+    Some(url.path().to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn table(routes: &str) -> String {
+        format!(
+            r#"{{ "version": 1, "groups": [{{ "name": "a", "step": 1, "owner": "rust", "routes": [{routes}], "files": [] }}] }}"#
+        )
+    }
+
     #[test]
-    fn everything_is_typescript_until_the_table_says_otherwise() {
-        assert_eq!(
-            OwnerTable::default().owner_of("/api/chat"),
-            Owner::Typescript
+    fn the_embedded_table_is_valid() {
+        assert!(
+            OwnerTable::embedded()
+                .group_of("GET", "/api/guides")
+                .is_some(),
+            "a route of the table"
         );
     }
 
     #[test]
-    fn exact_beats_prefix_and_long_beats_short() {
-        let t = OwnerTable::from_json(
-            r#"{ "version": 1, "groups": [
-                { "name": "a", "owner": "rust", "routes": ["/guides/*", "/api/one"], "files": ["x.json"] },
-                { "name": "b", "owner": "typescript", "routes": ["/guides/old/*"] },
-                { "name": "c", "owner": "rust", "routes": ["/guides/old/kept"] }] }"#,
-        )
-        .expect("a valid table");
-        for (path, owner) in [
-            ("/guides/a", Owner::Rust),
-            ("/guides/old/a", Owner::Typescript),
-            ("/guides/old/kept", Owner::Rust),
-            ("/guides", Owner::Typescript),
-            ("/guidesx", Owner::Typescript),
-            ("/api/one", Owner::Rust),
-            ("/api/one/more", Owner::Typescript),
-        ] {
-            assert_eq!(t.owner_of(path), owner, "{path}");
-        }
+    fn what_no_group_names_goes_to_typescript() {
+        let t = OwnerTable::from_json(&table(r#""POST /api/one""#)).expect("a valid table");
+        assert_eq!(t.owner_of("POST", "/api/one"), Owner::Rust);
+        assert_eq!(t.owner_of("GET", "/api/one"), Owner::Typescript);
+        assert!(t.group_of("GET", "/api/one").is_none());
     }
 
     #[test]
-    fn a_table_that_cannot_be_read_is_an_error() {
-        for bad in [
-            "",
-            "[]",
-            "{}",
-            r#"{ "groups": [{ "owner": "python", "routes": [] }] }"#,
-            r#"{ "groups": [{ "routes": ["/a"] }] }"#,
-        ] {
-            assert!(OwnerTable::from_json(bad).is_err(), "{bad}");
-        }
+    fn a_route_has_one_owner() {
+        let twice = |a: &str, b: &str| {
+            OwnerTable::from_json(&format!(
+                r#"{{ "version": 1, "groups": [
+                    {{ "name": "a", "step": 1, "owner": "rust", "routes": ["{a}"], "files": [] }},
+                    {{ "name": "b", "step": 1, "owner": "typescript", "routes": ["{b}"], "files": [] }}] }}"#
+            ))
+        };
+        assert!(twice("GET /a", "GET /a").is_err(), "the same route");
+        assert!(twice("GET /a", "ANY /a").is_ok(), "the method decides");
+        assert!(twice("GET /a", "GET /a/*").is_ok(), "the path decides");
+        assert!(
+            OwnerTable::from_json(&table(r#""GET /a", "GET /a""#)).is_err(),
+            "twice in one group"
+        );
+    }
+
+    #[test]
+    fn a_long_row_of_stars_is_no_hard_question() {
+        let t = OwnerTable::from_json(&table(r#""GET /a/*/b/*/c/*.js""#)).expect("a valid table");
+        let path = format!("/a/{0}/b/{0}/c/{0}.js", "x".repeat(10_000));
+        assert_eq!(t.owner_of("GET", &path), Owner::Rust);
+        assert_eq!(
+            t.owner_of("GET", &path[..path.len() - 1]),
+            Owner::Typescript
+        );
     }
 }

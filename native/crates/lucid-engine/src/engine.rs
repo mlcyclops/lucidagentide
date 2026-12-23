@@ -3,34 +3,78 @@
 
 //! Starting the TypeScript engine on a private port, and starting it again when it ends.
 
-use std::convert::Infallible;
 use std::ffi::OsString;
-use std::io::{self, Write as _};
+use std::fmt;
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use lucid_base::port_guard::HealthVerdict;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
-use tokio::sync::watch;
-use tokio::time::{Instant, sleep};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{Instant, sleep, timeout};
 
-use crate::log;
+use crate::health::{self, Asked};
+use crate::log::{self, log};
+use crate::old_engine::OldEngine;
 
 /// Where the TypeScript engine is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum EngineState {
-    /// It listens here.
-    Up(SocketAddr),
+    /// It takes requests.
+    Up(Engine),
     /// It does not run or is still starting, for this reason. Nothing is sent to its port.
     Down(String),
 }
 
-impl EngineState {
-    /// An engine on `port` of this machine.
-    pub fn at(port: u16) -> Self {
-        Self::Up((Ipv4Addr::LOCALHOST, port).into())
+/// An engine that takes requests.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    pub(crate) addr: SocketAddr,
+    /// Asks the supervisor whether the engine still runs. `None` for an engine that somebody else started.
+    asks: Option<mpsc::Sender<oneshot::Sender<()>>>,
+}
+
+impl Engine {
+    /// An engine that somebody else started and looks after.
+    pub fn attached(addr: SocketAddr) -> Self {
+        Self { addr, asks: None }
+    }
+
+    /// An engine this program started, and the end at which its supervisor answers for it.
+    pub fn started(addr: SocketAddr) -> (Self, Lifeline) {
+        let (asks, asked) = mpsc::channel(64);
+        let engine = Self {
+            addr,
+            asks: Some(asks),
+        };
+        (engine, Lifeline(asked))
+    }
+
+    /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent: an engine
+    /// that runs then holds its port, so the connection leads to it.
+    pub(crate) async fn runs(&self) -> bool {
+        let Some(asks) = &self.asks else {
+            return true;
+        };
+        let (yes, answer) = oneshot::channel();
+        // Both fail when the supervisor has let go of this engine.
+        asks.send(yes).await.is_ok() && answer.await.is_ok()
+    }
+}
+
+/// The supervisor's end of the question whether an engine still runs. Dropping it says no, now and later.
+#[derive(Debug)]
+pub struct Lifeline(mpsc::Receiver<oneshot::Sender<()>>);
+
+impl Lifeline {
+    /// The next question. Sending on it means yes, dropping it no. `None` when no request can come any more.
+    pub async fn asked(&mut self) -> Option<oneshot::Sender<()>> {
+        self.0.recv().await
     }
 }
 
@@ -41,8 +85,38 @@ pub struct EngineCommand {
     pub program: OsString,
     /// Its arguments.
     pub args: Vec<OsString>,
-    /// Its private port. `None` lets the engine take a free one (`PORT=0`) and say which.
-    pub port: Option<u16>,
+    /// Its process folder: where the engine is installed. The engine never gets the folder this program happens to
+    /// run in.
+    pub folder: PathBuf,
+}
+
+/// What the engine is told at its start and nobody else is.
+#[derive(Clone)]
+pub struct HandOver {
+    /// The port the engine gives out and accepts in `Host`.
+    pub public_port: u16,
+    /// What the engine answers to a health question.
+    pub nonce: String,
+}
+
+/// Nothing of it is ever printed.
+impl fmt::Debug for HandOver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandOver").finish_non_exhaustive()
+    }
+}
+
+/// Starts `engine` and tells it what only it may know. The one place that does: when this becomes a line on the
+/// engine's standard input, only this function changes.
+///
+/// The tokens (`LUCID_MAIN_TOKEN`, `LUCID_VAULT_MAIN_TOKEN`) are in the environment of this program, which the engine
+/// inherits.
+fn hand_over(mut engine: Command, what: &HandOver) -> io::Result<Child> {
+    engine
+        .env("LUCID_PUBLIC_PORT", what.public_port.to_string())
+        .env("LUCID_ENGINE_NONCE", &what.nonce)
+        .stdin(Stdio::null())
+        .spawn()
 }
 
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
@@ -52,49 +126,50 @@ const RAN_WELL: Duration = Duration::from_secs(60);
 /// How long the engine may take to end when asked, before it is killed.
 #[cfg(unix)]
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long a start waits for the end of an earlier engine on the same data folder. That one ends by itself soon after
+/// the program that started it.
+const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
+/// After this time a start without an end is worth a line in the log.
+const LONG_START: Duration = Duration::from_secs(30);
+/// The longest piece of the engine's output that is passed on at once.
+const PIECE: u64 = 8 * 1024;
+/// How often the engine looks whether this program still runs (`desktop/parent_watch.ts`; 2 s unless told otherwise).
+const PARENT_WATCH_MS: &str = "250";
 
 /// Runs the engine until `stop` resolves, then ends it. When it ends by itself it is started again, after a pause
-/// that doubles from 0.5 s to 10 s. `state` always says where it is, or why it is not there.
+/// that doubles from 0.5 s to 10 s. It never starts one while `old` says that another is in the way. `state` always
+/// says where the engine is, or why it is not there.
 pub async fn supervise(
     command: EngineCommand,
-    public_port: u16,
+    what: HandOver,
+    mut old: impl OldEngine,
     state: watch::Sender<EngineState>,
     stop: impl Future<Output = ()>,
 ) {
     tokio::pin!(stop);
     let mut pause = FIRST_PAUSE;
     loop {
-        let started = Instant::now();
+        let began = Instant::now();
         state.send_replace(EngineState::Down("it is starting".to_owned()));
-        let reason = match start(&command, public_port) {
-            Ok(mut child) => {
+        let waited = tokio::select! {
+            waited = wait_for_old(&mut old, &state) => waited,
+            () = &mut stop => return,
+        };
+        let reason = match waited.map(|()| start(&command, &what)) {
+            Err(reason) => reason,
+            Ok(Err(e)) => format!("it could not be started: {e}"),
+            Ok(Ok(child)) => {
                 log(format_args!("the TypeScript engine starts"));
-                if let Some(port) = command.port {
-                    state.send_replace(EngineState::at(port));
-                }
-                let output = child.stdout.take();
-                tokio::select! {
-                    ended = child.wait() => match ended {
-                        Ok(status) => format!("it ended with {status}"),
-                        Err(e) => {
-                            // Two engines on one data folder would write over each other.
-                            end(child).await;
-                            format!("it could not be watched: {e}")
-                        }
-                    },
-                    never = read_port(output, public_port, &state) => match never {},
-                    () = &mut stop => {
-                        state.send_replace(EngineState::Down("LUCID is closing".to_owned()));
-                        return end(child).await;
-                    }
+                match run(child, &what, &mut old, &state, &mut stop).await {
+                    Some(reason) => reason,
+                    None => return,
                 }
             }
-            Err(e) => format!("it could not be started: {e}"),
         };
-        if started.elapsed() >= RAN_WELL {
+        if began.elapsed() >= RAN_WELL {
             pause = FIRST_PAUSE;
         }
-        let reason = format!("{reason}; it starts again within {} s", pause.as_secs_f32());
+        let reason = format!("{reason}; next try within {} s", pause.as_secs_f32());
         log(format_args!("the TypeScript engine is down: {reason}"));
         state.send_replace(EngineState::Down(reason));
         tokio::select! {
@@ -105,46 +180,165 @@ pub async fn supervise(
     }
 }
 
-fn start(command: &EngineCommand, public_port: u16) -> io::Result<Child> {
-    let mut child = Command::new(&command.program);
-    child
-        .args(&command.args)
-        .env("PORT", command.port.unwrap_or(0).to_string())
-        // The engine gives this port out and accepts it in `Host`, and files its state under it.
-        .env("LUCID_PUBLIC_PORT", public_port.to_string())
-        // The engine ends when this process does.
-        .env("LUCID_MAIN_PID", std::process::id().to_string())
-        .stdin(Stdio::null());
-    if command.port.is_none() {
-        child.stdout(Stdio::piped());
+/// Waits until no other engine is in the way, or gives the reason why it stopped waiting.
+async fn wait_for_old(
+    old: &mut impl OldEngine,
+    state: &watch::Sender<EngineState>,
+) -> Result<(), String> {
+    let began = Instant::now();
+    let mut told = false;
+    while let Some(why) = old.in_the_way().await {
+        if began.elapsed() >= OLD_ENGINE_WAIT {
+            return Err(format!(
+                "it was not started, because {why} after {} s; end that engine or restart the computer",
+                OLD_ENGINE_WAIT.as_secs()
+            ));
+        }
+        if !told {
+            told = true;
+            log(format_args!("waiting: {why}"));
+            state.send_replace(EngineState::Down(format!("it waits, because {why}")));
+        }
+        sleep(Duration::from_millis(100)).await;
     }
-    #[cfg(windows)]
-    child.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    child.spawn()
+    Ok(())
 }
 
-/// Passes the engine's output on and takes its port from the first line that names it (`dev.ts`, after the bind).
-/// Never returns, so that the end of the output is not taken for the end of the engine.
-async fn read_port(
-    output: Option<ChildStdout>,
-    public_port: u16,
+fn start(command: &EngineCommand, what: &HandOver) -> io::Result<Child> {
+    let mut engine = Command::new(&command.program);
+    engine
+        .args(&command.args)
+        .current_dir(&command.folder)
+        // A free one of its choice; it says which.
+        .env("PORT", "0")
+        // The engine ends when this process does.
+        .env("LUCID_MAIN_PID", std::process::id().to_string())
+        .env("LUCID_PARENT_WATCH_MS", PARENT_WATCH_MS)
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    engine.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    hand_over(engine, what)
+}
+
+/// Watches a started engine to its end and gives the reason for it, or `None` when it ended because of `stop`.
+async fn run(
+    mut child: Child,
+    what: &HandOver,
+    old: &mut impl OldEngine,
     state: &watch::Sender<EngineState>,
-) -> Infallible {
-    if let Some(output) = output {
-        let mut output = BufReader::new(output);
-        let mut line = Vec::new();
-        let mut named = false;
-        while matches!(output.read_until(b'\n', &mut line).await, Ok(n) if n > 0) {
-            if !named && let Some(port) = private_port(&line, public_port) {
-                named = true;
-                state.send_replace(EngineState::at(port));
+    stop: &mut (impl Future<Output = ()> + Unpin),
+) -> Option<String> {
+    let (tell_port, port) = oneshot::channel();
+    if let Some(output) = child.stdout.take() {
+        tokio::spawn(pass_output(output, what.public_port, tell_port));
+    }
+    let proven = prove(port, what);
+    tokio::pin!(proven);
+    let mut lifeline: Option<Lifeline> = None;
+    let long_start = sleep(LONG_START);
+    tokio::pin!(long_start);
+    let mut told = false;
+    loop {
+        let proving = lifeline.is_none();
+        let asked = async {
+            match &mut lifeline {
+                Some(lifeline) => lifeline.asked().await,
+                None => std::future::pending().await,
             }
-            // Reading goes on when nobody takes the output; a full pipe would stop the engine.
-            let _ = io::stdout().write_all(&line);
-            line.clear();
+        };
+        let reason = tokio::select! {
+            ended = child.wait() => match ended {
+                Ok(status) => return Some(format!("it ended with {status}")),
+                Err(e) => format!("it could not be watched: {e}"),
+            },
+            () = &mut *stop => {
+                state.send_replace(EngineState::Down("LUCID is closing".to_owned()));
+                // Requests on their way are refused at once and not after the engine's end.
+                drop(lifeline);
+                end(child).await;
+                return None;
+            }
+            port = &mut proven, if proving => match port {
+                Ok(port) => {
+                    if let Err(e) = old.started(port) {
+                        log(format_args!("the engine could not be noted in the data folder: {e}"));
+                    }
+                    let (engine, line) = Engine::started((Ipv4Addr::LOCALHOST, port).into());
+                    lifeline = Some(line);
+                    state.send_replace(EngineState::Up(engine));
+                    continue;
+                }
+                Err(reason) => reason,
+            },
+            () = &mut long_start, if proving && !told => {
+                told = true;
+                log(format_args!(
+                    "the TypeScript engine runs for {} s and has not said on which port",
+                    LONG_START.as_secs()
+                ));
+                continue;
+            }
+            Some(yes) = asked => {
+                // Asked of the system, at this moment.
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = yes.send(());
+                }
+                continue;
+            }
+        };
+        state.send_replace(EngineState::Down(reason.clone()));
+        drop(lifeline);
+        end(child).await;
+        return Some(reason);
+    }
+}
+
+/// The port the engine has named, once whoever listens there has answered with the nonce of this start.
+async fn prove(port: oneshot::Receiver<u16>, what: &HandOver) -> Result<u16, String> {
+    let Ok(port) = port.await else {
+        // Its output has ended without a port. The engine's own end says more.
+        return std::future::pending().await;
+    };
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    loop {
+        let ask = health::ask(addr, what.public_port, &what.nonce);
+        match timeout(Duration::from_secs(5), ask).await {
+            Ok(Asked::Answered(HealthVerdict::Ours)) => return Ok(port),
+            Ok(Asked::Answered(
+                HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
+            )) => {
+                return Err("the program on its port is not the engine that was started".to_owned());
+            }
+            // Busy with its start. When it ends, its supervisor stops asking.
+            _ => sleep(Duration::from_millis(50)).await,
         }
     }
-    std::future::pending().await
+}
+
+/// Passes the engine's output on and tells its port from the first line that names it (`dev.ts`, after the bind).
+/// That line is meant for this program and goes no further.
+async fn pass_output(output: ChildStdout, public_port: u16, tell_port: oneshot::Sender<u16>) {
+    let mut output = BufReader::new(output);
+    let mut tell_port = Some(tell_port);
+    let mut at_start = true;
+    loop {
+        let mut piece = Vec::new();
+        let read = (&mut output)
+            .take(PIECE)
+            .read_until(b'\n', &mut piece)
+            .await;
+        if !matches!(read, Ok(n) if n > 0) {
+            return;
+        }
+        let port = private_port(&piece, public_port).filter(|_| at_start);
+        at_start = piece.ends_with(b"\n");
+        if let Some((port, tell_port)) = port.and_then(|p| Some((p, tell_port.take()?))) {
+            let _ = tell_port.send(port);
+        } else {
+            log::pass_on(piece);
+        }
+    }
 }
 
 /// The port in `[engine] listening on private port N, given out as M`.
@@ -160,14 +354,12 @@ fn private_port(line: &[u8], public_port: u16) -> Option<u16> {
 /// Asks the engine to end, so that it can stop its own child programs, and kills it when it does not.
 async fn end(mut child: Child) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        // std sends no other signal than SIGKILL. The child is not reaped yet, so the pid is still its own.
-        let asked = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status()
-            .await;
-        if asked.is_ok_and(|s| s.success())
-            && tokio::time::timeout(STOP_WAIT, child.wait()).await.is_ok()
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        // The child is not reaped yet, so the number is still its own.
+        let pid = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
+        if pid.is_some_and(|pid| kill_process(pid, Signal::TERM).is_ok())
+            && timeout(STOP_WAIT, child.wait()).await.is_ok()
         {
             return;
         }
@@ -210,5 +402,109 @@ mod tests {
         ] {
             assert_eq!(private_port(line.as_bytes(), 5319), port, "{line}");
         }
+    }
+
+    #[test]
+    fn what_is_handed_over_is_not_printed() {
+        let what = HandOver {
+            public_port: 54321,
+            nonce: "nonce-of-this-start".to_owned(),
+        };
+        assert_eq!(format!("{what:?}"), "HandOver { .. }");
+    }
+
+    /// An earlier engine that is there for `.0` more questions.
+    struct Old(usize);
+
+    impl OldEngine for Old {
+        fn in_the_way(&mut self) -> impl Future<Output = Option<String>> + Send {
+            let left = self.0.checked_sub(1);
+            self.0 = left.unwrap_or(0);
+            std::future::ready(left.map(|_| "an old one still uses the folder".to_owned()))
+        }
+
+        fn started(&mut self, _port: u16) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The reasons `supervise` gives, up to the first one that `last` accepts.
+    async fn reasons(old: Old, last: impl Fn(&str) -> bool) -> Vec<String> {
+        let command = EngineCommand {
+            program: "lucid-no-such-program".into(),
+            args: Vec::new(),
+            folder: std::env::temp_dir(),
+        };
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+        };
+        let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
+        let all = async {
+            let mut all = Vec::new();
+            loop {
+                seen.changed().await.expect("supervise runs");
+                if let EngineState::Down(reason) = &*seen.borrow_and_update() {
+                    all.push(reason.clone());
+                    if last(reason) {
+                        return all;
+                    }
+                }
+            }
+        };
+        let watched = async {
+            tokio::select! {
+                all = all => all,
+                () = supervise(command, what, old, state, std::future::pending()) => unreachable!(),
+            }
+        };
+        timeout(Duration::from_secs(300), watched)
+            .await
+            .expect("the reason comes")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_waits_for_the_end_of_an_old_engine() {
+        let all = reasons(Old(5), |r| r.contains("could not be started")).await;
+        assert!(
+            all.iter()
+                .any(|r| r == "it waits, because an old one still uses the folder"),
+            "{all:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pause_between_starts_grows_to_ten_seconds() {
+        let count = std::cell::Cell::new(0);
+        let all = reasons(Old(0), |r| {
+            count.set(count.get() + usize::from(r.contains("next try")));
+            count.get() == 7
+        })
+        .await;
+        let pauses: Vec<&str> = all
+            .iter()
+            .filter_map(|r| r.split_once("next try within "))
+            .map(|(_, pause)| pause)
+            .collect();
+        assert_eq!(
+            pauses,
+            ["0.5 s", "1 s", "2 s", "4 s", "8 s", "10 s", "10 s"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_engine_that_stays_is_named_and_nothing_starts_beside_it() {
+        let began = Instant::now();
+        let all = reasons(Old(usize::MAX), |r| r.contains("after 10 s")).await;
+        assert!(began.elapsed() >= OLD_ENGINE_WAIT, "it waits first");
+        assert!(
+            !all.iter().any(|r| r.contains("could not be started")),
+            "{all:?}"
+        );
+        assert!(
+            all.last()
+                .is_some_and(|r| r.contains("an old one still uses the folder")),
+            "{all:?}"
+        );
     }
 }

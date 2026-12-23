@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lucid_engine::engine::EngineState;
+use lucid_engine::engine::{Engine, EngineState};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -151,9 +151,29 @@ impl SmallEngine {
         F: Fn(Conn) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("binds");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
+        Self::on(listener.expect("binds"), serve)
+    }
+
+    /// One whose connections hold little that has not been read.
+    pub(crate) fn narrow<F, Fut>(serve: F) -> Self
+    where
+        F: Fn(Conn) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        socket
+            .set_recv_buffer_size(16 * 1024)
+            .expect("a small buffer");
+        socket.bind((Ipv4Addr::LOCALHOST, 0).into()).expect("binds");
+        Self::on(socket.listen(64).expect("listens"), serve)
+    }
+
+    fn on<F, Fut>(listener: TcpListener, serve: F) -> Self
+    where
+        F: Fn(Conn) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
         let addr = listener.local_addr().expect("bound");
         let accepted = Arc::new(AtomicUsize::new(0));
         let (count, open) = watch::channel(0);
@@ -189,6 +209,11 @@ impl SmallEngine {
     }
 }
 
+/// An engine that takes requests and is not watched.
+pub(crate) fn up(addr: SocketAddr) -> EngineState {
+    EngineState::Up(Engine::attached(addr))
+}
+
 /// A front door in this process.
 pub(crate) struct Door {
     pub(crate) addr: SocketAddr,
@@ -213,20 +238,15 @@ pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits
 }
 
 pub(crate) async fn door_to(engine: SocketAddr) -> Door {
-    door(
-        EngineState::Up(engine),
-        OwnerTable::default(),
-        Limits::default(),
-    )
-    .await
+    door(up(engine), OwnerTable::embedded(), Limits::default()).await
 }
 
 /// The repository root.
 pub(crate) fn repo() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("the repository")
+    // Not `canonicalize`: on Windows that gives a form that bun does not take as a folder.
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = here.ancestors().nth(3).expect("three folders up");
+    repo.to_owned()
 }
 
 /// Every `/api/...` path that the engine's sources name as a whole string, without the tests.
@@ -259,4 +279,24 @@ pub(crate) fn api_routes() -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
     walk(&repo().join("desktop"), &mut out);
     out.into_iter().collect()
+}
+
+/// Runs `script` in bun with `input` as JSON on its standard input and gives the JSON it prints.
+pub(crate) fn bun(script: &str, input: &serde_json::Value) -> serde_json::Value {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("bun")
+        .args(["-e", script])
+        .current_dir(repo())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("bun is on PATH");
+    let mut stdin = child.stdin.take().expect("piped");
+    stdin
+        .write_all(input.to_string().as_bytes())
+        .expect("bun reads its input");
+    drop(stdin);
+    let out = child.wait_with_output().expect("bun ends");
+    assert!(out.status.success(), "bun failed: {}", out.status);
+    serde_json::from_slice(&out.stdout).expect("bun prints JSON")
 }

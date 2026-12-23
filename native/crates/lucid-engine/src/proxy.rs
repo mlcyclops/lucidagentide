@@ -10,35 +10,38 @@
 
 use std::error::Error as _;
 use std::io;
-use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use http_body_util::{Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use hyper::{Request, Response, StatusCode, Version, client, server, service};
+use hyper::{Method, Request, Response, StatusCode, Version, client, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, Semaphore, oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::time::{sleep, timeout};
 
-use crate::engine::EngineState;
+use crate::engine::{Engine, EngineState};
 use crate::log;
-use crate::owners::{Owner, OwnerTable};
+use crate::owners::{Owner, OwnerTable, engine_path};
 
-/// How long a request whose client left may still take to reach the engine. A client may send a request and
-/// leave without waiting for the answer, and that request must arrive as it does without the front door.
-const LEAVE_GRACE: Duration = Duration::from_millis(300);
-/// Connections past [`Limits::connections`] that still get an answer saying so. Past these they are closed.
+/// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
+/// leave without waiting for the answer.
+const LATE_WAIT: Duration = Duration::from_secs(30);
+/// Such requests at one time.
+const LATE_REQUESTS: usize = 64;
+/// Connections past [`Limits::connections`] that still get an answer saying so.
 const SPARE_CONNECTIONS: usize = 32;
 /// The header count the engine's server (Bun) reads as well.
 const MAX_HEADERS: usize = 200;
+/// The longest part of a path that goes into the log.
+const LOGGED_PATH: usize = 200;
 
 /// The front door's own limits. None of them bounds how long the engine may take or be silent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub struct Limits {
     /// How long a connection may take to send its next request head, idle time included. Longer than the
     /// engine's 60 s, so that the front door is never the first to give up.
     pub header_wait: Duration,
+    /// How long a new connection may take for its first request head.
+    pub first_head_wait: Duration,
     /// How long connecting to the engine may take.
     pub connect_wait: Duration,
 }
@@ -64,10 +69,39 @@ impl Default for Limits {
             body: 128 * 1024 * 1024,
             header_bytes: 64 * 1024,
             header_wait: Duration::from_secs(75),
+            first_head_wait: Duration::from_secs(10),
             connect_wait: Duration::from_secs(5),
         }
     }
 }
+
+impl Limits {
+    /// The default limits, with no more connections than a program that may open `files` files can serve.
+    #[must_use]
+    pub fn for_files(files: u64) -> Self {
+        let default = Self::default();
+        // Every connection has a second one to the engine.
+        let fit = files.saturating_sub(FILES_BESIDE) / 2;
+        Self {
+            connections: usize::try_from(fit).map_or(default.connections, |n| {
+                n.saturating_sub(SPARE_CONNECTIONS)
+                    .clamp(1, default.connections)
+            }),
+            ..default
+        }
+    }
+
+    /// How many files a program needs that serves this many connections.
+    pub fn files(&self) -> u64 {
+        let connections = u64::try_from(self.connections + SPARE_CONNECTIONS);
+        connections.map_or(u64::MAX, |n| {
+            n.saturating_mul(2).saturating_add(FILES_BESIDE)
+        })
+    }
+}
+
+/// Files for everything but connections: the engine's pipes, the runtime, the data folder.
+const FILES_BESIDE: u64 = 64;
 
 /// The front door for one public port.
 #[derive(Debug)]
@@ -76,6 +110,7 @@ pub struct FrontDoor {
     engine: watch::Receiver<EngineState>,
     owners: OwnerTable,
     limits: Limits,
+    late: Arc<Semaphore>,
 }
 
 impl FrontDoor {
@@ -91,6 +126,7 @@ impl FrontDoor {
             engine,
             owners,
             limits,
+            late: Arc::new(Semaphore::new(LATE_REQUESTS)),
         }
     }
 
@@ -99,16 +135,20 @@ impl FrontDoor {
         let door = Arc::new(self);
         let slots = Arc::new(Semaphore::new(door.limits.connections));
         let spare = Arc::new(Semaphore::new(SPARE_CONNECTIONS));
+        let mut trouble = None;
         loop {
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
                 Err(e) => {
-                    // Out of file handles, or a client gone before it was accepted. Waiting lets handles free up.
-                    log(format_args!("could not accept a connection: {e}"));
+                    // Said once until it changes. Waiting lets files be closed when there are none left.
+                    if trouble.replace(e.kind()) != Some(e.kind()) {
+                        log(format_args!("could not accept a connection: {e}"));
+                    }
                     sleep(Duration::from_millis(50)).await;
                     continue;
                 }
             };
+            trouble = None;
             let (slot, admission) = if let Ok(slot) = Arc::clone(&slots).try_acquire_owned() {
                 (slot, Admission::Served)
             } else if let Ok(slot) = Arc::clone(&spare).try_acquire_owned() {
@@ -119,15 +159,16 @@ impl FrontDoor {
             let door = Arc::clone(&door);
             tokio::spawn(async move {
                 let _slot = slot;
-                if let Err(e) = door.connection(stream, admission).await {
-                    log(format_args!("could not set up a connection: {e}"));
-                }
+                door.connection(stream, admission).await;
             });
         }
     }
 
-    async fn connection(&self, stream: TcpStream, admission: Admission) -> io::Result<()> {
-        stream.set_nodelay(true)?;
+    async fn connection(&self, stream: TcpStream, admission: Admission) {
+        // Only a delay is lost without it.
+        let _ = stream.set_nodelay(true);
+        let stream = Arc::new(stream);
+        let talk = Talk::default();
         let serving = server::conn::http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(self.limits.header_wait)
@@ -136,14 +177,14 @@ impl FrontDoor {
             .preserve_header_case(true)
             .auto_date_header(false)
             .serve_connection(
-                TokioIo::new(stream),
+                TokioIo::new(ClientSide(Arc::clone(&stream))),
                 service::service_fn(|request| {
                     // `start` runs here and not in the future: hyper drops the future unpolled when the client
                     // has already left, and a complete request must reach the engine all the same.
-                    let (method, path) =
-                        (request.method().clone(), request.uri().path().to_owned());
+                    talk.begun.store(true, Ordering::Release);
+                    let label = label(&request);
                     let started = match admission {
-                        Admission::Served => self.start(request),
+                        Admission::Served => self.start(request, &label, &talk),
                         Admission::Full => Err(Refusal::Full),
                     };
                     async move {
@@ -152,59 +193,74 @@ impl FrontDoor {
                             Err(refusal) => Err(refusal),
                         };
                         Ok::<_, std::convert::Infallible>(result.unwrap_or_else(|refusal| {
-                            if refusal.is_logged() {
-                                log(format_args!("{method} {path}: {refusal}"));
-                            }
+                            refusal.log(&label);
                             refusal.response()
                         }))
                     }
                 }),
             );
-        // An error here is the client's side of the connection: it left, or it does not speak HTTP.
-        let _ = serving.await;
-        Ok(())
+        tokio::select! {
+            // An error here is the client's side of the connection: it left, or it does not speak HTTP.
+            _ = serving => {}
+            () = client_left(&stream, &talk) => {}
+            () = nothing_asked(self.limits.first_head_wait, &talk) => {}
+        }
     }
 
     /// Checks a request and sends it on its way.
-    fn start(&self, request: Request<Incoming>) -> Result<Exchange, Refusal> {
+    fn start(
+        &self,
+        request: Request<Incoming>,
+        label: &Arc<str>,
+        talk: &Talk,
+    ) -> Result<Exchange, Refusal> {
         if !is_allowed_request(&shape(&request), self.public_port) {
             return Err(Refusal::Forbidden);
         }
-        // Only `/path?query`. A full URL would name a second host beside the one just checked.
-        if request.uri().authority().is_some() || !request.uri().path().starts_with('/') {
+        // Only `/path?query`. A full URL would name a second host beside the one just checked, and CONNECT asks for
+        // a tunnel.
+        if request.uri().authority().is_some()
+            || !request.uri().path().starts_with('/')
+            || request.method() == Method::CONNECT
+        {
             return Err(Refusal::Target);
         }
         if request.body().size_hint().lower() > self.limits.body {
             return Err(Refusal::TooLarge(self.limits.body));
         }
-        match self.owners.owner_of(request.uri().path()) {
+        let target = request.uri().path_and_query().map_or("/", |t| t.as_str());
+        let path = engine_path(target).ok_or(Refusal::Target)?;
+        match self.owners.owner_of(request.method().as_str(), &path) {
             Owner::Typescript => {}
             Owner::Rust => return Err(Refusal::NotServed),
         }
         let engine = match &*self.engine.borrow() {
-            EngineState::Up(engine) => *engine,
+            EngineState::Up(engine) => engine.clone(),
             EngineState::Down(reason) => return Err(Refusal::EngineDown(reason.clone())),
         };
 
         let (mut parts, body) = request.into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
+        let sent = Arc::new(Sent::new(&body));
+        *talk.request.lock().expect("lock poisoned") = Some(Arc::clone(&sent));
         let body = Upload {
             body: Limited::new(
                 body,
                 usize::try_from(self.limits.body).unwrap_or(usize::MAX),
             ),
-            sent: Arc::new(Sent::default()),
+            sent,
         };
         let (reply, answer) = oneshot::channel();
         let (line, left) = oneshot::channel();
-        tokio::spawn(deliver(
+        let delivery = Delivery {
             engine,
-            self.limits,
-            Request::from_parts(parts, body),
-            reply,
-            left,
-        ));
+            connect_wait: self.limits.connect_wait,
+            body_limit: self.limits.body,
+            label: Arc::clone(label),
+            late: Arc::clone(&self.late),
+        };
+        tokio::spawn(delivery.run(Request::from_parts(parts, body), reply, left));
         Ok(Exchange { answer, line })
     }
 }
@@ -225,8 +281,6 @@ impl Exchange {
             .into_parts();
         parts.version = Version::HTTP_11;
         drop_connection_headers(&mut parts.headers);
-        // hyper frames the reply again for this client, which may speak HTTP/1.0.
-        parts.headers.remove(header::TRANSFER_ENCODING);
         Ok(Response::from_parts(
             parts,
             Either::Right(Passed {
@@ -272,22 +326,25 @@ enum Refusal {
 impl Refusal {
     /// The engine being down is logged once, by its supervisor. Refused and departed clients can come in any
     /// number.
-    fn is_logged(&self) -> bool {
-        !matches!(
+    fn log(&self, label: &str) {
+        if !matches!(
             self,
             Self::Forbidden | Self::EngineDown(_) | Self::ClientLeft
-        )
+        ) {
+            log(format_args!("{label}: {self}"));
+        }
     }
 
     fn response(&self) -> Response<Reply> {
         let (status, code) = match self {
             // Word for word what the engine answers.
             Self::Forbidden => {
-                return reply(
+                let text = "forbidden".to_owned();
+                return closing(reply(
                     StatusCode::FORBIDDEN,
                     "text/plain;charset=utf-8",
-                    "forbidden".to_owned(),
-                );
+                    text,
+                ));
             }
             Self::Full => (StatusCode::SERVICE_UNAVAILABLE, "too_many_connections"),
             Self::Target => (StatusCode::BAD_REQUEST, "bad_target"),
@@ -301,14 +358,21 @@ impl Refusal {
         };
         // The engine's error shape, with a `code` a program can read.
         let error = serde_json::json!({ "ok": false, "error": self.to_string(), "code": code });
-        let mut response = reply(status, "application/json", error.to_string());
-        if matches!(self, Self::Full) {
+        let response = reply(status, "application/json", error.to_string());
+        if matches!(self, Self::Full | Self::Target) {
+            closing(response)
+        } else {
             response
-                .headers_mut()
-                .insert(header::CONNECTION, HeaderValue::from_static("close"));
         }
-        response
     }
+}
+
+/// The last answer on its connection.
+fn closing(mut response: Response<Reply>) -> Response<Reply> {
+    response
+        .headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    response
 }
 
 fn reply(status: StatusCode, content_type: &'static str, body: String) -> Response<Reply> {
@@ -340,20 +404,10 @@ fn shape<B>(request: &Request<B>) -> ReqShape {
     }
 }
 
-/// Removes the headers that speak about one connection only. `Transfer-Encoding` stays: it says how the body
-/// that follows is written, and hyper reads it for that.
+/// Removes the headers that speak about one connection only. `Transfer-Encoding` stays: it says how the body that
+/// follows is written, and hyper reads it for that. Other headers that `Connection` names stay as well: what the guard
+/// has read is what the engine gets.
 fn drop_connection_headers(headers: &mut HeaderMap) {
-    let named: Vec<HeaderName> = headers
-        .get_all(header::CONNECTION)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .filter_map(|name| name.trim().parse().ok())
-        .filter(|name| name != header::TRANSFER_ENCODING && name != header::CONTENT_LENGTH)
-        .collect();
-    for name in named {
-        headers.remove(name);
-    }
     for name in [
         "connection",
         "keep-alive",
@@ -367,30 +421,186 @@ fn drop_connection_headers(headers: &mut HeaderMap) {
     }
 }
 
-/// Brings one request to the engine and its reply back. `left` resolves when nobody waits for the reply or reads
-/// it any more; the connection is then closed, after the request itself has gone out.
-async fn deliver(
-    engine: SocketAddr,
-    limits: Limits,
-    request: Request<Upload>,
-    reply: oneshot::Sender<Result<Response<Incoming>, Refusal>>,
-    left: oneshot::Receiver<()>,
-) {
-    let sent = Arc::clone(&request.body().sent);
-    let exchange = async {
-        let stream = match timeout(limits.connect_wait, TcpStream::connect(engine)).await {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(e)) => return drop(reply.send(Err(Refusal::Unreachable(e.to_string())))),
-            Err(_) => {
-                let late = format!(
-                    "no connection within {} s",
-                    limits.connect_wait.as_secs_f32()
-                );
-                return drop(reply.send(Err(Refusal::Unreachable(late))));
+/// Method and path for the log, without the query and at a sensible length.
+fn label<B>(request: &Request<B>) -> Arc<str> {
+    let path = request.uri().path();
+    let end = path.floor_char_boundary(LOGGED_PATH);
+    let more = if end < path.len() { "..." } else { "" };
+    format!("{} {}{more}", request.method(), &path[..end]).into()
+}
+
+/// What the watchers of a client's connection know about its requests.
+#[derive(Debug, Default)]
+struct Talk {
+    begun: AtomicBool,
+    /// The latest one that was passed on.
+    request: Mutex<Option<Arc<Sent>>>,
+}
+
+/// Resolves when a connection has brought no request within `wait`.
+async fn nothing_asked(wait: Duration, talk: &Talk) {
+    sleep(wait).await;
+    if talk.begun.load(Ordering::Acquire) {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Resolves when the client has closed its side and its request has been read to the end. hyper sees that itself unless
+/// the client has sent more than the one request; it then holds the rest and does not look any further. A client that
+/// closes only its sending half counts as gone, for hyper and for the engine as well.
+async fn client_left(stream: &TcpStream, talk: &Talk) {
+    loop {
+        match stream.peek(&mut [0]).await {
+            // Unread bytes. The end may lie behind them.
+            Ok(n) if n > 0 => {
+                let ready = stream.ready(Interest::READABLE).await;
+                if ready.is_ok_and(Ready::is_read_closed) {
+                    break;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            _ => break,
+        }
+    }
+    let read = || {
+        let request = talk.request.lock().expect("lock poisoned");
+        request
+            .as_ref()
+            .is_some_and(|r| r.body_read.load(Ordering::Acquire))
+    };
+    while !read() {
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The client's connection, shared with the one who watches for its end.
+#[derive(Debug)]
+struct ClientSide(Arc<TcpStream>);
+
+impl ClientSide {
+    fn poll_send(
+        &self,
+        cx: &mut Context<'_>,
+        send: impl Fn(&TcpStream) -> io::Result<usize>,
+    ) -> Poll<io::Result<usize>> {
+        loop {
+            ready!(self.0.poll_write_ready(cx))?;
+            match send(&self.0) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                done => return Poll::Ready(done),
+            }
+        }
+    }
+}
+
+impl AsyncRead for ClientSide {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        loop {
+            ready!(self.0.poll_read_ready(cx))?;
+            match self.0.try_read_buf(buf) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                done => return Poll::Ready(done.map(drop)),
+            }
+        }
+    }
+}
+
+impl AsyncWrite for ClientSide {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.poll_send(cx, |s| s.try_write(buf))
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.poll_send(cx, |s| s.try_write_vectored(bufs))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        true
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    /// The connection is closed when it is dropped, which follows at once.
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+type Answer = Result<Response<Incoming>, Refusal>;
+
+/// Bringing one request to the engine and its reply back.
+struct Delivery {
+    engine: Engine,
+    connect_wait: Duration,
+    body_limit: u64,
+    label: Arc<str>,
+    late: Arc<Semaphore>,
+}
+
+impl Delivery {
+    /// `left` resolves when nobody waits for the reply or reads it any more. The connection is then closed, once the
+    /// request itself has gone out.
+    async fn run(
+        self,
+        request: Request<Upload>,
+        reply: oneshot::Sender<Answer>,
+        left: oneshot::Receiver<()>,
+    ) {
+        let sent = Arc::clone(&request.body().sent);
+        let exchange = self.exchange(request, reply);
+        tokio::pin!(exchange);
+        tokio::select! {
+            () = &mut exchange => return,
+            _ = left => {}
+        }
+        let mut whole = sent.whole.subscribe();
+        if *whole.borrow_and_update() {
+            return;
+        }
+        // An upload that broke off ends the exchange by itself.
+        let rest = async {
+            tokio::select! {
+                () = &mut exchange => {}
+                _ = whole.wait_for(|w| *w) => {}
             }
         };
-        // Only a delay is lost without it.
-        let _ = stream.set_nodelay(true);
+        let in_time = match self.late.try_acquire() {
+            Ok(_place) => timeout(LATE_WAIT, rest).await.is_ok(),
+            Err(_) => false,
+        };
+        if !in_time {
+            log(format_args!(
+                "{}: given up, the client has left and the engine did not take the request",
+                self.label
+            ));
+        }
+    }
+
+    async fn exchange(&self, request: Request<Upload>, reply: oneshot::Sender<Answer>) {
+        let answer = |answer: Answer| {
+            // The receiver is gone when the client is. What went wrong is then told to the log only.
+            if let Err(Err(refusal)) = reply.send(answer) {
+                refusal.log(&self.label);
+            }
+        };
+        let stream = match self.connect().await {
+            Ok(stream) => stream,
+            Err(refusal) => return answer(Err(refusal)),
+        };
         let wire = TokioIo::new(Wire {
             stream,
             sent: Arc::clone(&request.body().sent),
@@ -400,22 +610,30 @@ async fn deliver(
             .handshake(wire);
         let (mut sender, connection) = match handshake.await {
             Ok(both) => both,
-            Err(e) => return drop(reply.send(Err(Refusal::Unreachable(e.to_string())))),
+            Err(e) => return answer(Err(Refusal::Unreachable(e.to_string()))),
         };
         let ask = async move {
-            let answer = sender.send_request(request).await;
-            // The receiver is gone when the client is; `left` says so as well.
-            let _ = reply.send(answer.map_err(|e| broken(&e, limits.body)));
+            let got = sender.send_request(request).await;
+            answer(got.map_err(|e| broken(&e, self.body_limit)));
         };
         // The connection runs until the reply has been read to its end. Its errors reach the reply's body.
         let _ = tokio::join!(ask, connection);
-    };
-    tokio::select! {
-        () = exchange => {}
-        () = async {
-            let _ = left.await;
-            let _ = timeout(LEAVE_GRACE, sent.whole.notified()).await;
-        } => {}
+    }
+
+    async fn connect(&self) -> Result<TcpStream, Refusal> {
+        let stream = timeout(self.connect_wait, TcpStream::connect(self.engine.addr))
+            .await
+            .map_err(|_| {
+                let wait = self.connect_wait.as_secs_f32();
+                Refusal::Unreachable(format!("no connection within {wait} s"))
+            })?
+            .map_err(|e| Refusal::Unreachable(e.to_string()))?;
+        if !self.engine.runs().await {
+            return Err(Refusal::EngineDown("it has just ended".to_owned()));
+        }
+        // Only a delay is lost without it.
+        let _ = stream.set_nodelay(true);
+        Ok(stream)
     }
 }
 
@@ -434,11 +652,22 @@ fn broken(e: &hyper::Error, limit: u64) -> Refusal {
     Refusal::Broken(e.to_string())
 }
 
-/// Whether a request has gone out whole.
-#[derive(Debug, Default)]
+/// How far a request has come.
+#[derive(Debug)]
 struct Sent {
-    body_ended: AtomicBool,
-    whole: Notify,
+    /// Its body has been read from the client to the end.
+    body_read: AtomicBool,
+    /// It has gone out whole.
+    whole: watch::Sender<bool>,
+}
+
+impl Sent {
+    fn new(body: &Incoming) -> Self {
+        Self {
+            body_read: AtomicBool::new(body.is_end_stream()),
+            whole: watch::Sender::new(false),
+        }
+    }
 }
 
 /// A request body on its way to the engine.
@@ -451,7 +680,7 @@ struct Upload {
 impl Upload {
     fn note_end(&self) {
         if self.body.is_end_stream() {
-            self.sent.body_ended.store(true, Ordering::Release);
+            self.sent.body_read.store(true, Ordering::Release);
         }
     }
 }
@@ -468,7 +697,7 @@ impl Body for Upload {
     ) -> Poll<Option<Result<Frame<Bytes>, AnyError>>> {
         let frame = ready!(Pin::new(&mut self.body).poll_frame(cx));
         if frame.is_none() {
-            self.sent.body_ended.store(true, Ordering::Release);
+            self.sent.body_read.store(true, Ordering::Release);
         }
         self.note_end();
         Poll::Ready(frame)
@@ -526,8 +755,8 @@ impl AsyncWrite for Wire {
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(Pin::new(&mut self.stream).poll_flush(cx))?;
         // hyper flushes the socket once its own buffer is empty.
-        if self.sent.body_ended.load(Ordering::Acquire) {
-            self.sent.whole.notify_one();
+        if self.sent.body_read.load(Ordering::Acquire) {
+            self.sent.whole.send_replace(true);
         }
         Poll::Ready(Ok(()))
     }

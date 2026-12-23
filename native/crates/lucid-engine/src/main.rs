@@ -1,95 +1,111 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `lucid-engine --port N [--engine-port N] [--owners FILE] [-- PROGRAM ARGS...]`
+//! `lucid-engine-rs --port N --engine-folder DIR -- PROGRAM ARGS...`
 //!
-//! Listens on 127.0.0.1:N and passes every request to the TypeScript engine. With a PROGRAM it starts that
-//! engine itself, on `--engine-port` or on a free port of its choice, and keeps it running. Without one it expects an engine
-//! that runs already on `--engine-port`.
+//! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a private port, keeps it running and passes every
+//! request on to it. DIR is where the engine is installed and becomes its process folder. `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody
+//! else started.
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::{self, Write as _};
+use std::io;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lucid_engine::engine::{EngineCommand, EngineState, supervise};
+use lucid_engine::engine::{Engine, EngineCommand, EngineState, HandOver, supervise};
+use lucid_engine::log::{self, log};
+use lucid_engine::old_engine::{LastEngine, data_folder};
 use lucid_engine::owners::OwnerTable;
+use lucid_engine::parent;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 /// The exit code the app reads as "the port is taken" (`ENGINE_EXIT_PORT_BUSY`, `desktop/engine_boot.ts`).
 const EXIT_PORT_BUSY: u8 = 48;
-const USAGE: &str =
-    "usage: lucid-engine --port N [--engine-port N] [--owners FILE] [-- PROGRAM ARGS...]";
+const USAGE: &str = "usage: lucid-engine-rs --port N (--engine-folder DIR -- PROGRAM ARGS... | --attach PORT), \
+                     DIR and a PROGRAM with a folder in it as full paths";
 
 #[derive(Debug)]
-struct Args {
-    port: u16,
-    owners: OwnerTable,
-    engine: Engine,
+enum Target {
+    Attach(u16),
+    Start(EngineCommand),
 }
 
-#[derive(Debug)]
-enum Engine {
-    Running(u16),
-    Started(EngineCommand),
-}
-
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, Box<dyn Error>> {
-    let (mut port, mut engine_port, mut owners) = (None, None, OwnerTable::default());
-    let mut command = None;
+fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(u16, Target)> {
+    let (mut port, mut folder, mut attach, mut program) = (None, None, None, None);
+    let number = |v: &OsString| v.to_str()?.parse::<u16>().ok().filter(|p| *p > 0);
     while let Some(flag) = args.next() {
-        if flag == "--" {
-            command = Some((args.next().ok_or(USAGE)?, args.by_ref().collect()));
-            break;
-        }
-        let value = args.next().ok_or(USAGE)?;
-        let number = || {
-            value
-                .to_str()
-                .and_then(|v| v.parse::<u16>().ok())
-                .filter(|p| *p > 0)
-        };
-        match flag.to_str() {
-            Some("--port") => port = Some(number().ok_or(USAGE)?),
-            Some("--engine-port") => engine_port = Some(number().ok_or(USAGE)?),
-            Some("--owners") => {
-                let read = |e: &dyn Error| format!("the owner table cannot be read: {e}");
-                let text = std::fs::read_to_string(&value).map_err(|e| read(&e))?;
-                owners = OwnerTable::from_json(&text).map_err(|e| read(&e))?;
+        let value = args.next()?;
+        match flag.to_str()? {
+            "--port" => port = Some(number(&value)?),
+            "--attach" => attach = Some(number(&value)?),
+            "--engine-folder" => folder = Some(PathBuf::from(value)),
+            "--" => {
+                program = Some(value);
+                break;
             }
-            _ => return Err(USAGE.into()),
+            _ => return None,
         }
     }
-    let engine = match (command, engine_port) {
-        (Some((program, args)), port) => Engine::Started(EngineCommand {
-            program,
-            args,
-            port,
-        }),
-        (None, Some(port)) => Engine::Running(port),
-        (None, None) => return Err(USAGE.into()),
+    let target = match (attach, folder, program) {
+        (Some(port), None, None) => Target::Attach(port),
+        (None, Some(folder), Some(program)) => {
+            // A relative path would mean one thing here and another in the engine's folder.
+            let path = Path::new(&program);
+            if !folder.is_absolute() || !(path.is_absolute() || path.components().count() == 1) {
+                return None;
+            }
+            Target::Start(EngineCommand {
+                program,
+                args: args.collect(),
+                folder,
+            })
+        }
+        _ => return None,
     };
-    let port = port.ok_or(USAGE)?;
-    Ok(Args {
-        port,
-        owners,
-        engine,
-    })
+    Some((port?, target))
 }
 
-#[tokio::main(worker_threads = 2)]
-async fn main() -> ExitCode {
-    let (code, error) = match run().await {
-        Ok(()) => return ExitCode::SUCCESS,
-        Err(e) if is_port_busy(&*e) => (EXIT_PORT_BUSY, e),
-        Err(e) => (1, e),
+fn main() -> ExitCode {
+    let limits = limits();
+    let code = match serve(limits) {
+        Ok(()) => 0,
+        Err(e) => {
+            log(format_args!("cannot start: {e}"));
+            if is_port_busy(&*e) { EXIT_PORT_BUSY } else { 1 }
+        }
     };
-    // Nothing is left to tell it to when stderr is closed.
-    let _ = writeln!(io::stderr(), "[front-door] cannot start: {error}");
+    log::finish();
     ExitCode::from(code)
+}
+
+/// The limits this process can keep, with its limit on open files raised to what they need.
+#[cfg(unix)]
+fn limits() -> Limits {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+
+    let need = Limits::default().files();
+    let mut files = getrlimit(Resource::Nofile);
+    // `None` is no limit.
+    if files.current.is_some_and(|n| n < need) {
+        let before = files.current;
+        files.current = Some(files.maximum.map_or(need, |most| most.min(need)));
+        if setrlimit(Resource::Nofile, files).is_err() {
+            files.current = before;
+        }
+    }
+    files
+        .current
+        .map_or_else(Limits::default, Limits::for_files)
+}
+
+/// The limits this process can keep. Windows sets none on open files.
+#[cfg(windows)]
+fn limits() -> Limits {
+    Limits::default()
 }
 
 fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
@@ -97,41 +113,67 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
-    let args = parse(std::env::args_os().skip(1))?;
+#[tokio::main(worker_threads = 2)]
+async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
+    let (port, target) = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
     // Before the engine starts: without the public port there is nothing to start it for.
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
-    let stop = stop_signal()?;
-    let (state, engine) = watch::channel(EngineState::Down("it has not started yet".to_owned()));
-    let door = FrontDoor::new(args.port, engine, args.owners, Limits::default());
-    let engine = async {
-        match args.engine {
-            Engine::Running(port) => {
-                state.send_replace(EngineState::at(port));
-                stop.await;
-            }
-            Engine::Started(command) => supervise(command, args.port, state, stop).await,
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let told = stop_signal()?;
+    let stop = async {
+        tokio::select! {
+            () = told => {}
+            () = parent::ended(parent::from_env()) => {}
         }
     };
-    tokio::select! {
-        () = door.serve(listener) => {}
-        () = engine => {}
+    let (state, engine) = watch::channel(EngineState::Down("it has not started yet".to_owned()));
+    let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
+    // A task of its own: nothing the supervisor does may hold up a request.
+    tokio::spawn(door.serve(listener));
+    match target {
+        Target::Attach(engine) => {
+            let engine = Engine::attached((Ipv4Addr::LOCALHOST, engine).into());
+            state.send_replace(EngineState::Up(engine));
+            stop.await;
+        }
+        Target::Start(command) => {
+            let folder = data_folder().ok_or("there is no home folder")?;
+            let nonce = nonce()?;
+            let old = LastEngine::new(&folder, port, &nonce);
+            let what = HandOver {
+                public_port: port,
+                nonce,
+            };
+            supervise(command, what, old, state, stop).await;
+        }
     }
     Ok(())
+}
+
+/// The nonce the app gave this program, which it expects from the engine too, or a new one.
+fn nonce() -> Result<String, Box<dyn Error>> {
+    if let Some(given) = std::env::var_os("LUCID_ENGINE_NONCE").filter(|n| !n.is_empty()) {
+        return Ok(given
+            .into_string()
+            .map_err(|_| "LUCID_ENGINE_NONCE is not text")?);
+    }
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 /// Resolves when the program is told to end.
 #[cfg(unix)]
 fn stop_signal() -> io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
-    let (mut term, mut int) = (
-        signal(SignalKind::terminate())?,
-        signal(SignalKind::interrupt())?,
-    );
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    // The terminal it was started in has closed.
+    let mut hup = signal(SignalKind::hangup())?;
     Ok(async move {
         tokio::select! {
             _ = term.recv() => {}
             _ = int.recv() => {}
+            _ = hup.recv() => {}
         }
     })
 }

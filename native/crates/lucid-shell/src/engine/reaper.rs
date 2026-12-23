@@ -107,7 +107,8 @@ pub const START_TOLERANCE_MS: f64 = 5000.0;
 pub fn role_of(name: &str) -> &'static str {
     let lower = name.to_lowercase();
     let n = lower.strip_suffix(".exe").unwrap_or(&lower);
-    if n == "lucid-engine" {
+    // `lucid-engine-rs` is the program in front of the TypeScript engine (the crate `lucid-engine`).
+    if n == "lucid-engine" || n == "lucid-engine-rs" {
         return "engine";
     }
     if n == "omp" || n == "bun" {
@@ -732,6 +733,13 @@ pub(crate) mod tests {
                 c["name"]
             );
         }
+    }
+
+    #[test]
+    fn the_program_in_front_of_the_engine_is_an_engine_too() {
+        assert_eq!(role_of("lucid-engine-rs"), "engine");
+        assert_eq!(role_of("lucid-engine-rs.exe"), "engine");
+        assert_eq!(role_of("lucid-engine-rs2"), "helper");
     }
 
     #[test]

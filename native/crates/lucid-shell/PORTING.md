@@ -120,6 +120,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
+- `orphan::engine_name`, the command match beside it and `reaper::role_of` also know `lucid-engine-rs`, the program in
+  front of the TypeScript engine (crate `lucid-engine`). It holds the port clients know.
 - `process_list_spec` adds `TZ=UTC0` to the `ps` env. TS reads `lstart` as local time through `Date`; std Rust has
   no zone database, so ps prints UTC and Rust reads UTC: the same epoch ms.
 - Health polls are bounded at 3s per GET inside `wait_for_server` (TS `fetch` there has no timeout).

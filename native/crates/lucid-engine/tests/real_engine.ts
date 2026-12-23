@@ -6,7 +6,7 @@
 // in desktop/, and an engine that reads LUCID_PUBLIC_PORT:
 //
 //   cargo build -p lucid-engine            (in native/)
-//   bun native/crates/lucid-engine/tests/real_engine.ts <path to the lucid-engine binary>
+//   bun native/crates/lucid-engine/tests/real_engine.ts <path to lucid-engine-rs>
 //
 // "Direct" below is the same request on the engine's private port. LUCID_HOLDER_BIN adds the held lane.
 
@@ -18,7 +18,7 @@ import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fak
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 const BINARY = process.argv[2];
-if (!BINARY) throw new Error("usage: bun real_engine.ts <lucid-engine binary>");
+if (!BINARY) throw new Error("usage: bun real_engine.ts <lucid-engine-rs>");
 const UI = "ui".padEnd(64, "0");
 
 function check(what: string, ok: unknown, detail: unknown = ""): void {
@@ -53,7 +53,7 @@ const [data, home, ws, bin] = ["data", "home", "ws", "bin"].map((d) => { const p
 const settings = join(data, "gui.json");
 writeFileSync(settings, JSON.stringify({ workspace: ws }));
 const omp = buildFakeOmp(join(root, "shim"), REPO, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify(process.env));`);
-// A bwrap that never works: the agent runs uncontained, so that it sees this checkout and bun.
+// A stand-in for bwrap: the fake agent needs this checkout and bun.
 writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
@@ -70,12 +70,14 @@ await new Promise((done) => probe.close(done));
 
 let out = "";
 let err = "";
-const door = Bun.spawn([BINARY, "--port", String(pub), "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+/** A front door, started from another folder than the engine's. */
+const start = () => Bun.spawn([BINARY, "--port", String(pub), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
-void drain(door.stdout, (t) => { out += t; });
-void drain(door.stderr, (t) => { err += t; });
-/** The private port of the engine that started last. */
-const privatePort = (): number => Number([...out.matchAll(/listening on private port (\d+), given out as/g)].at(-1)?.[1]);
+const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
+listen();
+/** The private port of the engine that started last, from the front door's note in the data folder. */
+const privatePort = (): number => { try { return JSON.parse(readFileSync(join(data, "lucid-front-door.json"), "utf8")).port; } catch { return 0; } };
 
 const base = `http://127.0.0.1:${pub}`;
 const json = { "x-lucid-token": UI, "content-type": "application/json" };
@@ -134,7 +136,7 @@ try {
     if (a.toLowerCase() !== b.toLowerCase() || (status !== null && !a.startsWith(`HTTP/1.1 ${status} `))) throw new Error(`FAIL: ${request}\n${a.slice(0, 400)}\n---\n${b.slice(0, 400)}`);
     asked++;
   };
-  // These two decide for themselves who may ask.
+  // Two routes are not part of this comparison.
   const guarded = [...routes].filter((r) => r !== "/api/health" && r !== "/api/secret/request" && !r.endsWith("/"));
   for (const r of guarded) for (const method of ["GET", "POST"]) {
     await same(message(method, r, ""), 403);
@@ -194,21 +196,39 @@ try {
     const engine = Number(Bun.spawnSync(["pgrep", "-P", String(door.pid), "-f", "dev.ts"]).stdout.toString().trim());
     process.kill(engine, "SIGKILL"); // our own engine, found as the child of our own front door
     const down = await until("the error", async () => { const r = await fetch(base + "/api/health"); return r.status === 503 ? r.text() : null; });
-    check(`meanwhile: ${down}`, down.includes("it ended with"));
+    check(`meanwhile: ${down}`, down.includes("it ended with") || down.includes("it is starting"));
     await until("the next engine", async () => (await fetch(base + "/api/health")).ok);
     check("the next engine has another port", privatePort() !== first);
     check("its signed call back holds after the restart", (await ask("[drain] two")).includes("(engine callback: 200)"));
     await api("/api/fleet/stop", { laneId: id });
   }
 
-  console.log("\nthe end");
+  console.log("\na killed front door, and the next one at once");
   const last = privatePort();
   door.kill("SIGKILL");
   await door.exited;
   const killed = Date.now();
-  await until("the engine to end by itself", async () => !(await open(last)));
-  check(`the engine ends ${Date.now() - killed} ms after a killed front door`, true);
-  check("no token in the front door's own log", !err.split("\n").filter((l) => l.startsWith("[front-door]")).join("\n").match(new RegExp(`${UI}|${AGENT}|${controller}|\\?`)));
+  door = start();
+  listen();
+  let oldEnd = 0;
+  let waited = "";
+  await until("the next engine", async () => {
+    if (!oldEnd && !(await open(last))) oldEnd = Date.now() - killed;
+    const r = await fetch(base + "/api/health").catch(() => null);
+    if (r?.status === 503) { const e = await r.text(); if (e.includes("an earlier LUCID engine")) waited = e; }
+    return r?.ok;
+  });
+  check(`the old engine ended after ${oldEnd} ms`, oldEnd > 0 && oldEnd < 5_000);
+  check(`the next one waited for it: ${waited}`, waited);
+  check("and runs on another port", privatePort() !== last && !(await open(last)));
+
+  console.log("\nan orderly end");
+  const next = privatePort();
+  door.kill("SIGTERM");
+  check("it ends well", (await door.exited) === 0);
+  check("with its engine", !(await open(next)));
+  const own = err.split("\n").filter((l) => l.startsWith("[front-door]")).join("\n");
+  check("no token, no query and no public port in the front door's own log", own && ![UI, AGENT, controller, "?", String(pub)].some((x) => own.includes(x)), own);
   console.log("\nall passed");
 } catch (e) {
   console.error(out.slice(-2000), err.slice(-3000));

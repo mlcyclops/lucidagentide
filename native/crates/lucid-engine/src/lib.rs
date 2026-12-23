@@ -4,23 +4,26 @@
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a private port. It owns no route yet and passes every request on.
 //!
-//! [`owners`] says which engine answers a path, [`proxy`] passes requests on, and [`engine`] starts the
-//! TypeScript engine and starts it again when it ends.
+//! [`owners`] says which engine answers a request, [`proxy`] passes requests on, and [`engine`] starts the
+//! TypeScript engine and starts it again when it ends. [`old_engine`] keeps two engines off one data folder, and
+//! [`parent`] ends this program with the one that started it.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection of its own. Nothing is retried.
 //! - Method, path, query, headers and both bodies stay as sent. Only the headers that describe one
 //!   connection (`Connection` and its kind) are left out.
 //! - It sets no limit on how long the engine may be silent. The limits it does set are in [`proxy::Limits`].
-//! - Its log names the method and the path. Never a query, a header or a body.
+//! - A request goes only to the engine this program started and that still runs, unless it was told to attach to
+//!   another one.
+//! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
+//!   its start.
 
 pub mod engine;
+mod health;
+pub mod log;
+pub mod old_engine;
 pub mod owners;
+pub mod parent;
 pub mod proxy;
 
-/// One line on stderr, which the program that started the front door collects.
-fn log(line: std::fmt::Arguments<'_>) {
-    use std::io::Write as _;
-    // A closed stderr must not end the front door.
-    let _ = writeln!(std::io::stderr().lock(), "[front-door] {line}");
-}
+use log::log;

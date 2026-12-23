@@ -8,8 +8,8 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Conn, SmallEngine, api_routes, door, door_to, header, soon, status};
-use lucid_engine::engine::EngineState;
+use common::{Conn, SmallEngine, api_routes, door, door_to, header, soon, status, up};
+use lucid_engine::engine::{Engine, EngineState};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -77,17 +77,24 @@ async fn only_connection_headers_are_left_out() {
     let mut client = Conn::open(door.addr).await;
     let (_, reply, _) = client
         .ask(format!(
-            "GET /a HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive, X-Mine\r\nX-Mine: 1\r\nUpgrade: websocket\r\nX-Kept: 1\r\n\r\n",
+            "GET /a HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive, x-lucid-token, Origin\r\nx-lucid-token: 1\r\nOrigin: http://a\r\nUpgrade: websocket\r\nExpect: 100-continue\r\nTE: trailers\r\n\r\n",
             door.host
         ))
         .await;
     let (head, _) = got.recv().await.expect("a request");
+    // What the guard has read stays, also when `Connection` names it. The order of different headers means nothing.
+    let mut lines: Vec<&str> = head.lines().collect();
+    lines.sort_unstable();
+    let host = format!("Host: {}", door.host);
     assert_eq!(
-        head,
-        format!(
-            "GET /a HTTP/1.1\r\nHost: {}\r\nX-Kept: 1\r\n\r\n",
-            door.host
-        )
+        lines,
+        [
+            "",
+            "GET /a HTTP/1.1",
+            &host,
+            "Origin: http://a",
+            "x-lucid-token: 1"
+        ]
     );
     assert_eq!(reply, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
 }
@@ -145,11 +152,46 @@ async fn a_client_connection_serves_many_requests_and_an_old_client_is_served() 
                 .starts_with(&format!("GET /{i} "))
         );
     }
+    // HTTP/1.0 on the client's side only.
     let mut old = Conn::open(door.addr).await;
     old.send(format!("GET /old HTTP/1.0\r\nHost: {}\r\n\r\n", door.host))
         .await;
     let all = String::from_utf8(soon("the end", old.rest_of_it()).await).expect("ASCII");
-    assert!(all.starts_with("HTTP/1.") && all.ends_with("ok"), "{all}");
+    assert!(
+        all.starts_with("HTTP/1.") && all.ends_with("\r\n\r\nok"),
+        "{all}"
+    );
+    let (head, _) = got.recv().await.expect("a request");
+    assert!(head.starts_with("GET /old HTTP/1.1\r\n"), "{head}");
+}
+
+#[tokio::test]
+async fn an_old_client_gets_a_reply_without_chunks() {
+    let (engine, _got) =
+        recorder(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
+            .await;
+    let door = door_to(engine.addr).await;
+    let mut old = Conn::open(door.addr).await;
+    old.send(format!("GET /old HTTP/1.0\r\nHost: {}\r\n\r\n", door.host))
+        .await;
+    let all = String::from_utf8(soon("the end", old.rest_of_it()).await).expect("ASCII");
+    assert_eq!(header(&all, "transfer-encoding"), None, "{all}");
+    assert!(all.ends_with("\r\n\r\nok"), "{all}");
+}
+
+#[tokio::test]
+async fn as_many_header_lines_pass_as_the_engine_reads() {
+    let (engine, mut got) = recorder(OK.as_bytes()).await;
+    let door = door_to(engine.addr).await;
+    let lines: Vec<String> = (0..150).map(|n| format!("x-{n}: {n}\r\n")).collect();
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\n{}\r\n",
+        door.host,
+        lines.concat()
+    );
+    let (code, _, _) = Conn::open(door.addr).await.ask(&request).await;
+    assert_eq!(code, 200);
+    assert_eq!(got.recv().await.expect("a request").0, request);
 }
 
 #[tokio::test]
@@ -194,6 +236,8 @@ async fn a_stream_arrives_line_by_line() {
 enum Leaves {
     Stream,
     Waiting,
+    /// The same with this many bytes behind its request.
+    WaitingWithMore(usize),
     Upload,
 }
 
@@ -224,9 +268,15 @@ async fn a_client_that_leaves_closes_the_connection_behind_within_a_second() {
         connections: 8,
         ..Limits::default()
     };
-    let door = door(EngineState::Up(engine.addr), OwnerTable::default(), limits).await;
-    for i in 0..201 {
-        let how = [Leaves::Stream, Leaves::Waiting, Leaves::Upload][i % 3];
+    let door = door(up(engine.addr), OwnerTable::embedded(), limits).await;
+    for i in 0..200 {
+        let how = [
+            Leaves::Stream,
+            Leaves::Waiting,
+            Leaves::WaitingWithMore(1),
+            Leaves::WaitingWithMore(if cfg!(unix) { 50_000 } else { 1 }),
+            Leaves::Upload,
+        ][i % 5];
         let mut client = Conn::open(door.addr).await;
         match how {
             Leaves::Stream => {
@@ -236,6 +286,10 @@ async fn a_client_that_leaves_closes_the_connection_behind_within_a_second() {
                     .expect("a line");
             }
             Leaves::Waiting => client.send(post(&door.host, "/wait", "{}")).await,
+            Leaves::WaitingWithMore(more) => {
+                let request = post(&door.host, "/wait", "{}");
+                client.send(format!("{request}{}", "G".repeat(more))).await;
+            }
             Leaves::Upload => {
                 client
                     .send(format!(
@@ -324,6 +378,81 @@ async fn a_request_whose_client_does_not_wait_still_arrives() {
     }
 }
 
+/// An engine that is busy and reads nothing until it is told to.
+struct Busy {
+    _engine: SmallEngine,
+    _door: common::Door,
+    read_now: oneshot::Sender<()>,
+    /// The head, and as much of the body as came.
+    got: oneshot::Receiver<(String, usize)>,
+}
+
+/// A client that has sent all of a request with `body` bytes to a busy engine, and has left.
+async fn left_behind(body: usize) -> Busy {
+    let (read_now, may_read) = oneshot::channel::<()>();
+    let (tell, got) = oneshot::channel();
+    let script = Arc::new(Mutex::new(Some((may_read, tell))));
+    let mut engine = SmallEngine::narrow(move |mut c| {
+        let script = Arc::clone(&script);
+        async move {
+            let (may_read, tell) = script.lock().await.take().expect("one request");
+            let _ = may_read.await;
+            let head = c.head().await.expect("a head");
+            while c.rest.len() < body && c.more().await {}
+            let _ = tell.send((head, c.rest.len()));
+        }
+    });
+    let door = door_to(engine.addr).await;
+    let mut client = Conn::open(door.addr).await;
+    let request = post(&door.host, "/late", &"x".repeat(body));
+    soon("the upload", client.send(request)).await;
+    let taken = engine.open.wait_for(|n| *n == 1);
+    soon("the connection", taken)
+        .await
+        .expect("the engine runs");
+    drop(client);
+    Busy {
+        _engine: engine,
+        _door: door,
+        read_now,
+        got,
+    }
+}
+
+/// Moves the clock, after a moment of real time in which the system can tell the front door that a client has left.
+async fn later(by: Duration) {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::pause();
+    tokio::time::advance(by).await;
+    tokio::time::resume();
+    tokio::task::yield_now().await;
+}
+
+#[tokio::test]
+async fn a_busy_engine_still_gets_what_a_client_left_behind() {
+    // One that fits into the buffers of the system, and one that does not.
+    for size in [10_000, 400_000] {
+        let busy = left_behind(size).await;
+        later(Duration::from_secs(25)).await;
+        busy.read_now.send(()).expect("the engine waits");
+        let (head, got) = soon("the request", busy.got).await.expect("a request");
+        assert!(head.starts_with("POST /late "), "{head}");
+        assert_eq!(got, size, "the whole body");
+    }
+}
+
+/// Linux only: how much the system takes off the front door's hands differs, and this needs a rest that stays there.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_request_that_the_engine_never_takes_is_given_up() {
+    const SIZE: usize = 400_000;
+    let busy = left_behind(SIZE).await;
+    later(Duration::from_secs(31)).await;
+    busy.read_now.send(()).expect("the engine waits");
+    let (_, got) = soon("the end", busy.got).await.expect("a request");
+    assert!(got < SIZE, "it was given up");
+}
+
 #[tokio::test]
 async fn an_engine_may_be_silent_for_an_hour() {
     let (asked, was_asked) = oneshot::channel();
@@ -374,6 +503,10 @@ async fn foreign_requests_are_refused_and_never_reach_the_engine() {
         "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n".to_owned(),
         "GET / HTTP/1.1\r\n".to_owned(),
         format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\nHost: evil.example\r\n"),
+        format!("GET / HTTP/1.1\r\nHost: evil.example\r\nHost: localhost:{port}\r\n"),
+        format!(
+            "POST / HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: http://evil.example\r\nOrigin: http://localhost:{port}\r\n{json}"
+        ),
         format!(
             "POST / HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: http://evil.example\r\n{json}"
         ),
@@ -393,9 +526,20 @@ async fn foreign_requests_are_refused_and_never_reach_the_engine() {
             "{head}"
         );
     }
+    for target in [
+        "GET http://evil.example/",
+        "CONNECT /a",
+        "CONNECT a.example:1",
+    ] {
+        let mut client = Conn::open(door.addr).await;
+        let head = format!("{target} HTTP/1.1\r\nHost: {}\r\n{json}\r\n", door.host);
+        assert_eq!(client.ask(head).await.0, 400, "{target}");
+        assert_eq!(soon("the close", client.rest_of_it()).await, b"");
+    }
+    // A refused client keeps no place.
     let mut client = Conn::open(door.addr).await;
-    let (code, _, _) = client.ask(get(&door.host, "http://evil.example/")).await;
-    assert_eq!(code, 400);
+    assert_eq!(client.ask(get("evil.example", "/")).await.0, 403);
+    assert_eq!(soon("the close", client.rest_of_it()).await, b"");
     assert_eq!(engine.accepted(), 0);
 
     for host in [
@@ -420,10 +564,10 @@ fn error_of(body: &[u8]) -> (String, String) {
 
 #[tokio::test]
 async fn an_engine_that_is_down_gives_an_error_with_the_reason() {
-    // A port that was just free, with nothing behind it.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
-    let addr = free.local_addr().expect("bound");
-    drop(free);
+    // A port that is taken and has nobody listening.
+    let taken = tokio::net::TcpSocket::new_v4().expect("a socket");
+    taken.bind(([127, 0, 0, 1], 0).into()).expect("binds");
+    let addr = taken.local_addr().expect("bound");
     let door = door_to(addr).await;
     let mut client = Conn::open(door.addr).await;
     let (code, _, body) = client.ask(post(&door.host, "/api/chat", "{}")).await;
@@ -442,8 +586,54 @@ async fn an_engine_that_is_down_gives_an_error_with_the_reason() {
     assert!(error.contains("it ended with code 7"), "{error}");
     assert_eq!(engine.accepted(), 0);
     // And back, on the same client connection.
-    door.engine.send_replace(EngineState::Up(engine.addr));
+    door.engine.send_replace(up(engine.addr));
     assert_eq!(client.ask(get(&door.host, "/")).await.0, 200);
+}
+
+/// Whoever listens on the port of an engine that has ended gets a connection and nothing else.
+#[tokio::test]
+async fn nothing_is_sent_once_the_engine_has_ended() {
+    let (heard, mut listener) = mpsc::unbounded_channel();
+    let other = SmallEngine::start(move |mut c| {
+        let heard = heard.clone();
+        async move {
+            let _ = heard.send(c.rest_of_it().await);
+        }
+    })
+    .await;
+    let (engine, mut lifeline) = Engine::started(other.addr);
+    let door = door(
+        EngineState::Up(engine),
+        OwnerTable::embedded(),
+        Limits::default(),
+    )
+    .await;
+    let mut client = Conn::open(door.addr).await;
+    let asked = client.ask(post(&door.host, "/api/chat?t=token", "{}"));
+    let ended = async {
+        let question = soon("the question", lifeline.asked()).await;
+        // Asked while the connection stands: an answer from before it would prove nothing.
+        soon("the connection", async {
+            while other.accepted() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        drop(question);
+    };
+    let ((code, _, body), ()) = tokio::join!(asked, ended);
+    let (id, error) = error_of(&body);
+    assert_eq!((code, id.as_str()), (503, "engine_down"));
+    assert!(error.contains("it has just ended"), "{error}");
+    assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
+
+    // The supervisor is gone altogether.
+    drop(lifeline);
+    let (code, _, _) = client
+        .ask(post(&door.host, "/api/chat?t=token", "{}"))
+        .await;
+    assert_eq!(code, 503);
+    assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
 }
 
 #[tokio::test]
@@ -496,7 +686,7 @@ async fn bodies_and_heads_have_a_size_limit() {
         header_bytes: 1024,
         ..Limits::default()
     };
-    let door = door(EngineState::Up(engine.addr), OwnerTable::default(), limits).await;
+    let door = door(up(engine.addr), OwnerTable::embedded(), limits).await;
     let ask = async |request: String| Conn::open(door.addr).await.ask(request).await;
     let chunked = |body: &str| {
         format!(
@@ -536,7 +726,7 @@ async fn one_connection_too_many_is_told_so() {
         connections: 2,
         ..Limits::default()
     };
-    let door = door(EngineState::Up(engine.addr), OwnerTable::default(), limits).await;
+    let door = door(up(engine.addr), OwnerTable::embedded(), limits).await;
     let (mut a, mut b) = (Conn::open(door.addr).await, Conn::open(door.addr).await);
     assert_eq!(a.ask(get(&door.host, "/")).await.0, 200);
     assert_eq!(b.ask(get(&door.host, "/")).await.0, 200);
@@ -565,18 +755,73 @@ async fn one_connection_too_many_is_told_so() {
 #[tokio::test]
 async fn a_connection_that_sends_no_request_is_closed() {
     let (engine, _got) = recorder(OK.as_bytes()).await;
+    let short = Duration::from_millis(50);
     let limits = Limits {
-        header_wait: Duration::from_millis(50),
+        first_head_wait: short,
         ..Limits::default()
     };
-    let door = door(EngineState::Up(engine.addr), OwnerTable::default(), limits).await;
+    let first = door(up(engine.addr), OwnerTable::embedded(), limits).await;
     for start in ["", "GET / HTTP/1.1\r\nHo"] {
-        let mut client = Conn::open(door.addr).await;
+        let mut client = Conn::open(first.addr).await;
         client.send(start).await;
         soon("the close", client.rest_of_it()).await;
     }
+
+    let limits = Limits {
+        header_wait: short,
+        ..Limits::default()
+    };
+    let next = door(up(engine.addr), OwnerTable::embedded(), limits).await;
+    let mut client = Conn::open(next.addr).await;
+    assert_eq!(client.ask(get(&next.host, "/")).await.0, 200);
+    soon("the close", client.rest_of_it()).await;
     // Longer than the engine's own 60 s, so that the engine's rule is the one that counts.
     assert!(Limits::default().header_wait > Duration::from_secs(60));
+}
+
+#[tokio::test]
+async fn after_its_first_request_a_connection_may_rest() {
+    let (engine, _got) = recorder(OK.as_bytes()).await;
+    let door = door_to(engine.addr).await;
+    let mut client = Conn::open(door.addr).await;
+    assert_eq!(client.ask(get(&door.host, "/")).await.0, 200);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    assert_eq!(client.ask(get(&door.host, "/")).await.0, 200);
+}
+
+#[tokio::test]
+async fn the_answers_past_the_connection_limit_are_limited_too() {
+    let (engine, _got) = recorder(OK.as_bytes()).await;
+    let limits = Limits {
+        connections: 1,
+        ..Limits::default()
+    };
+    let door = door(up(engine.addr), OwnerTable::embedded(), limits).await;
+    let mut held = Vec::new();
+    for _ in 0..33 {
+        held.push(Conn::open(door.addr).await);
+    }
+    let mut last = Conn::open(door.addr).await;
+    assert_eq!(soon("the close", last.rest_of_it()).await, b"");
+    let (code, _, _) = held[32].ask(get(&door.host, "/")).await;
+    assert_eq!(code, 503, "the one before it is still told why");
+}
+
+#[test]
+fn the_connection_limit_fits_the_files_a_process_may_open() {
+    let full = Limits::default();
+    assert_eq!(Limits::for_files(full.files()), full);
+    assert_eq!(Limits::for_files(u64::MAX), full);
+    for files in [200, 256, 1024] {
+        let limits = Limits::for_files(files);
+        assert!(
+            limits.connections > 1 && limits.files() <= files,
+            "{files}: {limits:?}"
+        );
+    }
+    assert_eq!(Limits::for_files(0).connections, 1);
 }
 
 /// Linux drops connection attempts once a listener's queue is full, which is an engine that hangs.
@@ -600,7 +845,7 @@ async fn an_engine_that_takes_no_connection_is_given_up() {
         connect_wait: Duration::from_millis(100),
         ..Limits::default()
     };
-    let door = door(EngineState::Up(addr), OwnerTable::default(), limits).await;
+    let door = door(up(addr), OwnerTable::embedded(), limits).await;
     let mut client = Conn::open(door.addr).await;
     let (code, _, body) = client.ask(get(&door.host, "/")).await;
     let (id, error) = error_of(&body);
@@ -612,16 +857,29 @@ async fn an_engine_that_takes_no_connection_is_given_up() {
 async fn a_route_of_the_rust_engine_is_not_passed_on() {
     let (engine, _got) = recorder(OK.as_bytes()).await;
     let owners = OwnerTable::from_json(
-        r#"{ "groups": [{ "name": "g", "owner": "rust", "routes": ["/guides/*"] }] }"#,
+        r#"{ "version": 1, "groups": [
+            { "name": "g", "step": 0, "owner": "rust", "routes": ["GET /guides/**"], "files": [] }] }"#,
     )
     .expect("a table");
-    let door = door(EngineState::Up(engine.addr), owners, Limits::default()).await;
+    let door = door(up(engine.addr), owners, Limits::default()).await;
     let mut client = Conn::open(door.addr).await;
-    let (code, _, body) = client.ask(get(&door.host, "/guides/a?x=1")).await;
-    assert_eq!(
-        (code, error_of(&body).0.as_str()),
-        (501, "route_not_served")
-    );
+    // To the engine all of these are the same path.
+    for target in [
+        "/guides/a?x=1",
+        "/x/../guides/a",
+        "/x/%2e%2E/guides/a",
+        "/./guides/a",
+        r"/guides\a",
+        r"/x\..\guides/a",
+    ] {
+        let (code, _, body) = client.ask(get(&door.host, target)).await;
+        let code_name = error_of(&body).0;
+        assert_eq!(
+            (code, code_name.as_str()),
+            (501, "route_not_served"),
+            "{target}"
+        );
+    }
     assert_eq!(engine.accepted(), 0);
     assert_eq!(client.ask(get(&door.host, "/other")).await.0, 200);
 }
