@@ -40,7 +40,7 @@ import { getServers } from "node:dns";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { egressDecisionDetailed, type EgressContext } from "../../desktop/egress_policy.ts";
+import { egressDecisionDetailed, extractHost, type EgressContext } from "../../desktop/egress_policy.ts";
 
 export type EgressAction = "allow" | "deny";
 
@@ -76,18 +76,16 @@ export const defaultDecide: DecideFn = (host, ctx) => {
 };
 
 /** Normalize a DNS QNAME or a CONNECT `host[:port]` target to a bare host: lowercased, port stripped,
- *  IPv6 unbracketed, trailing dot dropped. Returns "" for anything with whitespace/slashes or empty —
- *  which the caller MUST treat as a deny (fail-closed). Pure. */
+ *  IPv6 unbracketed, trailing dot dropped. The URL parser reads it (egress_policy.ts extractHost), and a name
+ *  that is not its own parsed host, case and one trailing dot aside, is refused: the name decided on is the name
+ *  resolved and dialed. Returns "" for anything else, which the caller MUST treat as a deny (fail-closed). Pure. */
 export function normalizeHost(raw: string): string {
-  let h = String(raw ?? "").trim().toLowerCase();
-  if (!h) return "";
-  const v6 = /^\[([0-9a-f:]+)\](?::\d+)?$/i.exec(h); // [::1] or [2001:db8::1]:443
-  if (v6) return v6[1]!;
-  const hp = /^([^:/\s]+):\d+$/.exec(h); // host:port (IPv4 / name)
-  if (hp) h = hp[1]!;
-  h = h.replace(/\.$/, ""); // a fully-qualified QNAME ends in a root dot
-  if (!h || /[\s/\\]/.test(h) || /[\x00-\x1f\x7f]/.test(h)) return ""; // whitespace / path / control char ⇒ unparseable
-  return h;
+  const h = String(raw ?? "").trim().toLowerCase();
+  const bareV6 = /^[0-9a-f:.]*$/.test(h) && h.indexOf(":") !== h.lastIndexOf(":");
+  const host = h && extractHost(bareV6 ? h : `https://${h}`); // a port out of range has no host
+  if (!host) return "";
+  if (host.includes(":")) return bareV6 || /^\[[0-9a-f:.]+\](?::\d+)?$/.test(h) ? host : "";
+  return h.replace(/:\d+$/, "").replace(/\.$/, "") === host ? host : "";
 }
 
 /**
@@ -203,6 +201,8 @@ export class EgressProxy {
 
   /** PURE-ish helper (the decision is pure; the logging is the side effect): decide + record one host. */
   decideHost(host: string, channel: "dns" | "connect"): EgressProxyDecision {
+    // A DNS name has no port, and the query goes upstream as it came.
+    if (channel === "dns" && host.includes(":")) return this.record(channel, { action: "deny", host, reason: "unparseable-host", via: "fail-closed" });
     return this.record(channel, decideEgress(host, this.decide, this.ctx));
   }
 
