@@ -813,3 +813,137 @@ fn ts_managed_config_loopback_http_is_allowed() {
         assert_eq!(feed_policy(u), feed(u), "{u}");
     }
 }
+
+// ---- policy files that are large, deep or irregular ---------------------------------------------
+
+/// Over the policy file cap (64 MiB).
+const OVER_CAP: u64 = (64 << 20) + 1;
+
+fn deep_policy() -> String {
+    format!(r#"{{"a":{}{}}}"#, "[".repeat(600), "]".repeat(600))
+}
+
+fn grow(p: &Path, len: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(p)
+        .and_then(|f| f.set_len(len))
+        .expect("grow the file");
+}
+
+#[expect(
+    clippy::missing_assert_message,
+    reason = "each line names the knob it checks"
+)]
+fn assert_most_restrictive(c: Option<&ManagedConfig>) {
+    let policy = c.expect("a policy, never none");
+    assert!(managed_require_isolation(c));
+    assert!(managed_require_fips(c));
+    assert!(!danger_mode_allowed(DangerKind::Exec, c));
+    assert!(!danger_mode_allowed(DangerKind::Egress, c));
+    let exec = policy.exec_policy().expect("exec section");
+    assert_eq!(exec.denylist, PolicyList::Malformed);
+    assert_eq!(exec.max_auto_tier, Some(RiskTier::T0));
+    let egress = policy.egress_policy().expect("egress section");
+    assert_eq!(egress.allowed_hosts, PolicyList::Malformed);
+    assert_eq!(egress.denied_hosts, PolicyList::Malformed);
+    assert_eq!(policy.loop_max_auto_tier(), Some(RiskTier::T0));
+    assert!(!model_allowed("any-model", c));
+    assert!(managed_asksage_only(c));
+    assert!(!email_domain_allowed("a@example.com", c));
+    assert!(!collab_serve_allowed(c));
+    assert!(authorize_relay_connect("relay.example:8790", c).is_err());
+    assert!(!managed_attachment_policy(c).enabled);
+    assert!(managed_sandbox_locks_on(c));
+    assert!(managed_sandbox_folders_locked(c));
+    assert!(managed_workspace_roots(c).is_some_and(|r| !r.is_empty()));
+    assert_eq!(managed_browser_relay(c).mode, BrowserRelayMode::Off);
+    assert_eq!(resolve_update_policy(c), UpdatePolicy::Managed);
+    assert!(!managed_jobs_policy(c).enabled);
+    assert_eq!(managed_fleet_max_lanes(c), Some(0));
+}
+
+#[test]
+fn char_managed_config_a_policy_over_a_megabyte_is_enforced() {
+    let t = Temp::new();
+    let hosts = vec![r#""blocked.example.test""#; 60_000].join(",");
+    let body = format!(
+        r#"{{"security":{{"crypto":{{"requireFips":true}},"egress":{{"deniedHosts":[{hosts}]}},
+            "exec":{{"requireIsolation":true,"disableDangerMode":true}}}}}}"#
+    );
+    assert!(body.len() > 1 << 20, "{}", body.len());
+    let machine = t.file("m.json", &body);
+    let p = paths(None, &machine);
+    let c = load_managed_config(&p, &RegistryPolicy::default()).config;
+    assert!(managed_require_isolation(c.as_ref()));
+    assert!(!danger_mode_allowed(DangerKind::Exec, c.as_ref()));
+    let denied = c.and_then(|c| c.egress_policy()).map(|e| e.denied_hosts);
+    assert!(matches!(denied, Some(PolicyList::Strings(h)) if h.len() == 60_000));
+    assert_eq!(require_fips_by(&p, &RegistryPolicy::default()).len(), 1);
+    assert_eq!(policy_damaged(&p, &RegistryPolicy::default()), None);
+}
+
+#[test]
+fn char_managed_config_a_policy_too_large_or_deep_is_most_restrictive() {
+    let t = Temp::new();
+    let machine = t.file("m.json", r#"{"orgName":"Machine"}"#);
+    let big = t.file("big.json", "{}");
+    grow(&big, OVER_CAP);
+    let deep = t.file("deep.json", &deep_policy());
+    let none = RegistryPolicy::default();
+    for bad in [&big, &deep] {
+        let p = paths(Some(bad), &machine);
+        let loaded = load_managed_config(&p, &none);
+        assert_eq!(loaded.path.as_deref(), Some(bad.as_path()));
+        assert_most_restrictive(loaded.config.as_ref());
+        assert_eq!(policy_damaged(&p, &none).as_deref(), Some(bad.as_path()));
+        assert_eq!(require_fips_by(&p, &none).len(), 1);
+    }
+}
+
+#[test]
+fn char_managed_config_a_too_deep_registry_policy_is_most_restrictive() {
+    let line = format!("    Json    REG_SZ    {}", deep_policy());
+    let registry = RegistryPolicy::from_output(&line);
+    assert!(registry.damaged);
+    assert_most_restrictive(registry.config.as_ref());
+}
+
+#[cfg(unix)]
+#[test]
+fn char_managed_config_an_untrusted_or_irregular_policy_path_is_ignored_and_reported() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Temp::new();
+    let chmod = |p: &Path, mode: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let body = r#"{"orgName":"Untrusted"}"#;
+    let group = t.file("group.json", body);
+    chmod(&group, 0o664);
+    let world = t.file("world.json", body);
+    chmod(&world, 0o646);
+    let world_big = t.file("world-big.json", body);
+    grow(&world_big, OVER_CAP);
+    chmod(&world_big, 0o666);
+    let dir = t.0.join("dir.json");
+    std::fs::create_dir(&dir).expect("dir");
+    let fifo = t.0.join("fifo.json");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+
+    let none = RegistryPolicy::default();
+    let absent = t.0.join("absent.json");
+    let machine = t.file("m.json", r#"{"orgName":"Machine"}"#);
+    for bad in [&group, &world, &world_big, &dir, &fifo] {
+        let alone = paths(Some(bad), &absent);
+        let loaded = load_managed_config(&alone, &none);
+        assert_eq!((loaded.config, loaded.path), (None, None), "{bad:?}");
+        assert_eq!(
+            policy_damaged(&alone, &none).as_deref(),
+            Some(bad.as_path())
+        );
+        let loaded = load_managed_config(&paths(Some(bad), &machine), &none);
+        assert_eq!(loaded.path.as_deref(), Some(machine.as_path()), "{bad:?}");
+    }
+}

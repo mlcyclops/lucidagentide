@@ -3,6 +3,9 @@
 
 //! Minimal JSON.parse-compatible reader (std only), used for untrusted JSON input.
 
+/// The error of a document nested past the parser's limit: valid JSON may get it, unlike every other error.
+pub(crate) const TOO_DEEP: &str = "too deep";
+
 /// A parsed JSON value.
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::exhaustive_enums, reason = "closed set: the JSON value kinds")]
@@ -106,7 +109,7 @@ impl P {
     }
     fn value(&mut self, depth: usize) -> Result<Value, String> {
         if depth > 512 {
-            return Err("too deep".into());
+            return Err(TOO_DEEP.into());
         }
         match self.c.get(self.i).copied() {
             Some('n') => self.lit("null", Value::Null),

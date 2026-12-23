@@ -15,7 +15,8 @@ use lucid_attach::attach_kinds::ATTACH_LIMITS;
 use lucid_base::mcp_catalog::{McpCatalogEntry, normalize_org_catalog};
 use regex::Regex;
 
-use crate::fsread::{FileRead, read_bounded};
+use crate::fsread::{FileRead, read_policy};
+use crate::json::TOO_DEEP;
 use crate::json::Value;
 use crate::jsutil::{WS_CLASS, js_num_to_string, js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_parts};
@@ -398,20 +399,60 @@ pub struct LoadedPolicy {
     pub path: Option<PathBuf>,
 }
 
-/// The first policy file that exists, only admins may write, and holds a JSON object or array. An unusable one is
-/// skipped (run unmanaged rather than lock users out; see [`policy_damaged`]).
+/// Stands in for a trusted policy that is there but too large or too deep to evaluate: every knob at its
+/// strictest, so what it asked for is never dropped. A list given as `true` is [`PolicyList::Malformed`], which
+/// refuses wherever it is read.
+const MOST_RESTRICTIVE: &str = r#"{
+  "asksageOnly": true,
+  "updateChannel": "managed",
+  "browserRelay": "off",
+  "attribution": { "allowedEmailDomains": true },
+  "workspaceRoots": ["/lucid-policy-unusable"],
+  "models": { "allowed": true, "denied": true, "asksageOnly": true, "lock": true },
+  "security": {
+    "exec": { "maxAutoTier": "T0", "disableDangerMode": true, "denylist": true, "requireIsolation": true, "lock": true },
+    "egress": { "allowedHosts": true, "deniedHosts": true, "disableDangerMode": true, "lock": true },
+    "loop": { "maxAutoTier": "T0", "lock": true },
+    "crypto": { "requireFips": true },
+    "sandbox": { "allowUserOff": false, "lockUserFolders": true },
+    "attachments": { "enabled": false }
+  },
+  "collab": { "allowServe": false, "allowedRelays": [""], "lock": true },
+  "jobs": { "enabled": false, "maxAutoTier": "T0", "maxArmed": 0, "lock": true },
+  "fleet": { "maxLanes": 0 },
+  "features": { "agentNames": false }
+}"#;
+
+fn most_restrictive() -> Option<ManagedConfig> {
+    ManagedConfig::parse(MOST_RESTRICTIVE)
+}
+
+/// Trusted policy text as a policy; text nested too deep to parse is [`MOST_RESTRICTIVE`].
+fn parse_policy(text: &str) -> Option<ManagedConfig> {
+    match Value::parse(text) {
+        Ok(v) => ManagedConfig::from_value(v),
+        Err(e) if e == TOO_DEEP => most_restrictive(),
+        Err(_) => None,
+    }
+}
+
+/// The first policy file that exists, only admins may write, and holds a JSON object or array, or is too large or
+/// too deep to evaluate ([`MOST_RESTRICTIVE`]). Any other unusable one is skipped (run unmanaged rather than lock
+/// users out; see [`policy_damaged`]).
 fn file_policy(paths: &PolicyPaths) -> Option<(ManagedConfig, &Path)> {
-    paths
-        .env
-        .iter()
-        .chain([&paths.machine])
-        .find_map(|p| match read_bounded(p) {
+    paths.env.iter().chain([&paths.machine]).find_map(|p| {
+        let config = match read_policy(p) {
             FileRead::Text {
                 text,
                 writable_by_others: false,
-            } => ManagedConfig::parse(&text).map(|c| (c, p.as_path())),
+            } => parse_policy(&text),
+            FileRead::TooBig {
+                writable_by_others: false,
+            } => most_restrictive(),
             _ => None,
-        })
+        };
+        config.map(|c| (c, p.as_path()))
+    })
 }
 
 /// The registry policy merged under the file policy (the file wins per leaf), ADR-0068.
@@ -442,9 +483,9 @@ fn parse_object(text: &str) -> Option<ManagedConfig> {
 /// or writable by non-admins, or a GPO `Json` value that is not an object. A caller that refuses under a managed
 /// policy must not read "damaged" as "unmanaged" (ADR-0783).
 pub fn policy_damaged(paths: &PolicyPaths, registry: &RegistryPolicy) -> Option<PathBuf> {
-    let damaged = |p: &&PathBuf| match read_bounded(p) {
+    let damaged = |p: &&PathBuf| match read_policy(p) {
         FileRead::Absent => false,
-        FileRead::Unusable => true,
+        FileRead::Unusable | FileRead::TooBig { .. } => true,
         FileRead::Text {
             text,
             writable_by_others,
@@ -504,8 +545,9 @@ pub fn require_fips_from(s: &FipsPolicySources<'_>) -> Vec<String> {
 
 /// [`require_fips_from`] over the given files and registry. No trust check: a source can only add the requirement.
 pub fn require_fips_by(paths: &PolicyPaths, registry: &RegistryPolicy) -> Vec<String> {
-    let load = |p: &Path| match read_bounded(p) {
-        FileRead::Text { text, .. } => parse_object(&text),
+    let load = |p: &Path| match read_policy(p) {
+        FileRead::Text { text, .. } => parse_policy(&text).filter(|c| c.0.is_object()),
+        FileRead::TooBig { .. } => most_restrictive(),
         _ => None,
     };
     let machine = load(&paths.machine);
@@ -673,9 +715,8 @@ pub fn parse_registry_policy(output: &str) -> Option<ManagedConfig> {
 
     let mut cfg: Members = values
         .text("Json")
-        .and_then(|json| Value::parse(json.as_str()?).ok())
-        .filter(|v| matches!(v, Value::Object(_) | Value::Array(_)))
-        .map(|v| spread(Some(&v)))
+        .and_then(|json| parse_policy(json.as_str()?))
+        .map(|c| spread(Some(&c.0)))
         .unwrap_or_default();
     let v = &values;
 
@@ -1497,26 +1538,30 @@ pub fn managed_locks(mc: Option<&ManagedConfig>) -> ManagedLocks {
     }
 }
 
-#[cfg(test)]
+// The one test here drives `/bin/sh`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::run_bounded;
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    #[cfg(unix)]
     fn sh(script: &str) -> Command {
         let mut c = Command::new("/bin/sh");
         c.args(["-c", script]);
         c
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_child_is_bounded_in_output_time_and_status() {
+        // The cases that do not test the deadline get a long one: a loaded runner starts `sh` slowly.
+        let patient = |s: &str| run_bounded(sh(s), 8, Duration::from_secs(10));
+        assert_eq!(
+            patient("printf 12345678").as_deref(),
+            Some(&b"12345678"[..])
+        );
+        assert_eq!(patient("printf 123456789"), None, "over the cap");
+        assert_eq!(patient("printf x; exit 1"), None, "failed exit");
         let run = |s: &str| run_bounded(sh(s), 8, Duration::from_millis(400));
-        assert_eq!(run("printf 12345678").as_deref(), Some(&b"12345678"[..]));
-        assert_eq!(run("printf 123456789"), None, "over the cap");
-        assert_eq!(run("printf x; exit 1"), None, "failed exit");
         let start = Instant::now();
         assert_eq!(run("exec sleep 5"), None, "over the deadline");
         assert_eq!(run("exec yes"), None, "endless output");
