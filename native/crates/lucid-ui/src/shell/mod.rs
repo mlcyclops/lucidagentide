@@ -19,7 +19,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone, button, one_line_l
 
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
-    RelaunchOutcome, RelaunchTicket, Requests, UiPrefs,
+    RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
@@ -97,6 +97,8 @@ pub struct Shell {
     /// A dialog an area raised itself ([`Area::wants_float`], e.g. the agent's credential
     /// request): its own slot, drawn above the float, so Ask Lucid can neither hide nor replace it.
     prompt: Option<AreaId>,
+    /// Navigation of the last frame, to see which surface opened.
+    last_nav: Nav,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
 }
 
@@ -116,6 +118,7 @@ impl Shell {
             main_rect: None,
             floating: None,
             prompt: None,
+            last_nav: Nav::default(),
             relaunch: None,
         }
     }
@@ -295,7 +298,10 @@ impl Shell {
             }
         }
 
-        self.float_ui(ui, palette, window);
+        // The Editor drawer is egui too: an embedded web view would cover it.
+        if self.float_ui(ui, palette, window) {
+            self.main_rect = None;
+        }
         self.frame_end(ui, palette);
     }
 
@@ -303,6 +309,16 @@ impl Shell {
     fn frame_end(&mut self, ui: &Ui, palette: &'static Palette) {
         if let Some(id) = self.requests.take_open() {
             self.nav = self.nav.open(id);
+        }
+        // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
+        if self.nav != self.last_nav {
+            self.last_nav = self.nav;
+            if shares_the_right_edge(self.nav) {
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                self.areas[slot(AreaId::Ide)].on_event(&ShellEvent::RightSurfaceOpened, &ctx);
+                ui.ctx().request_repaint();
+            }
         }
         for key in self.requests.take_dismissed() {
             self.toasts.dismiss_key(key);
@@ -340,6 +356,17 @@ impl Shell {
             self.requests.deliver_dialog(t, r);
         }
         let events = self.requests.take_events();
+        // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
+        if events
+            .iter()
+            .any(|e| matches!(e, ShellEvent::OpenInIde { .. }))
+        {
+            self.nav = self.nav.back();
+            if matches!(self.nav.main(), AreaId::KnowledgeFlat | AreaId::Kgw) {
+                self.nav = self.nav.open(AreaId::Chat);
+            }
+            self.last_nav = self.nav;
+        }
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         for a in &mut self.areas {
@@ -354,8 +381,9 @@ impl Shell {
         }
     }
 
-    /// Draws the float, then the dialog above it. An area with no rect drops its slot.
-    fn float_ui(&mut self, ui: &mut Ui, palette: &'static Palette, window: Rect) {
+    /// Draws the float, the Editor drawer over it, and the dialog above both. An area with no
+    /// rect drops its slot. True while the drawer is open.
+    fn float_ui(&mut self, ui: &mut Ui, palette: &'static Palette, window: Rect) -> bool {
         if let Some(id) = self.floating.filter(|f| Some(*f) != self.prompt)
             && self.draw_floating(ui, palette, window, id, "lucid-float")
         {
@@ -366,6 +394,14 @@ impl Shell {
         {
             self.prompt = None;
         }
+        let drawer = !self.draw_floating(ui, palette, window, AreaId::Ide, "lucid-ide");
+        if drawer && self.prompt.is_some() {
+            ui.ctx().move_to_top(egui::LayerId::new(
+                Order::Foreground,
+                Id::unique("lucid-prompt"),
+            ));
+        }
+        drawer
     }
 
     /// Draws area `id` in the rect it asks for, on top of every layer drawn so far. True when
@@ -477,6 +513,15 @@ impl Shell {
             }
         });
     }
+}
+
+/// Whether `nav` shows a surface that closes the Editor panel (`closeIde`'s callers).
+fn shares_the_right_edge(nav: Nav) -> bool {
+    nav.overlay().is_some()
+        || matches!(
+            nav.main(),
+            AreaId::KnowledgeFlat | AreaId::Kgw | AreaId::Preview | AreaId::Remote
+        )
 }
 
 /// Index of `id` in [`AreaId::ALL`].

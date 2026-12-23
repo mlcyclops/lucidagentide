@@ -234,7 +234,7 @@ impl ToastStack {
                 );
                 let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
                 let visuals = &ctx.global_style().visuals;
-                ctx.layer_painter(LayerId::new(Order::Foreground, toast_id(t.id)))
+                ctx.layer_painter(LayerId::new(Order::Tooltip, toast_id(t.id)))
                     .rect(
                         card,
                         visuals.window_corner_radius,
@@ -283,7 +283,8 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
     let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
     let mut closed = false;
     let area = Area::new(toast_id(t.id))
-        .order(Order::Foreground)
+        // Above floats and the Editor drawer (`.toast` sits over every panel).
+        .order(Order::Tooltip)
         .fixed_pos(at)
         .show(ctx, |ui| {
             ui.multiply_opacity(opacity);

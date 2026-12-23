@@ -609,6 +609,36 @@ pub fn show_links(ui: &mut Ui, doc: &Doc) -> Option<String> {
     ui.ctx().data_mut(|d| d.remove_temp::<String>(clicked_id()))
 }
 
+/// A fenced code block the user asked to view ([`show_with_code_action`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodeView {
+    /// First word of the fence info string, empty when none.
+    pub lang: String,
+    /// The block's text.
+    pub text: String,
+}
+
+/// [`show_links`] with a button labelled `action` on every code block that has text; also returns
+/// the block whose button was pressed this frame.
+pub fn show_with_code_action(
+    ui: &mut Ui,
+    doc: &Doc,
+    action: &'static str,
+) -> (Option<String>, Option<CodeView>) {
+    ui.ctx().data_mut(|d| d.insert_temp(action_id(), action));
+    let link = show_links(ui, doc);
+    let code = ui.ctx().data_mut(|d| {
+        d.remove::<&'static str>(action_id());
+        d.remove_temp::<CodeView>(action_id())
+    });
+    (link, code)
+}
+
+/// Where the code action's label and the pressed block are kept during a `show`.
+fn action_id() -> Id {
+    Id::unique("lucid-md-code-action")
+}
+
 /// Where `inline` leaves the link clicked during the current `show`.
 fn clicked_id() -> Id {
     Id::unique("lucid-md-clicked-link")
@@ -642,12 +672,24 @@ fn block(ui: &mut Ui, b: &Block, id: Id, depth: u32) {
             inline(ui, spans, scale, Weight::Strong);
         }
         Block::Paragraph(spans) => inline(ui, spans, 1.0, Weight::Normal),
-        Block::Code { text, .. } => {
+        Block::Code { lang, text } => {
             egui::Frame::new()
                 .fill(ui.visuals().code.bg_color)
                 .inner_margin(8.0)
                 .corner_radius(4.0)
                 .show(ui, |ui| {
+                    let action = ui.ctx().data(|d| d.get_temp::<&'static str>(action_id()));
+                    if let Some(action) = action.filter(|_| !js_trim(text).is_empty()) {
+                        ui.with_layout(Layout::right_to_left(EAlign::Min), |ui| {
+                            if ui.small_button(action).clicked() {
+                                let view = CodeView {
+                                    lang: lang.clone(),
+                                    text: text.clone(),
+                                };
+                                ui.ctx().data_mut(|d| d.insert_temp(action_id(), view));
+                            }
+                        });
+                    }
                     egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
                         ui.add(
                             egui::Label::new(

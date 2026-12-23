@@ -569,9 +569,18 @@ fn is_coarse(name: &str) -> bool {
 /// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
 /// back and routes through `AreaCtx::open_external`.
 pub(super) fn prose(ui: &mut Ui, doc: &Doc) {
-    if let Some(url) = markdown::show_links(ui, doc) {
+    let (url, code) = markdown::show_with_code_action(ui, doc, "View in IDE");
+    if let Some(url) = url {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
+    if let Some(code) = code {
+        ui.ctx().data_mut(|d| d.insert_temp(view_code_id(), code));
+    }
+}
+
+/// Where [`prose`] leaves a pressed "View in IDE"; `ChatArea::ui` takes it back and raises it.
+pub(super) fn view_code_id() -> Id {
+    Id::unique("lucid-chat-view-code")
 }
 
 /// Where [`Transcript::ui_with`] calls its hook.

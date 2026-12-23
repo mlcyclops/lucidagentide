@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Language ids, ported from `EXT_LANG`, `LANG_EXT`, `guessLanguage` and `suggestedFilename`
+//! Language ids, ported from `EXT_LANG`, `LANG_EXT` and `guessLanguage`
 //! in `desktop/renderer/ide_panel.ts:134-151`. Ids are Monaco language ids.
 
 /// File extension (lower case) to Monaco language id. `ide_panel.ts:134-140`.
@@ -51,7 +51,8 @@ const EXT_LANG: &[(&str, &str)] = &[
     ("dockerfile", "dockerfile"),
 ];
 
-/// Monaco language id to the extension used for Save-As names. `ide_panel.ts:141`.
+/// Monaco language id to the extension syntect knows the grammar by (`LANG_EXT`,
+/// `ide_panel.ts:141`).
 pub(super) const LANG_EXT: &[(&str, &str)] = &[
     ("typescript", "ts"),
     ("javascript", "js"),
@@ -89,7 +90,7 @@ fn lookup<'a>(table: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
 /// resolves by its last extension, else `plaintext`. A bare token resolves through the
 /// extension table, else it is returned as-is (quirk kept: any unknown token, such as `diff`
 /// or `nonsense`, is assumed to already be a Monaco id).
-pub fn guess_language(hint: &str) -> String {
+pub(super) fn guess_language(hint: &str) -> String {
     // JS `trim()` and `toLowerCase()`; Rust's Unicode-aware versions match for these inputs.
     let h = hint.trim().to_lowercase();
     if h.is_empty() {
@@ -101,21 +102,6 @@ pub fn guess_language(hint: &str) -> String {
             .to_owned();
     }
     lookup(EXT_LANG, &h).map_or(h.clone(), str::to_owned)
-}
-
-/// Save-As name for a document: the last path segment, else `snippet.<ext>` for its language.
-///
-/// Port of `suggestedFilename` (`ide_panel.ts:148-151`).
-pub fn suggested_filename(path: Option<&str>, lang: &str) -> String {
-    if let Some(p) = path {
-        let last = p.rsplit(['/', '\\']).next().unwrap_or("");
-        return if last.is_empty() {
-            "untitled.txt".to_owned()
-        } else {
-            last.to_owned()
-        };
-    }
-    format!("snippet.{}", lookup(LANG_EXT, lang).unwrap_or("txt"))
 }
 
 #[cfg(test)]
@@ -130,14 +116,8 @@ mod tests {
         let mut n = 0;
         for line in GOLDEN.lines().filter(|l| !l.is_empty()) {
             let cols: Vec<&str> = line.split('\t').collect();
-            let got = match cols[0] {
-                "guess" => guess_language(cols[1]),
-                "suggest" => {
-                    let path = (!cols[1].is_empty()).then_some(cols[1]);
-                    suggested_filename(path, cols[2])
-                }
-                other => panic!("unknown fixture kind {other}"),
-            };
+            assert_eq!(cols[0], "guess", "unknown fixture kind");
+            let got = guess_language(cols[1]);
             assert_eq!(&got, cols.last().expect("row has columns"), "row {line:?}");
             n += 1;
         }

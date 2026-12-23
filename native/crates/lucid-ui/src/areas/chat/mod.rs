@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
+use lucid_ui_kit::markdown::CodeView;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -52,7 +53,10 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, StreamCall, StreamItem};
+use super::{
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
+    StreamItem,
+};
 
 /// Status checks after a refused send, one a second.
 const RECHECKS: u32 = 60;
@@ -110,6 +114,8 @@ struct TurnView {
 pub struct ChatArea {
     transcript: Transcript,
     composer: Composer,
+    /// Text arrived from another area: focus the composer on its next draw.
+    focus_composer: bool,
     inbox: Inbox,
     /// Bumped on every Send and Stop; replies tagged with an older value are stale.
     seq: u64,
@@ -167,6 +173,7 @@ impl Default for ChatArea {
             composer: Composer::new(
                 ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
             ),
+            focus_composer: false,
             inbox: Arc::default(),
             seq: 0,
             stream: None,
@@ -741,9 +748,53 @@ fn cursor(ui: &mut Ui, now: f64) {
     }
 }
 
+/// "View in IDE" on a code block (app.ts:21302-21310).
+fn raise_view_code(ui: &Ui, ctx: &AreaCtx<'_>) {
+    let Some(code) = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<CodeView>(transcript::view_code_id()))
+    else {
+        return;
+    };
+    let title = if code.lang.is_empty() {
+        "Snippet".to_owned()
+    } else {
+        format!("Snippet \u{b7} {}", code.lang)
+    };
+    ctx.raise(ShellEvent::OpenInIde {
+        title,
+        code: code.text,
+        language: code.lang,
+    });
+    ui.ctx().request_repaint();
+}
+
 impl Area for ChatArea {
     fn id(&self) -> AreaId {
         AreaId::Chat
+    }
+
+    /// The Editor's "Send to chat" (`setIdeHooks`, app.ts): append to the draft, never replace it.
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        let ShellEvent::SendToChat(text) = event else {
+            return;
+        };
+        let add = text.trim_start();
+        let draft = self.composer.text();
+        let next = if draft.is_empty() {
+            add.to_owned()
+        } else {
+            format!("{}\n{add}", draft.trim_end())
+        };
+        self.composer.set_text(next);
+        self.focus_composer = true;
+        ctx.toast(
+            ToastOpts::new(
+                "Added to the composer",
+                "Review it and press send when ready.",
+            )
+            .timeout(2500.0),
+        );
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -833,6 +884,7 @@ impl Area for ChatArea {
             }
         }
         self.timeline.ui(ui.ctx(), ctx);
+        raise_view_code(ui, ctx);
         if let Some(d) = download {
             self.download(&d, ctx);
         }
@@ -896,6 +948,17 @@ impl Area for ChatArea {
             })
         {
             self.stage_composer(ctx);
+        }
+        if std::mem::take(&mut self.focus_composer) {
+            let id = self.composer.field_id();
+            ui.memory_mut(|m| m.request_focus(id));
+            // The caret goes after what arrived, as assigning `textarea.value` leaves it.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let end = egui::text::CCursor::new(self.composer.text().chars().count());
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
         }
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {
