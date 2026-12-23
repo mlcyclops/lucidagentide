@@ -64,30 +64,24 @@ struct Offered {
 }
 
 impl Offered {
-    /// None for an option whose meaning is not certain.
-    fn read(option: &Value) -> Option<Self> {
-        let id = option["optionId"].as_str().filter(|id| !is_blank(id))?;
-        let (kind, meaning, own) = match option["kind"].as_str()? {
+    /// An error for an option whose meaning is not certain. None: omp would keep the answer for
+    /// later calls, so it is neither offered nor sent.
+    fn read(option: &Value) -> Result<Option<Self>, &'static str> {
+        let unknown = "an option without a known meaning";
+        let id = option["optionId"].as_str().filter(|id| !is_blank(id));
+        // The words say what the kind does.
+        let (kind, meaning, name) = match option["kind"].as_str().ok_or(unknown)? {
             "allow_once" => ("allow_once", Meaning::Once, "Allow once"),
-            "allow_always" => ("allow_always", Meaning::OmpKeeps, "Always allow"),
             "reject_once" => ("reject_once", Meaning::Refuse, "Reject"),
-            "reject_always" => ("reject_always", Meaning::Refuse, "Always reject"),
-            _ => return None,
+            "allow_always" | "reject_always" if id.is_some() => return Ok(None),
+            _ => return Err(unknown),
         };
-        // The words say what the kind does. Only what omp keeps has words worth taking over: they
-        // say for how long.
-        let name = option["name"].as_str().unwrap_or_default();
-        let name = if meaning == Meaning::OmpKeeps && approves(name) {
-            name
-        } else {
-            own
-        };
-        Some(Self {
-            id: id.to_owned(),
+        Ok(Some(Self {
+            id: id.ok_or(unknown)?.to_owned(),
             kind,
             name: name.to_owned(),
             meaning,
-        })
+        }))
     }
 }
 
@@ -95,7 +89,7 @@ impl Offered {
 enum Shape {
     /// `session/request_permission`.
     Permission(Vec<Offered>),
-    /// `elicitation/create` with one choice, by its labels.
+    /// `elicitation/create` with one choice, by the labels that answer for this call only.
     Form(Vec<String>),
 }
 
@@ -252,13 +246,13 @@ impl Asked {
         } else {
             &params["toolCall"]
         };
-        let options: Option<Vec<Offered>> = params["options"]
-            .as_array()
-            .and_then(|options| options.iter().map(Offered::read).collect());
-        let options = options.ok_or("an option without a known meaning")?;
-        if repeats(&options.iter().map(|o| &o.id).collect::<Vec<_>>()) {
+        let all = params["options"].as_array().map(Vec::as_slice);
+        let all = all.ok_or("an option without a known meaning")?;
+        if repeats(&all.iter().map(|o| &o["optionId"]).collect::<Vec<_>>()) {
             return Err("two options with one id".into());
         }
+        let options: Result<Vec<Option<Offered>>, _> = all.iter().map(Offered::read).collect();
+        let options: Vec<Offered> = options?.into_iter().flatten().collect();
         let known = call["toolCallId"].as_str().and_then(|id| announced.get(id));
         let description: Vec<String> = call["content"]
             .as_array()
@@ -296,7 +290,7 @@ impl Asked {
     }
 
     fn form(params: &Value, announced: &HashMap<String, Announced>) -> Result<Self, String> {
-        let labels: Vec<String> = params["requestedSchema"]["properties"]["value"]["enum"]
+        let mut labels: Vec<String> = params["requestedSchema"]["properties"]["value"]["enum"]
             .as_array()
             .into_iter()
             .flatten()
@@ -309,6 +303,8 @@ impl Asked {
         if repeats(&labels) {
             return Err("two options with one name".into());
         }
+        // An approval that omp would keep for later calls is neither offered nor sent.
+        labels.retain(|l| approves_once(l) || !approves(l));
         let description = seen(&params["message"]);
         let tool = description.as_deref().and_then(described_tool);
         let mut calls: Vec<&Announced> = Vec::new();
@@ -337,26 +333,9 @@ impl Asked {
         })
     }
 
-    /// Whether this runs a command, or may do so and omp does not say.
-    fn may_run_a_command(&self) -> bool {
-        let has = |key: &str| {
-            let arguments = self.arguments.as_ref();
-            arguments.is_some_and(|a| a.get(key).is_some_and(|v| !v.is_null()))
-        };
-        let kind = self.kind.as_deref();
-        ["command", "cmd", "code"].into_iter().any(has)
-            || matches!(
-                self.tool.as_deref(),
-                Some("bash" | "shell" | "exec" | "eval")
-            )
-            || kind == Some("execute")
-            || (!self.announced && matches!(kind, None | Some("other")))
-    }
-
-    /// What can be answered, in omp's words. What omp would keep is not offered for a command: the
-    /// next one would run unseen.
+    /// What can be answered: this call, yes or no. omp is answered one call at a time.
     fn omps_choices(&self) -> Vec<Choice> {
-        let all: Vec<Choice> = match &self.shape {
+        match &self.shape {
             Shape::Permission(options) => options
                 .iter()
                 .map(|o| Choice::new(&o.id, &o.name, o.kind, o.meaning))
@@ -366,19 +345,13 @@ impl Asked {
                 .map(|label| {
                     let (kind, meaning) = if approves_once(label) {
                         ("allow_once", Meaning::Once)
-                    } else if approves(label) {
-                        ("allow_always", Meaning::OmpKeeps)
                     } else {
                         ("reject_once", Meaning::Refuse)
                     };
                     Choice::new(label, label, kind, meaning)
                 })
                 .collect(),
-        };
-        let kept = !self.may_run_a_command();
-        all.into_iter()
-            .filter(|c| kept || c.meaning != Meaning::OmpKeeps)
-            .collect()
+        }
     }
 
     /// The question, without an id yet.

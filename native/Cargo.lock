@@ -2527,6 +2527,7 @@ version = "0.1.0"
 dependencies = [
  "lucid-base",
  "lucid-models",
+ "lucid-policy",
  "serde_json",
 ]
 

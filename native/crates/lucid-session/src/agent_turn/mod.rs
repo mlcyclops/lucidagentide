@@ -23,7 +23,9 @@
 mod asked;
 mod event;
 mod inbox;
+mod places;
 mod question;
+mod rule;
 mod text;
 
 use std::collections::{HashMap, HashSet};
@@ -43,6 +45,7 @@ use serde_json::{Value, json};
 
 pub use event::{TurnEvent, Usage};
 pub use question::{Argument, Choice, Command, Meaning, Question};
+pub use rule::{Network, Policy, Rules};
 pub use text::Text;
 
 use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
@@ -80,6 +83,50 @@ pub struct Request<'a> {
     pub agents_title: Option<&'a str>,
     /// omp's own description of the call. It quotes the arguments.
     pub description: Option<&'a str>,
+}
+
+impl<'a> Request<'a> {
+    /// A request of `session` about which omp said nothing more.
+    pub fn new(session: &'a str) -> Self {
+        Self {
+            session,
+            tool: None,
+            kind: None,
+            announced: false,
+            arguments: None,
+            agents_title: None,
+            description: None,
+        }
+    }
+}
+
+/// What a person allowed until the end of the turn.
+enum Grant {
+    /// Commands that start only these programs and reach no further than this rank.
+    Programs(HashSet<String>, u8),
+    /// This very call again: its programs cannot be told.
+    Call(Option<Value>),
+}
+
+impl Grant {
+    fn of(command: &Command, arguments: Option<&Value>) -> Self {
+        if command.programs.is_empty() {
+            Self::Call(arguments.cloned())
+        } else {
+            Self::Programs(command.programs.iter().cloned().collect(), command.reach)
+        }
+    }
+
+    fn covers(&self, command: &Command, arguments: Option<&Value>) -> bool {
+        match self {
+            Self::Programs(programs, reach) => {
+                !command.programs.is_empty()
+                    && command.reach <= *reach
+                    && command.programs.iter().all(|p| programs.contains(p))
+            }
+            Self::Call(call) => call.is_some() && call.as_ref() == arguments,
+        }
+    }
 }
 
 /// What the rule says about a request.
@@ -244,10 +291,8 @@ struct Live {
     /// Since when nothing happened.
     quiet_since: Instant,
     parked: Vec<Parked>,
-    /// Programs allowed until the end of the turn.
-    programs: HashSet<String>,
-    /// Commands without a program are allowed until the end of the turn.
-    compounds: bool,
+    /// What was allowed until the end of the turn.
+    grants: Vec<Grant>,
     calls: OpenCalls,
     /// The open calls as omp announced them, by their ids.
     announced: HashMap<String, Announced>,
@@ -369,12 +414,8 @@ impl Live {
         }
     }
 
-    fn allowed_for_turn(&self, command: &Command) -> bool {
-        !command.always_ask
-            && match &command.program {
-                Some(program) => self.programs.contains(program),
-                None => self.compounds,
-            }
+    fn allowed_for_turn(&self, command: &Command, arguments: Option<&Value>) -> bool {
+        !command.always_ask && self.grants.iter().any(|g| g.covers(command, arguments))
     }
 
     fn take(&mut self, id: &str) -> Option<Parked> {
@@ -538,7 +579,7 @@ impl Inner {
             (_, Verdict::Refuse { reason }, _) => (Err(refusal), Decided::Rule(reason)),
             (_, Verdict::Allow { reason }, Some(once)) => (Ok(once), Decided::Rule(reason)),
             (Ok(live), Verdict::AskCommand(command), Some(once))
-                if live.allowed_for_turn(&command) =>
+                if live.allowed_for_turn(&command, asked.arguments.as_ref()) =>
             {
                 (Ok(once), Decided::Turn)
             }
@@ -817,8 +858,7 @@ impl Turns {
                 abandoned: false,
                 quiet_since: sent,
                 parked: Vec::new(),
-                programs: HashSet::new(),
-                compounds: false,
+                grants: Vec::new(),
                 calls: OpenCalls::default(),
                 announced: HashMap::new(),
                 started: sent,
@@ -969,12 +1009,8 @@ impl Turns {
         if let (true, Meaning::Turn, Some(command)) = (sent, meaning, command)
             && !command.always_ask
         {
-            match &command.program {
-                Some(program) => {
-                    live.programs.insert(program.clone());
-                }
-                None => live.compounds = true,
-            }
+            live.grants
+                .push(Grant::of(command, asked.arguments.as_ref()));
         }
         drop(slot);
         if let (true, Meaning::Program | Meaning::Everything, Some(command)) =
