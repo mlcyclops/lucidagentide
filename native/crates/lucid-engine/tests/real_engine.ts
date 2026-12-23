@@ -6,7 +6,9 @@
 // in desktop/, and an engine that reads LUCID_PUBLIC_PORT:
 //
 //   cargo build -p lucid-engine            (in native/)
-//   bun native/crates/lucid-engine/tests/real_engine.ts <path to lucid-engine-rs>
+//   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_engine.ts BINARY'
+//
+// BINARY is the path to lucid-engine-rs. It opens thousands of connections, so it runs in a network of its own.
 //
 // "Direct" below is the same request on the engine's private port. LUCID_HOLDER_BIN adds the held lane.
 
@@ -33,8 +35,10 @@ async function until<T>(what: string, probe: () => T | Promise<T>, ms = 60_000):
   throw new Error(`timed out waiting for ${what}`);
 }
 
+let connections = 0;
 /** One request on a connection of its own, byte for byte: the reply without the date. */
 function raw(port: number, request: string): Promise<string> {
+  if (++connections > 6_000) throw new Error("more than 6000 connections");
   return new Promise((resolve, reject) => {
     const s = connect(port, "127.0.0.1", () => s.write(request, "latin1"));
     let got = "";
@@ -129,7 +133,7 @@ try {
   const pair = await api("/api/controller/pair", { name: "c1", workspace: ws });
   const controller = String(pair.token);
   check("a controller is paired", controller.length > 20);
-  // Refusals run no handler, so every route can be asked, with both methods.
+  // Refusals run no handler, so every route can be asked.
   let asked = 0;
   const same = async (request: string, status: number | null): Promise<void> => {
     const [a, b] = await Promise.all([raw(pub, request), raw(first, request)]);
@@ -138,11 +142,11 @@ try {
   };
   // Two routes are not part of this comparison.
   const guarded = [...routes].filter((r) => r !== "/api/health" && r !== "/api/secret/request" && !r.endsWith("/"));
-  for (const r of guarded) for (const method of ["GET", "POST"]) {
-    await same(message(method, r, ""), 403);
-    await same(message(method, r, `x-lucid-token: ${"0".repeat(64)}\r\n`), 403);
-    if (!agentRoutes.has(r)) await same(message(method, `${r}?t=${AGENT}`, `x-lucid-token: ${AGENT}\r\n`), 403);
-    if (!r.startsWith("/api/controller/")) await same(message(method, r, `x-lucid-token: ${controller}\r\n`), 403);
+  for (const [n, r] of guarded.entries()) {
+    const kinds = [message("GET", r, ""), message("POST", r, `x-lucid-token: ${"0".repeat(64)}\r\n`)];
+    if (!agentRoutes.has(r)) kinds.push(message(n % 2 ? "GET" : "POST", `${r}?t=${AGENT}`, `x-lucid-token: ${AGENT}\r\n`));
+    if (!r.startsWith("/api/controller/")) kinds.push(message(n % 2 ? "POST" : "GET", r, `x-lucid-token: ${controller}\r\n`));
+    for (const request of kinds) await same(request, 403);
   }
   check(`${asked} refused requests on ${guarded.length} routes answer as direct`, guarded.length > 500, guarded.length);
   // Accepted tokens: a method that a route does not take passes the token check and then runs no handler.
@@ -195,8 +199,9 @@ try {
     check("its signed call back holds", (await ask("[drain] one")).includes("(engine callback: 200)"));
     const engine = Number(Bun.spawnSync(["pgrep", "-P", String(door.pid), "-f", "dev.ts"]).stdout.toString().trim());
     process.kill(engine, "SIGKILL"); // our own engine, found as the child of our own front door
-    const down = await until("the error", async () => { const r = await fetch(base + "/api/health"); return r.status === 503 ? r.text() : null; });
-    check(`meanwhile: ${down}`, down.includes("it ended with") || down.includes("it is starting"));
+    // Right after the end it is only known that the engine has ended, and a moment later why.
+    const down = await until("the error", async () => { const t = await (await fetch(base + "/api/health")).text(); return t.includes("it ended with") ? t : null; });
+    check(`meanwhile: ${down}`, down.includes('"code":"engine_down"'));
     await until("the next engine", async () => (await fetch(base + "/api/health")).ok);
     check("the next engine has another port", privatePort() !== first);
     check("its signed call back holds after the restart", (await ask("[drain] two")).includes("(engine callback: 200)"));

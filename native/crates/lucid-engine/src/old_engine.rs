@@ -13,9 +13,8 @@ use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
-use tokio::time::timeout;
 
-use crate::health::{self, Asked};
+use crate::health::{self, Asked, Identity};
 
 /// Whether the data folder is free for a new engine.
 pub trait OldEngine: Send {
@@ -27,6 +26,9 @@ pub trait OldEngine: Send {
     /// # Errors
     /// The next start could not find it.
     fn started(&mut self, port: u16) -> io::Result<()>;
+
+    /// The engine that was told of last has ended.
+    fn ended(&mut self);
 }
 
 /// The note's file in the data folder.
@@ -48,7 +50,7 @@ struct Note {
     port: u16,
     /// The port it expects in `Host`.
     public: u16,
-    /// What it answers to a health question. No secret: it answers everybody.
+    /// What it answers to a health question (ADR-0305).
     nonce: String,
 }
 
@@ -77,15 +79,19 @@ impl OldEngine for LastEngine {
         // It is written in one step, so a broken one is not ours.
         let note: Note = serde_json::from_slice(&note).ok()?;
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, note.port));
-        match timeout(ANSWER, health::ask(addr, note.public, &note.nonce)).await {
-            Ok(Asked::Answered(HealthVerdict::Ours)) => {
+        let who = Identity {
+            public_port: note.public,
+            nonce: note.nonce.into(),
+        };
+        match health::ask(addr, &who, ANSWER).await {
+            Asked::Answered(HealthVerdict::Ours) => {
                 Some(self.reason("an earlier LUCID engine still uses"))
             }
-            // Nobody there, or another program that has the port by now.
-            Ok(_) => None,
-            Err(_) => {
+            Asked::Silent => {
                 Some(self.reason("an earlier LUCID engine that does not answer may still use"))
             }
+            // Another program may have the port by now.
+            Asked::Nobody | Asked::Answered(_) => None,
         }
     }
 
@@ -102,6 +108,11 @@ impl OldEngine for LastEngine {
             &serde_json::to_vec(&note)?,
         )?;
         Ok(())
+    }
+
+    fn ended(&mut self) {
+        // A note that stays is asked for at the next start, and then nobody is there.
+        let _ = std::fs::remove_file(self.folder.join(NOTE));
     }
 }
 

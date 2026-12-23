@@ -68,6 +68,7 @@ async fn line(child: &mut Child) -> String {
 
 #[tokio::test]
 async fn a_signed_request_and_its_signed_reply_hold() {
+    common::limit_run();
     let mut engine = bun(ENGINE, "");
     let port: u16 = line(&mut engine).await.parse().expect("a port");
     let door = door_to(SocketAddr::from(([127, 0, 0, 1], port))).await;

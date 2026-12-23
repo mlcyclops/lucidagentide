@@ -16,18 +16,21 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use http_body_util::{Either, Full, LengthLimitError, Limited};
+use http_body_util::{Either, Empty, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode, Version, client, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
+use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::engine::{Engine, EngineState};
+use crate::health;
 use crate::log;
 use crate::owners::{Owner, OwnerTable, engine_path};
 
@@ -601,9 +604,10 @@ impl Delivery {
             Ok(stream) => stream,
             Err(refusal) => return answer(Err(refusal)),
         };
+        let sent = Arc::clone(&request.body().sent);
         let wire = TokioIo::new(Wire {
             stream,
-            sent: Arc::clone(&request.body().sent),
+            sent: Arc::clone(&sent),
         });
         let handshake = client::conn::http1::Builder::new()
             .preserve_header_case(true)
@@ -613,11 +617,32 @@ impl Delivery {
             Err(e) => return answer(Err(Refusal::Unreachable(e.to_string()))),
         };
         let ask = async move {
-            let got = sender.send_request(request).await;
+            if let Err(refusal) = self.identify(&mut sender).await {
+                return answer(Err(refusal));
+            }
+            sent.begun.store(true, Ordering::Release);
+            let got = sender.send_request(request.map(Either::Right)).await;
             answer(got.map_err(|e| broken(&e, self.body_limit)));
         };
         // The connection runs until the reply has been read to its end. Its errors reach the reply's body.
         let _ = tokio::join!(ask, connection);
+    }
+
+    /// Has the other end of this very connection say who it is, before anything of the request goes out on it.
+    async fn identify(
+        &self,
+        sender: &mut SendRequest<Either<Empty<Bytes>, Upload>>,
+    ) -> Result<(), Refusal> {
+        let Some(who) = self.engine.identity() else {
+            return Ok(());
+        };
+        match health::verdict(sender, Either::Left(Empty::new()), who).await {
+            Some(HealthVerdict::Ours) => Ok(()),
+            None => Err(Refusal::EngineDown("it has just ended".to_owned())),
+            Some(_) => Err(Refusal::EngineDown(
+                "the program on its port is not the engine that was started".to_owned(),
+            )),
+        }
     }
 
     async fn connect(&self) -> Result<TcpStream, Refusal> {
@@ -655,6 +680,8 @@ fn broken(e: &hyper::Error, limit: u64) -> Refusal {
 /// How far a request has come.
 #[derive(Debug)]
 struct Sent {
+    /// It is its turn on the connection.
+    begun: AtomicBool,
     /// Its body has been read from the client to the end.
     body_read: AtomicBool,
     /// It has gone out whole.
@@ -664,6 +691,7 @@ struct Sent {
 impl Sent {
     fn new(body: &Incoming) -> Self {
         Self {
+            begun: AtomicBool::new(false),
             body_read: AtomicBool::new(body.is_end_stream()),
             whole: watch::Sender::new(false),
         }
@@ -755,7 +783,7 @@ impl AsyncWrite for Wire {
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         ready!(Pin::new(&mut self.stream).poll_flush(cx))?;
         // hyper flushes the socket once its own buffer is empty.
-        if self.sent.body_read.load(Ordering::Acquire) {
+        if self.sent.begun.load(Ordering::Acquire) && self.sent.body_read.load(Ordering::Acquire) {
             self.sent.whole.send_replace(true);
         }
         Poll::Ready(Ok(()))

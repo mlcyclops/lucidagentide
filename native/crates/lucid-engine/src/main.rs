@@ -4,8 +4,9 @@
 //! `lucid-engine-rs --port N --engine-folder DIR -- PROGRAM ARGS...`
 //!
 //! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a private port, keeps it running and passes every
-//! request on to it. DIR is where the engine is installed and becomes its process folder. `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody
-//! else started.
+//! request on to it. DIR is where the engine is installed and becomes its process folder.
+//!
+//! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -71,7 +72,19 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Option<(u16, Target)> {
 
 fn main() -> ExitCode {
     let limits = limits();
-    let code = match serve(limits) {
+    let served = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(Box::from)
+        .and_then(|runtime| {
+            let served = runtime.block_on(serve(limits));
+            // Without waiting: on Windows a thread may still read output of the engine that a program it started holds
+            // open.
+            runtime.shutdown_background();
+            served
+        });
+    let code = match served {
         Ok(()) => 0,
         Err(e) => {
             log(format_args!("cannot start: {e}"));
@@ -113,7 +126,6 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
         .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse)
 }
 
-#[tokio::main(worker_threads = 2)]
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let (port, target) = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
     // Before the engine starts: without the public port there is nothing to start it for.
@@ -125,16 +137,19 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             () = parent::ended(parent::from_env()) => {}
         }
     };
-    let (state, engine) = watch::channel(EngineState::Down("it has not started yet".to_owned()));
+    // Known before the first request comes.
+    let begin = match &target {
+        Target::Attach(engine) => {
+            EngineState::Up(Engine::attached((Ipv4Addr::LOCALHOST, *engine).into()))
+        }
+        Target::Start(_) => EngineState::Down("it is starting".to_owned()),
+    };
+    let (state, engine) = watch::channel(begin);
     let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
     // A task of its own: nothing the supervisor does may hold up a request.
     tokio::spawn(door.serve(listener));
     match target {
-        Target::Attach(engine) => {
-            let engine = Engine::attached((Ipv4Addr::LOCALHOST, engine).into());
-            state.send_replace(EngineState::Up(engine));
-            stop.await;
-        }
+        Target::Attach(_) => stop.await,
         Target::Start(command) => {
             let folder = data_folder().ok_or("there is no home folder")?;
             let nonce = nonce()?;

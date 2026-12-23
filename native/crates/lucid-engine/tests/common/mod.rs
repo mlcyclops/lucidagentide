@@ -32,6 +32,56 @@ pub(crate) async fn soon<T>(what: &str, f: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("still waiting: {what}"))
 }
 
+/// Connections that one test program may open or accept, tries included. A loop that runs wild fails here and does not
+/// fill the connection table of the machine it runs on.
+const MOST_CONNECTIONS: usize = 4_000;
+/// Between two tries to reach a program that is starting or ending.
+pub(crate) const AGAIN: Duration = Duration::from_millis(20);
+
+/// How long one test program may run. A thread ends it then, also when the program hangs where no test can see it.
+const LONGEST_RUN: Duration = Duration::from_secs(600);
+
+/// Starts the clock for [`LONGEST_RUN`].
+pub(crate) fn limit_run() {
+    static CLOCK: std::sync::Once = std::sync::Once::new();
+    CLOCK.call_once(|| {
+        std::thread::spawn(|| {
+            std::thread::sleep(LONGEST_RUN);
+            // The exit code of a program that ran out of time, as `timeout` has it.
+            std::process::exit(124);
+        });
+    });
+}
+
+fn count_connection() {
+    static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+    limit_run();
+    let before = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    assert!(
+        before < MOST_CONNECTIONS,
+        "more than {MOST_CONNECTIONS} connections"
+    );
+}
+
+/// The one way in which the tests connect.
+pub(crate) async fn connect(addr: SocketAddr) -> std::io::Result<TcpStream> {
+    count_connection();
+    TcpStream::connect(addr).await
+}
+
+/// Connects to a program that may still be starting.
+pub(crate) async fn connect_when_up(addr: SocketAddr) -> Conn {
+    soon("the program to listen", async {
+        loop {
+            if let Ok(stream) = connect(addr).await {
+                return Conn::new(stream);
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await
+}
+
 /// One connection, on either side, with what was read past the last message.
 pub(crate) struct Conn {
     pub(crate) stream: TcpStream,
@@ -40,7 +90,7 @@ pub(crate) struct Conn {
 
 impl Conn {
     pub(crate) async fn open(addr: SocketAddr) -> Self {
-        Self::new(TcpStream::connect(addr).await.expect("connects"))
+        Self::new(connect(addr).await.expect("connects"))
     }
 
     pub(crate) fn new(stream: TcpStream) -> Self {
@@ -169,6 +219,23 @@ impl SmallEngine {
         Self::on(socket.listen(64).expect("listens"), serve)
     }
 
+    /// How much the system takes for such an engine that reads nothing. It differs from machine to machine.
+    pub(crate) async fn narrow_takes() -> usize {
+        let engine = Self::narrow(|unread| async move {
+            let _unread = unread;
+            std::future::pending::<()>().await;
+        });
+        let mut client = Conn::open(engine.addr).await;
+        // Large pieces, as the front door writes them: the system takes more of those than of small ones.
+        let block = vec![0; 512 * 1024];
+        let mut taken = 0;
+        while let Ok(sent) = timeout(Duration::from_millis(300), client.stream.write(&block)).await
+        {
+            taken += sent.expect("the engine is there");
+        }
+        taken
+    }
+
     fn on<F, Fut>(listener: TcpListener, serve: F) -> Self
     where
         F: Fn(Conn) -> Fut + Send + 'static,
@@ -181,6 +248,7 @@ impl SmallEngine {
         let seen = Arc::clone(&accepted);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                count_connection();
                 seen.fetch_add(1, Ordering::SeqCst);
                 count.send_modify(|n| *n += 1);
                 let (count, serving) = (Arc::clone(&count), serve(Conn::new(stream)));
@@ -284,6 +352,7 @@ pub(crate) fn api_routes() -> Vec<String> {
 /// Runs `script` in bun with `input` as JSON on its standard input and gives the JSON it prints.
 pub(crate) fn bun(script: &str, input: &serde_json::Value) -> serde_json::Value {
     use std::io::Write as _;
+    limit_run();
     let mut child = std::process::Command::new("bun")
         .args(["-e", script])
         .current_dir(repo())

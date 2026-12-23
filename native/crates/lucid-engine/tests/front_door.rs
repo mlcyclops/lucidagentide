@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Conn, SmallEngine, api_routes, door, door_to, header, soon, status, up};
-use lucid_engine::engine::{Engine, EngineState};
+use lucid_engine::engine::{Engine, EngineState, HandOver};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -430,8 +430,13 @@ async fn later(by: Duration) {
 
 #[tokio::test]
 async fn a_busy_engine_still_gets_what_a_client_left_behind() {
-    // One that fits into the buffers of the system, and one that does not.
-    for size in [10_000, 400_000] {
+    // One that fits into the buffers of the system. Where those can be measured, also one of which a part stays with the
+    // front door.
+    #[cfg(target_os = "linux")]
+    let sizes = [10_000, SmallEngine::narrow_takes().await + 300_000];
+    #[cfg(not(target_os = "linux"))]
+    let sizes = [10_000];
+    for size in sizes {
         let busy = left_behind(size).await;
         later(Duration::from_secs(25)).await;
         busy.read_now.send(()).expect("the engine waits");
@@ -441,16 +446,15 @@ async fn a_busy_engine_still_gets_what_a_client_left_behind() {
     }
 }
 
-/// Linux only: how much the system takes off the front door's hands differs, and this needs a rest that stays there.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_request_that_the_engine_never_takes_is_given_up() {
-    const SIZE: usize = 400_000;
-    let busy = left_behind(SIZE).await;
+    let size = SmallEngine::narrow_takes().await + 300_000;
+    let busy = left_behind(size).await;
     later(Duration::from_secs(31)).await;
     busy.read_now.send(()).expect("the engine waits");
     let (_, got) = soon("the end", busy.got).await.expect("a request");
-    assert!(got < SIZE, "it was given up");
+    assert!(got < size, "{got} of {size} bytes: it was not given up");
 }
 
 #[tokio::test]
@@ -601,7 +605,13 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
         }
     })
     .await;
-    let (engine, mut lifeline) = Engine::started(other.addr);
+    let (engine, mut lifeline) = Engine::started(
+        other.addr,
+        &HandOver {
+            public_port: 1,
+            nonce: "n".to_owned(),
+        },
+    );
     let door = door(
         EngineState::Up(engine),
         OwnerTable::embedded(),
@@ -634,6 +644,110 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
         .await;
     assert_eq!(code, 503);
     assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
+}
+
+/// The other end of each connection says who it is before it gets a request.
+#[tokio::test]
+async fn a_request_goes_only_to_an_end_that_gives_the_right_nonce() {
+    for (nonce, passes) in [("right", true), ("wrong", false)] {
+        let (seen, mut heads) = mpsc::unbounded_channel();
+        let engine = SmallEngine::start(move |mut c| {
+            let seen = seen.clone();
+            async move {
+                while let Some(head) = c.head().await {
+                    let body = if head.starts_with("GET /api/health ") {
+                        format!(r#"{{"ok":true,"nonce":"{nonce}"}}"#)
+                    } else {
+                        "ok".to_owned()
+                    };
+                    let _ = seen.send(head);
+                    let length = body.len();
+                    c.send(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{body}"
+                    ))
+                    .await;
+                }
+            }
+        })
+        .await;
+        let what = HandOver {
+            public_port: 5319,
+            nonce: "right".to_owned(),
+        };
+        let (state, mut lifeline) = Engine::started(engine.addr, &what);
+        tokio::spawn(async move {
+            while let Some(yes) = lifeline.asked().await {
+                let _ = yes.send(());
+            }
+        });
+        let door = door(
+            EngineState::Up(state),
+            OwnerTable::embedded(),
+            Limits::default(),
+        )
+        .await;
+        let mut client = Conn::open(door.addr).await;
+        let request = get(&door.host, "/a?t=token");
+        let (code, _, _) = client.ask(&request).await;
+        assert_eq!(code, if passes { 200 } else { 503 }, "{nonce}");
+        let asked = heads.recv().await.expect("the question");
+        assert_eq!(
+            asked.to_lowercase(),
+            "get /api/health http/1.1\r\nhost: 127.0.0.1:5319\r\n\r\n"
+        );
+        assert_eq!(heads.try_recv().ok(), passes.then_some(request), "{nonce}");
+    }
+}
+
+/// The client leaves while the engine still says who it is. Its request has not gone out then, and must.
+#[tokio::test]
+async fn a_request_arrives_when_its_client_leaves_during_the_question() {
+    let (asked, mut questions) = mpsc::unbounded_channel();
+    let (seen, mut heads) = mpsc::unbounded_channel();
+    let engine = SmallEngine::start(move |mut c| {
+        let (asked, seen) = (asked.clone(), seen.clone());
+        async move {
+            c.head().await.expect("the question");
+            let (go, may_answer) = oneshot::channel::<()>();
+            let _ = asked.send(go);
+            let _ = may_answer.await;
+            let body = r#"{"ok":true,"nonce":"n"}"#;
+            c.send(format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ))
+            .await;
+            let _ = seen.send(c.head().await);
+        }
+    })
+    .await;
+    let what = HandOver {
+        public_port: 1,
+        nonce: "n".to_owned(),
+    };
+    let (state, mut lifeline) = Engine::started(engine.addr, &what);
+    tokio::spawn(async move {
+        while let Some(yes) = lifeline.asked().await {
+            let _ = yes.send(());
+        }
+    });
+    let door = door(
+        EngineState::Up(state),
+        OwnerTable::embedded(),
+        Limits::default(),
+    )
+    .await;
+    for request in [get(&door.host, "/a"), post(&door.host, "/a", "{}")] {
+        let mut client = Conn::open(door.addr).await;
+        client.send(&request).await;
+        let go = soon("the question", questions.recv()).await.expect("one");
+        drop(client);
+        later(Duration::from_secs(1)).await;
+        go.send(()).expect("the engine waits");
+        let head = soon("the request", heads.recv()).await.expect("an end");
+        let head = head.expect("the request itself, not the end of the connection");
+        assert!(request.starts_with(&head), "{head}");
+    }
 }
 
 #[tokio::test]
@@ -747,7 +861,9 @@ async fn one_connection_too_many_is_told_so() {
             .await
             .0
             != 200
-        {}
+        {
+            tokio::time::sleep(common::AGAIN).await;
+        }
     })
     .await;
 }
@@ -833,13 +949,13 @@ async fn an_engine_that_takes_no_connection_is_given_up() {
     let listener = socket.listen(1).expect("listens");
     let addr = listener.local_addr().expect("bound");
     let mut queued = Vec::new();
-    while let Ok(Ok(c)) = tokio::time::timeout(
-        Duration::from_millis(200),
-        tokio::net::TcpStream::connect(addr),
-    )
-    .await
-    {
-        queued.push(c);
+    loop {
+        let more = common::connect(addr);
+        match tokio::time::timeout(Duration::from_millis(200), more).await {
+            Ok(Ok(c)) => queued.push(c),
+            _ => break,
+        }
+        assert!(queued.len() < 50, "the queue does not fill up");
     }
     let limits = Limits {
         connect_wait: Duration::from_millis(100),
@@ -896,23 +1012,30 @@ async fn every_kind_of_token_reaches_every_route_unchanged() {
         "x-lucid-channel-nonce: 00\r\nx-lucid-channel-time: 1\r\nx-lucid-channel-mac: ff\r\n";
     let json = "Content-Type: application/json\r\nContent-Length: 2\r\n";
     let mut client = Conn::open(door.addr).await;
-    for route in &routes {
-        for (query, headers) in [
-            ("", String::new()),
-            ("", "x-lucid-token: UiToken\r\n".to_owned()),
-            ("?t=AgentToken&target=lane-1", String::new()),
-            ("", "x-lucid-token: controller.Token_-\r\n".to_owned()),
-            ("?target=lane-1", lane.to_owned()),
-        ] {
-            for (method, extra, body) in [("GET", "", ""), ("POST", json, "{}")] {
-                let request = format!(
-                    "{method} {route}{query} HTTP/1.1\r\nHost: {}\r\n{headers}{extra}\r\n",
-                    door.host
-                );
-                let (code, _, _) = client.ask(format!("{request}{body}")).await;
-                let (head, seen) = got.recv().await.expect("a request");
-                assert_eq!((code, head, seen), (200, request, body.as_bytes().to_vec()));
-            }
+    // Every way at once on every route, and each way alone on some: a connection to the engine each.
+    let ways = [
+        ("", String::new()),
+        ("", "x-lucid-token: UiToken\r\n".to_owned()),
+        ("?t=AgentToken&target=lane-1", String::new()),
+        ("", "x-lucid-token: controller.Token_-\r\n".to_owned()),
+        ("?target=lane-1", lane.to_owned()),
+    ];
+    let all = (
+        "?t=AgentToken&target=lane-1",
+        format!("x-lucid-token: UiToken\r\n{lane}"),
+    );
+    let on_all = routes.iter().map(|r| (r, &all));
+    let on_some = routes.iter().step_by(50);
+    let on_some = on_some.flat_map(|r| ways.iter().map(move |w| (r, w)));
+    for (route, (query, headers)) in on_all.chain(on_some) {
+        for (method, extra, body) in [("GET", "", ""), ("POST", json, "{}")] {
+            let request = format!(
+                "{method} {route}{query} HTTP/1.1\r\nHost: {}\r\n{headers}{extra}\r\n",
+                door.host
+            );
+            let (code, _, _) = client.ask(format!("{request}{body}")).await;
+            let (head, seen) = got.recv().await.expect("a request");
+            assert_eq!((code, head, seen), (200, request, body.as_bytes().to_vec()));
         }
     }
 }

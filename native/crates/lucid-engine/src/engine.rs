@@ -15,9 +15,9 @@ use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep};
 
-use crate::health::{self, Asked};
+use crate::health::{self, Asked, Identity};
 use crate::log::{self, log};
 use crate::old_engine::OldEngine;
 
@@ -35,22 +35,36 @@ pub enum EngineState {
 #[derive(Debug, Clone)]
 pub struct Engine {
     pub(crate) addr: SocketAddr,
-    /// Asks the supervisor whether the engine still runs. `None` for an engine that somebody else started.
-    asks: Option<mpsc::Sender<oneshot::Sender<()>>>,
+    /// `None` for an engine that somebody else started.
+    started: Option<Started>,
+}
+
+#[derive(Debug, Clone)]
+struct Started {
+    /// Asks the supervisor whether the engine still runs.
+    asks: mpsc::Sender<oneshot::Sender<()>>,
+    who: Identity,
 }
 
 impl Engine {
     /// An engine that somebody else started and looks after.
     pub fn attached(addr: SocketAddr) -> Self {
-        Self { addr, asks: None }
+        Self {
+            addr,
+            started: None,
+        }
     }
 
-    /// An engine this program started, and the end at which its supervisor answers for it.
-    pub fn started(addr: SocketAddr) -> (Self, Lifeline) {
+    /// An engine this program started and told `what`, and the end at which its supervisor answers for it.
+    pub fn started(addr: SocketAddr, what: &HandOver) -> (Self, Lifeline) {
         let (asks, asked) = mpsc::channel(64);
+        let started = Started {
+            asks,
+            who: what.identity(),
+        };
         let engine = Self {
             addr,
-            asks: Some(asks),
+            started: Some(started),
         };
         (engine, Lifeline(asked))
     }
@@ -58,12 +72,17 @@ impl Engine {
     /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent: an engine
     /// that runs then holds its port, so the connection leads to it.
     pub(crate) async fn runs(&self) -> bool {
-        let Some(asks) = &self.asks else {
+        let Some(started) = &self.started else {
             return true;
         };
         let (yes, answer) = oneshot::channel();
         // Both fail when the supervisor has let go of this engine.
-        asks.send(yes).await.is_ok() && answer.await.is_ok()
+        started.asks.send(yes).await.is_ok() && answer.await.is_ok()
+    }
+
+    /// Who has to be at the other end of a connection. Nobody in particular for an engine that somebody else started.
+    pub(crate) fn identity(&self) -> Option<&Identity> {
+        self.started.as_ref().map(|s| &s.who)
     }
 }
 
@@ -99,6 +118,15 @@ pub struct HandOver {
     pub nonce: String,
 }
 
+impl HandOver {
+    fn identity(&self) -> Identity {
+        Identity {
+            public_port: self.public_port,
+            nonce: self.nonce.as_str().into(),
+        }
+    }
+}
+
 /// Nothing of it is ever printed.
 impl fmt::Debug for HandOver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -109,8 +137,7 @@ impl fmt::Debug for HandOver {
 /// Starts `engine` and tells it what only it may know. The one place that does: when this becomes a line on the
 /// engine's standard input, only this function changes.
 ///
-/// The tokens (`LUCID_MAIN_TOKEN`, `LUCID_VAULT_MAIN_TOKEN`) are in the environment of this program, which the engine
-/// inherits.
+/// Until then the environment carries it, as in the original.
 fn hand_over(mut engine: Command, what: &HandOver) -> io::Result<Child> {
     engine
         .env("LUCID_PUBLIC_PORT", what.public_port.to_string())
@@ -160,7 +187,9 @@ pub async fn supervise(
             Ok(Err(e)) => format!("it could not be started: {e}"),
             Ok(Ok(child)) => {
                 log(format_args!("the TypeScript engine starts"));
-                match run(child, &what, &mut old, &state, &mut stop).await {
+                let ended = run(child, &what, &mut old, &state, &mut stop).await;
+                old.ended();
+                match ended {
                     Some(reason) => reason,
                     None => return,
                 }
@@ -264,7 +293,7 @@ async fn run(
                     if let Err(e) = old.started(port) {
                         log(format_args!("the engine could not be noted in the data folder: {e}"));
                     }
-                    let (engine, line) = Engine::started((Ipv4Addr::LOCALHOST, port).into());
+                    let (engine, line) = Engine::started((Ipv4Addr::LOCALHOST, port).into(), what);
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
                     continue;
@@ -281,7 +310,7 @@ async fn run(
             }
             Some(yes) = asked => {
                 // Asked of the system, at this moment.
-                if matches!(child.try_wait(), Ok(None)) {
+                if runs(&mut child) {
                     let _ = yes.send(());
                 }
                 continue;
@@ -294,6 +323,31 @@ async fn run(
     }
 }
 
+/// Whether the engine runs and has not begun to end.
+fn runs(child: &mut Child) -> bool {
+    matches!(child.try_wait(), Ok(None)) && !child.id().is_some_and(is_ending)
+}
+
+/// Linux marks a process as ending before it closes the first of its files.
+#[cfg(target_os = "linux")]
+fn is_ending(pid: u32) -> bool {
+    /// `PF_EXITING` in the kernel's `sched.h`.
+    const EXITING: u32 = 0x4;
+    // The name stands in brackets and may hold anything; the seventh field after it are the flags.
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let fields = stat.rsplit_once(')').map_or("", |(_, fields)| fields);
+        let flags = fields.split_whitespace().nth(6);
+        flags
+            .and_then(|f| f.parse::<u32>().ok())
+            .is_some_and(|f| f & EXITING != 0)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_ending(_pid: u32) -> bool {
+    false
+}
+
 /// The port the engine has named, once whoever listens there has answered with the nonce of this start.
 async fn prove(port: oneshot::Receiver<u16>, what: &HandOver) -> Result<u16, String> {
     let Ok(port) = port.await else {
@@ -301,13 +355,13 @@ async fn prove(port: oneshot::Receiver<u16>, what: &HandOver) -> Result<u16, Str
         return std::future::pending().await;
     };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let who = what.identity();
     loop {
-        let ask = health::ask(addr, what.public_port, &what.nonce);
-        match timeout(Duration::from_secs(5), ask).await {
-            Ok(Asked::Answered(HealthVerdict::Ours)) => return Ok(port),
-            Ok(Asked::Answered(
+        match health::ask(addr, &who, Duration::from_secs(5)).await {
+            Asked::Answered(HealthVerdict::Ours) => return Ok(port),
+            Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
-            )) => {
+            ) => {
                 return Err("the program on its port is not the engine that was started".to_owned());
             }
             // Busy with its start. When it ends, its supervisor stops asking.
@@ -359,7 +413,7 @@ async fn end(mut child: Child) {
         // The child is not reaped yet, so the number is still its own.
         let pid = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
         if pid.is_some_and(|pid| kill_process(pid, Signal::TERM).is_ok())
-            && timeout(STOP_WAIT, child.wait()).await.is_ok()
+            && tokio::time::timeout(STOP_WAIT, child.wait()).await.is_ok()
         {
             return;
         }
@@ -404,6 +458,25 @@ mod tests {
         }
     }
 
+    /// Ended and not yet waited for: the system still lists it, and it is no engine any more.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_ends_is_not_running() {
+        assert!(!is_ending(std::process::id()), "this one runs");
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("sleep is there");
+        assert!(!is_ending(child.id()), "it runs");
+        child.kill().expect("it can be killed");
+        let began = std::time::Instant::now();
+        while !is_ending(child.id()) {
+            assert!(began.elapsed() < Duration::from_secs(10), "it has ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child.wait().expect("it was not waited for");
+    }
+
     #[test]
     fn what_is_handed_over_is_not_printed() {
         let what = HandOver {
@@ -426,6 +499,8 @@ mod tests {
         fn started(&mut self, _port: u16) -> io::Result<()> {
             Ok(())
         }
+
+        fn ended(&mut self) {}
     }
 
     /// The reasons `supervise` gives, up to the first one that `last` accepts.
@@ -458,7 +533,7 @@ mod tests {
                 () = supervise(command, what, old, state, std::future::pending()) => unreachable!(),
             }
         };
-        timeout(Duration::from_secs(300), watched)
+        tokio::time::timeout(Duration::from_secs(300), watched)
             .await
             .expect("the reason comes")
     }

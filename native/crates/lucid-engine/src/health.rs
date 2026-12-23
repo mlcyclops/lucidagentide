@@ -4,14 +4,20 @@
 //! Asking an engine who it is: `GET /api/health` answers with the nonce its start gave it (ADR-0305).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Empty, Limited};
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes};
+use hyper::client::conn::http1::SendRequest;
 use hyper::{Request, client, header};
 use hyper_util::rt::TokioIo;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 
+/// Windows takes about 2 s to say that nobody listens on a port.
+const CONNECT_WAIT: Duration = Duration::from_secs(5);
 /// The answer has about 60 bytes.
 const ANSWER_MAX: usize = 4096;
 
@@ -20,42 +26,59 @@ const ANSWER_MAX: usize = 4096;
 pub(crate) enum Asked {
     /// Nobody took the connection.
     Nobody,
+    /// Somebody may be there and did not answer in time.
+    Silent,
     /// Somebody did, and this is what the answer says. No answer in HTTP counts as `NotReady`.
     Answered(HealthVerdict),
 }
 
-/// Asks whoever listens on `addr` whether it is the engine that was given `nonce`. `public_port` is the port that
-/// engine expects in `Host`. It waits for as long as the other side does; the caller sets the limit.
-pub(crate) async fn ask(addr: SocketAddr, public_port: u16, nonce: &str) -> Asked {
-    let Ok(stream) = TcpStream::connect(addr).await else {
-        return Asked::Nobody;
+/// Who an engine must be: the port it expects in `Host`, and the nonce it was given.
+#[derive(Debug, Clone)]
+pub(crate) struct Identity {
+    pub(crate) public_port: u16,
+    pub(crate) nonce: Arc<str>,
+}
+
+/// Asks on a connection that stands. `None` when it ends without an answer.
+pub(crate) async fn verdict<B: Body + 'static>(
+    sender: &mut SendRequest<B>,
+    nothing: B,
+    who: &Identity,
+) -> Option<HealthVerdict> {
+    let request = Request::get("/api/health")
+        .header(header::HOST, format!("127.0.0.1:{}", who.public_port))
+        .body(nothing)
+        .ok()?;
+    let response = sender.send_request(request).await.ok()?;
+    let ok = response.status().is_success();
+    let body = Limited::new(response.into_body(), ANSWER_MAX);
+    let body = body.collect().await.ok()?.to_bytes();
+    let body = serde_json::from_slice(&body).ok();
+    Some(health_verdict(&who.nonce, ok, body.as_ref()))
+}
+
+/// Asks whoever listens on `addr`, and waits for the answer no longer than `wait`.
+pub(crate) async fn ask(addr: SocketAddr, who: &Identity, wait: Duration) -> Asked {
+    match timeout(CONNECT_WAIT, TcpStream::connect(addr)).await {
+        Err(_) => Asked::Silent,
+        Ok(Err(_)) => Asked::Nobody,
+        Ok(Ok(stream)) => timeout(wait, ask_on(stream, who))
+            .await
+            .unwrap_or(Asked::Silent),
+    }
+}
+
+async fn ask_on(stream: TcpStream, who: &Identity) -> Asked {
+    let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
+    let Ok((mut sender, connection)) = handshake else {
+        return Asked::Answered(HealthVerdict::NotReady);
     };
-    let answer = async {
-        let (mut sender, connection) =
-            client::conn::http1::handshake::<_, Empty<Bytes>>(TokioIo::new(stream))
-                .await
-                .ok()?;
-        let request = Request::get("/api/health")
-            .header(header::HOST, format!("127.0.0.1:{public_port}"))
-            .body(Empty::new())
-            .ok()?;
-        let read = async {
-            let response = sender.send_request(request).await.ok()?;
-            let ok = response.status().is_success();
-            let body = Limited::new(response.into_body(), ANSWER_MAX);
-            let body = body.collect().await.ok()?.to_bytes();
-            Some(health_verdict(
-                nonce,
-                ok,
-                serde_json::from_slice(&body).ok().as_ref(),
-            ))
-        };
-        tokio::pin!(read);
-        // The connection has to be driven while the answer is read; its own end says nothing the answer does not.
-        tokio::select! {
-            verdict = &mut read => verdict,
-            _ = connection => read.await,
-        }
+    let answer = verdict(&mut sender, Empty::<Bytes>::new(), who);
+    tokio::pin!(answer);
+    // The connection has to be driven while the answer is read; its own end says nothing the answer does not.
+    let answer = tokio::select! {
+        answer = &mut answer => answer,
+        _ = connection => answer.await,
     };
-    Asked::Answered(answer.await.unwrap_or(HealthVerdict::NotReady))
+    Asked::Answered(answer.unwrap_or(HealthVerdict::NotReady))
 }

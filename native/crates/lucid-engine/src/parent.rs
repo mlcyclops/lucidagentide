@@ -61,7 +61,7 @@ impl Process {
 enum Process {
     Open(std::os::windows::io::OwnedHandle),
     Gone,
-    /// It exists and may not be opened, so nothing can be said about its end.
+    /// It exists and may not be opened. It counts as running, as in the original.
     Closed,
 }
 
