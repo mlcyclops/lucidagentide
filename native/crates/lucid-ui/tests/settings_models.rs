@@ -376,12 +376,17 @@ fn subagents_select_and_clamp() {
 }
 
 #[test]
-fn local_providers_mount_opens_providers() {
+fn local_providers_card_lists_and_adds() {
     let mut h = open("localProviders", engine(), WIDE);
-    h.get_by_role_and_label(Role::Button, "Open Providers")
-        .click();
     h.run();
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
+    assert!(
+        h.query_by_label(lucid_ui::areas::providers::local_ui::INTRO)
+            .is_some(),
+        "the list is in the card"
+    );
+    h.get_by_label("Add a local provider").click();
+    h.run();
+    assert!(h.query_by_label("Add provider").is_some(), "add form open");
 }
 
 #[test]
