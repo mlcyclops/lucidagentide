@@ -8,6 +8,7 @@ use egui::{Response, Role, Sense, Ui, Widget, WidgetInfo, pos2, vec2};
 use super::{Chosen, paint_part};
 use crate::look::{Look, Part, State, look};
 use crate::paint::{alpha, paint_icon, paint_icon_glow};
+use crate::type_scale::ROW;
 use crate::widgets::tooltip;
 
 /// Which button of `styles.css` this is.
@@ -125,6 +126,12 @@ impl Widget for Button<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let l = look(ui.ctx());
         let part = self.kind.part(l);
+        // `.btn-link` inherits the font of the text around it: the 13px row.
+        let text = if self.kind == ButtonKind::Link {
+            &ROW
+        } else {
+            &part.text
+        };
         let ctx = ui.ctx().clone();
         let border = part.rest.border.width;
         let (pad_l, pad_r) = match self.pad_x {
@@ -136,21 +143,19 @@ impl Widget for Button<'_> {
             .width
             .unwrap_or_else(|| ui.available_width().min(part.size.x.max(4096.0)));
         let text_room = (room - pad_l - pad_r - icon_w).max(0.0);
-        let galley = part
-            .text
-            .one_line(&ctx, self.label, egui::Color32::PLACEHOLDER, text_room);
+        let galley = text.one_line(&ctx, self.label, egui::Color32::PLACEHOLDER, text_room);
         let content = icon_w + galley.size().x;
         let w = self
             .width
             .unwrap_or((content + pad_l + pad_r).ceil().max(part.size.x));
         // The dialog's 6px above and below against the usual 4px.
         let extra = if self.pad_x.is_some() { 4.0 } else { 0.0 };
-        let h = part.outer_height(part.text.line_px().max(if self.icon.is_some() {
+        let height = part.outer_height(text.line_px().max(if self.icon.is_some() {
             self.icon_size
         } else {
             0.0
         })) + extra;
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, height), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
         if ui.is_rect_visible(rect) {
             let painted = paint_part(ui, rect, &resp, part, Chosen::No);

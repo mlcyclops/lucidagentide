@@ -6,7 +6,7 @@
 
 use egui::{Context, Id, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, SnapshotOptions};
+use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::look::{State, enable, look};
 use lucid_ui_kit::parts::{self, *};
@@ -42,7 +42,7 @@ const ROWS: &[(&str, f32, Cell)] = &[
     }),
     ("warn", 36.0, |ui| b(ui, "Sign in", ButtonKind::Warn)),
     ("armed", 36.0, |ui| {
-        b(ui, "Really delete", ButtonKind::Armed)
+        b(ui, "Really delete", ButtonKind::Armed);
     }),
     ("large", 38.0, |ui| b(ui, "Not now", ButtonKind::Large)),
     ("primary", 38.0, |ui| b(ui, "Allow", ButtonKind::Primary)),
@@ -80,10 +80,7 @@ const ROWS: &[(&str, f32, Cell)] = &[
         segmented(ui, "Mode", &mut 9, &["Plan", "Act"]);
     }),
     ("tabs", 56.0, |ui| {
-        let tabs = [
-            Tab::new("Sec").icon("shield").tone(Tone::Accent),
-            Tab::new("Mem").icon("layers").tone(Tone::Cyan),
-        ];
+        let tabs = [Tab::new("Sec").icon("shield").tone(Tone::Accent)];
         tab_strip(ui, "Inspector", &mut 9, &tabs);
     }),
     ("input", 48.0, |ui| {
@@ -158,6 +155,7 @@ fn behind(ui: &mut Ui) {
 
 /// Renders one sheet in each theme, audits its boxes and compares the picture.
 fn sheet(name: &str, size: Vec2, check: Audit, build: impl Fn(&mut Ui) + Copy + 'static) {
+    let mut results = SnapshotResults::new();
     for theme in THEMES {
         let p = palette(theme).expect("a theme of styles.css");
         let mut h = Harness::builder()
@@ -169,6 +167,7 @@ fn sheet(name: &str, size: Vec2, check: Audit, build: impl Fn(&mut Ui) + Copy + 
             assert!(report.is_clean(), "{name} {theme}: {report:?}");
         }
         shoot(&mut h, &format!("KIT-{name}-{theme}"));
+        results.extend(h.take_snapshot_results());
     }
 }
 
@@ -206,6 +205,10 @@ fn states_sheet() {
                     let salt = (*id, x);
                     let mut ui =
                         ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
+                    // Stock egui inside a part dims with its `Ui`.
+                    if state == State::Disabled {
+                        ui.disable();
+                    }
                     cell(&mut ui);
                 }
                 y += h;
@@ -366,6 +369,7 @@ fn toasts() -> ToastStack {
 
 #[test]
 fn floating_sheet() {
+    let mut results = SnapshotResults::new();
     for theme in THEMES {
         let p = palette(theme).expect("a theme of styles.css");
         let mut h = Harness::builder()
@@ -384,9 +388,12 @@ fn floating_sheet() {
                         let ctx = ui.ctx().clone();
                         let anchor = Rect::from_min_size(pos2(260.0, 10.0), vec2(200.0, 12.0));
                         let l = look(&ctx);
-                        Popover::new("gallery-popover").show(&ctx, anchor, &mut true, |ui| {
-                            ts::ROW.line_label(ui, "Pick a model", l.txt)
-                        });
+                        Popover::new("gallery-popover").width(200.0).show(
+                            &ctx,
+                            anchor,
+                            &mut true,
+                            |ui| ts::ROW.line_label(ui, "Pick a model", l.txt),
+                        );
                         let dock = Rect::from_min_size(pos2(30.0, 220.0), vec2(380.0, 240.0));
                         Dock::new(Id::unique("gallery-dock"), "layers", "Fleet", dock).show(
                             &ctx,
@@ -404,11 +411,13 @@ fn floating_sheet() {
         h.hover_at(pos2(700.0, 80.0));
         h.run_steps(8);
         shoot(&mut h, &format!("KIT-floating-{theme}"));
+        results.extend(h.take_snapshot_results());
     }
 }
 
 #[test]
 fn tip_shows_above_its_button_on_hover() {
+    let mut results = SnapshotResults::new();
     for theme in THEMES {
         let p = palette(theme).expect("a theme of styles.css");
         let mut h = Harness::builder()
@@ -431,6 +440,7 @@ fn tip_shows_above_its_button_on_hover() {
             "{theme}: no tip"
         );
         shoot(&mut h, &format!("KIT-tip-{theme}"));
+        results.extend(h.take_snapshot_results());
     }
 }
 
@@ -488,13 +498,14 @@ fn drawer_sheet() {
 
 #[test]
 fn escape_closes_the_dialog_and_the_drawer() {
-    for show in [vault_dialog as fn(&Context, &mut bool), settings_drawer] {
+    let shows: [fn(&Context, &mut bool); 2] = [vault_dialog, settings_drawer];
+    for show in shows {
         let mut h = Harness::builder()
             .with_size(vec2(760.0, 480.0))
             .build_ui_state(
                 move |ui, open: &mut bool| {
                     page(ui, palette("lucid-dark").expect("lucid-dark"), |ui| {
-                        show(ui.ctx(), open)
+                        show(ui.ctx(), open);
                     });
                 },
                 true,

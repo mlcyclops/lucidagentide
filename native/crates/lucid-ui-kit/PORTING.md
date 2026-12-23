@@ -94,6 +94,9 @@ drawing for the older widgets. Until something calls it, those widgets draw as b
   the Send button shows no focus at all there.
 - Every disabled control is dimmed to .5. CSS dims a disabled `.btn-mini` only in some places, to .45, .5 or .55.
 - The mono font is always Cascadia Mono. The old app used whatever the machine had of the `--mono` stack.
+- `segmented` is as wide as its labels need. CSS stretches `.seg` where its parent is a plain block.
+- `ButtonKind::Link` is 13px. `.btn-link` inherits the size of the text around it.
+- Letters sit a little closer than in Chromium on Linux, which rounds each advance to a whole pixel at 1x.
 - Under the look, egui's stock labels are 13px, the app's row size. The CSS `body` size, 15px, is `type_scale::BODY`.
 
 ### Does not port

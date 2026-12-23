@@ -178,7 +178,7 @@ fn tab_face(ui: &Ui, cell: Rect, resp: &Response, part: &Part, tab: &Tab<'_>, ch
     let g = part.text.one_line(ui.ctx(), tab.label, color, room);
     let shift = part.face(painted.state).shift_y;
     let mid = cell.center() + vec2(0.0, shift);
-    let x = mid.x - (g.size().x + lead) / 2.0;
+    let x = mid.x - f32::midpoint(g.size().x, lead);
     if let Some(name) = tab.icon {
         let at =
             Rect::from_center_size(pos2(x + TAB_ICON / 2.0, mid.y), egui::Vec2::splat(TAB_ICON));

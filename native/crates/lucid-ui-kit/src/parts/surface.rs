@@ -113,37 +113,37 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
     if resp.clicked() {
         *open = !*open;
     }
-    let painted = paint_part(ui, rect, &resp, part, Chosen::No);
+    let face = paint_part(ui, rect, &resp, part, Chosen::No);
     let inner = rect - part.margin();
-    let p = &painted.painter;
+    let painter = &face.painter;
     let chevron = Rect::from_center_size(
         pos2(inner.right() - CHEVRON / 2.0, inner.center().y),
         egui::Vec2::splat(CHEVRON),
     );
-    let color = crate::paint::mix(l.txt_2, if *open { 1.0 } else { painted.hover }, l.txt_3);
+    let color = crate::paint::mix(l.txt_2, if *open { 1.0 } else { face.hover }, l.txt_3);
     paint_icon(
-        p,
+        painter,
         chevron,
         if *open { "chevronDown" } else { "chevron" },
         color,
     );
     let mut right = chevron.left() - part.gap;
     if !count.is_empty() {
-        let q = &l.count_quiet;
-        let g = q
+        let quiet = &l.count_quiet;
+        let g = quiet
             .text
-            .one_line(ui.ctx(), count, q.rest.text, inner.width() / 2.0);
-        let w = g.size().x + q.margin().sum().x;
+            .one_line(ui.ctx(), count, quiet.rest.text, inner.width() / 2.0);
+        let w = g.size().x + quiet.margin().sum().x;
         let at = Rect::from_min_size(
-            pos2(right - w, inner.center().y - q.height() / 2.0),
-            vec2(w, q.height()),
+            pos2(right - w, inner.center().y - quiet.height() / 2.0),
+            vec2(w, quiet.height()),
         );
-        q.rest.paint(p, at);
-        p.galley(at.center() - g.size() / 2.0, g, q.rest.text);
+        quiet.rest.paint(painter, at);
+        painter.galley(at.center() - g.size() / 2.0, g, quiet.rest.text);
         right = at.left() - part.gap;
     }
     let g = title_style.one_line(ui.ctx(), title, l.txt, (right - inner.left()).max(0.0));
-    p.galley(
+    painter.galley(
         pos2(inner.left(), inner.center().y - g.size().y / 2.0),
         g,
         l.txt,

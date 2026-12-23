@@ -16,6 +16,11 @@ use crate::theme::value::{background, color, px, rule, shadows, split_top};
 use crate::theme::{Palette, lucid_dark, palettes};
 use crate::type_scale::{BODY_LINE, BODY_SPACING, Line, TypeStyle};
 
+fn outline_shape(rect: Rect, radius: f32, s: Stroke, kind: StrokeKind, opacity: f32) -> Shape {
+    let s = Stroke::new(s.width, s.color.gamma_multiply(opacity));
+    Shape::rect_stroke(rect, radius, s, kind)
+}
+
 /// The CSS properties a [`Face`] is built from.
 const FACE_PROPS: &[&str] = &[
     "background",
@@ -97,11 +102,17 @@ impl Face {
         );
         out.extend(self.shadows.iter().rev().filter(|s| s.inset).map(shadow));
         if self.border.width > 0.0 && self.border.color.a() > 0 {
-            out.push(self.stroke(rect, self.radius, self.border, StrokeKind::Inside, opacity));
+            out.push(outline_shape(
+                rect,
+                self.radius,
+                self.border,
+                StrokeKind::Inside,
+                opacity,
+            ));
         }
         if let Some((stroke, offset)) = self.outline {
             let rect = rect.expand(offset);
-            out.push(self.stroke(
+            out.push(outline_shape(
                 rect,
                 self.radius + offset,
                 stroke,
@@ -112,11 +123,6 @@ impl Face {
         Shape::Vec(out)
     }
 
-    fn stroke(&self, rect: Rect, radius: f32, s: Stroke, kind: StrokeKind, opacity: f32) -> Shape {
-        let s = Stroke::new(s.width, s.color.gamma_multiply(opacity));
-        Shape::rect_stroke(rect, radius, s, kind)
-    }
-
     /// Applies CSS declarations in order, later ones winning. The ones that are not about the face (layout,
     /// type, motion) are skipped.
     fn apply(&mut self, p: &Palette, decls: &[(&str, &str)], context: &str) {
@@ -124,9 +130,11 @@ impl Face {
             let value = p
                 .expand_value(raw)
                 .unwrap_or_else(|| panic!("{} {context}: {name}:{raw} has an unknown var()", p.id));
-            if self.declare(name, &value).is_none() {
-                panic!("{} {context}: cannot read {name}:{value}", p.id);
-            }
+            assert!(
+                self.declare(name, &value).is_some(),
+                "{} {context}: cannot read {name}:{value}",
+                p.id
+            );
         }
     }
 
@@ -307,10 +315,10 @@ impl MarginPx {
             .map(px)
             .collect::<Option<_>>()?;
         let (top, right, bottom, left) = match v[..] {
-            [a] => (a, a, a, a),
+            [all] => (all, all, all, all),
             [y, x] => (y, x, y, x),
-            [t, x, b] => (t, x, b, x),
-            [t, r, b, l] => (t, r, b, l),
+            [top, x, bottom] => (top, x, bottom, x),
+            [top, right, bottom, left] => (top, right, bottom, left),
             _ => return None,
         };
         Some(Self {
@@ -379,7 +387,7 @@ pub(crate) fn type_of(element: Element, rules: &[&str]) -> TypeStyle {
                     .map(|e| e * t.size)
                     .or_else(|| px(value))
                     .unwrap_or(0.0);
-                if t.size == 15.0 && *value == ".002em" {
+                if (t.size - 15.0).abs() < 0.01 && *value == ".002em" {
                     t.spacing = BODY_SPACING;
                 }
             }
@@ -437,6 +445,9 @@ impl Builder {
             // The global `:focus-visible` ring. CSS loses it on parts whose own `box-shadow` comes
             // later in the file (the Send button shows no focus at all); here it always shows.
             focus.shadows.splice(0..0, self.ring.iter().copied());
+            if focus.radius <= 0.0 {
+                focus.radius = 4.0;
+            }
         }
         let selected = self.face(rules, s.selected);
         let selected_hover = if s.selected_hover.is_empty() {
@@ -623,7 +634,7 @@ look! {
         model_badge: Control [".model-badge", ".titlebar .model-badge"]
             { hover: [".titlebar .model-badge:hover"], pressed: [".titlebar .model-badge:active"] };
         /// `.titlebar .model-badge .dot`.
-        model_dot: Text [".titlebar .model-badge .dot"];
+        model_dot: Text [".model-badge .dot", ".titlebar .model-badge .dot"];
         /// `.chip`: a figure with its label.
         chip: Text [".chip"];
         /// `.chip.alert`, at the rest frame of its pulse.
@@ -926,6 +937,8 @@ pub(crate) fn restyle(l: &Look, vis: &mut egui::Visuals) {
         vis.popup_shadow = shadow;
     }
     vis.window_stroke.color = l.line_strong;
+    // egui thickens light text on dark; the browser does not.
+    vis.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Off;
 }
 
 /// egui's text sizes, spacing and scrollbars under the kit's look. Areas that still use stock labels get the

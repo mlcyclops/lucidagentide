@@ -100,8 +100,7 @@ impl<'a> Field<'a> {
         margin.left = margin.left.saturating_add(crate::look::px_i8(lead));
         let hint = style.job(ui.ctx(), self.placeholder, l.txt_4, f32::INFINITY);
         let edit = TextEdit::singleline(self.value)
-            .frame(Frame::NONE)
-            .margin(margin)
+            .frame(Frame::NONE.inner_margin(margin))
             .font(FontId::new(style.size, family))
             .text_color(part.rest.text)
             .hint_text(hint)

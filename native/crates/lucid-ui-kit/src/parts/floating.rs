@@ -121,7 +121,7 @@ impl<'a> Dialog<'a> {
 /// `.modal-icon`, `.modal-title` and `.modal-desc`: the centered top of a dialog.
 pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, desc: &str) {
     let l = look(ui.ctx());
-    let tile = &l.dialog_icon;
+    let mark = &l.dialog_icon;
     let width = ui.available_width();
     let title_g = TITLE.one_line(ui.ctx(), title, l.txt, width);
     let mut job = NOTE.job(ui.ctx(), desc, l.txt_3, width.min(380.0));
@@ -132,18 +132,18 @@ pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, desc: &str) {
     } else {
         desc_g.size().y + 15.0
     };
-    let title_y = tile.size.y + 12.0;
+    let title_y = mark.size.y + 12.0;
     let desc_y = title_y + title_g.size().y + 7.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, desc_y + desc_h), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{title}. {desc}")));
     let mid = rect.center().x;
-    let at = Rect::from_min_size(pos2(mid - tile.size.x / 2.0, rect.top()), tile.size);
-    tile.rest.paint(ui.painter(), at);
+    let at = Rect::from_min_size(pos2(mid - mark.size.x / 2.0, rect.top()), mark.size);
+    mark.rest.paint(ui.painter(), at);
     paint_icon(
         ui.painter(),
         super::centered_square(at, 22.0),
         icon,
-        tile.rest.text,
+        mark.rest.text,
     );
     ui.painter().galley(
         pos2(mid - title_g.size().x / 2.0, rect.top() + title_y),
@@ -181,7 +181,10 @@ pub fn panel_header(ui: &mut Ui, icon: &str, title: &str) -> bool {
         .widget_info(|| WidgetInfo::labeled(Role::Heading, true, title));
     ui.painter().galley(at.min, title_g, l.txt);
     line_under(ui, rect, l.line_soft);
-    ui.put(close, IconButton::new("close", "Close")).clicked()
+    // A child, not `ui.put`: that would move the cursor back up beside the button.
+    super::surface::child(ui, close)
+        .add(IconButton::new("close", "Close"))
+        .clicked()
 }
 
 fn line_under(ui: &Ui, rect: Rect, color: Color32) {

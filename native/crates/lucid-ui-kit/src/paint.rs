@@ -274,6 +274,11 @@ pub(crate) fn fill_shape(
             let tex = gradient_texture(painter.ctx(), g, rect.size());
             let uv = Rect::from_min_max(GRADIENT_INSET, pos2(1.0, 1.0) - GRADIENT_INSET.to_vec2());
             let tint = Color32::WHITE.gamma_multiply(opacity);
+            if rect.size().min_elem() < THIN {
+                let mut mesh = egui::Mesh::with_texture(tex.id());
+                mesh.add_rect_with_uv(rect, uv, tint);
+                return mesh.into();
+            }
             egui::epaint::RectShape::filled(rect, radius, tint)
                 .with_texture(tex.id(), uv)
                 .into()
@@ -281,6 +286,8 @@ pub(crate) fn fill_shape(
     }
 }
 
+/// egui tessellates a box about this thin as a plain line, which drops its texture.
+const THIN: f32 = 3.0;
 const GRADIENT_SIDE: usize = 64;
 /// Half a texel: the box's edges land on the centers of the outer texels.
 const GRADIENT_INSET: Pos2 = pos2(0.5 / 64.0, 0.5 / 64.0);
@@ -629,7 +636,12 @@ fn rasterize(markup: &str, w: usize, h: usize) -> ColorImage {
         maintain_aspect_ratio: false,
     };
     // Every glyph of the icon table is parsed in a test; bad markup draws nothing.
-    egui_extras::image::load_svg_bytes_with_size(white.as_bytes(), hint, &Default::default())
+    #[expect(
+        clippy::default_trait_access,
+        reason = "the type is resvg's, which is not a dependency of this crate"
+    )]
+    let options = Default::default();
+    egui_extras::image::load_svg_bytes_with_size(white.as_bytes(), hint, &options)
         .unwrap_or_else(|_| ColorImage::filled([w.max(1), h.max(1)], Color32::TRANSPARENT))
 }
 

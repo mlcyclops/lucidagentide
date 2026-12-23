@@ -72,7 +72,7 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .rail-btn | .rail-btn:hover | .rail-btn:active | .rail-btn:focus-visible | .rail-btn.active | .rail-btn.active:hover
 .rail-btn.active::before | .rail-btn .badge | .rail-btn .badge.med
 .titlebar .tb-chip | .titlebar .tb-chip:hover | .model-badge | .titlebar .model-badge | .titlebar .model-badge:hover
-.titlebar .model-badge:active | .titlebar .model-badge .dot
+.titlebar .model-badge:active | .model-badge .dot | .titlebar .model-badge .dot
 .chip | .chip::before | .chip .n | .chip .l | .chip.q .n | .chip.a .n | .chip.f .n | .chip.g .n | .chip.alert | .kv
 .pill | .pill.quarantined | .pill.suspicious | .pill.trusted | .pill.untrusted | .pill.low
 .abadge | .abadge.ok | .abadge.set | .abadge.none | .abadge.warn | .abadge.danger | .abadge.acct | .acc-head .count

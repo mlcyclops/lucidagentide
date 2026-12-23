@@ -63,45 +63,55 @@ pub(crate) struct Pressed {
 }
 
 /// Draws the toast at the top of `ui`; `left` is the share of its time that remains, while it counts down.
-pub(crate) fn draw(ui: &mut Ui, o: &ToastOpts, left: Option<f32>) -> (Rect, Pressed) {
+pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, Pressed) {
     const TILE: f32 = 36.0;
     let l = look(ui.ctx());
-    let (t, art) = tone_look(ui, o.tone);
-    let part = &t.card;
-    let m = part.margin();
+    let (tone, art) = tone_look(ui, opts.tone);
+    let part = &tone.card;
+    let margin = part.margin();
     let ctx = ui.ctx().clone();
-    let body_w = WIDTH - m.sum().x - TILE - part.gap;
+    let body_w = WIDTH - margin.sum().x - TILE - part.gap;
     // The close button takes 22px less its -3px margin, and an 8px gap.
-    let title = TOAST_TITLE.wrapped(&ctx, &o.title, t.title, body_w - 27.0);
+    let title = TOAST_TITLE.wrapped(&ctx, &opts.title, tone.title, body_w - 27.0);
     let desc =
-        (!o.desc.is_empty()).then(|| SMALL.line(1.5).wrapped(&ctx, &o.desc, l.txt_2, body_w));
-    let meta = o
+        (!opts.desc.is_empty()).then(|| SMALL.line(1.5).wrapped(&ctx, &opts.desc, l.txt_2, body_w));
+    let meta = opts
         .meta
         .as_deref()
         .map(|s| CODE_SMALL.wrapped(&ctx, s, l.txt_3, body_w));
     let head_h = title.size().y.max(20.0);
-    let mut h = head_h;
-    h += desc.as_ref().map_or(0.0, |g| 3.0 + g.size().y);
-    h += meta.as_ref().map_or(0.0, |g| 6.0 + g.size().y);
-    if !o.actions.is_empty() {
-        h += 10.0 + l.button.height();
+    let mut height = head_h;
+    height += desc.as_ref().map_or(0.0, |g| 3.0 + g.size().y);
+    height += meta.as_ref().map_or(0.0, |g| 6.0 + g.size().y);
+    if !opts.actions.is_empty() {
+        height += 10.0 + l.button.height();
     }
-    let h = (h.max(TILE) + m.sum().y).ceil();
-    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, h), egui::Sense::hover());
-    let p = ui.painter().clone();
-    card_face(l, t).paint(&p, rect);
+    let height = (height.max(TILE) + margin.sum().y).ceil();
+    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, height), egui::Sense::hover());
+    let painter = ui.painter().clone();
+    card_face(l, tone).paint(&painter, rect);
 
-    let tile = Rect::from_min_size(rect.min + vec2(m.leftf(), m.topf()), Vec2::splat(TILE));
-    t.art.rest.paint(&p, tile);
-    paint_svg_glow(&p, tile, art, 3.0, alpha(t.tone, 0.6));
-    paint_svg(&p, tile, art, t.tone);
+    let art_box = Rect::from_min_size(
+        rect.min + vec2(margin.leftf(), margin.topf()),
+        Vec2::splat(TILE),
+    );
+    tone.art.rest.paint(&painter, art_box);
+    paint_svg_glow(&painter, art_box, art, 3.0, alpha(tone.tone, 0.6));
+    paint_svg(&painter, art_box, art, tone.tone);
 
-    let x = tile.right() + part.gap;
-    let mut y = tile.top();
+    let x = art_box.right() + part.gap;
+    let mut y = art_box.top();
     let mut pressed = Pressed::default();
-    p.galley(pos2(x, y + (head_h - title.size().y) / 2.0), title, t.title);
+    painter.galley(
+        pos2(x, y + (head_h - title.size().y) / 2.0),
+        title,
+        tone.title,
+    );
     let close = Rect::from_center_size(
-        pos2(rect.right() - m.rightf() + 3.0 - 11.0, y + head_h / 2.0),
+        pos2(
+            rect.right() - margin.rightf() + 3.0 - 11.0,
+            y + head_h / 2.0,
+        ),
         Vec2::splat(22.0),
     );
     let button = IconButton::new("close", "Dismiss notification").kind(IconButtonKind::Toast);
@@ -110,16 +120,16 @@ pub(crate) fn draw(ui: &mut Ui, o: &ToastOpts, left: Option<f32>) -> (Rect, Pres
     if let Some(g) = desc {
         y += 3.0;
         let dy = g.size().y;
-        p.galley(pos2(x, y), g, l.txt_2);
+        painter.galley(pos2(x, y), g, l.txt_2);
         y += dy;
     }
     if let Some(g) = meta {
         y += 6.0;
         let dy = g.size().y;
-        p.galley(pos2(x, y), g, l.txt_3);
+        painter.galley(pos2(x, y), g, l.txt_3);
         y += dy;
     }
-    if !o.actions.is_empty() {
+    if !opts.actions.is_empty() {
         let row = Rect::from_min_size(pos2(x, y + 10.0), vec2(body_w, l.button.height()));
         let mut ui = ui.new_child(
             egui::UiBuilder::new()
@@ -127,7 +137,7 @@ pub(crate) fn draw(ui: &mut Ui, o: &ToastOpts, left: Option<f32>) -> (Rect, Pres
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         ui.spacing_mut().item_spacing.x = 7.0;
-        for a in &o.actions {
+        for a in &opts.actions {
             let kind = if a.is_danger() {
                 ButtonKind::Danger
             } else {
@@ -141,7 +151,7 @@ pub(crate) fn draw(ui: &mut Ui, o: &ToastOpts, left: Option<f32>) -> (Rect, Pres
         }
     }
     if let Some(left) = left {
-        progress(&p, rect, t, left);
+        progress(&painter, rect, tone, left);
     }
     (rect, pressed)
 }
