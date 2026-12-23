@@ -33,6 +33,7 @@
 //                 keeps a session transcript at ~/.omp/agent/sessions/<cwd dir>/<stamp>_<id>.jsonl, and a
 //                 `task` step writes its subagents' transcripts beside it, so /api/subagents shows the runs.
 //                 It writes under os.homedir(): run it only with an isolated HOME / USERPROFILE.
+//   steps       → follows a list of steps per prompt and records every message it receives (fake_acp_steps.ts).
 //
 // Every mode: session/new mints "fake-session-1", "-2", ... per process (a closed-and-reopened master session
 // changes id, as with a real agent), and a prompt containing "[slow Ns]" is answered after N seconds ("[then Ns]":
@@ -46,6 +47,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { engineFetch } from "../../omp/engine_channel.ts";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
+import { stepsAgent } from "./fake_acp_steps.ts";
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
 let compactionSent = false;
@@ -123,6 +125,7 @@ function loadScripts(): FleetScript[] {
   return out.length ? out : [BUILTIN_DEFAULT_SCRIPT];
 }
 const SCRIPTS = MODE === "script" ? loadScripts() : [];
+const STEPS = MODE === "steps" ? stepsAgent() : null;
 
 interface ScriptSession { file: string | null; cwd: string; asked: boolean; turn: number; cancelled: boolean; parentId: string | null }
 const scriptSessions = new Map<string, ScriptSession>();
@@ -202,6 +205,7 @@ async function scriptedTurn(sessionId: string, promptText: string): Promise<"end
 async function handle(line: string): Promise<void> {
   let msg: RpcMessage;
   try { msg = JSON.parse(line) as RpcMessage; } catch { return; }
+  if (STEPS) return STEPS(msg);
 
   // A response to a request WE issued (the permission round-trip).
   if (msg.id !== undefined && msg.method === undefined) {
