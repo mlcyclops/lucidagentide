@@ -12,6 +12,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
 | `lucid-base` | 28 | 5410 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
@@ -29,6 +30,7 @@ The crate graph is acyclic. To get there, modules that import upward (for exampl
 ```mermaid
 flowchart BT
   lucid_attach --> lucid_base
+  lucid_settings --> lucid_base
   lucid_policy --> lucid_attach
   lucid_policy --> lucid_base
   lucid_vault --> lucid_base
