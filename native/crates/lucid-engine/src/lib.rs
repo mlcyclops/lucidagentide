@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
-//! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
+//! (`desktop/dev.ts`) on a socket file. It passes every request on except those of a group the owner table gives to
+//! it.
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, and [`engine`] starts the
 //! TypeScript engine and starts it again when it ends. [`link`] is the way to it. [`old_engine`] keeps two engines off one data folder, and
-//! [`parent`] ends this program with the one that started it.
+//! [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`, and [`compare`] runs a
+//! group beside its owner before it changes hands.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection of its own. Nothing is retried.
@@ -19,6 +21,7 @@
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
 
+pub mod compare;
 pub mod engine;
 mod health;
 pub mod link;
@@ -27,5 +30,6 @@ pub mod old_engine;
 pub mod owners;
 pub mod parent;
 pub mod proxy;
+pub mod usage;
 
 use log::log;

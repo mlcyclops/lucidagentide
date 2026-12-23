@@ -13,6 +13,12 @@ path = "src/main.rs"
 
 [dependencies]
 lucid-base.workspace = true
+# The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
+# SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
+lucid-models.workspace = true
+lucid-session.workspace = true
+rusqlite.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 getrandom.workspace = true
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }
