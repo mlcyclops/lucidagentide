@@ -61,7 +61,7 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - chat_stream: only framing, heartbeat rule and failure path. Bun `Response`, `AbortSignal` and timers are not ported; the caller drives `tick` every `HEARTBEAT_CHECK_MS`.
 - turn_recovery: no `AbortSignal`, no `ended` promise; `detach` is the abort path. `attach` adds the observer after replaying (a closure cannot re-enter the turn). `snowflake_next` is a process-local time-ordered 16-digit hex id, not omp's Snowflake format (`@oh-my-pi/pi-utils` has no Rust equivalent).
 - turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}` where TS would throw on null.
-- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the TS parser throws (`null` JSON line, non-string truthy text); `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs like the TS catch. Paths join with `/`, no `..` normalization.
+- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the original throws, kept as in the original; `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.
@@ -232,3 +232,38 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 | roll-up sums counts by model, repo, and identity | `ts_ailoc_log_roll_up_sums_counts_by_model_repo_and_identity` |
 
 Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Response`/`AbortSignal`, wall-clock `at` stamps and Snowflake ids (compared structurally instead).
+
+## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
+
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+
+The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt(text, onEvent)` | blocking `Turns::run(&client, Prompt, observer) -> TurnEnd`; events on the calling thread, in wire order |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
+| `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
+| `cancel()` | `Turns::stop()` |
+| `exec_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record` |
+
+What holds:
+
+- A tool runs when a person chose an option that allows it, or the `Judge` allowed it, while its turn runs. No answer in time, Stop, the end of the turn, a dead omp, and a question omp takes back refuse.
+- An answer counts once, for its own question, before its time is over, and only if it was offered. The id of a question is not used again, also not by the next engine.
+- State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
+- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined.
+- A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
+- A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
+- A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
+- A button says what its kind does. "Always allow", which omp keeps itself, is not offered for a call that carries a command, or that may carry one.
+- Allowing a command tells omp to allow this one call. The command shown is the one in the request.
+- "For the rest of this turn" covers one program, or the commands without a program. For a command that always asks it covers that call.
+- The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
+- `answer` is true, and the log says allowed, only when omp was told.
+- Pieces and questions of another session are not part of the turn. A turn whose window broke off lasts until omp's reply, and no other begins before it.
+- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. A window that does not keep up gets several pieces of text as one.
+- An emoji cut between two pieces is held back until it is whole.
+- `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
+
+Left out: starting omp and opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.

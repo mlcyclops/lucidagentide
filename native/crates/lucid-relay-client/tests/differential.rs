@@ -1,4 +1,6 @@
 //! Differential harness: every module replays the TS-generated cases from fixtures/differential.json.
+#[path = "differential/answer_chips.rs"]
+mod answer_chips;
 #[path = "differential/browser_keys.rs"]
 mod browser_keys;
 #[path = "differential/cli_forwarder.rs"]
@@ -13,10 +15,16 @@ mod drive_relay_codes;
 mod fleet_status;
 #[path = "differential/headed_browser_reveal.rs"]
 mod headed_browser_reveal;
+#[path = "differential/lane_transcript.rs"]
+mod lane_transcript;
+#[path = "differential/linediff.rs"]
+mod linediff;
 #[path = "differential/link.rs"]
 mod link;
 #[path = "differential/net_addrs.rs"]
 mod net_addrs;
+#[path = "differential/netdiag.rs"]
+mod netdiag;
 #[path = "differential/preview_snapshot.rs"]
 mod preview_snapshot;
 #[path = "differential/qr.rs"]
@@ -33,6 +41,10 @@ mod share_awareness;
 mod signaling;
 #[path = "differential/store.rs"]
 mod store;
+#[path = "differential/sync_state.rs"]
+mod sync_state;
+#[path = "differential/tool_describe.rs"]
+mod tool_describe;
 
 use serde_json::Value;
 
@@ -227,4 +239,70 @@ fn differential_headed_browser_reveal() {
         c.len()
     );
     headed_browser_reveal::run(&c);
+}
+
+#[test]
+fn differential_linediff() {
+    let c = cases("linediff");
+    assert!(
+        c.len() >= 10,
+        "linediff needs at least 10 cases, has {}",
+        c.len()
+    );
+    linediff::run(&c);
+}
+
+#[test]
+fn differential_answer_chips() {
+    let c = cases("answer_chips");
+    assert!(
+        c.len() >= 10,
+        "answer_chips needs at least 10 cases, has {}",
+        c.len()
+    );
+    answer_chips::run(&c);
+}
+
+#[test]
+fn differential_tool_describe() {
+    let c = cases("tool_describe");
+    assert!(
+        c.len() >= 10,
+        "tool_describe needs at least 10 cases, has {}",
+        c.len()
+    );
+    tool_describe::run(&c);
+}
+
+#[test]
+fn differential_lane_transcript() {
+    let c = cases("lane_transcript");
+    assert!(
+        c.len() >= 10,
+        "lane_transcript needs at least 10 cases, has {}",
+        c.len()
+    );
+    lane_transcript::run(&c);
+}
+
+#[test]
+fn differential_netdiag() {
+    let c = cases("netdiag");
+    assert!(
+        c.len() >= 10,
+        "netdiag needs at least 10 cases, has {}",
+        c.len()
+    );
+    netdiag::run(&c);
+}
+
+#[test]
+fn differential_sync_state() {
+    let c = cases("sync_state");
+    assert!(
+        c.len() >= 10,
+        "sync_state needs at least 10 cases, has {}",
+        c.len()
+    );
+    sync_state::run(&c);
 }

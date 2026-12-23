@@ -273,3 +273,7 @@ await write("viz_artifact_gate.json", {
 });
 await write("viz_samples.json", { max_bytes: SAMPLE_MAX_BYTES, samples: DEFAULT_MINI_GAMES.map((g) => g.sample) });
 console.log("wrote fixtures to", OUT);
+
+// ---------- modules with their own case file ----------
+await import("./cases_ooxml_text.ts");
+await import("./cases_preview_pick.ts");

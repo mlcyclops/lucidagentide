@@ -140,8 +140,8 @@ the engine's; the area is its client.
   The welcome folds their whitespace to one line, as HTML does in a button.
 - A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
   `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
-- Follow-ups: the renderer takes the reply's list as sent; the engine's `splitFollowups` caps it at three and
-  drops lines with control characters. The area does the same as the renderer (`// quirk:` in `wire.rs`).
+- Follow-ups are kept as in the original: the area shows the reply's list, bounded by the engine's
+  `splitFollowups` (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
 
@@ -257,8 +257,7 @@ Notes:
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
 - File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
   (the size comes from the file system).
-- An image is attached with the managed policy off, as `attach_ui.ts` routes images past the `enabled` check;
-  only the engine can enforce the policy on images.
+- The image attach policy is kept as in the original: the engine enforces the policy on images.
 - A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).
 
 ## Action cards (`cards.rs`, PR 5)

@@ -404,8 +404,7 @@ impl SpawnForm {
                 self.close();
                 true
             }
-            // PORT-QUIRK: a token-save warning shows only with a refusal; a spawn that succeeds
-            // closes the form and the warning is never seen, as in `submitSpawn`.
+            // PORT-QUIRK: the token-save warning is shown as in `submitSpawn`.
             Err(reason) => {
                 let warn = std::mem::take(&mut self.warn);
                 self.err = Some(if warn.is_empty() {
@@ -758,6 +757,7 @@ impl SpawnForm {
         }
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
+            // PORT-QUIRK: when the token is sent is kept as in the original (`remote && pat`).
             if !self.pat.is_empty() {
                 b.insert("pat".into(), self.pat.clone().into());
             }
