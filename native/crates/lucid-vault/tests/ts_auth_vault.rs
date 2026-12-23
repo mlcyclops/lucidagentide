@@ -23,12 +23,28 @@ enum File {
     Present,
     Missing,
     NotADatabase,
+    /// The schema the TS tests seed: no `updated_at` column.
+    NoUpdatedAt,
+    /// A row the adapter cannot decode.
+    UnreadableRow,
+}
+
+/// One stored row, every column.
+#[derive(Clone, PartialEq)]
+struct Stored {
+    id: i64,
+    provider: String,
+    credential_type: String,
+    identity_key: Option<String>,
+    disabled_cause: Option<String>,
+    updated_at: f64,
+    data: String,
 }
 
 #[derive(Default)]
 struct MemStore {
     file: File,
-    rows: RefCell<Vec<AuthRow>>,
+    rows: RefCell<Vec<Stored>>,
     /// Write locks taken.
     writes: Cell<u32>,
 }
@@ -42,9 +58,60 @@ impl MemStore {
     }
     fn open(&self) -> Result<(), StoreError> {
         match self.file {
-            File::Present => Ok(()),
+            File::Present | File::NoUpdatedAt | File::UnreadableRow => Ok(()),
             File::Missing => Err(StoreError::NotFound),
             File::NotADatabase => Err(StoreError::Failed("file is not a database".into())),
+        }
+    }
+    /// A statement that reads rows.
+    fn read(&self) -> Result<(), StoreError> {
+        self.open()?;
+        if self.file == File::UnreadableRow {
+            return Err(StoreError::Failed("invalid column type".into()));
+        }
+        Ok(())
+    }
+    /// A statement that names `updated_at`.
+    fn read_dates(&self) -> Result<(), StoreError> {
+        self.read()?;
+        if self.file == File::NoUpdatedAt {
+            return Err(StoreError::Failed("no such column: updated_at".into()));
+        }
+        Ok(())
+    }
+    fn columns(&self) -> Vec<AuthRow> {
+        self.rows
+            .borrow()
+            .iter()
+            .map(|r| AuthRow {
+                id: r.id,
+                provider: r.provider.clone(),
+                credential_type: r.credential_type.clone(),
+                identity_key: r.identity_key.clone(),
+                disabled_cause: r.disabled_cause.clone(),
+            })
+            .collect()
+    }
+    fn active(&self) -> Vec<ActiveOauth> {
+        self.rows
+            .borrow()
+            .iter()
+            .filter(|r| r.credential_type == "oauth" && r.disabled_cause.is_none())
+            .map(|r| ActiveOauth {
+                id: r.id,
+                provider: r.provider.clone(),
+                identity_key: r.identity_key.clone(),
+                updated_at: r.updated_at,
+            })
+            .collect()
+    }
+    fn apply(&self, changes: Vec<SetDisabledCause>) {
+        self.writes.set(self.writes.get() + 1);
+        let mut rows = self.rows.borrow_mut();
+        for change in changes {
+            rows.iter_mut()
+                .filter(|r| r.id == change.id)
+                .for_each(|r| r.disabled_cause.clone_from(&change.cause));
         }
     }
     fn insert(
@@ -58,21 +125,21 @@ impl MemStore {
     ) {
         let mut rows = self.rows.borrow_mut();
         let id = i64::try_from(rows.len()).expect("small") + 1;
-        rows.push(AuthRow {
+        rows.push(Stored {
             id,
             provider: provider.into(),
             credential_type: kind.into(),
             identity_key: identity.map(str::to_owned),
             disabled_cause: cause.map(str::to_owned),
             updated_at,
-            data: Some(data.into()),
+            data: data.into(),
         });
     }
     /// What omp's `auth-broker login` does: an oauth row for one identity.
     fn login(&self, data: &str, updated_at: f64, cause: Option<&str>, identity: &str) {
         self.insert(P, "oauth", data, cause, Some(identity), updated_at);
     }
-    fn edit(&self, identity: &str, f: impl Fn(&mut AuthRow)) {
+    fn edit(&self, identity: &str, f: impl Fn(&mut Stored)) {
         self.rows
             .borrow_mut()
             .iter_mut()
@@ -81,11 +148,11 @@ impl MemStore {
     }
     fn rewrite(&self, identity: &str, data: &str, updated_at: f64) {
         self.edit(identity, |r| {
-            r.data = Some(data.into());
+            r.data = data.into();
             r.updated_at = updated_at;
         });
     }
-    fn row(&self, provider: &str) -> Option<AuthRow> {
+    fn row(&self, provider: &str) -> Option<Stored> {
         self.rows
             .borrow()
             .iter()
@@ -111,35 +178,69 @@ impl MemStore {
             .collect()
     }
     fn blobs(&self) -> Vec<String> {
-        self.rows
-            .borrow()
-            .iter()
-            .filter_map(|r| r.data.clone())
-            .collect()
+        self.rows.borrow().iter().map(|r| r.data.clone()).collect()
     }
 }
 
 impl AuthStore for MemStore {
     fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        self.open()?;
-        Ok(self.rows.borrow().clone())
+        self.read()?;
+        Ok(self.columns())
     }
-    fn update(&self, plan: &mut dyn FnMut(&[AuthRow]) -> Vec<RowChange>) -> Result<(), StoreError> {
+    fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
+        self.read_dates()?;
+        Ok(self.active())
+    }
+    fn prints(&self, provider: &str) -> Result<Vec<OauthRowPrint>, StoreError> {
+        self.read_dates()?;
+        Ok(self
+            .rows
+            .borrow()
+            .iter()
+            .filter(|r| r.provider == provider && r.credential_type == "oauth")
+            .map(|r| OauthRowPrint {
+                id: r.id,
+                identity_key: r.identity_key.clone(),
+                updated_at: r.updated_at,
+                data_hash: data_hash(Some(&r.data)),
+                active: r.disabled_cause.is_none(),
+            })
+            .collect())
+    }
+    fn update(
+        &self,
+        plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError> {
+        self.read()?;
+        self.apply(plan(&self.columns()));
+        Ok(())
+    }
+    fn update_active(
+        &self,
+        plan: &mut dyn FnMut(&[ActiveOauth]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError> {
+        self.read_dates()?;
+        self.apply(plan(&self.active()));
+        Ok(())
+    }
+    fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
         self.open()?;
         self.writes.set(self.writes.get() + 1);
-        let changes = plan(&self.rows.borrow().clone());
         let mut rows = self.rows.borrow_mut();
-        for change in changes {
-            match change {
-                RowChange::SetDisabledCause { id, cause } => {
-                    rows.iter_mut()
-                        .filter(|r| r.id == id)
-                        .for_each(|r| r.disabled_cause.clone_from(&cause));
-                }
-                RowChange::Delete { id } => rows.retain(|r| r.id != id),
-            }
-        }
-        Ok(())
+        let before = rows.len();
+        rows.retain(|r| {
+            let doomed = r.credential_type == "oauth"
+                && match which {
+                    OauthDelete::All => true,
+                    OauthDelete::Provider(p) => r.provider == p,
+                    OauthDelete::Identity {
+                        provider,
+                        identity_key,
+                    } => r.provider == provider && r.identity_key.as_deref() == identity_key,
+                };
+            !doomed
+        });
+        Ok(before - rows.len())
     }
 }
 
@@ -167,7 +268,7 @@ fn ts_auth_vault_clear_disabled_clears_a_stale_cause_and_leaves_the_token_blob_u
     assert_eq!(r.identity.as_deref(), Some(OPERATOR));
     let row = s.row(P).expect("row");
     assert_eq!(row.disabled_cause, None);
-    assert_eq!(row.data.as_deref(), Some(BLOB));
+    assert_eq!(row.data, BLOB);
 }
 
 #[test]
@@ -236,15 +337,14 @@ fn seed_mixed() -> MemStore {
 
 fn keeps_the_api_key(s: &MemStore) -> bool {
     s.row("openrouter")
-        .and_then(|r| r.data)
-        .is_some_and(|d| d.contains("KEEP-ME"))
+        .is_some_and(|r| r.data.contains("KEEP-ME"))
 }
 
 #[test]
 fn ts_auth_vault_disconnect_deletes_the_oauth_row_for_a_provider() {
     let s = seed_mixed();
     assert_eq!(disconnect_credential("anthropic", &s).removed, 1);
-    assert_eq!(s.row("anthropic"), None);
+    assert!(s.row("anthropic").is_none());
     assert!(s.row(P).is_some());
     assert_eq!(s.count("api"), 1);
 }
@@ -667,11 +767,14 @@ fn char_auth_vault_clear_disabled_judges_the_first_row_of_the_provider_as_ts_doe
 }
 
 #[test]
-fn char_auth_vault_debug_never_prints_a_token_blob() {
+fn char_auth_vault_debug_never_prints_a_token_hash_or_an_identity() {
     let s = one_login(None);
-    s.rewrite(A, "sk-fake-PRINTME", 1.0);
-    let shown = format!("{:?}", s.row(P).expect("row"));
-    assert!(!shown.contains("PRINTME"), "{shown}");
+    let shown = format!(
+        "{:?} {:?}",
+        s.rows().expect("rows"),
+        s.active_oauth().expect("active")
+    );
+    assert!(!shown.contains("a@example.com"), "{shown}");
     let print = format!("{:?}", credential_snapshot(P, &s));
     assert!(!print.contains("data_hash"), "{print}");
 }
@@ -687,4 +790,35 @@ fn char_auth_vault_path_is_the_default_profile_unless_one_is_given() {
         vault_path(Some(Path::new("/x.db")), home),
         Path::new("/x.db")
     );
+}
+
+/// Two logins seeded into a vault that behaves as `file`.
+fn two_logins_in(file: File) -> MemStore {
+    let s = two_logins(None, None);
+    MemStore {
+        file,
+        rows: s.rows,
+        ..MemStore::default()
+    }
+}
+
+#[test]
+fn char_auth_vault_a_vault_without_updated_at_still_disconnects_lists_and_parks() {
+    // What TS answers on that schema: the statements that do not name the column work.
+    let s = two_logins_in(File::NoUpdatedAt);
+    assert_eq!(credential_snapshot(P, &s), []);
+    assert_eq!(enforce_one_active_oauth(&on_record(P, A), &s), []);
+    assert_eq!(s.writes.get(), 0);
+    assert_eq!(list_oauth_rows(P, &s).len(), 2);
+    assert_eq!(activate_oauth_identity(P, Some(A), &s).parked, 1);
+    assert_eq!(disconnect_credential(P, &s).removed, 2);
+}
+
+#[test]
+fn char_auth_vault_disconnecting_reads_no_row() {
+    let s = two_logins_in(File::UnreadableRow);
+    assert_eq!(disconnect_oauth_identity(P, Some(A), &s).removed, 1);
+    assert_eq!(disconnect_credential(P, &s).removed, 1);
+    let s = two_logins_in(File::UnreadableRow);
+    assert_eq!(clear_all_oauth_credentials(&s).removed, 2);
 }

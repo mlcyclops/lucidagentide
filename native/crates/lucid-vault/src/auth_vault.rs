@@ -9,7 +9,8 @@
 //! ([`clear_disabled_credential`]) or a login to that identity ([`activate_landed_identity`]).
 //!
 //! **This module does not read SQLite.** Every decision is made here over [`AuthStore`]; the adapter that
-//! implements it over the database file is not written (no workspace dependency reads SQLite).
+//! implements it over the database file is not written (no workspace dependency reads SQLite). Each
+//! method is one narrow query, so a token blob is read only for a snapshot and a disconnect reads no row.
 //!
 //! Best effort, as in TS: any failure is reported as nothing done, never a panic. It is a convenience repair,
 //! not a security gate.
@@ -31,8 +32,8 @@ pub fn vault_path(explicit: Option<&Path>, home: &Path) -> PathBuf {
     )
 }
 
-/// One `auth_credentials` row. `data` is the token blob, which `Debug` never prints.
-#[derive(Clone, PartialEq)]
+/// The columns of one `auth_credentials` row that the account decisions need. No token blob.
+#[derive(Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "the columns the adapter fills")]
 pub struct AuthRow {
     /// Primary key.
@@ -45,10 +46,6 @@ pub struct AuthRow {
     pub identity_key: Option<String>,
     /// Why the row is disabled; `None` is active.
     pub disabled_cause: Option<String>,
-    /// Last write, seconds since the epoch; 0 when NULL.
-    pub updated_at: f64,
-    /// The token blob.
-    pub data: Option<String>,
 }
 
 impl AuthRow {
@@ -58,36 +55,80 @@ impl AuthRow {
 }
 
 impl fmt::Debug for AuthRow {
+    /// The identity is an e-mail address.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthRow")
             .field("id", &self.id)
             .field("provider", &self.provider)
             .field("credential_type", &self.credential_type)
             .field("disabled_cause", &self.disabled_cause)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An active OAuth row (`credential_type = 'oauth' and disabled_cause is null`) with its age.
+#[derive(Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "the columns the adapter fills")]
+pub struct ActiveOauth {
+    /// Primary key.
+    pub id: i64,
+    /// Provider id.
+    pub provider: String,
+    /// Account identity.
+    pub identity_key: Option<String>,
+    /// Last write, seconds since the epoch; 0 when NULL.
+    pub updated_at: f64,
+}
+
+impl fmt::Debug for ActiveOauth {
+    /// The identity is an e-mail address.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ActiveOauth")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
             .field("updated_at", &self.updated_at)
             .finish_non_exhaustive()
     }
 }
 
-/// One write. The token blob is never written.
+/// `set disabled_cause = ?` on one row, the only column ever written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
-    clippy::exhaustive_enums,
-    reason = "the two writes auth_vault.ts makes"
+    clippy::exhaustive_structs,
+    reason = "the one update auth_vault.ts makes"
 )]
-pub enum RowChange {
-    /// `set disabled_cause = ?` on one row.
-    SetDisabledCause {
-        /// The row.
-        id: i64,
-        /// The new value.
-        cause: Option<String>,
+pub struct SetDisabledCause {
+    /// The row.
+    pub id: i64,
+    /// The new value.
+    pub cause: Option<String>,
+}
+
+/// Which OAuth rows a disconnect deletes, token blobs included. API-key rows are never among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three deletes auth_vault.ts makes"
+)]
+pub enum OauthDelete<'a> {
+    /// Every OAuth row.
+    All,
+    /// One provider's OAuth rows.
+    Provider(&'a str),
+    /// One identity's OAuth rows.
+    Identity {
+        /// Provider id.
+        provider: &'a str,
+        /// `None` is `identity_key is null`.
+        identity_key: Option<&'a str>,
     },
-    /// Delete one row, token blob included.
-    Delete {
-        /// The row.
-        id: i64,
-    },
+}
+
+/// The hash an adapter puts in [`OauthRowPrint::data_hash`]; a NULL blob hashes as empty.
+pub fn data_hash(data: Option<&str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    data.unwrap_or("").hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Why the vault could not be used.
@@ -111,20 +152,48 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// The rows of one vault file. A SQLite implementation must not create a missing file, and waits up to 2 s
-/// for another writer (TS `PRAGMA busy_timeout = 2000`).
+/// One vault file, one narrow query per method. A SQLite implementation must not create a missing file, waits
+/// up to 2 s for another writer (TS `PRAGMA busy_timeout = 2000`), reads only the columns a method returns,
+/// and orders rows by ascending `id`.
 pub trait AuthStore {
-    /// Every row, ascending by `id`, without taking the write lock.
+    /// Every row, without its token blob or date; no write lock.
     ///
     /// # Errors
     /// [`StoreError`] when the vault cannot be read.
     fn rows(&self) -> Result<Vec<AuthRow>, StoreError>;
-    /// Under one write lock (`BEGIN IMMEDIATE`): reads every row as [`AuthStore::rows`] does, asks `plan`
-    /// what to change, applies all of it and commits. Any failure applies nothing.
+    /// Every active OAuth row; no write lock.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the vault cannot be read.
+    fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError>;
+    /// Every OAuth row of `provider`, disabled or not. The blob is hashed with [`data_hash`] inside the
+    /// adapter and goes no further.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the vault cannot be read.
+    fn prints(&self, provider: &str) -> Result<Vec<OauthRowPrint>, StoreError>;
+    /// Under one write lock (`BEGIN IMMEDIATE`): reads as [`AuthStore::rows`] does, asks `plan` what to
+    /// change, applies all of it and commits. Any failure applies nothing.
     ///
     /// # Errors
     /// [`StoreError`] when nothing was changed.
-    fn update(&self, plan: &mut dyn FnMut(&[AuthRow]) -> Vec<RowChange>) -> Result<(), StoreError>;
+    fn update(
+        &self,
+        plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError>;
+    /// [`AuthStore::update`], reading as [`AuthStore::active_oauth`] does.
+    ///
+    /// # Errors
+    /// [`StoreError`] when nothing was changed.
+    fn update_active(
+        &self,
+        plan: &mut dyn FnMut(&[ActiveOauth]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError>;
+    /// One `delete` statement that reads no row; the number of rows removed.
+    ///
+    /// # Errors
+    /// [`StoreError`] when nothing was deleted.
+    fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError>;
 }
 
 /// The result of [`clear_disabled_credential`].
@@ -187,10 +256,10 @@ pub fn clear_disabled_credential(provider: &str, store: &dyn AuthStore) -> Reena
     }
     let mut cleared = 0;
     let written = store.update(&mut |rows| {
-        let changes: Vec<RowChange> = rows
+        let changes: Vec<SetDisabledCause> = rows
             .iter()
             .filter(|r| r.provider == provider && r.disabled_cause.is_some())
-            .map(|r| RowChange::SetDisabledCause {
+            .map(|r| SetDisabledCause {
                 id: r.id,
                 cause: None,
             })
@@ -208,20 +277,9 @@ pub fn clear_disabled_credential(provider: &str, store: &dyn AuthStore) -> Reena
     }
 }
 
-/// Deletes the rows `doomed` picks.
-fn delete_where(store: &dyn AuthStore, doomed: impl Fn(&AuthRow) -> bool) -> DisconnectResult {
-    let mut removed = 0;
-    let written = store.update(&mut |rows| {
-        let changes: Vec<RowChange> = rows
-            .iter()
-            .filter(|r| doomed(r))
-            .map(|r| RowChange::Delete { id: r.id })
-            .collect();
-        removed = changes.len();
-        changes
-    });
-    match written {
-        Ok(()) => DisconnectResult {
+fn delete(store: &dyn AuthStore, which: OauthDelete<'_>) -> DisconnectResult {
+    match store.delete_oauth(which) {
+        Ok(removed) => DisconnectResult {
             removed,
             reason: None,
         },
@@ -245,12 +303,12 @@ pub fn disconnect_credential(provider: &str, store: &dyn AuthStore) -> Disconnec
     if provider.is_empty() {
         return not_disconnected();
     }
-    delete_where(store, |r| r.is_oauth(provider))
+    delete(store, OauthDelete::Provider(provider))
 }
 
 /// Deletes every OAuth row, orphans included; API keys stay.
 pub fn clear_all_oauth_credentials(store: &dyn AuthStore) -> DisconnectResult {
-    delete_where(store, |r| r.credential_type == "oauth")
+    delete(store, OauthDelete::All)
 }
 
 /// Deletes one identity's OAuth rows; `None` is the row without an identity.
@@ -262,9 +320,13 @@ pub fn disconnect_oauth_identity(
     if provider.is_empty() {
         return not_disconnected();
     }
-    delete_where(store, |r| {
-        r.is_oauth(provider) && r.identity_key.as_deref() == identity_key
-    })
+    delete(
+        store,
+        OauthDelete::Identity {
+            provider,
+            identity_key,
+        },
+    )
 }
 
 /// The OAuth rows accounts are derived from: active and LUCID-parked only.
@@ -289,17 +351,12 @@ pub fn list_oauth_rows(provider: &str, store: &dyn AuthStore) -> Vec<OauthRowLit
         .collect()
 }
 
-/// Parks every active OAuth row of `provider` whose identity is not `keep`. Only `disabled_cause` moves.
-fn park_others(rows: &[AuthRow], provider: &str, keep: Option<&str>) -> Vec<RowChange> {
-    rows.iter()
-        .filter(|r| {
-            r.is_oauth(provider) && r.disabled_cause.is_none() && r.identity_key.as_deref() != keep
-        })
-        .map(|r| RowChange::SetDisabledCause {
-            id: r.id,
-            cause: Some(LUCID_INACTIVE_CAUSE.to_owned()),
-        })
-        .collect()
+/// The write that parks one row under LUCID's cause.
+fn park(id: i64) -> SetDisabledCause {
+    SetDisabledCause {
+        id,
+        cause: Some(LUCID_INACTIVE_CAUSE.to_owned()),
+    }
 }
 
 /// In one transaction: re-enables the rows of `identity_key` that `wake` accepts and parks every other active
@@ -319,20 +376,28 @@ fn switch_to(
     }
     let (mut parked, mut unparked) = (0, 0);
     let written = store.update(&mut |rows| {
-        let mut changes: Vec<RowChange> = rows
+        let mut changes: Vec<SetDisabledCause> = rows
             .iter()
             .filter(|r| {
                 r.is_oauth(provider)
                     && r.identity_key.as_deref() == identity_key
                     && r.disabled_cause.as_deref().is_some_and(&wake)
             })
-            .map(|r| RowChange::SetDisabledCause {
+            .map(|r| SetDisabledCause {
                 id: r.id,
                 cause: None,
             })
             .collect();
         unparked = changes.len();
-        let others = park_others(rows, provider, identity_key);
+        let others: Vec<SetDisabledCause> = rows
+            .iter()
+            .filter(|r| {
+                r.is_oauth(provider)
+                    && r.disabled_cause.is_none()
+                    && r.identity_key.as_deref() != identity_key
+            })
+            .map(|r| park(r.id))
+            .collect();
         parked = others.len();
         changes.extend(others);
         changes
@@ -379,13 +444,10 @@ pub fn park_all_oauth(provider: &str, store: &dyn AuthStore) -> AccountApplyResu
     }
     let mut parked = 0;
     let written = store.update(&mut |rows| {
-        let changes: Vec<RowChange> = rows
+        let changes: Vec<SetDisabledCause> = rows
             .iter()
             .filter(|r| r.is_oauth(provider) && r.disabled_cause.is_none())
-            .map(|r| RowChange::SetDisabledCause {
-                id: r.id,
-                cause: Some(LUCID_INACTIVE_CAUSE.to_owned()),
-            })
+            .map(|r| park(r.id))
             .collect();
         parked = changes.len();
         changes
@@ -413,15 +475,12 @@ pub struct Enforced {
 
 /// The providers with more than one active identity, in first-row order, with the identity to keep.
 fn plans(
-    rows: &[AuthRow],
+    rows: &[ActiveOauth],
     active_id_for: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, Option<String>)> {
     let mut order: Vec<&str> = Vec::new();
     let mut active: HashMap<&str, Vec<ActiveRow>> = HashMap::new();
-    for r in rows
-        .iter()
-        .filter(|r| r.credential_type == "oauth" && r.disabled_cause.is_none())
-    {
+    for r in rows {
         let list = active.entry(&r.provider).or_default();
         if list.is_empty() {
             order.push(&r.provider);
@@ -447,16 +506,20 @@ pub fn enforce_one_active_oauth(
     active_id_for: &dyn Fn(&str) -> Option<String>,
     store: &dyn AuthStore,
 ) -> Vec<Enforced> {
-    match store.rows() {
+    match store.active_oauth() {
         Ok(rows) if !plans(&rows, active_id_for).is_empty() => {}
         _ => return Vec::new(),
     }
     let mut out = Vec::new();
-    let written = store.update(&mut |rows| {
+    let written = store.update_active(&mut |rows| {
         out.clear();
         let mut changes = Vec::new();
         for (provider, kept) in plans(rows, active_id_for) {
-            let others = park_others(rows, &provider, kept.as_deref());
+            let others: Vec<SetDisabledCause> = rows
+                .iter()
+                .filter(|r| r.provider == provider && r.identity_key != kept)
+                .map(|r| park(r.id))
+                .collect();
             out.push(Enforced {
                 provider,
                 kept,
@@ -501,23 +564,7 @@ pub fn credential_snapshot(provider: &str, store: &dyn AuthStore) -> Vec<OauthRo
     if provider.is_empty() {
         return Vec::new();
     }
-    store
-        .rows()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|r| r.is_oauth(provider))
-        .map(|r| {
-            let mut hasher = DefaultHasher::new();
-            r.data.as_deref().unwrap_or("").hash(&mut hasher);
-            OauthRowPrint {
-                id: r.id,
-                identity_key: r.identity_key,
-                updated_at: r.updated_at,
-                data_hash: hasher.finish(),
-                active: r.disabled_cause.is_none(),
-            }
-        })
-        .collect()
+    store.prints(provider).unwrap_or_default()
 }
 
 /// How `auth-broker login` ended.

@@ -11,7 +11,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
-use lucid_vault::auth_vault::{self, AuthRow, AuthStore, RowChange, StoreError};
+use lucid_vault::auth_vault::{
+    self, ActiveOauth, AuthRow, AuthStore, OauthDelete, OauthRowPrint, SetDisabledCause, StoreError,
+};
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
@@ -639,19 +641,19 @@ fn diff_creator_target_env_name() {
 
 // ---- auth_vault ----
 
-/// The case's rows as the TS side inserted them: ids from 1 in order.
-struct Rows(RefCell<Vec<AuthRow>>);
+/// The case's rows as the TS side inserted them: ids from 1 in order, with the date and the blob.
+struct Rows(RefCell<Vec<(AuthRow, f64, String)>>);
 
-fn auth_row(id: usize, r: &Value) -> AuthRow {
-    AuthRow {
+fn auth_row(id: usize, r: &Value) -> (AuthRow, f64, String) {
+    let row = AuthRow {
         id: i64::try_from(id).expect("small") + 1,
         provider: s(&r["provider"]).to_owned(),
         credential_type: s(&r["type"]).to_owned(),
         identity_key: r["identity"].as_str().map(str::to_owned),
         disabled_cause: r["cause"].as_str().map(str::to_owned),
-        updated_at: r["updatedAt"].as_f64().expect("updatedAt"),
-        data: Some(s(&r["data"]).to_owned()),
-    }
+    };
+    let updated_at = r["updatedAt"].as_f64().expect("updatedAt");
+    (row, updated_at, s(&r["data"]).to_owned())
 }
 
 fn array(v: &Value) -> &[Value] {
@@ -669,29 +671,83 @@ impl Rows {
             .0
             .borrow()
             .iter()
-            .map(|r| json!([r.id, r.disabled_cause]))
+            .map(|(r, _, _)| json!([r.id, r.disabled_cause]))
             .collect();
         json!({"result": result, "causes": causes})
+    }
+    fn apply(&self, changes: Vec<SetDisabledCause>) {
+        let mut rows = self.0.borrow_mut();
+        for change in changes {
+            rows.iter_mut()
+                .filter(|(r, _, _)| r.id == change.id)
+                .for_each(|(r, _, _)| r.disabled_cause.clone_from(&change.cause));
+        }
     }
 }
 
 impl AuthStore for Rows {
     fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        Ok(self.0.borrow().clone())
+        Ok(self.0.borrow().iter().map(|(r, _, _)| r.clone()).collect())
     }
-    fn update(&self, plan: &mut dyn FnMut(&[AuthRow]) -> Vec<RowChange>) -> Result<(), StoreError> {
-        let changes = plan(&self.rows()?);
-        let mut rows = self.0.borrow_mut();
-        for change in changes {
-            match change {
-                RowChange::SetDisabledCause { id, cause } => rows
-                    .iter_mut()
-                    .filter(|r| r.id == id)
-                    .for_each(|r| r.disabled_cause.clone_from(&cause)),
-                RowChange::Delete { id } => rows.retain(|r| r.id != id),
-            }
-        }
+    fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
+        Ok(self
+            .0
+            .borrow()
+            .iter()
+            .filter(|(r, _, _)| r.credential_type == "oauth" && r.disabled_cause.is_none())
+            .map(|(r, updated_at, _)| ActiveOauth {
+                id: r.id,
+                provider: r.provider.clone(),
+                identity_key: r.identity_key.clone(),
+                updated_at: *updated_at,
+            })
+            .collect())
+    }
+    fn prints(&self, provider: &str) -> Result<Vec<OauthRowPrint>, StoreError> {
+        Ok(self
+            .0
+            .borrow()
+            .iter()
+            .filter(|(r, _, _)| r.provider == provider && r.credential_type == "oauth")
+            .map(|(r, updated_at, data)| OauthRowPrint {
+                id: r.id,
+                identity_key: r.identity_key.clone(),
+                updated_at: *updated_at,
+                data_hash: auth_vault::data_hash(Some(data)),
+                active: r.disabled_cause.is_none(),
+            })
+            .collect())
+    }
+    fn update(
+        &self,
+        plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError> {
+        self.apply(plan(&self.rows()?));
         Ok(())
+    }
+    fn update_active(
+        &self,
+        plan: &mut dyn FnMut(&[ActiveOauth]) -> Vec<SetDisabledCause>,
+    ) -> Result<(), StoreError> {
+        self.apply(plan(&self.active_oauth()?));
+        Ok(())
+    }
+    fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
+        let mut rows = self.0.borrow_mut();
+        let before = rows.len();
+        rows.retain(|(r, _, _)| {
+            let doomed = r.credential_type == "oauth"
+                && match which {
+                    OauthDelete::All => true,
+                    OauthDelete::Provider(p) => r.provider == p,
+                    OauthDelete::Identity {
+                        provider,
+                        identity_key,
+                    } => r.provider == provider && r.identity_key.as_deref() == identity_key,
+                };
+            !doomed
+        });
+        Ok(before - rows.len())
     }
 }
 
@@ -815,9 +871,9 @@ fn diff_landed_identity() {
             let mut rows = store.0.borrow_mut();
             for e in array(&i["edits"]) {
                 let id = e["id"].as_i64().expect("id");
-                for r in rows.iter_mut().filter(|r| r.id == id) {
-                    r.data = Some(s(&e["data"]).to_owned());
-                    r.updated_at = e["updatedAt"].as_f64().expect("updatedAt");
+                for (_, updated_at, data) in rows.iter_mut().filter(|(r, _, _)| r.id == id) {
+                    s(&e["data"]).clone_into(data);
+                    *updated_at = e["updatedAt"].as_f64().expect("updatedAt");
                 }
             }
             for added in array(&i["added"]) {
