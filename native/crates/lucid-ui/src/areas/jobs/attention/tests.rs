@@ -129,7 +129,7 @@ fn security_172_each_kind_has_its_own_icon_inside_the_slot() {
     .collect();
     let slot = egui::Rect::from_center_size(c, egui::vec2(14.0, 14.0));
     for (i, shapes) in drawn.iter().enumerate() {
-        assert!(!shapes.is_empty());
+        assert_ne!(*shapes, []);
         for s in shapes {
             assert!(slot.contains_rect(s.visual_bounding_rect()), "{s:?}");
         }

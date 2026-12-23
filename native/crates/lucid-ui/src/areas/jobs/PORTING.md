@@ -22,11 +22,10 @@ Fleet, promotes and acks, but the native composer cannot attach to the lane) and
 viewed lane's item, but nothing calls `set_viewing_lane`). Left: SECURITY-197 (clicking an OS notification),
 Electron main process only; the native app has no OS notifier and no engine route carries it.
 
-SECURITY-181 to 190 are not among the 87. Their rules run in the engine (`attention.ts`, `attention_center.ts`,
-`attention_routes.ts`) and have no Rust copy; the bell shows their results, and its tests feed it those answers
-rather than prove the rules: the items raised by 181 to 185 and replaced, capped or dropped by 187 are listed as
-sent; 186 and 188 show nothing; for 189 (saved inbox) and 190 (UI token) the user sees the list kept and marked
-while reads fail. The OS notification 183 names is Electron main's.
+SECURITY-181 to 190 are not among the 87 and are still open: their rules run in the TypeScript engine
+(`attention.ts`, `attention_center.ts`, `attention_routes.ts`), which moves to Rust too, and each row needs that port
+and its own test. Today the bell shows the engine's results, and its tests feed it those answers rather than prove the
+rules. The OS notification 183 names is Electron main's.
 
 Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
 panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
@@ -80,12 +79,12 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - `attentionSettingChange` saved silently. The card says "The change was not saved: ..." and reads the engine's value back when `/api/ui/prefs` refuses, and shows a read error with Retry instead of defaults when the engine is down.
 - `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The native composer cannot attach to a lane (SECURITY-173).
 - SECURITY-179: the bell ends the item of the lane named by `set_viewing_lane`, in a window known to be focused, but nothing calls it: no native view is attached to a lane. The feed's `viewing` field is not used, since it is the engine's promoted lane, which the native app does not show; ending items by it would drop news nobody saw.
-- Fail closed, where the TS stays silent: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
-- A refused `ack` puts the items it took off back. The TS drops them until the next poll.
+- Stricter than the original, fail closed: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
+- Stricter than the original: a refused `ack` puts the items it took off back.
 - A list asked for before an ack is dropped when it arrives after it.
-- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. The TS waits for good, which stops its polling. `ApiEngine` has no request timeout, so each hung request stays open behind it.
+- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. Stricter than the original. `ApiEngine` has no request timeout, so each hung request stays open behind it.
 - A refused Clear all or row ack toasts the engine's reason. The auto-end does not: it retries on every poll.
-- An unknown window focus does not count as focused for the auto-end (`document.hasFocus()` always answers in the TS).
+- Stricter than the original: an unknown window focus does not count as focused for the auto-end.
 - Window focus refresh reads egui's `viewport().focused`.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
 
@@ -119,18 +118,20 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
   SECURITY-236. `lucid-app/src/boot.rs` reaps the leftovers and restarts the engine but writes neither, so these
   notices appear only for incidents already in the store until it does. The kinds the engine records
   (`session-unrecoverable`, `agent-child-failed`, `recovery-exhausted`) work.
-- `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
+- Stricter than the original: `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
   (`STARTUP_GRACE_MS`), then a notice says "LUCID could not check how its last run ended." A malformed incident
-  adds "Some incident reports could not be read." The TypeScript shows nothing in both cases.
-- An answer counts only when its envelope says `ok: true`; the TypeScript reads `data` whatever `ok` says.
-- A `previous` that cannot be read is settled as not recovered, with a notice that says so. The TypeScript takes
-  it for "no previous session" and settles the incident as recovered.
+  adds "Some incident reports could not be read."
+- Stricter than the original: an answer counts only when its envelope says `ok: true` (`/api/chat/status`
+  sends none).
+- Stricter than the original: a `previous` that cannot be read is settled as not recovered, with a notice that
+  says so.
 - "A live turn was open" is the engine's `/api/chat/status`, since the supervisor does not see the conversation's
   view, or a prompt sent or session opened in this window since launch, which the conversation reports
   (`recovery_moved_on`). When the status gives no valid answer the restore is skipped and the notice says so.
-- Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
-  `SessionOpened` or `SessionKept`), so no prompt can start a turn the resume would stop. In the TypeScript it
-  waits only for the transcript that follows.
+- Stricter than the original: Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
+  `SessionOpened` or `SessionKept`), so no prompt can start a turn the resume would stop. A session
+  cannot be opened or started meanwhile (a toast says so), and a switch or a prompt already out keeps the
+  thread instead of the restore. A prompt refused because the engine is not up yet does not count.
 - After an engine restart the state is read again, as the reloaded page does.
 - The spin-up walker over the composer during the restore (FLEET-471, APPA-541) is not drawn: the walker of
   `fleet/activate/spinup.rs` is tied to lane cards.

@@ -157,6 +157,16 @@ enum Dialog {
     CannotCheck { id: String },
 }
 
+fn restoring_toast(ctx: &AreaCtx<'_>) {
+    ctx.toast(
+        ToastOpts::new(
+            "Sessions are busy",
+            "LUCID is restoring your previous session. Try again in a moment.",
+        )
+        .tone(ToastTone::Warn),
+    );
+}
+
 /// A button the dialog was answered with.
 #[derive(Debug, Clone, Copy)]
 enum Choice {
@@ -178,6 +188,10 @@ pub(super) struct Switcher {
     dialog: Option<Dialog>,
     /// The conversation was told [`ShellEvent::SessionSwitching`] and not yet how it ended.
     unsettled: bool,
+    /// The startup recovery holds Main: nothing here may change its session.
+    restoring: bool,
+    /// [`ShellEvent::SessionSwitching`]s this flow raised and has not yet heard back.
+    own_holds: u32,
     /// The session Main holds, as this flow last learned it; the list highlights it.
     landed: Option<Landed>,
     /// Height of the dialog at its last draw.
@@ -238,8 +252,33 @@ impl Switcher {
         });
     }
 
+    /// The conversation was told to wait. If not by this flow, the startup recovery is
+    /// restoring the previous session: what is in flight here is dropped, so a switch cannot
+    /// end that hold or be undone by the restore.
+    pub(super) fn on_switching(&mut self, ctx: &AreaCtx<'_>) {
+        // A switch can end in the frame it starts, so `unsettled` cannot tell whose this is.
+        if self.own_holds > 0 {
+            self.own_holds -= 1;
+            return;
+        }
+        if self.flight.is_some() || self.dialog.is_some() {
+            restoring_toast(ctx);
+        }
+        self.begin();
+        self.restoring = true;
+    }
+
+    /// Whoever held the conversation let go.
+    pub(super) fn on_switch_over(&mut self) {
+        self.restoring = false;
+    }
+
     /// A click on the row of session `id`.
     pub(super) fn click(&mut self, id: &str, list: Known<'_>, ctx: &AreaCtx<'_>) {
+        if self.restoring {
+            restoring_toast(ctx);
+            return;
+        }
         if row(list, id).is_some_and(|r| r.imported) {
             self.begin();
             self.dialog = Some(Dialog::Consent { id: id.to_owned() });
@@ -265,6 +304,10 @@ impl Switcher {
 
     /// The New session button.
     pub(super) fn new_session(&mut self, ctx: &AreaCtx<'_>) {
+        if self.restoring {
+            restoring_toast(ctx);
+            return;
+        }
         self.begin();
         self.flight = Some(Flight::NewCheck);
         self.ask_main(ctx);
@@ -279,6 +322,11 @@ impl Switcher {
             None => ("/api/newSession", json!({ "force": stop })),
         };
         self.unsettled = true;
+        // The startup recovery leaves a thread this takes. With no engine nothing is sent.
+        if ctx.engine().is_running() {
+            ctx.recovery_moved_on();
+        }
+        self.own_holds += 1;
         ctx.raise(ShellEvent::SessionSwitching);
         self.flight = Some(Flight::Switch {
             target,

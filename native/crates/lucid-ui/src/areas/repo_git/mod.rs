@@ -425,8 +425,12 @@ impl Area for RepoGitArea {
         self.chip.ui(ui, ctx, self.repo.context());
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         match event {
+            ShellEvent::SessionSwitching => self.switcher.on_switching(ctx),
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept => self.switcher.on_switch_over(),
             ShellEvent::WorkspaceOpened(_) => {
                 self.refresh();
                 self.repo.switched();
@@ -440,10 +444,6 @@ impl Area for RepoGitArea {
             | ShellEvent::OpenInIde { .. }
             | ShellEvent::SendToChat(_)
             | ShellEvent::RightSurfaceOpened
-            | ShellEvent::SessionSwitching
-            | ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept
             | ShellEvent::SettingsTarget(_) => {}
         }
     }

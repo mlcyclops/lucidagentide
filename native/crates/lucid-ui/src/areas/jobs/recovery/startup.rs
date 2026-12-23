@@ -28,6 +28,10 @@ const STARTUP_RETRY_MS: i64 = 3_000;
 const OTHERS_MAX: usize = 3;
 /// The notice that a read gave no valid answer.
 const UNREAD_NOTICE: &str = "startupUnread";
+/// Why the previous session was left closed.
+const TURN_LIVE: &str = "A live turn was open at launch, so the previous session was not restored.";
+const IN_USE: &str =
+    "The conversation was already in use, so the previous session was not restored.";
 
 /// Whether the conversation started, stopped or left a turn since launch.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +281,7 @@ impl RecoverySupervisor {
         let inc = others.list.remove(at);
         let job = Box::new(Job { inc, others });
         match previous {
-            Ok(Some(_)) if self.thread == Thread::Used => thread_kept(ctx, now, job),
+            Ok(Some(_)) if self.thread == Thread::Used => thread_kept(ctx, now, IN_USE, job),
             Ok(Some(session)) => {
                 // Held from here: a prompt sent after the status was read would be stopped by the
                 // resume. One sent before says so itself ([`Thread::Used`]).
@@ -324,7 +328,7 @@ impl RecoverySupervisor {
             ctx.raise(ShellEvent::SessionKept);
         }
         match running {
-            _ if self.thread == Thread::Used => thread_kept(ctx, now, job),
+            _ if self.thread == Thread::Used => thread_kept(ctx, now, IN_USE, job),
             Some(false) => {
                 let text = format!("{} Restoring your previous session\u{2026}", job.headline());
                 self.notice(RUN_NOTICE.to_owned(), text, Vec::new(), None, None);
@@ -336,7 +340,7 @@ impl RecoverySupervisor {
                     job,
                 }
             }
-            Some(true) => thread_kept(ctx, now, job),
+            Some(true) => thread_kept(ctx, now, TURN_LIVE, job),
             None => {
                 let lead = format!(
                     "{} LUCID could not check for a running turn, so your previous session was not restored.",
@@ -428,9 +432,8 @@ fn ask_state(ctx: &AreaCtx<'_>, now: i64, grace: i64) -> Startup {
 
 /// A turn runs, or the user already sent or opened something: the old session never takes the
 /// thread from it.
-fn thread_kept(ctx: &AreaCtx<'_>, now: i64, job: Box<Job>) -> Startup {
+fn thread_kept(ctx: &AreaCtx<'_>, now: i64, note: &str, job: Box<Job>) -> Startup {
     let lead = job.headline().to_owned();
-    let note = "A live turn was open at launch, so the previous session was not restored.";
     settle(ctx, now, "not-recovered", note, lead, job)
 }
 

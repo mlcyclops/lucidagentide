@@ -774,7 +774,10 @@ impl ChatArea {
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
-        ctx.recovery_moved_on();
+        // With no engine the prompt never leaves: the thread is still unused.
+        if ctx.engine().is_running() {
+            ctx.recovery_moved_on();
+        }
         self.recovering = false;
         // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);

@@ -1338,6 +1338,10 @@ fn security_216_send_waits_for_the_status_and_a_used_thread_is_kept() {
         release(&mut h, &answer);
         assert!(h.state().calls(RESUME).is_empty(), "the turn is left alone");
         assert_eq!(body(&h, UPDATE)["outcome"], "not-recovered");
+        assert_eq!(
+            body(&h, UPDATE)["note"],
+            "The conversation was already in use, so the previous session was not restored."
+        );
         assert!(has(&h, "LUCID did not close cleanly last time."));
         let want: &[ShellEvent] = if out == 0 {
             &[]
