@@ -4,16 +4,19 @@
 //! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
 //! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`), the session list
 //! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session, starting a new
-//! one, archiving, restoring and deleting, and the Archived and ingest groups.
+//! one, archiving, restoring and deleting, the Archived and ingest groups, history export and
+//! import, and the auto-archive rule.
 //! See `PORTING.md`.
 
 mod archive;
+mod auto_archive;
 mod chip;
 mod glyph;
 mod repo;
 mod search;
 mod sessions;
 mod switch;
+mod transfer;
 mod view;
 
 use std::collections::HashMap;
@@ -25,10 +28,12 @@ use lucid_api::sessions::Lanes;
 use serde_json::Value;
 
 use self::archive::Shelf;
+use self::auto_archive::AutoArchive;
 use self::repo::RepoState;
 use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
 use self::switch::Switcher;
+use self::transfer::Transfer;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
@@ -93,6 +98,8 @@ pub struct RepoGitArea {
     switcher: Switcher,
     search: Search,
     shelf: Shelf,
+    transfer: Transfer,
+    auto_archive: AutoArchive,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -114,6 +121,8 @@ impl Default for RepoGitArea {
             switcher: Switcher::default(),
             search: Search::default(),
             shelf: Shelf::default(),
+            transfer: Transfer::default(),
+            auto_archive: AutoArchive::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -388,8 +397,15 @@ impl Area for RepoGitArea {
                 self.toggle_spokes(ctx);
                 ui.ctx().request_repaint();
             }
+            Some(view::Act::History(at)) => {
+                self.transfer.toggle_menu(at);
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ArchiveRule(at)) => self.auto_archive.toggle(at, ctx),
             None => {}
         }
+        self.transfer.ui(ui, ctx);
+        self.auto_archive.ui(ui, ctx, now_ms);
     }
 
     /// A switch finishes even after the user moved to another screen.
@@ -400,6 +416,8 @@ impl Area for RepoGitArea {
             self.main_session = main;
         }
         reload |= self.shelf.land(ctx);
+        reload |= self.transfer.land(ctx);
+        reload |= self.auto_archive.land(ctx);
         if reload {
             self.refresh();
         }
@@ -409,15 +427,21 @@ impl Area for RepoGitArea {
     }
 
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.has_dialog()
+        self.switcher.has_dialog() || self.transfer.has_dialog()
     }
 
     fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
-        self.switcher.rect(window)
+        self.switcher
+            .rect(window)
+            .or_else(|| self.transfer.rect(window))
     }
 
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.dialog_ui(ui, ctx)
+        if self.switcher.has_dialog() {
+            self.switcher.dialog_ui(ui, ctx)
+        } else {
+            self.transfer.dialog_ui(ui)
+        }
     }
 
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -436,15 +460,7 @@ impl Area for RepoGitArea {
                 self.repo.refresh();
             }
             // Other areas handle these; neither the list nor the repo changes.
-            ShellEvent::Recovery(_)
-            | ShellEvent::OpenInIde { .. }
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::SessionSwitching
-            | ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept
-            | ShellEvent::SettingsTarget(_) => {}
+            _ => {}
         }
     }
 }

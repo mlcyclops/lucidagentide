@@ -21,6 +21,7 @@ merge (ADR-R004 item 8).
 | `docs/parity/README.md` | this gate | integration lead |
 | `docs/parity/inventory.md` | one row per user-visible function of the Electron app | parity lead |
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
+| `docs/parity/creator-design.md` | how Creator Studio and the Design editor map onto egui, and their slices in order | the Creator and Design port units |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
 | `docs/parity/engine-owners.json` | which group owns each engine route and state file | the unit that adds the route or the file |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
@@ -66,6 +67,33 @@ updater feed) show the command and its output instead.
 `cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and exits non-zero while
 the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
 them with the commit they were taken at.
+
+## Which TypeScript a port copied
+
+`master` changes the TypeScript after a port copied it. Each crate's `PORTING.md` therefore has one line per
+ported module that holds the source path and the full 40-character git blob hash of the version that was copied,
+normally as a table row:
+
+```
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/cron.ts` | `e91c7308a052da22f0b7978a08460f23e778e335` | `1a2b3c4d5e` |
+```
+
+`git rev-parse HEAD:desktop/cron.ts` prints the blob. The tool reads any line, table row or prose, that holds
+exactly one `desktop/` or `harness/` source path and one 40-character hash; a commit hash or a file checksum is
+not a blob hash. The last column is for people. When the port catches up with a change, replace the hash. Where
+the copied version cannot be known, compare the code and write the hash with `checked against` in the last column.
+A source that a module header names but the crate does not port gets a row whose second cell starts with
+`not ported`.
+
+`bun tools/port_drift.ts [ref] [--since <base>]` compares every line with the same path at `ref` (default
+`origin/master`) and prints each module as `current`, `changed` (with the commits in between), `moved` or
+`deleted`. `unrecorded` is a ported module without a line: a source that a Rust module header names, or a
+`desktop/` module with the Rust file's name where the header names no script. `--since` lists only the crates
+changed since `base`. A note that the copied blob is not in the ref's history means the port copied a version
+the ref does not have, from staging or from another branch. CI posts the report on pull requests and never
+fails on it.
 
 ## Keeping up with master
 

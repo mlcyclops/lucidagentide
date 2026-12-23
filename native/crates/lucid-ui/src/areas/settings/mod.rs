@@ -366,15 +366,7 @@ impl Area for SettingsArea {
                 .cards
                 .retain(|sec, c| *sec == "workspace" || c.reopen()),
             ShellEvent::SettingsTarget(target) => self.open_to(target),
-            ShellEvent::OpenInIde { .. }
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::TurnEnded
-            | ShellEvent::Recovery(_)
-            | ShellEvent::SessionSwitching
-            | ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept => {}
+            _ => {}
         }
     }
 

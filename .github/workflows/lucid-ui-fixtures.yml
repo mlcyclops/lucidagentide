@@ -4,7 +4,7 @@ name: lucid-ui fixtures
 # writes from the TypeScript spec (desktop/**). A TS change alone leaves those tests green, so this
 # job reruns every generator and fails when the committed output no longer matches.
 #
-# Self-hosted runners only; fork pull requests never run here.
+# Runs on GitHub's runners; fork pull requests do not run it.
 
 on:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
   drift:
     name: generated fixtures match the TS spec
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

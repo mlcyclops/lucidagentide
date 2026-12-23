@@ -65,9 +65,9 @@ struct FakeEngine {
     locals: &'static str,
     auth: &'static str,
     config: &'static str,
-    /// GET paths whose replies wait for [`release`].
+    /// Paths whose replies wait for [`release`].
     hold: Vec<&'static str>,
-    held: Mutex<Vec<(String, EngineReply)>>,
+    held: Mutex<Vec<(Method, String, EngineReply)>>,
     put: &'static str,
     spawn: Option<String>,
     asked: Arc<Mutex<Vec<Asked>>>,
@@ -79,8 +79,11 @@ impl Engine for FakeEngine {
             .lock()
             .expect("lock")
             .push((call.path.clone(), call.body.clone()));
-        if call.method == Method::Get && self.hold.contains(&call.path.as_str()) {
-            self.held.lock().expect("lock").push((call.path, reply));
+        if self.hold.contains(&call.path.as_str()) {
+            self.held
+                .lock()
+                .expect("lock")
+                .push((call.method, call.path, reply));
             return;
         }
         let Some(body) = self.answer(call.method, &call.path) else {
@@ -120,11 +123,11 @@ impl FakeEngine {
     }
 }
 
-/// Answers every held GET, then runs a frame.
+/// Answers every held call, then runs a frame.
 fn release(h: &mut Harness<'_, State>) {
     let held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
-    for (path, reply) in held {
-        let body = h.state().engine.answer(Method::Get, &path).expect("body");
+    for (method, path, reply) in held {
+        let body = h.state().engine.answer(method, &path).expect("body");
         reply(Ok(body));
     }
     h.run();
@@ -650,16 +653,65 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     }
     h.run();
     let asked = h.state().engine.asked.lock().expect("lock").clone();
-    let put = asked
-        .iter()
-        .find(|(p, _)| p == "/api/vault/put")
-        .and_then(|(_, b)| b.clone());
-    let put: Value = serde_json::from_str(&put.expect("put")).expect("json");
-    assert_eq!(put["ref"], "git_pat_gitlab_com");
-    assert_eq!(
-        spawn_bodies(&h)[0]["repoUrl"],
-        "https://gitlab.com/team/app.git"
-    );
+    // Stricter than the original: the token typed for github.com stays with that host.
+    assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
+    let body = &spawn_bodies(&h)[0];
+    assert_eq!(body["repoUrl"], "https://gitlab.com/team/app.git");
+    assert_eq!(body.get("pat"), None);
+}
+
+const REPO_FIELD: &str = "A GitHub, GitLab or Azure DevOps repository URL to clone";
+const TOKEN_FIELD: &str = "Personal access token for this repository host";
+
+/// Replaces the whole URL with `url`.
+fn retype_url(h: &mut Harness<'_, State>, url: &str) {
+    h.get_by_label(REPO_FIELD).focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run();
+    h.get_by_label(REPO_FIELD).type_text(url);
+    h.run();
+}
+
+#[test]
+fn spawn_token_belongs_to_the_host_it_was_typed_for() {
+    for (other, host_after) in [
+        ("https://gitlab.com/team/app.git", true),
+        ("git@github.com:acme/widgets.git", false),
+    ] {
+        let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+        type_url(&mut h, URL);
+        type_into(&mut h, TOKEN_FIELD, PAT);
+        retype_url(&mut h, other);
+        if host_after {
+            let pat = h.get_by_label(TOKEN_FIELD);
+            assert_eq!(pat.value().as_deref(), Some(""), "{other}");
+        }
+        click_spawn(&mut h);
+        assert_eq!(spawn_bodies(&h)[0].get("pat"), None, "{other}");
+    }
+}
+
+#[test]
+fn spawn_still_goes_when_the_form_is_reopened_while_the_token_saves() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.hold = vec!["/api/vault/put"];
+    });
+    type_url(&mut h, URL);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    click_spawn(&mut h);
+    h.get_by_label("Close the new-agent form").click();
+    h.run();
+    h.get_by_label("+ Agent").click();
+    h.run();
+    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
+    release(&mut h);
+    h.run();
+    let bodies = spawn_bodies(&h);
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["repoUrl"], URL);
+    // The new form is its own: open and not busy.
+    h.get_by_label("Spawn");
 }
 
 #[test]

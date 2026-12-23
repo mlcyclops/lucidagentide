@@ -18,6 +18,7 @@ use egui::{
 };
 use lucid_ui_kit::widgets::{ToastOpts, button, icon_button};
 
+use super::chat::parts::send_to_chat::SendToChat;
 use super::{Area, AreaCtx, AreaId, ShellEvent};
 use viewer::Viewer;
 
@@ -106,7 +107,7 @@ impl IdeArea {
             });
         });
         if send {
-            ctx.raise(ShellEvent::SendToChat(viewer.fenced()));
+            ctx.raise(ShellEvent::of(SendToChat(viewer.fenced())));
             viewer.set_status("Sent to chat");
             ui.ctx().request_repaint();
         }
@@ -165,15 +166,7 @@ impl Area for IdeArea {
                 language,
             } => self.open_snippet(title, code, language),
             ShellEvent::RightSurfaceOpened => self.open = false,
-            ShellEvent::WorkspaceOpened(_)
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::TurnEnded
-            | ShellEvent::Recovery(_)
-            | ShellEvent::SessionSwitching
-            | ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept
-            | ShellEvent::SettingsTarget(_) => {}
+            _ => {}
         }
     }
 

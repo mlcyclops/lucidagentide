@@ -2,6 +2,17 @@
 
 Rust port of three modules from `desktop/`. Library only, no async runtime, no UI types.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
+| `desktop/kgw_url_fetch.ts` | `44a6a0af48ce0e4b4bb03843ec8db1a7a9c15e13` | recorded above |
+| `desktop/plugins/mcp.ts` | `6290f7ee317324e3298c77f4eb3d2f75dcd85b63` | recorded above |
+
 ## Dependencies
 
 - `url`: WHATWG URL parsing, the same algorithm as the JS `URL` the TS code uses (host normalization, default ports, relative redirect resolution, origin).
