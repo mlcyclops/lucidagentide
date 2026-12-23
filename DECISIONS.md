@@ -30202,6 +30202,8 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 
 **Amended by ADR-R004 (2026-12-22):** items 10 and 11 now read: the merge gate also accepts `deferred` rows, and after the merge `master` keeps releasing the Electron app next to the Rust app until every deferred row is `parity` or `retired`. Electron is removed only then.
 
+**Amended by ADR-R010 (2026-12-23):** no row reads `deferred` any more, and a `kept` row does not pass the gate. Items 3 and 5 are replaced for the areas ADR-R010 keeps.
+
 **Options considered.**
 
 | Option | License | Screen reader | Web content | Code editor | 3D | Verdict |
@@ -30268,6 +30270,8 @@ Relates to ADR-R001 and ADR-R002.
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
 **Status:** Accepted. The owner's answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
+
+**Replaced in part by ADR-R010 (2026-12-23):** items 1, 5 and 6, the port of Worlds in item 7, and that the merge does not wait. These areas are not ported.
 
 **Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: "owner decisions, all approved 2026-12-22. (1) Deferred areas: write the follow-up ADR on staging that marks WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to master does not wait for them." The earlier owner note in #1024: "the areas the owner put last (Agent Worlds, visualizations, games and trainer; owner 2026-12-22)".
 
@@ -30345,6 +30349,8 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 
 **Status:** Accepted (owner, 2026-12-23).
 
+**Replaced in part by ADR-R010 (2026-12-23):** the areas it keeps in TypeScript are not ported.
+
 **Context.** The owner: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
 
 **Decision.**
@@ -30372,6 +30378,7 @@ Both come from a design note and the owner.
 **Date:** 2026-12-22
 **Status:** accepted
 **Relates:** ADR-R001, ADR-R002
+**Replaced in part by:** ADR-R010, which shows the pages it keeps in a web view.
 
 ### Context
 
@@ -30421,3 +30428,45 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 3. The crate makes no trust decision (amendment 1, item 3): it asks neither the gate nor the scanner and reads no trust label. `sniff` and `svg_check` are file format checks, and the engine keeps running its TypeScript checks before it stores anything.
 
 Relates to ADR-R001.
+
+## ADR-R010 -- Five areas are not ported: today's code keeps doing them (2026-12-23)
+
+**Status:** Accepted (owner, 2026-12-23).
+
+**Context.** ADR-R004 put Agent Worlds, visualizations, games and the trainer after the merge to `master`, served until then by the Electron app. ADR-R001 amendment 3 moves the engine to Rust. The owner decided on 2026-12-23 that some functions stay as they are.
+
+**Decision.** These functions stay, today's code keeps doing them, and nothing of them is ported to Rust:
+1. Agent Worlds, Knowledge World, visualizations, games and the trainer: the existing pages in `lucid-webview`, created on open and destroyed on close.
+2. Creator Studio pages and the bundled guides: the same way.
+3. LUCID's hooks and tools inside omp (`harness/omp/`, `harness/hooks/`, `harness/tools/`) stay TypeScript. The scanner and the gate decision move to Rust.
+4. Terminal launcher and hub (`harness/launcher/`): the existing program.
+5. Test and maintainer code, and the 43 engine sources the port plan counts as not needed.
+
+Nothing already merged is removed.
+
+**Conditions.**
+- a. All functions of the released app stay reachable from the Rust app. A row counts as done only when the page opens from the Rust app, works, and closing it gives the memory back.
+- b. The engine routes of each area are named in `docs/parity/kept-areas.md`. Routes without a Rust owner are served by the old engine, which then starts on demand and stops after the last such page closes. That is the end state: it cannot hold before the front door owns everything else. It is measured.
+- c. The web view keeps today's sandbox and origin rules, has no more rights than the page has today, and passes the same policy checks.
+- d. A trial decides 1 and 2 for each system. A page that is too slow somewhere gets numbers and options, not a port.
+- e. The purchase of Agent Worlds stays hidden until Worlds open in the Rust app on Windows, macOS and Linux.
+
+**Inventory rows.** A row of areas 1 and 2 reads `kept (ADR-R010)`: the function stays with today's code and is not yet reachable from the Rust app under (a). It counts on its own line, neither as missing nor as done, and the merge gate stays open while there is one. A row that meets (a) becomes `parity` and names this ADR. Rows that read `parity` or `partial` stay as they are.
+
+| Area | Rows that are kept |
+| --- | --- |
+| WORLDS, VIZ, PLAY | all; PLAY includes the provider guides and their links |
+| CREATOR | all, except functions outside the Studio and its Design tab, which stay `missing`: Figma import from the composer (199, 201), `DESIGN.md` in turns and in the IDE (202, 203), Office attachments (205, 206, 428), the Creator guidance in prompts (332), the Resources tab of the Inspector and its telemetry (234 to 247, 373 to 376) |
+| every other area | rows that read `deferred (ADR-R004)`; Creator Studio rows filed there (SHELL-397, RUNTIME-362 to 366); in APPA to APPD also the rows that duplicate a kept row (`docs/parity/triage/`) and the Studio and guide rows without a duplicate |
+
+A row that only opens a kept page from a surface that stays (a button, a menu entry, a store card) is still ported (ADR-R004 item 4).
+
+**What this replaces.**
+- ADR-R004 item 1 (rows read `deferred`; the guides are ported before the merge), item 5 (a later port moves them back to `missing`) and item 6 (controls open the Electron app; they open the page in the Rust app). In item 7, Worlds are not ported, and the purchase stays hidden until (e). Items 2 and 3 hold with `kept` in place of `deferred`, items 4 and 8 hold. The merge now waits for these areas.
+- ADR-R001 items 10 and 11 where they speak of `deferred`: no row reads `deferred`, and a `kept` row does not pass the gate. Removing the Electron app removes neither the kept pages nor the engine that serves them; Bun keeps shipping.
+- ADR-R001 items 3 and 5, amendment 1 item 6 and ADR-R005, for areas 1 and 2: these LUCID interfaces are drawn in a web view and their 3D scenes are not ported to wgpu.
+- ADR-R001 amendment 3 items 1, 3 and 4, for the sources of areas 1 to 5: they are not ported. Rows of `engine-behaviors.md` that only these sources serve are not port work; they are not marked yet. Amendment 2: `lucid-design` stays, and the Design editor is not ported further.
+
+**Consequences.** The app ships two user interface stacks and keeps the TypeScript engine for these pages. The route groups `knowledge` and `center` in `engine-owners.json` hold routes of kept pages beside routes to port, so the former need a group of their own before either group changes owner.
+
+Relates to ADR-R001, ADR-R002, ADR-R004 and ADR-R005.
