@@ -2378,6 +2378,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "lucid-api",
+ "lucid-base",
  "lucid-shell",
  "lucid-ui",
  "lucid-ui-kit",
@@ -2406,7 +2407,9 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "libc",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2481,11 +2484,15 @@ name = "lucid-media"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "icu_normalizer",
  "lucid-base",
+ "lucid-design",
+ "lucid-policy",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 
@@ -2508,6 +2515,9 @@ dependencies = [
  "idna",
  "lucid-base",
  "regex",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2525,6 +2535,7 @@ dependencies = [
  "ring",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]
@@ -2557,9 +2568,15 @@ name = "lucid-skills"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "getrandom 0.3.4",
  "lucid-base",
+ "lucid-policy",
+ "lucid-session",
  "regex",
+ "rustix 1.1.6",
+ "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 
@@ -2612,17 +2629,21 @@ dependencies = [
 name = "lucid-vault"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "getrandom 0.3.4",
  "hmac",
+ "libloading",
  "lucid-base",
  "lucid-policy",
+ "pbkdf2",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2638,9 +2659,12 @@ dependencies = [
 name = "lucid-workspace"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "lucid-base",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@
 //! Starts the engine through `lucid-shell` ([`boot`]), shows the splash until it answers its
 //! health check with this launch's nonce, then the `lucid-ui` shell over a `lucid-api` client.
 //! An engine that cannot start shows its reason and never a fake success. Closing the window
-//! stops the engine tree. `--version` prints the version and exits.
+//! stops the engine tree. Everything that asks the system for processes runs off the window's thread. `--version` prints the version and exits.
 //!
 //! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
 //! to the UI (`lucid_shell::os::deep_link::AuthUrlInbox` has no receiving area).
@@ -19,10 +19,11 @@ mod screens;
 use std::mem;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use lucid_shell::os::opener;
@@ -34,7 +35,7 @@ use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
 
-use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, lock};
+use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
 use screens::FailureChoice;
 
 /// The UI preferences store: the JSON file in the app's userData folder (which a contained agent
@@ -84,9 +85,15 @@ impl Wire {
             if r.is_ok() {
                 engine.mark_up();
             }
-            *lock(&phase) = r
-                .as_ref()
-                .map_or_else(|o| Phase::Failed(why(o)), |_| Phase::Ready);
+            *lock(&phase) = r.as_ref().map_or_else(
+                |o| {
+                    // No shell to show the notice in: it goes under the reason.
+                    let notice = lock(&run).take_notice();
+                    let why = why(o);
+                    Phase::Failed(notice.map_or(why.clone(), |n| format!("{why}\n\n{n}")))
+                },
+                |_| Phase::Ready,
+            );
             // Nobody listens for the first health wait or a Retry.
             let _ = tx.send(r.unwrap_or_else(|o| o));
         });
@@ -160,6 +167,10 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// The engine side, on its way from the thread that starts it.
+    arriving: Option<Receiver<Result<Wire, String>>>,
+    /// Makes the shell over the engine that arrived.
+    make_shell: Box<dyn Fn(Box<dyn Engine>) -> Shell>,
     wire: Option<Wire>,
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
@@ -175,12 +186,26 @@ impl App {
         match (&self.wire, &self.failed) {
             (_, Some(why)) => Phase::Failed(why.clone()),
             (Some(w), None) => lock(&w.phase).clone(),
+            (None, None) if self.arriving.is_some() => Phase::Starting,
             (None, None) => Phase::Failed("No engine.".into()),
         }
     }
 
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
+            && !matches!(came, Err(TryRecvError::Empty))
+        {
+            self.arriving = None;
+            match came {
+                Ok(Ok(w)) => {
+                    self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    self.wire = Some(w);
+                }
+                Ok(Err(why)) => self.failed = Some(why),
+                Err(_) => self.failed = Some("The engine could not be started.".to_owned()),
+            }
+        }
         if let Some((tickets, rx)) = &self.restarting
             && let Ok(outcome) = rx.try_recv()
         {
@@ -218,11 +243,13 @@ impl App {
                     // The engine died under a live window: the status line says so at once.
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
-                        if let Ok(mut run) = w.run.try_lock()
-                            && run.exited()
-                            && w.engine.is_running()
-                        {
-                            w.engine.mark_down();
+                        if let Ok(mut run) = w.run.try_lock() {
+                            if run.exited() && w.engine.is_running() {
+                                w.engine.mark_down();
+                            }
+                            if let Some(text) = run.take_notice() {
+                                self.shell.show_notice(LEFT_RUNNING, &text);
+                            }
                         }
                     }
                     ctx.request_repaint_after(LIVENESS_EVERY);
@@ -275,24 +302,72 @@ fn single_instance(
     }
 }
 
+/// The title of the notice about programs that may still run.
+const LEFT_RUNNING: &str = "Some helper programs are still running";
+
+/// What the thread that starts the engine shares with [`EndOnDrop`].
+#[derive(Clone, Default)]
+struct Ending {
+    run: Arc<OnceLock<Shared<EngineRun>>>,
+    flag: Arc<AtomicBool>,
+}
+
 /// Start the engine of `launch`; the client's repaints wake the window behind `ctx`.
-fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>) -> Result<Wire, String> {
+fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Result<Wire, String> {
     let c = Arc::clone(ctx);
     let repaint = Arc::new(move || {
         if let Some(c) = c.get() {
             c.request_repaint();
         }
     });
-    let (run, client) =
-        EngineRun::start(launch).map_err(|e| format!("The engine could not be started: {e}"))?;
+    let (run, client) = EngineRun::start(launch, &end.flag)
+        .map_err(|e| format!("The engine could not be started: {e}"))?;
+    let run = Arc::clone(end.run.get_or_init(|| Arc::new(Mutex::new(run))));
     let engine = ApiEngine::new(client, repaint)
         .map_err(|e| format!("The engine connection could not be set up: {e}"))?;
     Ok(Wire {
-        run: Arc::new(Mutex::new(run)),
+        run,
         engine,
         phase: Arc::new(Mutex::new(Phase::Starting)),
-        ending: Arc::default(),
+        ending: Arc::clone(&end.flag),
     })
+}
+
+/// Writes the engine's helpers down every [`OBSERVE_EVERY`], the first time soon after the start.
+fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
+    let mut wait = Duration::from_secs(2);
+    loop {
+        std::thread::sleep(wait);
+        if ending.load(Ordering::SeqCst) {
+            return;
+        }
+        lock(run).observe();
+        wait = OBSERVE_EVERY;
+    }
+}
+
+/// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
+/// the engine side, its health wait under way.
+fn start_engine(
+    launch: Launch,
+    ctx: Arc<OnceLock<egui::Context>>,
+    end: Ending,
+) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let w = wire(&launch, &ctx, &end);
+        if let Ok(w) = &w {
+            w.settle(wait_ready);
+            let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
+            std::thread::spawn(move || observe(&run, &ending));
+        }
+        // The window may be gone already; then the run is ended through `end`.
+        let _ = tx.send(w);
+        if let Some(c) = ctx.get() {
+            c.request_repaint();
+        }
+    });
+    (thread, rx)
 }
 
 fn main() -> eframe::Result {
@@ -314,32 +389,35 @@ fn main() -> eframe::Result {
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
-    let (wire, failed) = match launch.and_then(|l| wire(&l, &ctx_cell)) {
-        Ok(w) => (Some(w), None),
-        Err(why) => (None, Some(why)),
+    let ending = Ending::default();
+    let (thread, arriving, failed) = match launch {
+        Ok(l) => {
+            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
+            (Some(thread), Some(rx), None)
+        }
+        Err(why) => (None, None, Some(why)),
     };
     // Stop the engine however this function ends (window closed, error, panic).
-    let end = wire.as_ref().map(|w| EndOnDrop {
-        run: Arc::clone(&w.run),
-        ending: Arc::clone(&w.ending),
-    });
-    if let Some(w) = &wire {
-        w.settle(wait_ready);
-    }
-    let engine: Box<dyn Engine> = match &wire {
-        Some(w) => Box::new(w.engine.clone()),
-        None => Box::new(NoEngine),
+    let end = EndOnDrop {
+        run: ending.run,
+        boot: thread,
+        ending: ending.flag,
     };
-    let shell = Shell::new(engine)
-        .with_prefs(open_prefs(user_data))
-        .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&ctx_cell))))
-        .with_file_reveal(Box::new(|path| {
-            opener::show_in_folder(path, &opener::SystemOpener)
-        }));
+    let dialogs_ctx = Arc::clone(&ctx_cell);
+    let make_shell = move |engine| {
+        Shell::new(engine)
+            .with_prefs(open_prefs(user_data.clone()))
+            .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
+            .with_file_reveal(Box::new(|path| {
+                opener::show_in_folder(path, &opener::SystemOpener)
+            }))
+    };
     let relaunch = RelaunchCell::default();
     let mut app = App {
-        shell,
-        wire,
+        shell: make_shell(Box::new(NoEngine)),
+        arriving,
+        make_shell: Box::new(make_shell),
+        wire: None,
         failed,
         product,
         last_check: Instant::now(),
@@ -460,6 +538,24 @@ mod tests {
                 results.extend_harness(&mut again);
                 std::fs::remove_dir_all(dir).expect("cleanup");
             }
+        }
+    }
+
+    /// Text only, no picture: the notice stays until it is dismissed.
+    #[test]
+    fn the_notice_about_running_helpers_names_them() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut shell = Shell::new(Box::new(NoEngine));
+        shell.show_notice(LEFT_RUNNING, "omp (process 300)");
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        h.run_steps(4);
+        for text in [LEFT_RUNNING, "omp (process 300)"] {
+            let shown = h.query_all_by_label_contains(text).count();
+            assert_ne!(shown, 0, "{text}");
         }
     }
 }
