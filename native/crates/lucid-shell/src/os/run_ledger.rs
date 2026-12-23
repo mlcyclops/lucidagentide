@@ -324,6 +324,7 @@ mod tests {
             command: None,
             started_at,
             start_ticks: None,
+            holder: false,
             cpu_ms: None,
             io_bytes: None,
         };

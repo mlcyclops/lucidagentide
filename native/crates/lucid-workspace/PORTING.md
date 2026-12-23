@@ -122,7 +122,7 @@ Not differentially checkable:
 
 ## Deliberate deviations
 
-- git_broker: `plan_git_call` refuses JS prototype names as unknown subcommands, stricter than the original. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
+- git_broker: `plan_git_call` takes the subcommands of its table and refuses every other word (`char_git_broker_only_the_listed_subcommands_are_taken`).
 
 - `Number(string)` (`js::js_number`): a second sign (`--2`, `-+1`) is NaN as in JS. Hex/octal/binary literals accumulate exactly in u128 and round once; beyond u128 (~38 hex digits) per-digit f64 accumulation can differ from JS by an ulp.
 - update_schedule: `Math.sign` keeps NaN. TS `compareVersions` can return NaN (digit-only prerelease ids overflowing to Infinity); `compare_versions` maps that to 0 (its `i32` cannot hold NaN) while `offer_pending` sees the raw NaN, so `NaN <= 0` is false and the pending version is replaced, as in TS.
@@ -152,16 +152,15 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 15 of 15 TS tests. `char_` tests: 6.
 - API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
 - The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
-- Differences: stricter than the original in when a remote is named by its URL and when by its name (`char_repo_identity_a_credential_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
+- A remote is named by its URL when that has a path, else by its own name (`char_repo_identity_a_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
 
 ### repo_fs (desktop/repo_fs.ts)
 
 - 23 of 23 TS tests. `char_` tests: 6.
 - Added dependency: `libc` on unix, for `O_NONBLOCK`; `repo_collect` uses its `setrlimit`.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
-- Differences: stricter than the original in which files are read: a regular file of at most 64 MiB, opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
-- Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test.
-- Untested: `cfg(windows)` case folding in `key_of`.
+- Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test. `key_of` folds case on Windows.
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 
@@ -183,13 +182,13 @@ Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTIN
 
 ### lane_runtime (desktop/lane_runtime.ts)
 
-- 9 of 11 TS tests (one is Windows only and was not run). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
+- 9 of 11 TS tests (one of them runs on Windows only). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
 - Added dependency: `sha2` (already in the workspace through `lucid-relay-client`), for the build key.
 - API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
 - The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
-- Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
-- Untested: every `cfg(windows)` path (the `icacls` grant, `win32` path joining, rename retry on a locked file).
+- Differences: stricter than the original, on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
+- The Windows CI row runs the mapping tests and the `icacls` grant test.
 
 ## Third batch
 
@@ -282,7 +281,7 @@ Other differences:
 - A move to another volume and a copy make new files: hard links between files become separate files, and extended attributes and access lists are not carried over. After any move a link that names the old folder by a full path leads nowhere.
 - A folder that may not be moved for want of rights says so; the message about a program that has it open is for Windows (`steps_a_folder_that_may_not_be_moved_says_which_rights_are_missing`).
 
-Untested: every `cfg(windows)` path (type-checked for `x86_64-pc-windows-gnu`), the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`), a real drive with coarse times (the tests change the times of the copy).
+Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix; the Windows CI row runs `tests/ts_agent_folder.rs`); the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`), a real drive with coarse times (the tests change the times of the copy).
 
 ### repo_activity (harness/brief/repo_activity.ts)
 

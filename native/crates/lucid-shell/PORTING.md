@@ -113,13 +113,16 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
-- Stricter than the original: what a stop ends, what it only reports (`StopReport::unproven`, the event and the log) and
-  when it is `verified` follow `lucid_base::leftover_reaper`. The engine gets a process group or job of its own
-  (`lucid_base::owned_child`); `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over
-  restarts. A process list that could not be read leaves the whole run not `verified`.
+- What a stop ends and what it only reports (`StopReport::unproven`, the event and the log) follow
+  `lucid_base::leftover_reaper`. The engine gets a process group or job of its own (`lucid_base::owned_child`), and
+  `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over restarts. Both add to
+  what is reported and to when a stop is `verified`: a stop of an engine that had already exited can be, when its group
+  or job says that nothing of it is left. Stricter than the original: on Windows the job of a running engine also has a
+  veto, a target it does not hold is reported and not ended (`on_windows_only_what_the_job_holds_is_ended`). A process
+  list that could not be read leaves the whole run not `verified`, and the user is told so.
 - Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
   a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
-- Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
+- `wait_for_server` bounds each health GET at 3 s.
 - Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
 - `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
@@ -134,19 +137,18 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - JSON is parsed by `serde_json`: a lone UTF-16 surrogate escape that `JSON.parse` accepts is a parse error here
   (the input is then "off-shape", the fail-closed answer).
 
-### Untested platforms
+### Platforms
 
-- Windows: `Token::generate` / `Nonce::generate` use `getrandom` (BCrypt) there, not run here. The PowerShell probe and process-list scripts, `tasklist`
-  liveness, `CREATE_NO_WINDOW`, `system32_exe` path joining and case-insensitive env keys are compiled but not run.
-- macOS: `pid_alive` through `ps -p`, uid through `id -ru`, `lsof`/`ps` output formats. Not run here.
-- Linux is the tested path.
+CI runs the tests on Linux, macOS and Windows; the tests of this crate with real processes are unix-only. By platform:
+`pid_alive` asks `/proc/<pid>` (Linux), `ps -p` with `id -ru` for the uid (other unix) or `tasklist` (Windows); the port
+probe reads `lsof` and `ps` (unix) or PowerShell (Windows).
 
 ### Tests
 
 - Goldens: `port_guard.json`, `orphan.json`, `parent_watch.json`, `discovery.json`, `launch.json`. `reaper.json` is
   written by the same `export.ts` and read by `lucid-base/tests/differential/leftover_reaper.rs`.
-- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, late and recorded helpers, held lanes, a process list that
-  never answers), restart gates.
+- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, recorded helpers, unknown start times, held lanes, a process list
+  that never answers), restart gates.
 - Real processes (unix): a crashed engine, a helper started during the stop, a helper without its parent, a helper outside
   the group.
 - Real sockets: `http_health` against a loopback server, `pick_free_loopback_port`, `port_accepting`.
@@ -276,12 +278,12 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 
 `cargo test -p lucid-shell os::` covers each TS test case (named in a comment above each Rust test) plus the golden fixtures. TS test files mirrored: `navigation_policy.test.ts`, `attention_notifier.test.ts`, `admin_window.test.ts`, `run_ledger.test.ts`, `gpu_watchdog.test.ts`, `crash_dumps.test.ts` (WER installer cases excepted, not in this unit).
 
-### Untested platforms
+### Platform code
 
-Linux is the tested path. Everything under `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` compiles only on those targets and has not been run:
+CI runs the tests on Linux, macOS and Windows. These pieces differ by platform:
 
 - `os::opener::SystemOpener` (macOS `open` / `open -R`; Windows `rundll32 url.dll,FileProtocolHandler` and `explorer /select,`).
 - `os::notifier::SystemNotifier` (macOS `osascript`, no click; Windows reports unsupported, so no OS notifications there yet).
-- `os::single_instance::acquire` on Windows (exclusive lock file plus loopback TCP port file with a cookie; the cookie check itself is tested on Linux). macOS uses the Unix socket path, untested there.
+- `os::single_instance::acquire` on Windows (exclusive lock file plus loopback TCP port file with a cookie; the cookie check itself is tested on Linux). macOS uses the Unix socket path.
 - `os::deep_link::register_protocol_client` on Windows (`reg add` under `HKCU\Software\Classes`; the command string is tested on Linux) and macOS (no-op; the bundle's `Info.plist` declares the scheme).
 - `os::dialogs::RfdDialogs` on all platforms needs a desktop session (XDG portal on Linux); only its option mapping is unit-tested.

@@ -6,14 +6,14 @@
 //!
 //! - **Linux and macOS:** the child leads a process group of its own and everything it starts is in that
 //!   group, also after the parent in between has exited. The child is never reaped before this value is
-//!   dropped, so its pid, which is the group's id, cannot be given to another process while we ask. A
-//!   program that asks for a group or session of its own leaves.
+//!   dropped, so its pid, which is the group's id, cannot be given to another process while we ask.
 //! - **Windows:** the child is started suspended, put into a job object, then resumed, so it cannot start
-//!   anything outside the job. A program started with `CREATE_BREAKAWAY_FROM_JOB` leaves: held lanes do
-//!   so on purpose, to outlive the engine.
+//!   anything outside the job. Held lanes leave it on purpose, to outlive the engine
+//!   (`CREATE_BREAKAWAY_FROM_JOB`).
 //!
 //! Membership says who started a process. It does not say that ending it is right: a browser that a
-//! sign-in opened is a member too. [`crate::leftover_reaper`] has those rules.
+//! sign-in opened is a member too. [`crate::leftover_reaper`] has those rules. On Windows a process the
+//! job does not hold is not ended for a running engine.
 
 use std::collections::HashSet;
 use std::io;
@@ -34,7 +34,7 @@ pub type ExitCode = Option<i32>;
 
 impl OwnedChild {
     /// Starts `command` in a group (unix) or job (Windows) of its own, on Windows without a console
-    /// window. When Windows refuses the job the child still runs and [`Self::members`] is `None`.
+    /// window. [`Self::members`] answers from that group or job, and is `None` when there is none to ask.
     ///
     /// # Errors
     ///

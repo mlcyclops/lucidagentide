@@ -205,9 +205,9 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 
 ### Dock: dock chrome, boards writes, groups, layout (#1003, `port/ui-fleet-dock`)
 
-84 rows, 65 done, 19 left.
+84 rows, 67 done, 17 left.
 
-- FLEET-003: left: `AreaCtx` has no persistent store
+- FLEET-003: done (card order, sizes and shares: `fleet_memory_card_order_is_restored_and_a_drag_is_kept`, `fleet_memory_free_card_size_is_restored_and_a_drag_is_kept`, `fleet_memory_side_by_side_share_is_restored_and_a_drag_is_kept`); left: dock position, size and side snap (shell)
 - FLEET-004: left: window drag/resize is the shell's
 - FLEET-005: left: window drag/resize is the shell's
 - FLEET-006: left: window drag/resize is the shell's
@@ -222,10 +222,10 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-028: done (`grid_four::*`)
 - FLEET-029: done (`focus_one::*`)
 - FLEET-030: done (`free::*`)
-- FLEET-031: done, no test; left: colored repo headings (no repo hue)
+- FLEET-031: done (`fleet_memory_group_by_repo_survives_a_restart`, `by_repo::*`); left: colored repo headings (no repo hue)
 - FLEET-032: done (`fleet_dock_new_board_then_rename_and_refuse_a_duplicate`)
-- FLEET-034: done (`fleet_dock_board_limit_disables_add`); left: remembering shown board (no store)
-- FLEET-035: done (handle in tab row); left: remembering open/shut (no store)
+- FLEET-034: done (`fleet_dock_board_limit_disables_add`, `fleet_memory_board_group_and_fold_survive_a_restart`)
+- FLEET-035: done (handle in tab row; `fleet_memory_tab_row_starts_shut_and_remembers_opening`, `fleet_memory_shut_handle_names_the_board_and_flags_another`)
 - FLEET-038: done (`fleet_dock_rename_by_double_click_posts`)
 - FLEET-039: done (`board_menu::*`)
 - FLEET-040: done (same rename field as FLEET-038, `fleet_dock_rename_by_double_click_posts`)
@@ -235,9 +235,9 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-045: done (`fleet_dock_prunes_gone_agents_once`)
 - FLEET-047: left: + Agent spawn does not join the shown board
 - FLEET-048: done (`fleet_dock_focus_strip_click_brings_an_agent_up`)
-- FLEET-049: done, no UI test (edge share drag)
+- FLEET-049: done (`fleet_memory_side_by_side_share_is_restored_and_a_drag_is_kept`, width edge only)
 - FLEET-050: done, no UI test (double-click reset)
-- FLEET-051: done, no UI test (Free edge resize)
+- FLEET-051: done (`fleet_memory_free_card_size_is_restored_and_a_drag_is_kept`, width edge only)
 - FLEET-052: done (`fleet_dock_focus_grip_drag_never_reorders_later`); left: drop placeholder
 - FLEET-054: done (`group_divider::*`)
 - FLEET-055: done (`fleet_dock_groups_collapse_and_disband`)
@@ -268,7 +268,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-756: done (`height_from_drag_grows_down_and_clamps`)
 - FLEET-757: done (`max_and_default_card_w`)
 - FLEET-758: done (`snap_slot_rows_then_columns`)
-- FLEET-759: done (`save_load_round_trip_and_canonical`, `layout_fit_persistence`); left: wiring to a store
+- FLEET-759: done (`save_load_round_trip_and_canonical`, `layout_fit_persistence`, the three `fleet_memory_*` tests under FLEET-003)
 - FLEET-760: done (`reconcile_appends_drops_and_keeps_order`)
 - FLEET-761: done (`load_layout_clamps_drops_and_migrates`)
 - FLEET-762: left: floating dock edges are the shell's
@@ -281,7 +281,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-769: done (`group_divider::*`, `fleet_dock_groups_collapse_and_disband`)
 - FLEET-770: done (`group_divider::*`, `fleet_dock_groups_collapse_and_disband`)
 - FLEET-771: done (`group_divider::*`, `fleet_dock_groups_collapse_and_disband`)
-- FLEET-772: left: no store, gone-lane assignments not pruned
+- FLEET-772: done (`fleet_memory_a_group_change_prunes_gone_lanes_and_keeps_empty_groups`, `fleet_memory_board_group_and_fold_survive_a_restart`)
 - FLEET-856: left: dock placement is the shell's
 - FLEET-857: done-equivalent, no test (one in-memory layout keeps shares and Free sizes)
 - FLEET-858: done (layout per board through the engine, `fleet_dock_layout_preset_posts_like_the_bridge`)
@@ -660,8 +660,8 @@ Differences from the TS:
 
 - Total FLEET rows: 798
 - Taken: 562
-- Done: 393
-- Left: 169
+- Done: 395
+- Left: 167
 - Not taken (other owners): 236
 
 ## Port notes

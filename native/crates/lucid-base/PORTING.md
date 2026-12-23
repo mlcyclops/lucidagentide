@@ -31,36 +31,32 @@ bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/ca
 
 ### leftover_reaper
 
-Source: `desktop/leftover_reaper.ts`. Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). The rules (how a process is known to be ours, what is ended, what is only reported, what `verified` promises) are in the module's own documentation.
+Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d957b0a`). Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). What is stopped and what is only reported is in the module's own documentation.
 
-- `tests/ts_leftover_reaper.rs`: 12 of the 13 TS tests, named after their titles; the 13th is about the `taskkill` arguments, which are not used here. `char_` tests: 18, three of which signal real children of the test process.
-- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both are replayed by `tests/differential/leftover_reaper.rs`, except their `taskkill` sections.
-- API: `plan_leftovers`, `engine_tree`, `strict_descendants`, `held_lanes`, `recorded_alive`, `identity`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections; for an engine that is gone it checks the rules of ADR-0848. Once #1138 is here, regenerate both, drop those exceptions, and have ADR-0848 name that a stop of an engine that had exited can be `verified` here (`lucid-shell/PORTING.md`).
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
 - `child::run_bounded` runs the queries: stdout capped (16 MiB here), at most 5 s each, stderr discarded, and the whole process group killed on either limit.
 
-Stricter than the original, each with its test:
+Stricter than the original, or more than it does, each with its test:
 
-- `LeftoverPlan::unproven` holds what may be the previous engine's but is not proven: possible orphans of an engine that is gone, on Windows also the descendants of one that runs, a process with the engine's pid and program but another start time, and children whose start time is unknown. Callers never end these by themselves.
-- A listing counts only when every line of it could be read and it shows this very process. A stop target counts as stopped only when two listings in a row do not show it.
-- A process is signalled only after a check that the pid still is the process that was listed: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` instead of `taskkill`).
-- A start time that changed under the same name is "cannot tell", not "gone"; it never leads to SIGKILL.
-- Held lanes (`lucid-holder` and what runs under it) are left out of every list.
+- Also reported: descendants of a live engine whose start time is unknown.
+- A stop target counts as stopped only when two listings in a row do not show it.
+- SIGKILL goes only to a target that got SIGTERM (`char_leftover_reaper_a_target_that_got_no_sigterm_gets_no_sigkill`).
+- On Windows the job of a running engine has a veto: a target that the job does not hold is reported, not ended. Without an answer of the job, and on Linux and macOS, the parent pids decide (`lucid-shell`, `on_windows_only_what_the_job_holds_is_ended`).
+- Held lanes (`lucid-holder`, known by its program file, and what runs under it) are left out of every list.
+- An engine that a start could not stop stays on record and is ended at a later start, on the same proof: pid, program and start time (`lucid-app`, `recovery_ends_every_recorded_engine_and_names_the_helpers_it_leaves`).
+- When the run that held the ledger dies during ours, its engine is ended then, on the same proof (`lucid-app`, `a_run_that_dies_after_our_start_is_recovered_from`).
 
-Also different: a lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database). On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and zombies are left out.
+Also different: a signal goes through the process itself, checked at that moment: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` in place of `taskkill`). A lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and processes that have ended are left out, also when their parent has not collected them yet.
 
-Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is dropped (`read_process_list` keeps it); dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line. `json.rs` is a private helper for this module until the shared JSON reader is here.
+Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is not understood; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line.
 
 ### owned_child
 
 No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
 
-Unit tests with real processes on unix. Not run yet, only type-checked for `x86_64-pc-windows-gnu`: everything under `cfg(windows)`. A Windows CI run has to show:
-
-1. `owned_child::windows_tests`: an engine that is started suspended does run and its exit code arrives; a helper whose parent has ended is still in the job; this process is not in it; `SystemProcesses` refuses a process with another creation time and ends the right one; the job no longer lists it afterwards.
-2. `lucid-app`, `boot::tests::start_stops_the_engine_of_a_dead_run_only` and `start_leaves_an_open_electron_app_and_its_ledger_alone`: the PowerShell listing holds this process, its creation times equal those of `GetProcessTimes` to the millisecond, and it answers within 5 s.
-3. `lucid-shell`, `real_engine_boots_and_stops` with `platform` `win32`: the real engine boots inside the job and the stop is `verified`.
-4. By hand or in a new test: a lane holder started by that engine leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and outlives the stop.
-5. A quit with a real engine stays well under its 20 s budget (up to five PowerShell listings).
+Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended). `lucid-app`'s `boot::tests` run real processes on both, on Windows through the PowerShell listing.
 
 ### url_policy
 
@@ -760,7 +756,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 
 **Intended differences**
 
-- Stricter than the original: a connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
+- A connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
@@ -927,10 +923,10 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 - `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
 - List functions return references into the input; only `pending_local_models` builds new options.
 - `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+- `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 
 **Intended differences**
 
-- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 - `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
 
 **Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
@@ -971,18 +967,18 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
 - `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
 - `linuxPickCommands` takes `$HOME` as a parameter.
+- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
 
 **Intended differences**
 
-- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
-- Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
-- Stricter than the original: at the timeout the child gets SIGKILL.
+- A stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
+- At the timeout the child gets SIGKILL.
 - Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.
-- A NUL in the title on win32: node's `spawn` throws, so the TS answers unsupported with no reason and never tries the helper; here the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code, no Windows run.
-- Stricter than the original: after the child exits, its pipes are read for one second more.
+- A NUL in the title on win32: the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code.
+- After the child exits, its pipes are read for one second more.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
-**Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
+The win32 and darwin dialog flows are tested with a scripted runner.
 
 ## Security review notes (parity kept)
 
