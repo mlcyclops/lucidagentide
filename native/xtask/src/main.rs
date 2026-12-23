@@ -215,9 +215,9 @@ fn parse(text: &str) -> Counts {
             a.2 += 1;
         }
         let status = word(status_cell);
-        if status == "retired" && !has_adr_number(status_cell) {
+        if matches!(status.as_str(), "retired" | "deferred") && !has_adr_number(status_cell) {
             c.errors.push(format!(
-                "{}: retired needs a numbered ADR-R reference",
+                "{}: {status} needs a numbered ADR-R reference",
                 id.to_uppercase()
             ));
         }
@@ -355,13 +355,28 @@ mod tests {
     }
 
     #[test]
-    fn deferred_rows_stay_out_of_the_gate() {
-        let t = format!(
-            "{HEAD}| A-1 | a | m:1 | x | parity | yes | yes | yes |\n| WORLDS-001 | b | m:2 | | deferred (owner 2026-12-22) | no | no | no |\n"
-        );
-        let c = parse(&t);
+    fn deferred_rows_need_an_adr_and_stay_out_of_the_gate() {
+        let row = |status: &str| {
+            parse(&format!(
+                "{HEAD}| A-1 | a | m:1 | x | parity | yes | yes | yes |\n| WORLDS-001 | b | m:2 | | {status} | no | no | no |\n"
+            ))
+        };
+        let c = row("deferred (ADR-R004)");
         assert_eq!(c.status["deferred"], 1);
         assert!(c.gate_met);
+        for status in [
+            "deferred",
+            "deferred (later)",
+            "deferred (owner 2026-12-22)",
+            "deferred (ADR-R pending)",
+        ] {
+            let c = row(status);
+            assert!(!c.gate_met, "{status}");
+            assert!(
+                report(&c).contains("WORLDS-001: deferred needs a numbered ADR-R reference"),
+                "{status}"
+            );
+        }
     }
 
     #[test]

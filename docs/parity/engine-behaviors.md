@@ -2,7 +2,9 @@
 
 These rows are not part of the parity gate. They describe what the engine does that a user can see or find on
 disk: `desktop/dev.ts` and the modules under `desktop/` that import omp or the harness directly, at `master`
-83896e85. The engine stays TypeScript on Bun ([`README.md`](README.md)), so none of this is ported. The Rust app
+83896e85. The rows cite 77 modules outside `desktop/renderer/`. Under ADR-R001 amendment 1, 45 of them stay
+TypeScript on Bun (listed under "Stays in TypeScript" in [`modules.md`](modules.md)) and 32 are portable. The engine
+runs all 77 until a later ADR switches an area, so every row here still describes engine behavior. The Rust app
 still has to show the result of each one, and a row here is the reminder to check that it does. The rows of the
 controls and views that show them are in [`inventory.md`](inventory.md).
 
