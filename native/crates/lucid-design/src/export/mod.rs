@@ -8,6 +8,7 @@ mod apng;
 mod gif;
 mod imaging;
 mod png_stream;
+mod psd;
 mod resample;
 
 pub use apng::{Delays, encode_apng, encode_png};
@@ -15,6 +16,7 @@ pub use gif::{
     GifDither, GifOptions, GifPaletteMode, QuantizeResult, encode_animated_gif, quantize_rgba,
 };
 pub use png_stream::{IDAT_MAX_BYTES, PNG_STREAM_MAX_PIXELS, PngOptions, encode_png_tiled};
+pub use psd::{PSB_MAX_SIDE, PSD_MAX_SIDE, PsdOptions, pack_bits, write_psd};
 pub use resample::{ResizeRequest, box_blur3, plan_resize, resample_lanczos3, unsharp};
 
 /// Why a resize or an encode was refused.

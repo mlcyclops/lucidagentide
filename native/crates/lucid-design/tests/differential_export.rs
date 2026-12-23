@@ -13,10 +13,11 @@ mod export_common;
 use std::sync::LazyLock;
 
 use export_common::{chunks, inflate};
+use lucid_design::doc::validate_doc;
 use lucid_design::export::{
-    Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, ResizeRequest, box_blur3,
-    encode_animated_gif, encode_apng, encode_png_tiled, plan_resize, quantize_rgba,
-    resample_lanczos3, unsharp,
+    Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, PsdOptions, ResizeRequest,
+    box_blur3, encode_animated_gif, encode_apng, encode_png_tiled, plan_resize, quantize_rgba,
+    resample_lanczos3, unsharp, write_psd,
 };
 use lucid_design::types::RasterData;
 use serde_json::Value;
@@ -217,5 +218,26 @@ fn gif() {
             "{what}"
         );
         assert_eq!(Some(q.exact), c["exact"].as_bool(), "{what}");
+    }
+}
+
+#[test]
+fn psd() {
+    let f = &FIXTURE["psd"];
+    let doc = validate_doc(&f["doc"]).expect("doc");
+    let composite = raster(&f["composite"]);
+    let rasters: std::collections::BTreeMap<&str, RasterData> = f["rasters"]
+        .as_object()
+        .expect("rasters")
+        .iter()
+        .map(|(id, r)| (id.as_str(), raster(r)))
+        .collect();
+    for (psb, key) in [(false, "psd"), (true, "psb")] {
+        let opts = PsdOptions {
+            psb,
+            composite: &composite,
+        };
+        let bytes = write_psd(&doc, |id| rasters.get(id), opts).expect("psd");
+        assert!(bytes == unhex(&f[key]), "{key}: bytes differ");
     }
 }

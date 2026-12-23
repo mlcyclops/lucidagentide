@@ -9,6 +9,7 @@ Encoders, importers and pixel resizing of `harness/creator/design/*.ts`. Byte pr
 | `export::png_stream` | `png_stream.ts` | `tests/ts_png_stream.rs` (the 6 of `png_stream.test.ts`), `differential_export.rs` |
 | `export::apng` | `apng.ts` | `tests/ts_apng.rs` (the 4 of `apng.test.ts`), `differential_export.rs` |
 | `export::gif` | `gif.ts` | `tests/ts_gif.rs` (the 12 of `gif.test.ts`), `differential_export.rs` (bytes equal) |
+| `export::psd` | `psd.ts` | `tests/ts_psd.rs` (the 7 of `psd.test.ts`, plus layer refusals and a group cycle), `differential_export.rs` (bytes equal) |
 | `export::imaging` | `imaging_core.ts` (frame check, chunk framing, LZW) | through the encoders |
 
 Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid-design/diff/gen_export.ts`.
@@ -31,3 +32,5 @@ Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid
   unrepresentable.
 - `encode_apng` refuses a frame whose compressed data would pass the PNG chunk limit (2^31 - 1 bytes);
   TypeScript would write a truncated length.
+- `write_psd` takes any `Borrow<RasterData>` from `get_raster`; `opts.composite` and `psb` are `PsdOptions`.
+  An unknown blend mode is unrepresentable. A negative or zero document side cannot be written beyond 0.
