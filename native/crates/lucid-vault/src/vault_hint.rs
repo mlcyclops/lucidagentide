@@ -42,7 +42,7 @@ pub struct VaultLockState {
 }
 
 /// JS `Number.prototype.toString` (radix 10) for a finite or infinite positive number.
-fn js_num(n: f64) -> String {
+pub(crate) fn js_num(n: f64) -> String {
     if n.is_infinite() {
         return "Infinity".into();
     }

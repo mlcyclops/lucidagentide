@@ -1,0 +1,102 @@
+{
+ "id": "S11",
+ "title": "New agent form",
+ "old": {
+  "manifest": "FLEET",
+  "entry": "FLEET-SPAWNFORM-GRID",
+  "upto": 4
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Fleet",
+     "role": "Button"
+    }
+   },
+   {
+    "click": {
+     "label": "+ Agent",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "fleet.panel",
+   "old": {
+    "css": "#fleetDock"
+   },
+   "new": {
+    "contains": "LUCID Fleet"
+   }
+  },
+  {
+   "name": "fleet.title",
+   "old": {
+    "css": ".share-dock-title"
+   },
+   "new": {
+    "label": "LUCID Fleet"
+   }
+  },
+  {
+   "name": "fleet.add",
+   "old": {
+    "css": ".fleet-add-btn",
+    "text": "Agent"
+   },
+   "new": {
+    "label": "Agent",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "newagent.card",
+   "old": {
+    "css": ".fleet-spawn-card"
+   },
+   "new": {
+    "contains": "New agent"
+   }
+  },
+  {
+   "name": "newagent.folder",
+   "old": {
+    "css": "input.fleet-spawn-in"
+   },
+   "new": {
+    "contains": "folder"
+   }
+  },
+  {
+   "name": "newagent.name",
+   "old": {
+    "css": "input[aria-label=\"A name for this agent\"]"
+   },
+   "new": {
+    "contains": "A name for this agent"
+   }
+  },
+  {
+   "name": "newagent.model",
+   "old": {
+    "css": "select.fleet-spawn-in"
+   },
+   "new": {
+    "contains": "model"
+   }
+  },
+  {
+   "name": "newagent.spawn",
+   "old": {
+    "css": ".fleet-spawn-acts button"
+   },
+   "new": {
+    "label": "Spawn",
+    "role": "Button"
+   }
+  }
+ ]
+}

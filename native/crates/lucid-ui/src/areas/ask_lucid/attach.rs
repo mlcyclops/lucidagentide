@@ -1088,8 +1088,7 @@ impl Attach {
             (*seq, c)
         };
         let full = format!("Up to {} files per message, images included.", pol.files);
-        // quirk: an image passes with attachments off (`pol.enabled` gates only the count), as
-        // attach_ui.ts:312-316 does; only the engine can enforce the policy on images.
+        // Image policy handling is kept as in the original (attach_ui.ts:312-316): the engine enforces it.
         // A paste has no file name; its pixels become a PNG.
         let pasted = matches!(f.data, Data::Pasted(_));
         if pasted || is_routed_image(&name, image_mime_of(&name)) {
@@ -1207,8 +1206,8 @@ impl Attach {
     }
 
     /// Files still being copied and scanned.
-    // quirk: also counts files waiting on the policy read. The TS adds no chip until the policy
-    // answers, so a send in that gap goes without them; here it says "Ask again in a moment".
+    // quirk: also counts files waiting on the policy read, so a send in that gap says
+    // "Ask again in a moment" (stricter than the original).
     pub fn pending(&self) -> usize {
         self.tray
             .iter()
