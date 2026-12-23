@@ -229,9 +229,8 @@ impl Pending {
     pub fn wait(self) -> Result<Value, AcpError> {
         loop {
             if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                self.client.state().pending.remove(&self.id);
-                return Err(AcpError::Canceled {
-                    method: self.method,
+                return self.give_up(AcpError::Canceled {
+                    method: self.method.clone(),
                 });
             }
             let left = self
@@ -251,15 +250,25 @@ impl Pending {
                     if let Some((at, after)) = self.deadline
                         && Instant::now() >= at
                     {
-                        self.client.state().pending.remove(&self.id);
-                        return self.reply.try_recv().unwrap_or(Err(AcpError::TimedOut {
-                            method: self.method,
+                        return self.give_up(AcpError::TimedOut {
+                            method: self.method.clone(),
                             after,
-                        }));
+                        });
                     }
                 }
             }
         }
+    }
+
+    /// End the wait with `error`, unless the reply came first.
+    fn give_up(&self, error: AcpError) -> Reply {
+        if self.client.state().pending.remove(&self.id).is_some() {
+            return Err(error);
+        }
+        // Settled already: a reply is in the channel by now, the end of the connection may not be.
+        self.reply
+            .try_recv()
+            .unwrap_or_else(|_| Err(self.client.gone()))
     }
 }
 
@@ -299,16 +308,14 @@ impl Responder {
 
     fn send(&mut self, field: &str, value: Value) {
         self.answered = true;
-        // A client that is gone or detached answers nothing, so the next engine still will.
-        if self.client.state().dead.is_some() {
-            return;
-        }
         let mut message = Map::new();
         message.insert("jsonrpc".into(), Value::from("2.0"));
         message.insert("id".into(), self.id.clone());
         message.insert(field.into(), value);
-        self.client.write(&Value::Object(message));
-        (self.client.handlers.on_answered)(&self.id);
+        // A client that is gone or detached answers nothing, so the next engine still will.
+        if self.client.write(&Value::Object(message)) {
+            (self.client.handlers.on_answered)(&self.id);
+        }
     }
 }
 
@@ -335,6 +342,8 @@ struct State {
     dead: Option<String>,
     /// Let go of on purpose, so nobody is told the agent ended.
     detached: bool,
+    /// [`AcpClient::stop`] was called, so an agent that arrives late is ended too.
+    stopped: bool,
     /// The stdin writer's queue.
     writer: Option<Sender<Vec<u8>>>,
     /// The agent runs under a holder instead of as this process's child.
@@ -342,6 +351,8 @@ struct State {
     /// Offset one past the last held stdout byte received.
     held_end: u64,
     held_lines: pipe::Lines,
+    /// Bytes of the held line a handler is working on.
+    handling: usize,
     /// Sends waiting for the new holder connection.
     reconnecting: Option<Vec<Queued>>,
     /// The offset the last reconnect replayed from.
@@ -353,13 +364,52 @@ struct State {
     after_start: Option<Box<dyn FnOnce() + Send>>,
 }
 
+/// What the thread that ended the connection still owes to those waiting on it.
+#[must_use = "the owner and the waiting requests must be told"]
+struct Ended {
+    reason: String,
+    waiting: Vec<Sender<Reply>>,
+    detached: bool,
+    release: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl State {
+    /// Mark the connection ended, for [`Inner::tell`]; None when it already was. Whoever starts,
+    /// attaches or sends checks this mark under the same lock, so nothing slips in after it.
+    fn end(&mut self, reason: &str) -> Option<Ended> {
+        if self.dead.is_some() {
+            return None;
+        }
+        self.dead = Some(reason.to_owned());
+        self.writer = None;
+        self.reconnecting = None;
+        Some(Ended {
+            reason: reason.to_owned(),
+            waiting: self.pending.drain().map(|(_, tx)| tx).collect(),
+            detached: self.detached,
+            release: if self.detached {
+                None
+            } else {
+                self.after_start.take()
+            },
+        })
+    }
+
+    fn reserve_ids(&mut self, above: u64) {
+        self.next_id = self.next_id.max(above.saturating_add(1));
+    }
+}
+
 struct Inner {
     handlers: Handlers,
     spawn: Mutex<AcpSpawn>,
     log: Option<PathBuf>,
     state: Mutex<State>,
-    /// Keeps holder sends in order. Held only around calls into the holder link.
+    /// Keeps holder sends in order, and a detach after the send in progress. Held only around
+    /// calls into the holder link and a detach's mark; taken before `state`.
     send_order: Mutex<()>,
+    /// Held from a start's check that the client lives until its child is stored, so a stop finds
+    /// the child or prevents it. Taken before `state`.
     child: Mutex<Option<Child>>,
     /// Bytes queued for stdin and not yet written.
     queued: AtomicUsize,
@@ -415,32 +465,30 @@ impl Inner {
 
     /// The agent is gone: tell the owner exactly once, then fail everything still waiting.
     fn die(&self, reason: &str, code: Option<i32>) {
-        let (waiting, detached, release) = {
-            let mut state = self.state();
-            if state.dead.is_some() {
-                return;
-            }
-            state.dead = Some(reason.to_owned());
-            state.writer = None;
-            let waiting: Vec<Sender<Reply>> = state.pending.drain().map(|(_, tx)| tx).collect();
-            let release = if state.detached {
-                None
-            } else {
-                state.after_start.take()
-            };
-            (waiting, state.detached, release)
-        };
+        let ended = self.state().end(reason);
+        self.tell(ended, code);
+    }
+
+    /// The second half of [`die`](Self::die), for whoever marked the end; None: somebody else did.
+    fn tell(&self, ended: Option<Ended>, code: Option<i32>) {
+        let Some(ended) = ended else { return };
         // Detached: the agent runs on under its holder; nobody here may act on its end.
-        if !detached {
-            if let Some(release) = release {
+        if !ended.detached {
+            if let Some(release) = ended.release {
                 release();
             }
             (self.handlers.on_exit)(code);
         }
-        for tx in waiting {
+        for tx in ended.waiting {
             // A dropped Pending has nobody to tell.
-            let _ = tx.send(Err(AcpError::Dead(reason.to_owned())));
+            let _ = tx.send(Err(AcpError::Dead(ended.reason.clone())));
         }
+    }
+
+    /// End the connection, and the agent when it is this process's child.
+    fn abandon(&self, reason: &str) {
+        let ended = self.state().end(reason);
+        self.kill_child(ended);
     }
 
     /// The agent produced output, so it has started.
@@ -511,8 +559,14 @@ impl Inner {
         if line.is_empty() {
             return;
         }
-        let Ok(Value::Object(mut message)) = js::parse_json(line) else {
-            return;
+        let mut message = match js::parse_json(line) {
+            Ok(Value::Object(message)) => message,
+            // It may be a reply, and its request must not wait for ever.
+            Err(error) if line.starts_with('{') && js::nested_too_deep(&error) => {
+                self.abandon("acp: the agent sent a message nested too deep to read");
+                return;
+            }
+            _ => return,
         };
         let method = match message.get("method") {
             Some(Value::String(m)) if !m.is_empty() => Some(m.clone()),
@@ -550,9 +604,6 @@ impl Inner {
         else {
             return;
         };
-        let Some(tx) = self.state().pending.remove(&id) else {
-            return;
-        };
         // JS truthiness: `error: null` (or false, 0, "") is a success.
         let failed = match message.get("error") {
             None | Some(Value::Null | Value::Bool(false)) => false,
@@ -565,26 +616,33 @@ impl Inner {
         } else {
             Ok(message.remove("result").unwrap_or(Value::Null))
         };
-        let _ = tx.send(reply);
+        let mut state = self.state();
+        // Whoever waits for this reply may ask at once for the handled offset.
+        state.handling = 0;
+        // Sent under the lock, so a wait that gives up finds the reply or prevents it.
+        if let Some(tx) = state.pending.remove(&id) {
+            let _ = tx.send(reply);
+        }
     }
 
-    /// Send one message; silently nothing when the agent is gone.
-    fn write(&self, message: &Value) {
+    /// Send one message; false when the agent is gone and nothing was sent.
+    fn write(&self, message: &Value) -> bool {
         let line = format!("{message}\n");
-        let held = self.state().held.is_some();
+        let (held, writer) = {
+            let state = self.state();
+            (state.held.is_some(), state.writer.clone())
+        };
         if held {
-            self.to_held(vec![Queued::Write(line)]);
-            return;
+            return self.to_held(vec![Queued::Write(line)]);
         }
-        let writer = self.state().writer.clone();
-        let Some(writer) = writer else { return };
+        let Some(writer) = writer else { return false };
         // The backlog ahead of this message, so one large prompt is never refused by itself.
         if self.queued.fetch_add(line.len(), Ordering::SeqCst) > pipe::MAX_LINE {
-            self.kill_child(|| self.die("acp: the agent stopped reading its input", None));
-            return;
+            self.abandon("acp: the agent stopped reading its input");
+            return false;
         }
         // The writer is gone only when the agent is; the exit drains the request.
-        let _ = writer.send(line.into_bytes());
+        writer.send(line.into_bytes()).is_ok()
     }
 }
 
@@ -677,8 +735,7 @@ impl AcpClient {
 
     /// A reattached client must never reuse an id the previous engine sent on this agent.
     pub fn reserve_ids(&self, above: u64) {
-        let mut state = self.inner.state();
-        state.next_id = state.next_id.max(above.saturating_add(1));
+        self.inner.state().reserve_ids(above);
     }
 
     /// The reply to a request a PREVIOUS engine sent on this agent (a held turn in flight). It is
@@ -695,8 +752,8 @@ impl AcpClient {
                     state.pending.insert(id, tx);
                 }
             }
+            state.reserve_ids(id);
         }
-        self.reserve_ids(id);
         Pending {
             client: Arc::clone(&self.inner),
             id,
@@ -732,8 +789,18 @@ impl AcpClient {
         self.inner.state().held.is_some()
     }
 
-    /// Run `release` once the agent has started (its first output, or its end).
+    /// Run `release` once the agent has started (its first output, or its end). On a client that
+    /// ended already it runs now.
     pub fn release_after_start(&self, release: Option<Box<dyn FnOnce() + Send>>) {
-        self.inner.state().after_start = release;
+        {
+            let mut state = self.inner.state();
+            if state.dead.is_none() || state.detached {
+                state.after_start = release;
+                return;
+            }
+        }
+        if let Some(release) = release {
+            release();
+        }
     }
 }

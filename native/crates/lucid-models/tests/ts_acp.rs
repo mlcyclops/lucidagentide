@@ -100,7 +100,8 @@ impl HeldIo for FakeIo {
     fn keep_for(&self, keep: Duration) {
         self.kept.lock().expect("kept").push(keep);
     }
-    fn kill(&self) -> bool {
+    fn send_kill(&self) {}
+    fn confirm_kill(&self) -> bool {
         true
     }
     fn detach(&self) {
@@ -473,10 +474,25 @@ done"#;
 
     #[test]
     fn acp_a_child_that_ignores_sigterm_is_killed_and_the_stop_confirmed() {
-        let acp = start("trap '' TERM; echo ready >&2; exec sleep 60");
+        let (tell, ready) = mpsc::channel();
+        let handlers = Handlers {
+            on_stderr: Box::new(move |_| {
+                let _ = tell.send(());
+            }),
+            ..Handlers::default()
+        };
+        // The trap is set once the shell speaks; `sleep` inherits the ignored signal.
+        let acp = start_with("trap '' TERM; echo ready >&2; exec sleep 60", handlers);
         let pid = acp.pid().expect("running");
-        thread::sleep(Duration::from_millis(200));
+        ready
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the trap is set");
+        let began = Instant::now();
         assert!(acp.stop());
+        assert!(
+            began.elapsed() >= Duration::from_secs(5),
+            "SIGTERM was not ignored, so SIGKILL was never tried"
+        );
         assert!(!std::path::Path::new(&format!("/proc/{pid}/exe")).exists());
     }
 
@@ -667,7 +683,7 @@ IFS= read -r l; printf '%s' \"$l\" >'{0}.tmp'; mv '{0}.tmp' '{0}'; exec sleep 60
         };
         // Junk, a character split across two writes, half an emoji, then the reply.
         let script = r#"read -r l
-printf '\n  \nnot json\n[1]\nnull\n{"method":"a","params":"\303'
+printf '\n  \nnot json\n{half\n[1]\nnull\n{"method":"a","params":"\303'
 sleep 0.2
 printf '\251"}\n{"method":"b","params":"\\ud83d"}\n'
 printf '{"id":1,"error":null,"result":{"n":1}}\n'

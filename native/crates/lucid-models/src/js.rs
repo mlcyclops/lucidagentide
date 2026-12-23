@@ -46,6 +46,12 @@ pub(crate) fn parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error
     })
 }
 
+/// Whether `serde_json` refused the text for nesting over 128 levels, which `JSON.parse` accepts.
+/// Its error has no kind for this, only the words; a test pins them.
+pub(crate) fn nested_too_deep(error: &serde_json::Error) -> bool {
+    error.to_string().starts_with("recursion limit exceeded")
+}
+
 /// None when there is no unpaired surrogate escape.
 fn lone_surrogates_to_fffd(s: &str) -> Option<String> {
     fn unit(b: &[u8], i: usize) -> Option<u16> {

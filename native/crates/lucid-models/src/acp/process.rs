@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{AcpClient, AcpSpawn, ContainedSpawn, Inner, Stop, locked, pipe};
+use super::{AcpClient, AcpSpawn, ContainedSpawn, Ended, Inner, Stop, locked, pipe};
 
 /// Bounds for a stop: Windows `taskkill`'s own run, then the child's exit.
 #[cfg(windows)]
@@ -24,20 +24,10 @@ const EXIT_POLL: Duration = Duration::from_millis(50);
 
 impl AcpClient {
     /// Start the agent as a child. A failure to start is not returned: it ends the connection, so
-    /// every request fails with the reason and `on_exit` is called.
+    /// every request fails with the reason and `on_exit` is called. A client that ended, or that
+    /// already has its agent, starts nothing.
     pub fn start(&self) {
-        // A stopped or ended client stays ended; a child started now would answer nobody.
-        if self.is_dead() {
-            return;
-        }
         let spawn = locked(&self.inner.spawn).clone();
-        let header = format!(
-            "\n[acp spawn {} cmd={} cwd={}]\n",
-            now_iso(),
-            spawn.cmd,
-            spawn.cwd.display()
-        );
-        self.inner.log(header.as_bytes());
         if let Err(error) = self.try_start(&spawn) {
             self.inner.die(
                 &format!("acp: agent process failed to start: {error}"),
@@ -60,13 +50,31 @@ impl AcpClient {
             use std::os::windows::process::CommandExt as _;
             command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let mut child = command.spawn()?;
-        let ends = take_pipes(&mut child);
-        *locked(&self.inner.child) = Some(child);
+        let ends = {
+            let mut slot = locked(&self.inner.child);
+            // A child started now would answer nobody, or orphan the one that runs.
+            if slot.is_some() || self.is_dead() {
+                return Ok(());
+            }
+            let header = format!(
+                "\n[acp spawn {} cmd={} cwd={}]\n",
+                now_iso(),
+                spawn.cmd,
+                spawn.cwd.display()
+            );
+            self.inner.log(header.as_bytes());
+            take_pipes(slot.insert(command.spawn()?))
+        };
         let (stdin, stdout, stderr) = ends?;
 
         let (writer, queue) = mpsc::channel();
-        self.inner.state().writer = Some(writer);
+        {
+            // Ended meanwhile: without a writer the child's stdin closes.
+            let mut state = self.inner.state();
+            if state.dead.is_none() {
+                state.writer = Some(writer);
+            }
+        }
         let inner = Arc::clone(&self.inner);
         thread::spawn(move || write_loop(&inner, stdin, &queue));
 
@@ -118,7 +126,7 @@ impl AcpClient {
     /// part of it may still run, so a caller must not start a replacement in the same workspace.
     /// Idempotent; a failed attempt is retried while the child still runs. Blocks for the bounds
     /// of the kill. Called from `on_exit` during a stop it answers false: nothing is confirmed
-    /// yet.
+    /// yet. `on_exit` runs once the first signal is out, so a replacement it starts comes after it.
     ///
     /// # Panics
     /// Never in practice: only if a thread panicked while holding the stop lock.
@@ -137,28 +145,45 @@ impl AcpClient {
         }
         *state = Stop::Running(me);
         drop(state);
-        let outcome = self.end_tree();
-        *locked(&self.inner.stopping) = if outcome || !self.inner.running() {
-            Stop::Done(outcome)
-        } else {
-            Stop::Idle
+        let mut attempt = StopAttempt {
+            inner: &self.inner,
+            then: Stop::Idle,
         };
-        self.inner.stop_done.notify_all();
+        let outcome = self.end_tree();
+        if outcome || !self.inner.running() {
+            attempt.then = Stop::Done(outcome);
+        }
         outcome
     }
 
-    fn fail_waiting(&self) {
-        self.inner.die("acp: agent connection stopped", None);
-    }
-
     fn end_tree(&self) -> bool {
+        let (held, ended) = {
+            let mut state = self.inner.state();
+            state.stopped = true;
+            let ended = state.end("acp: agent connection stopped");
+            (state.held.clone(), ended)
+        };
         // The holder owns the agent's tree and ends it whole.
-        let held = self.inner.state().held.clone();
         if let Some(io) = held {
-            self.fail_waiting();
-            return io.kill();
+            io.send_kill();
+            self.inner.tell(ended, None);
+            return io.confirm_kill();
         }
-        self.inner.kill_child(|| self.fail_waiting())
+        self.inner.kill_child(ended)
+    }
+}
+
+/// Hands the stop on when it is over, also when a handler panicked in it: the next call then tries
+/// again instead of waiting for ever.
+struct StopAttempt<'a> {
+    inner: &'a Inner,
+    then: Stop,
+}
+
+impl Drop for StopAttempt<'_> {
+    fn drop(&mut self) {
+        *locked(&self.inner.stopping) = self.then;
+        self.inner.stop_done.notify_all();
     }
 }
 
@@ -214,9 +239,7 @@ fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
                     Ok(Some(line)) => inner.handle(&line),
                     Ok(None) => return true,
                     Err(pipe::TooLong) => {
-                        inner.kill_child(|| {
-                            inner.die("acp: the agent sent a message over 64 MiB", None);
-                        });
+                        inner.abandon("acp: the agent sent a message over 64 MiB");
                         return false;
                     }
                 }
@@ -289,9 +312,9 @@ impl Inner {
     }
 
     /// `omp` is the agent process itself: SIGTERM, then SIGKILL if it has not exited in time.
-    /// `release` runs once the first signal is out, so no replacement starts before it.
+    /// `ended` is told once the first signal is out, so no replacement starts before it.
     #[cfg(unix)]
-    pub(super) fn kill_child(&self, release: impl FnOnce()) -> bool {
+    pub(super) fn kill_child(&self, ended: Option<Ended>) -> bool {
         {
             let mut child = locked(&self.child);
             // Unreaped while we hold the lock, so the pid is still ours.
@@ -304,7 +327,7 @@ impl Inner {
                 let _ = crate::proc::run_bounded(&mut term, STOP_EXIT);
             }
         }
-        release();
+        self.tell(ended, None);
         if self.gone_within(STOP_EXIT) {
             return true;
         }
@@ -316,14 +339,16 @@ impl Inner {
 
     /// On Windows `omp.exe` is a shim over a `bun.exe` grandchild with the agent's tools under it,
     /// so the whole tree goes (ADR-0385). Confirmed means `taskkill` ended every process and the
-    /// child's exit was seen. `taskkill` is named by its System32 path.
+    /// child's exit was seen. `taskkill` is named by its System32 path. `ended` is told once it
+    /// runs, so no replacement starts before it.
     #[cfg(windows)]
-    pub(super) fn kill_child(&self, release: impl FnOnce()) -> bool {
-        release();
-        if !self.running() {
-            return true;
-        }
-        let Some(pid) = locked(&self.child).as_ref().map(Child::id) else {
+    pub(super) fn kill_child(&self, ended: Option<Ended>) -> bool {
+        // The pid stays ours while the handle is open, even after an exit.
+        let pid = locked(&self.child)
+            .as_mut()
+            .and_then(|c| (!matches!(c.try_wait(), Ok(Some(_)))).then(|| c.id()));
+        let Some(pid) = pid else {
+            self.tell(ended, None);
             return true;
         };
         let env: std::collections::HashMap<String, String> = std::env::vars_os()
@@ -332,8 +357,11 @@ impl Inner {
         let mut taskkill = Command::new(lucid_base::exe_path::system32_exe("taskkill.exe", &env));
         taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
         std::os::windows::process::CommandExt::creation_flags(&mut taskkill, 0x0800_0000);
-        let tree_ended =
-            crate::proc::run_bounded(&mut taskkill, TASKKILL).is_some_and(|c| c.success);
+        let taskkill = crate::proc::Tool::start(&mut taskkill, TASKKILL);
+        self.tell(ended, None);
+        let tree_ended = taskkill
+            .and_then(crate::proc::Tool::finish)
+            .is_some_and(|c| c.success);
         if !tree_ended && let Some(child) = locked(&self.child).as_mut() {
             let _ = child.kill();
         }

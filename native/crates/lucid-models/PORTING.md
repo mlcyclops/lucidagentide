@@ -429,6 +429,7 @@ Deliberate differences (each one refuses or protects where TS would destroy):
 - A `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone. TS reads it as empty and overwrites it.
 - A `providers` value that is a string or array is refused. TS spreads it into index keys.
 - A half-emoji escape anywhere in the file refuses the merge (serde_json cannot keep it). A number out of f64 range does too.
+- Two launches at once in one process take turns over the read, the merge and both writes (TS does this in one synchronous step). Another process is not kept out, as in TS.
 - Both files are replaced by temp file and rename, mode 0600 (TS writes in place; the mode applies only on creation). A symlinked file is written at its target. A dangling link is replaced by a file.
 
 Preserved quirks: `register_local_provider_egress` loads an unreadable or corrupt whitelist as empty and saves over it (as TS `loadWhitelist` does; the result is stricter egress, but the user's entries are lost). An unreadable id list is treated as empty, orphaning earlier LUCID entries.
@@ -457,7 +458,7 @@ Duplicate: `lucid-api/src/providers.rs` has the client's `UsageMeterView`, `Usag
 
 ## acp (desktop/acp.ts 4289e6ee1ec6b2fc6332e674e16313a93cd63899)
 
-Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` holder, `pipe.rs` bounded IO, `log.rs`, `error.rs`), `tests/ts_acp.rs`, differential `diff/cases_acp.ts` (`rpcError`). Tests of the process half run on unix and use `/bin/sh` where TS used `bun -e`.
+Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` holder, `pipe.rs` bounded IO, `log.rs`, `error.rs`), `tests/ts_acp.rs`, `tests/acp_races.rs` (what one thread cannot do wrong: calls at the same moment, panicking handlers), differential `diff/cases_acp.ts` (`rpcError`). Tests of the process half run on unix and use `/bin/sh` where TS used `bun -e`.
 
 | TS | Rust |
 | --- | --- |
@@ -466,6 +467,7 @@ Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` ho
 | `onRequest` async result or throw | `on_request(method, params, Responder)`; answer now or later |
 | `stop()` promise | blocking `stop() -> bool`, shared by concurrent callers |
 | `HeldIO` callbacks + `resume()` | `HeldIo` trait, `resume(HeldSink)` |
+| `HeldIO.kill()` (sends at once, resolves when confirmed) | `HeldIo::send_kill()`, then `confirm_kill()` |
 | `holdFor(ms, trim)` | `hold_for(Duration, Trim)` |
 | `setDefaultWindowsHide` | `AcpSpawn::windows_hide` (no global: console_host is not ported) |
 
@@ -473,14 +475,25 @@ TS tests: all 9 of `acp.test.ts` and the 2 "a held connection the holder drops" 
 
 Threads, not an event loop: handlers run on the reading thread in wire order and must not wait for a reply from the same client. Per child: a reader for stdout and one for stderr, a writer, and an exit watcher. On unix the pipe ends are non-blocking (polled, 1 to 20 ms), so every thread ends with the client even when a process the agent started keeps a pipe open; on Windows a reader or writer blocked on such a pipe lives until it closes.
 
+What TS does in one synchronous step is one step here too:
+
+- The end of a client is marked under the state lock (`State::end`), then the kill is sent, then `on_exit` and the waiting requests are told (`Inner::tell`). Starting, attaching, reconnecting and sending check the mark under the lock they act under. So `stop()` finds the child or link, or prevents it, and a replacement started from `on_exit` comes after the kill, as in TS.
+- Lock order: `send_order` or `child`, then `state`. No handler runs under a lock.
+- A handler that panics during `stop()` leaves the next `stop()` able to try again.
+
 Deliberate differences:
 
 - Bounds TS does not have: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole (TS decodes each chunk, which corrupts a character split across two).
 - Unanswered is refused: the default `on_request` replies with an error (TS replies `{}`), and so does a dropped `Responder`.
-- `start()` after the client ended does nothing (TS spawns a child that nothing can reach).
+- `serde_json` reads JSON up to 128 levels deep; `JSON.parse` has no such limit. A `{` line nested deeper ends the client with a reason (and the agent, when it is a child), because it may be the reply a request waits for. Any other line that does not parse is skipped, as in TS.
+- `start()` after the client ended, or while its agent runs, does nothing (TS spawns a child that nothing can reach, or orphans the first one).
+- `start_held()` on an ended client launches nothing. An agent whose launch ends after `stop()` is killed at once; its `stop()` had already answered true, so a caller that must know checks `is_dead()` after `start_held`. `attach_held()` on a stopped client kills the agent; on one that ended otherwise it lets go of it. TS attaches in all these cases and leaves it to `fleet_lanes.ts`.
+- `release_after_start()` on an ended client runs the closure at once (in TS `start()` still spawns, and that output runs it).
+- An answer to an agent request on a dead or detached client sends nothing and does not call `on_answered` (TS calls it regardless), so the next engine still answers.
+- `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over (TS counts it once the handler starts). `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
 - A detached client fails its waiting requests with "detached"; TS never settles them, which a blocking wait cannot do.
 - No `NODE_ENV=test` log redirect: `new` takes the log path, and no path means no log.
 
-Preserved quirks: stderr goes to the log as sent (a secret the agent prints is in it), and the exit message quotes its last line. On POSIX `stop()` ends the agent process only, not what it started.
+Preserved quirks: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; stderr goes to the log as sent (a secret the agent prints is in it), and the exit message quotes its last line. On POSIX `stop()` ends the agent process only, not what it started.
 
 Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holder link itself (`lane_holder.ts` is not ported; a double stands in).

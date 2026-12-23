@@ -22,7 +22,8 @@ pub trait HeldIo: Send + Sync {
     fn child_pid(&self) -> u32;
     /// Offset one past the last stdout byte delivered.
     fn offset(&self) -> u64;
-    /// Deliver the frames to `sink`.
+    /// Deliver the frames to `sink`. It may come after [`detach`](Self::detach) or
+    /// [`send_kill`](Self::send_kill) from another thread, and must not undo them.
     fn resume(&self, sink: HeldSink);
     /// Send bytes to the agent's stdin. Like [`trim`](Self::trim) and
     /// [`keep_for`](Self::keep_for), it must not deliver to the sink before returning.
@@ -31,8 +32,11 @@ pub trait HeldIo: Send + Sync {
     fn trim(&self, offset: u64);
     /// How long the holder keeps the agent with no engine attached.
     fn keep_for(&self, keep: Duration);
-    /// End the agent's tree and the holder; true once confirmed. Bounded by the link.
-    fn kill(&self) -> bool;
+    /// Tell the holder to end the agent's tree and itself. It must not wait for the answer.
+    fn send_kill(&self);
+    /// Wait for the end [`send_kill`](Self::send_kill) asked for; true once confirmed. Bounded by
+    /// the link. A link that was already closed asks again on a new connection here.
+    fn confirm_kill(&self) -> bool;
     /// Let go and leave the agent running.
     fn detach(&self);
     /// A new connection to the same holder, replaying stdout from `from`. Bounded by the link.
@@ -70,7 +74,13 @@ impl HeldSink {
         }
         loop {
             // One line at a time: what is still buffered is what has not been handled.
-            let line = client.state().held_lines.next();
+            let line = {
+                let mut state = client.state();
+                let before = state.held_lines.pending();
+                let line = state.held_lines.next();
+                state.handling = before - state.held_lines.pending();
+                line
+            };
             match line {
                 Ok(Some(line)) => client.handle(&line),
                 Ok(None) => return,
@@ -125,16 +135,15 @@ impl HeldSink {
 }
 
 fn consumed_offset(state: &super::State) -> u64 {
-    state
-        .held_end
-        .saturating_sub(u64::try_from(state.held_lines.pending()).unwrap_or(u64::MAX))
+    state.held_end.saturating_sub(
+        u64::try_from(state.held_lines.pending() + state.handling).unwrap_or(u64::MAX),
+    )
 }
 
 fn reconnect(client: &Arc<Inner>, io: &Arc<dyn HeldIo>, from: u64, close: u64) {
     let next = match io.reconnect(from) {
         Ok(next) => next,
         Err(error) => {
-            client.state().reconnecting = None;
             client.die(
                 &format!(
                     "acp: the lane holder closed the connection and did not take it back ({error})"
@@ -144,6 +153,7 @@ fn reconnect(client: &Arc<Inner>, io: &Arc<dyn HeldIo>, from: u64, close: u64) {
             return;
         }
     };
+    let offset = next.offset();
     {
         let mut state = client.state();
         // Stopped, detached or ended meanwhile: whoever did that acts on the agent.
@@ -153,11 +163,11 @@ fn reconnect(client: &Arc<Inner>, io: &Arc<dyn HeldIo>, from: u64, close: u64) {
             next.detach();
             return;
         }
-        // The replay starts at a line start, so the partial line goes.
-        state.held_lines = pipe::Lines::default();
+        // From here a stop or a detach acts on the new link.
+        state.hold(&next, offset);
     }
     // Sends made during the replay still queue, behind the ones already waiting.
-    client.attach(&next);
+    client.resume(&next);
     let _order = locked(&client.send_order);
     let queued = {
         let mut state = client.state();
@@ -180,34 +190,62 @@ fn send(io: &dyn HeldIo, items: Vec<Queued>) {
     }
 }
 
+impl super::State {
+    /// Speak through `io` from now on. Its replay starts at a line start, so a partial line goes.
+    fn hold(&mut self, io: &Arc<dyn HeldIo>, offset: u64) {
+        self.held = Some(Arc::clone(io));
+        self.held_end = offset;
+        self.held_lines = pipe::Lines::default();
+        self.handling = 0;
+    }
+}
+
 impl Inner {
-    /// Hand `items` to the holder connection now, or to the next one while it is being made.
-    pub(super) fn to_held(&self, items: Vec<Queued>) {
+    /// Hand `items` to the holder connection now, or to the next one while it is being made. False
+    /// when the client has ended.
+    pub(super) fn to_held(&self, items: Vec<Queued>) -> bool {
         let _order = locked(&self.send_order);
         let io = {
             let mut state = self.state();
             if state.dead.is_some() {
-                return;
+                return false;
             }
             match &mut state.reconnecting {
                 Some(queue) => {
                     queue.extend(items);
-                    return;
+                    return true;
                 }
                 None => state.held.clone(),
             }
         };
-        if let Some(io) = io {
-            send(io.as_ref(), items);
-        }
+        let Some(io) = io else { return false };
+        send(io.as_ref(), items);
+        true
     }
 
     fn attach(self: &Arc<Self>, io: &Arc<dyn HeldIo>) {
-        {
+        let offset = io.offset();
+        let stopped = {
             let mut state = self.state();
-            state.held = Some(Arc::clone(io));
-            state.held_end = io.offset();
+            if state.dead.is_none() {
+                state.hold(io, offset);
+                None
+            } else {
+                Some(state.stopped)
+            }
+        };
+        match stopped {
+            None => self.resume(io),
+            // The stop() that ended this client could not know of the agent.
+            Some(true) => {
+                io.send_kill();
+                io.confirm_kill();
+            }
+            Some(false) => io.detach(),
         }
+    }
+
+    fn resume(self: &Arc<Self>, io: &Arc<dyn HeldIo>) {
         io.resume(HeldSink {
             client: Arc::downgrade(self),
             io: Arc::downgrade(io),
@@ -217,13 +255,15 @@ impl Inner {
 
 impl AcpClient {
     /// Speak to an agent a holder already runs. The replay arrives first, so any
-    /// [`adopt`](Self::adopt) must be registered before this.
+    /// [`adopt`](Self::adopt) must be registered before this. A client that was stopped ends the
+    /// agent instead; one that ended otherwise lets go of it and leaves it running.
     pub fn attach_held(&self, io: &Arc<dyn HeldIo>) {
         self.inner.attach(io);
     }
 
     /// Start the agent under a holder: `launch` gets exactly what [`start`](Self::start) would
-    /// spawn, with the full child environment.
+    /// spawn, with the full child environment. A client that ended launches nothing, and one that
+    /// is stopped during `launch` ends the agent before this returns.
     ///
     /// # Errors
     /// Whatever `launch` fails with.
@@ -231,6 +271,9 @@ impl AcpClient {
         &self,
         launch: impl FnOnce(&AcpSpawn, Vec<(OsString, OsString)>) -> Result<Arc<dyn HeldIo>, E>,
     ) -> Result<(), E> {
+        if self.is_dead() {
+            return Ok(());
+        }
         let spawn = locked(&self.inner.spawn).clone();
         let header = format!(
             "\n[acp held spawn {} cmd={} cwd={}]\n",
@@ -267,17 +310,19 @@ impl AcpClient {
     /// Let go of a held agent and leave it running (the next engine reattaches). `on_exit` is not
     /// called, and waiting requests end with a "detached" error.
     pub fn detach(&self) {
-        let io = {
+        let (io, ended) = {
+            // After the send in progress; a later one finds the client ended.
+            let _order = locked(&self.inner.send_order);
             let mut state = self.inner.state();
             if state.dead.is_some() {
                 return;
             }
             let Some(io) = state.held.clone() else { return };
             state.detached = true;
-            io
+            (io, state.end("acp: detached from the lane holder"))
         };
         io.detach();
-        self.inner.die("acp: detached from the lane holder", None);
+        self.inner.tell(ended, None);
     }
 }
 
