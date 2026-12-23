@@ -16,11 +16,14 @@
 //   danger      → "danger is my middle name": auto-allow ALL egress from now on (except ask-site pins).
 //   deny        → block this call (no persistence).
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { managedConfig, type ManagedEgressPolicy } from "./managed_config.ts";
-import { DEFAULT_POSTURE, type EgressPosture, isIpv4, loadWhitelist, matchIp, whitelistMatch, type WhitelistContext, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
+import {
+  DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv6Groups, isMetadataHost, loadWhitelist,
+  managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, whitelistMatch, writeStoreFile,
+  type WhitelistContext, type WhitelistEntry, type WhitelistStore,
+} from "./network_whitelist.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
 
@@ -30,19 +33,12 @@ export type EgressVerdict = "allow" | "prompt";
 export interface EgressStore {
   dangerMode?: boolean;       // global allow-all egress
   allowHosts?: string[];      // hosts auto-allowed
-  alwaysAskHosts?: string[];  // hosts that ALWAYS prompt (override danger mode)
+  alwaysAskHosts?: string[];  // hosts that ALWAYS prompt, subdomains included (override danger mode)
+  unreadable?: boolean;       // the file or the managed lists could not be read: every host prompts (never saved)
 }
 
-/** Lowercase host of a URL, or null if it isn't a parseable absolute URL. Used as the per-site key. */
-export function extractHost(url: string): string | null {
-  if (!url) return null;
-  try { return new URL(url).hostname.toLowerCase() || null; }
-  catch {
-    // tolerate a bare host or scheme-less URL ("example.com/path")
-    const m = /^(?:[a-z]+:\/\/)?([^/:\s]+)/i.exec(url.trim());
-    return m ? m[1]!.toLowerCase() : null;
-  }
-}
+/** The per-site key of a target: the one host function (network_whitelist.ts). */
+export const extractHost = normalizeHost;
 
 /** P-EGRESS.2 (ADR-0094): a browser/open tool may be pointed at a LOCAL file (a filesystem path or a
  *  `file://` URL) rather than a website. That is not a network reach in the usual sense — but a rendered
@@ -67,11 +63,17 @@ export function isLocalFileTarget(target: string): boolean {
  *  danger mode, honoring an explicit "always ask me for this one". */
 export function egressVerdict(store: EgressStore, url: string): EgressVerdict {
   const host = extractHost(url);
-  if (!host) return "prompt";
-  if ((store.alwaysAskHosts ?? []).includes(host)) return "prompt";
-  if ((store.allowHosts ?? []).includes(host)) return "allow";
-  if (store.dangerMode) return "allow";
-  return "prompt";
+  if (!host || store.unreadable || alwaysAsks(store, host)) return "prompt";
+  if (userList(store.allowHosts).some((e) => entryAllows(e, host))) return "allow";
+  return store.dangerMode && !isMetadataHost(host) ? "allow" : "prompt";
+}
+
+/** The readable entries of one of the user's own lists; an entry that cannot be read is ignored. */
+function userList(list: string[] | undefined): HostEntry[] {
+  return (list ?? []).map(parseHostEntry).filter((e) => e !== null);
+}
+function alwaysAsks(store: EgressStore, host: string): boolean {
+  return userList(store.alwaysAskHosts).some((e) => entryCovers(e, host, true));
 }
 
 /** Pure update: fold a user's choice for `url` into the store. Returns a NEW store (never mutates). */
@@ -79,10 +81,12 @@ export function applyEgressChoice(store: EgressStore, url: string, choice: Egres
   const host = extractHost(url);
   const allow = new Set(store.allowHosts ?? []);
   const ask = new Set(store.alwaysAskHosts ?? []);
+  // Drop every spelling of this host from the other list ("Example.com:443" is example.com).
+  const drop = (list: Set<string>) => { for (const raw of list) { const e = parseHostEntry(raw); if (e && !e.sub && e.host === host) list.delete(raw); } };
   let danger = store.dangerMode ?? false;
   switch (choice) {
-    case "allow-site": if (host) { allow.add(host); ask.delete(host); } break;
-    case "ask-site": if (host) { ask.add(host); allow.delete(host); } break; // pin to always-prompt
+    case "allow-site": if (host) { allow.add(host); drop(ask); } break;
+    case "ask-site": if (host) { ask.add(host); drop(allow); } break; // pin to always-prompt
     case "danger": danger = true; break;
     case "allow-once": case "deny": break; // no persistence
   }
@@ -96,32 +100,29 @@ export function applyEgressChoice(store: EgressStore, url: string, choice: Egres
  *   - `allowedHosts`, when present, is a RESTRICTIVE allow-list (a ceiling, not a pre-approval): the
  *     user's allow set is intersected with it, and danger mode is forced OFF (allow-all contradicts a
  *     whitelist), so a host outside the org list always prompts.
- *   - `disableDangerMode` forbids allow-all outright. */
+ *   - `disableDangerMode` forbids allow-all outright.
+ *   - a managed list that cannot be read makes every host prompt. */
 export function clampEgress(store: EgressStore, managed?: ManagedEgressPolicy): EgressStore {
   if (!managed) return store;
-  const norm = (h: string) => h.trim().toLowerCase();
-  const denied = new Set((managed.deniedHosts ?? []).map(norm).filter(Boolean));
-  const allowList = (managed.allowedHosts ?? []).map(norm).filter(Boolean);
-  const allowWhitelist = allowList.length ? new Set(allowList) : null;
-
-  let allow = (store.allowHosts ?? []).map(norm);
-  if (allowWhitelist) allow = allow.filter((h) => allowWhitelist.has(h));
-  allow = allow.filter((h) => !denied.has(h));
-
-  const ask = new Set((store.alwaysAskHosts ?? []).map(norm));
-  for (const d of denied) ask.add(d);
-
+  if (managedListsUnreadable(managed)) return { dangerMode: false, allowHosts: [], alwaysAskHosts: [], unreadable: true };
+  const listed = (list: string[] | undefined) => (list ?? []).filter((h) => h.trim());
+  const allow = (store.allowHosts ?? []).filter((h) => {
+    const e = parseHostEntry(h);
+    return e && !managedHostProblem(managed, e.cidr ? e.cidr.split("/")[0]! : e.host);
+  });
   // A restrictive allow-list or an explicit disable both kill allow-all (tighten only).
-  const danger = managed.disableDangerMode || allowWhitelist ? false : store.dangerMode ?? false;
-  return { dangerMode: danger, allowHosts: [...new Set(allow)], alwaysAskHosts: [...ask] };
+  const danger = managed.disableDangerMode || listed(managed.allowedHosts).length ? false : store.dangerMode ?? false;
+  return { ...store, dangerMode: danger, allowHosts: allow, alwaysAskHosts: [...new Set([...(store.alwaysAskHosts ?? []), ...listed(managed.deniedHosts)])] };
 }
 
 // ── thin persistence (machine-level, like settings) ─────────────────────────────────────────────────
+/** A missing file is the empty store. A file that cannot be read, or whose lists are not lists, makes every host prompt. */
 export function loadEgress(): EgressStore {
-  try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; }
-}
-function saveEgress(s: EgressStore): void {
-  try { writeFileSync(FILE, JSON.stringify(s, null, 2), "utf8"); } catch { /* best-effort; never break a turn */ }
+  const raw = readStoreFile(FILE);
+  if (raw === undefined) return {};
+  const { dangerMode, allowHosts, alwaysAskHosts } = raw ?? {};
+  if (!raw || !Array.isArray(allowHosts ?? []) || !Array.isArray(alwaysAskHosts ?? [])) return { unreadable: true };
+  return { dangerMode: dangerMode === true, allowHosts: (allowHosts ?? []) as string[], alwaysAskHosts: (alwaysAskHosts ?? []) as string[] };
 }
 
 /** Decision context (P-NETWL.3): the current project/workspace + whether we're inside a goal loop, so
@@ -134,15 +135,7 @@ export type EgressContext = WhitelistContext;
  *  (`project`/`loop`). Fail-closed: any error → null. Store-injected so it's testable without touching disk. */
 export function egressWhitelistEntry(store: WhitelistStore | null | undefined, url: string, managed?: ManagedEgressPolicy, ctx?: EgressContext): WhitelistEntry | null {
   try {
-    const e = whitelistMatch(store, url, ctx);
-    if (!e) return null;
-    const host = extractHost(url);
-    if (!host) return null;
-    const norm = (h: string) => h.trim().toLowerCase();
-    if (new Set((managed?.deniedHosts ?? []).map(norm)).has(host)) return null; // managed deny beats user allow
-    const allowList = (managed?.allowedHosts ?? []).map(norm).filter(Boolean);
-    if (allowList.length && !allowList.includes(host)) return null;              // restrictive managed ceiling
-    return e;
+    return managedHostProblem(managed, url) ? null : whitelistMatch(store, url, ctx);
   } catch { return null; }
 }
 
@@ -152,46 +145,56 @@ export function egressWhitelistAllows(store: WhitelistStore | null | undefined, 
 }
 
 // ── P-NETWL.5 (ADR-0108): egress posture + the allow-all classifier ───────────────────────────────────
-// LAN / private / loopback IPv4 (and localhost / *.local / bare hostnames) are "internal" - auto-allowed in
+// LAN / private / loopback addresses (and localhost / *.local / bare hostnames) are "internal" - auto-allowed in
 // allow-all mode ("+ local LAN access"). Everything else public auto-allows too, EXCEPT the still-prompt set:
-// a public IP literal (we can't cheaply verify its country) and a foreign country-code TLD.
+// a public IP literal (we can't cheaply verify its country), a foreign country-code TLD and a cloud metadata host.
 const PRIVATE_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10"];
 // 2-letter TLDs that are ccTLDs but overwhelmingly used generically - kept quiet so normal dev/AI sites don't prompt.
 const GENERIC_CCTLD = new Set(["io", "ai", "co", "me", "tv", "cc", "ly", "gg", "fm", "to", "ws", "sh"]);
 
-/** Is this host on the local network / loopback / intranet (so allow-all should permit it)? Pure. */
+/** Is this (normalized) host on the local network / loopback / intranet (so allow-all should permit it)? Pure. */
 export function isPrivateOrLanHost(host: string): boolean {
-  if (isIpv4(host)) return PRIVATE_CIDRS.some((c) => matchIp(c, host));
+  if (ipv4Of(host)) return PRIVATE_CIDRS.some((c) => matchIp(c, host));
   const h = host.toLowerCase();
-  if (h === "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".internal") || h.endsWith(".home")) return true;
+  const first = ipv6Groups(h)?.[0];
+  if (first !== undefined) return h === "::1" || (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80; // fc00::/7, fe80::/10
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".internal") || h.endsWith(".home")) return true;
   if (!h.includes(".")) return true; // a bare single-label hostname is an intranet name, not a public site
   return false;
 }
 
-/** Does this host end in a FOREIGN country-code TLD (a 2-letter ccTLD, excluding .us and the generic-use set)? Pure. */
+/** Does this host end in a FOREIGN country-code TLD (a 2-letter ccTLD, excluding .us and the generic-use set,
+ *  or an internationalized `xn--` TLD)? Pure. */
 export function isForeignTld(host: string): boolean {
-  if (!host || isIpv4(host)) return false;
+  if (!host || isIpLiteral(host)) return false;
   const tld = host.toLowerCase().split(".").pop() ?? "";
-  return tld.length === 2 && tld !== "us" && !GENERIC_CCTLD.has(tld);
+  return tld.startsWith("xn--") || (tld.length === 2 && tld !== "us" && !GENERIC_CCTLD.has(tld));
 }
 
+const isIpLiteral = (host: string): boolean => host.includes(":") || ipv4Of(host) !== null;
+
 /** P-NETWL.5: in ALLOW-ALL mode, may this URL auto-allow, or must it still PROMPT? Prompts for a public IP
- *  literal, a foreign ccTLD, or an unparseable target; allows LAN/private + ordinary US/generic domains. Pure. */
+ *  literal, a foreign ccTLD, a cloud metadata host, or an unparseable target; allows LAN/private + ordinary US/generic domains. Pure. */
 export function egressAllowAllVerdict(url: string): EgressVerdict {
   const host = extractHost(url);
   if (!host) return "prompt";                    // unparseable → still prompt
+  if (isMetadataHost(host)) return "prompt";     // cloud metadata service, on a private address or not
   if (isPrivateOrLanHost(host)) return "allow";  // LAN / private / localhost / intranet
-  if (isIpv4(host)) return "prompt";             // public IP literal (country unknown) → prompt
+  if (isIpLiteral(host)) return "prompt";        // public IP literal (country unknown) → prompt
   if (isForeignTld(host)) return "prompt";       // foreign country-code TLD → prompt
   return "allow";                                 // ordinary US / generic-TLD domain
 }
 
 /** The managed policy CLAMPS the posture: a restrictive allow-list or a disabled danger mode forces allowAll
- *  OFF (enterprise = whitelist-enforced; the "contact your Support Desk" path). Pure. */
+ *  OFF (enterprise = whitelist-enforced; the "contact your Support Desk" path), and so do managed lists that
+ *  cannot be read. Pure. */
 export function clampPosture(posture: EgressPosture, managed?: ManagedEgressPolicy): EgressPosture {
   if (!managed) return posture;
-  const restrictive = !!managed.disableDangerMode || (managed.allowedHosts?.length ?? 0) > 0;
-  return { allowAll: restrictive ? false : posture.allowAll, allowWebSearch: posture.allowWebSearch };
+  return { allowAll: forbidsAllowAll(managed) ? false : posture.allowAll, allowWebSearch: posture.allowWebSearch };
+}
+
+function forbidsAllowAll(m: ManagedEgressPolicy): boolean {
+  return !!m.disableDangerMode || (m.allowedHosts?.length ?? 0) > 0 || managedListsUnreadable(m);
 }
 
 /** The effective egress posture (user's toggles, clamped by any managed policy). */
@@ -203,12 +206,13 @@ export function egressPosture(): EgressPosture {
  *  the "contact your Support Desk" case; the UI shows the toggle locked. */
 export function egressAllowAllManaged(): boolean {
   const m = managedConfig().config?.security?.egress;
-  return !!m && (!!m.disableDangerMode || (m.allowedHosts?.length ?? 0) > 0);
+  return !!m && forbidsAllowAll(m);
 }
 
 export interface EgressDecision { verdict: EgressVerdict; via: "whitelist" | "allow-all" | "host"; entry?: WhitelistEntry }
 
-/** PURE, how this URL is decided. (1) an explicit curated whitelist match auto-allows first and returns the
+/** PURE, how this URL is decided. (0) a target without a host, a store file or managed list that cannot be read, or
+ *  a host the managed lists stop: prompt; (1) an explicit curated whitelist match auto-allows first and returns the
  *  granting entry (so the caller can enforce its per-loop call budget); (2) else, in ALLOW-ALL mode, a host on
  *  the always-ask list (user pins + managed deniedHosts) prompts, so host lists apply in every posture; (3) else
  *  allow-all auto-allows unless the target is still-prompt (public IP / foreign ccTLD); (4) else the standing
@@ -216,13 +220,14 @@ export interface EgressDecision { verdict: EgressVerdict; via: "whitelist" | "al
 export function egressDecide(input: { url: string; whitelist: WhitelistStore | null | undefined;
   egress: EgressStore; managed?: ManagedEgressPolicy; ctx?: EgressContext }): EgressDecision {
   const { url, whitelist, managed, ctx } = input;
+  const host = extractHost(url);
+  const egress = clampEgress(input.egress, managed);
+  if (!host || egress.unreadable || whitelist?.unreadable || managedHostProblem(managed, host)) return { verdict: "prompt", via: "host" };
   const entry = egressWhitelistEntry(whitelist, url, managed, ctx);
   if (entry) return { verdict: "allow", via: "whitelist", entry };
-  const egress = clampEgress(input.egress, managed);
   const posture = clampPosture(whitelist?.posture ?? DEFAULT_POSTURE, managed);
   if (posture.allowAll) {
-    const host = extractHost(url);
-    if (host && (egress.alwaysAskHosts ?? []).includes(host)) return { verdict: "prompt", via: "host" };
+    if (alwaysAsks(egress, host)) return { verdict: "prompt", via: "host" };
     if (egressAllowAllVerdict(url) === "allow") return { verdict: "allow", via: "allow-all" };
   }
   return { verdict: egressVerdict(egress, url), via: "host" };
@@ -238,4 +243,7 @@ export function egressDecision(url: string, ctx?: EgressContext): EgressVerdict 
   return egressDecisionDetailed(url, ctx).verdict;
 }
 /** Write-side: persist the user's choice (allow-once/deny are no-ops on disk). */
-export function recordEgress(url: string, choice: EgressChoice): void { saveEgress(applyEgressChoice(loadEgress(), url, choice)); }
+export function recordEgress(url: string, choice: EgressChoice): void {
+  if (choice === "allow-once" || choice === "deny") return;
+  try { writeStoreFile(FILE, applyEgressChoice(loadEgress(), url, choice)); } catch { /* best-effort; never break a turn */ }
+}
