@@ -30381,3 +30381,16 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
+
+### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
+
+**Status:** Proposed, with ADR-R001. Adds one crate to item 7; ADR-R001's text is unchanged.
+
+**Context.** The Design editor's renderer runs `harness/creator/design/*` (document model, tiles, blending, masks, paths, tracing and the encoders, 6,936 lines without tests) besides `desktop/renderer/design_*` (4,778 lines). Item 7 names no crate for that code. A module in `lucid-ui` would put the pixel code and its tests behind an egui build and keep the engine from reusing its document and file checks. The port lead approved a crate of its own on 2026-12-23; `docs/parity/creator-design.md` has the design.
+
+**Decision.**
+1. `native/crates/lucid-design` joins the workspace. It holds the port of `harness/creator/design/*` and of the DOM-free renderer files `design_logic.ts`, `design_tasks.ts`, `design_png.ts` and `design_hyperframes.ts`.
+2. `lucid-ui` depends on `lucid-design`. `lucid-design` depends on no UI crate and not on egui.
+3. The crate makes no trust decision (amendment 1, item 3): it asks neither the gate nor the scanner and reads no trust label. `sniff` and `svg_check` are file format checks, and the engine keeps running its TypeScript checks before it stores anything.
+
+Relates to ADR-R001.
