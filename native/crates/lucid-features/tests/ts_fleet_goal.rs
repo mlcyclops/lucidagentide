@@ -287,19 +287,21 @@ fn ts_a_task_runs_end_to_end_through_the_dispatch_seam() {
     g.set(&input()).unwrap();
     g.add_task(&task("fix", &json!(["$ bun test", "rows render"])))
         .unwrap();
-    let work = e.take();
-    assert_eq!(work.len(), 1);
-    g.turn_ended(&work[0], &Ok("Fixed it.".to_owned())).unwrap();
-    let verify = e.take();
-    assert_eq!(verify.len(), 1);
-    let reply = r#"{"checks":[{"id":"k1","pass":true,"detail":"exit 0"}]}"#;
-    g.turn_ended(&verify[0], &Ok(reply.to_owned())).unwrap();
     let first_line = |t: &DispatchTicket| t.dispatch.text.lines().next().unwrap().to_owned();
+    let mut work = e.take();
+    assert_eq!(work.len(), 1);
+    let work = work.remove(0);
     assert_eq!(
-        first_line(&work[0]),
+        first_line(&work),
         "[Fleet goal \"ship the beta\", task t-1: fix]"
     );
-    assert!(first_line(&verify[0]).starts_with("[Task t-1 verification] You are verifying"));
+    g.turn_ended(work, &Ok("Fixed it.".to_owned())).unwrap();
+    let mut verify = e.take();
+    assert_eq!(verify.len(), 1);
+    let verify = verify.remove(0);
+    assert!(first_line(&verify).starts_with("[Task t-1 verification] You are verifying"));
+    let reply = r#"{"checks":[{"id":"k1","pass":true,"detail":"exit 0"}]}"#;
+    g.turn_ended(verify, &Ok(reply.to_owned())).unwrap();
     assert_eq!(
         g.snapshot().goal.unwrap().tasks[0].status,
         AosTaskStatus::NeedsReview
@@ -321,14 +323,14 @@ fn ts_an_outcome_after_its_goal_was_replaced_is_dropped() {
     let mut g = e.make();
     g.set(&input()).unwrap();
     g.add_task(&task("fix", &json!(["looks right"]))).unwrap();
-    let old = e.take();
+    let old = e.take().remove(0);
     g.control(&json!("cancel")).unwrap();
     g.control(&json!("dismiss")).unwrap();
     g.set(&input()).unwrap();
     g.add_task(&task("other", &json!(["looks right"]))).unwrap();
     let before = g.snapshot().goal.unwrap().tasks[0].clone();
     assert_eq!(before.status, AosTaskStatus::Running);
-    g.turn_ended(&old[0], &Ok("late result from the old goal".to_owned()))
+    g.turn_ended(old, &Ok("late result from the old goal".to_owned()))
         .unwrap();
     assert_eq!(g.snapshot().goal.unwrap().tasks[0], before);
 }
@@ -375,4 +377,51 @@ fn a_person_cancels_a_task() {
         g.cancel_task(&json!("t-1")).unwrap_err(),
         "The task is already cancelled."
     );
+}
+
+/// The status of the first task in the goal file, read as bytes: no engine gets to repair it first.
+fn saved_status(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path).expect("a goal file");
+    let goal: Value = serde_json::from_str(&text).expect("JSON");
+    goal["tasks"][0]["status"].clone()
+}
+
+#[test]
+fn a_turns_outcome_is_saved_when_it_is_reported() {
+    let e = Engine::new(vec![idle()]);
+    let mut g = e.make();
+    g.set(&input()).unwrap();
+    g.add_task(&task("fix", &json!(["looks right"]))).unwrap();
+    let work = e.take().remove(0);
+    g.turn_ended(work, &Ok("Fixed it.".to_owned())).unwrap();
+    assert_eq!(saved_status(&e.dir.file()), "needs_review");
+}
+
+#[test]
+fn a_restart_saves_the_tasks_it_recovered() {
+    let e = Engine::new(vec![idle()]);
+    let mut g = e.make();
+    g.set(&input()).unwrap();
+    g.add_task(&task("fix", &json!(["looks right"]))).unwrap();
+    drop(g);
+    assert_eq!(saved_status(&e.dir.file()), "running");
+    drop(e.make());
+    assert_eq!(saved_status(&e.dir.file()), "ready");
+}
+
+#[test]
+fn a_dismiss_that_cannot_delete_the_file_is_refused() {
+    let e = Engine::new(vec![]);
+    let mut g = e.make();
+    g.set(&input()).unwrap();
+    g.control(&json!("cancel")).unwrap();
+    // A directory where the file was: removing it as a file fails.
+    std::fs::remove_file(e.dir.file()).unwrap();
+    std::fs::create_dir(e.dir.file()).unwrap();
+    let refused = g.control(&json!("dismiss")).unwrap_err();
+    assert!(
+        refused.starts_with("Could not save the fleet goal: "),
+        "{refused}"
+    );
+    assert!(g.snapshot().goal.is_some());
 }

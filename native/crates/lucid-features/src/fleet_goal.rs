@@ -35,7 +35,24 @@ pub fn fleet_goal_path() -> Option<PathBuf> {
 }
 
 /// One dispatched turn, to hand back to [`FleetGoal::turn_ended`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// A turn is reported once. A second report would land on the next attempt, so the ticket is given up
+/// with the report and cannot be copied:
+///
+/// ```compile_fail
+/// fn copy<T: Clone>() {}
+/// copy::<lucid_features::fleet_goal::DispatchTicket>();
+/// ```
+///
+/// ```compile_fail
+/// use lucid_features::fleet_goal::{DispatchTicket, FleetGoal};
+///
+/// fn keeps_it(goal: &mut FleetGoal, ticket: DispatchTicket) {
+///     let _ = goal.turn_ended(&ticket, &Err("boom".to_owned()));
+/// }
+/// ```
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DispatchTicket {
     /// The goal it belongs to: an outcome for another goal is dropped, never applied by task id.
     pub goal_id: String,
@@ -107,10 +124,17 @@ impl FleetGoal {
     /// One heartbeat tick. It takes `&mut self`, so two can never overlap.
     ///
     /// # Errors
-    /// The lanes could not be observed; the heartbeat counts it and nothing else changes.
+    /// The lanes could not be observed; the heartbeat counts and logs it, and nothing else changes.
+    #[expect(
+        clippy::print_stderr,
+        reason = "ports console.error from fleet_goal.ts"
+    )]
     pub fn beat(&mut self) -> Result<(), String> {
         let started = (self.deps.now)();
-        let lanes = (self.deps.lanes)().inspect_err(|_| self.heartbeat.consecutive_errors += 1)?;
+        let lanes = (self.deps.lanes)().inspect_err(|e| {
+            self.heartbeat.consecutive_errors += 1;
+            eprintln!("[aos] heartbeat tick failed: {e}");
+        })?;
         let out = tick(self.goal.as_mut(), &self.heartbeat, &lanes, started);
         self.agents = out.agents;
         if out.changed {
@@ -260,15 +284,15 @@ impl FleetGoal {
     /// The goal could not be saved; the outcome is applied all the same.
     pub fn turn_ended(
         &mut self,
-        ticket: &DispatchTicket,
+        ticket: DispatchTicket,
         outcome: &AosTurnOutcome,
     ) -> Result<(), String> {
         let now = (self.deps.now)();
-        let AosDispatch { task_id, turn, .. } = &ticket.dispatch;
+        let AosDispatch { task_id, turn, .. } = ticket.dispatch;
         let Some(goal) = self.goal.as_mut().filter(|g| g.id == ticket.goal_id) else {
             return Ok(());
         };
-        let Some(dispatch) = task_turn_ended(goal, task_id, *turn, outcome, now) else {
+        let Some(dispatch) = task_turn_ended(goal, &task_id, turn, outcome, now) else {
             return Ok(());
         };
         let saved = self.save(self.goal.as_ref()).map_err(|e| save_error(&e));
@@ -293,7 +317,7 @@ impl FleetGoal {
             } else {
                 let outcome = Err("this engine cannot prompt agents".to_owned());
                 // Best effort, as TS, which logs a failed save here.
-                let _ = self.turn_ended(&ticket, &outcome);
+                let _ = self.turn_ended(ticket, &outcome);
             }
         }
     }
