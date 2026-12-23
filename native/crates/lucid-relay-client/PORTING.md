@@ -602,8 +602,8 @@ sampling loop's record, stop and restart.
 
 The module state of the TS is `NetDiagWatcher` (start, stop, ensure, view) over `WatchLog`. Differences:
 
-- `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833); the TS passes the bare name.
-- Each tool run is bounded to 15 s and 4 MiB (the TS has no bound). A run that reaches either bound is no capture:
+- Stricter than the original: `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833).
+- Stricter than the original: each tool run is bounded to 15 s and 4 MiB. A run that reaches either bound is no capture:
   the last socket snapshot stays instead of reading as "every socket closed".
 - `Debug` of `WatchLog` and `NetDiagView` prints the number of DNS names, not the names.
 - Ticks run one after another, 2 s apart. The TS fires every 2 s and skips a tick while one runs.
