@@ -436,6 +436,7 @@ async function restartEngineNow(trigger: string): Promise<EngineRestartResult> {
   appendEngineLog(`\n--- ${new Date(startedAt).toISOString()} P-RECOVER.1 engine restart (${trigger}) ---\n`);
   const events: IncidentEvent[] = [{ at: startedAt, what: `The engine stopped answering status checks and a restart was ${trigger}.` }];
   const { processes } = await stopCurrentEngine(events);
+  const leftRunning = processes.filter((p) => p.action === "left-running").length;
   const free = await waitPortFree(6000);
   if (!free) events.push({ at: Date.now(), what: `Port ${PORT} was still in use after the engine stopped.` });
   startDevServer();
@@ -449,9 +450,10 @@ async function restartEngineNow(trigger: string): Promise<EngineRestartResult> {
     ...incidentIdentity(),
     kind: "engine-unreachable",
     outcome: ok ? "recovered" : "not-recovered",
-    summary: ok
+    summary: (ok
       ? `The window lost contact with ${BUILD.productName}'s engine, so the engine was stopped and started again. The new engine is answering.`
-      : `The window lost contact with ${BUILD.productName}'s engine. It was stopped and started again, but the new engine is not answering (${reason}).`,
+      : `The window lost contact with ${BUILD.productName}'s engine. It was stopped and started again, but the new engine is not answering (${reason}).`)
+      + (leftRunning ? ` ${leftRunning} process(es) that may have been started by the old engine were left running, because they could not be proven to be ${BUILD.productName}'s; they are listed in this report.` : ""),
     events,
     processes,
     logs: [{ name: "engine.log (tail)", text: logTail(engineLogPath()) }],

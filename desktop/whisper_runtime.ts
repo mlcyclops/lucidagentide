@@ -182,7 +182,7 @@ export async function startWhisper(deps: WhisperRuntimeDeps, opts: { tier?: Whis
   if (await deps.health(port)) {
     const leftRunning = await deps.reapPort?.(port);
     if (leftRunning) {
-      const reason = `Port ${port} is in use by another program, which was left running. Close it or choose another port.`;
+      const reason = `Port ${port} is in use by a program that could not be identified as LUCID's whisper-server, so it was left running. Close it or choose another port.`;
       setInstall({ active: false, phase: "error", reason });
       return { ok: false, reason };
     }

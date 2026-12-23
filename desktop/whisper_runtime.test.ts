@@ -153,6 +153,17 @@ describe("startWhisper", () => {
     expect(whisperStatus(d).activeTier).toBe("base"); // the requested tier actually serves
   });
 
+  it("a listener the reaper leaves running fails the start: no spawn, no adoption", async () => {
+    let spawned = false;
+    let sttUrl = "";
+    const d = deps({ listModels: () => ["ggml-base.en.bin"], reapPort: async () => 1, spawn: () => { spawned = true; return { pid: 4, kill: () => {} }; }, setSttUrl: (u) => { sttUrl = u; } });
+    const r = await startWhisper(d, { tier: "base", port: 9123 });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/Port 9123 is in use/);
+    expect(spawned).toBe(false);
+    expect(sttUrl).toBe("");
+  });
+
   it("adopts an unkillable squatter instead of double-spawning (no reaper available)", async () => {
     let spawned = false;
     let sttUrl = "";

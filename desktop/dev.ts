@@ -483,7 +483,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     reapPort: async (port) => {
       const real = (p: string | null): string | null => { try { return p ? realpathSync(p) : null; } catch { return null; } };
       const pids = new Set<number>();
-      let left = 0;
+      let left = 1; // nonzero until every listener is identified as the managed binary
       try {
         if (process.platform === "win32") {
           const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
@@ -496,8 +496,8 @@ function whisperDeps(): WhisperRuntimeDeps {
           for (const line of out.split("\n")) { const pid = Number(line.trim()); if (pid > 0) pids.add(pid); }
         }
         pids.delete(process.pid);
-        left = pids.size; // until proven to be the managed binary and stopped
-        if (!pids.size) return 0;
+        // Health answered, so something listens: an empty listing identifies nothing.
+        if (!pids.size) return 1;
         const managed = real(whisperDeps().resolveBin()?.path ?? null);
         const rows = (await listProcesses(process.platform)).filter((r) => pids.has(r.pid));
         const stop: ProcRow[] = [];
@@ -509,9 +509,9 @@ function whisperDeps(): WhisperRuntimeDeps {
             : Bun.spawnSync(["ps", "-o", "comm=", "-p", String(r.pid)]).stdout.toString().trim() || null;
           if (whisperListenerAction(real(image), managed, process.platform) === "stop") stop.push(r);
         }
-        left = rows.length - stop.length;
+        left = pids.size - stop.length;
         await stopProcesses(stop);
-      } catch { /* counted as left running; the caller re-probes health */ }
+      } catch { /* a failed listing identifies nothing: left stays nonzero */ }
       return left;
     },
   };
