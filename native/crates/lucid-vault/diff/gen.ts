@@ -14,9 +14,11 @@ import { isSecretStoredView } from "../../../../desktop/secret_intake_view.ts";
 import { lockedVaultHint } from "../../../../desktop/vault_hint.ts";
 import { parseTokenRecord, renewRecord, viewOf } from "../../../../desktop/market_token.ts";
 import { SECRET_MANAGER_LABELS } from "../../../../desktop/secret_intake_view.ts";
+import credVaultCases from "./cases_cred_vault.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};
+export type Add = typeof add;
 function add<I>(fn: string, name: string, input: I, run: (i: I) => unknown | Promise<unknown>) {
   const c: Case = { name, input, expected: undefined as unknown };
   (out[fn] ??= []).push(c);
@@ -229,6 +231,9 @@ for (const [k, v] of renewCases) add("renew_record", k, v, async (i) => {
   const r = await renewRecord(parseTokenRecord(i.rec)!, o);
   return { result: r, request: calls[0] ?? null, calls: calls.length };
 });
+
+// ---- cred_vault ----
+credVaultCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

@@ -8,6 +8,8 @@ publish.workspace = true
 description = "Rust port of the LUCID desktop vault helpers (device code, market token, oauth failure, os_crypt seed, secret intake, vault hint)."
 
 [dependencies]
+getrandom.workspace = true
+lucid-policy.workspace = true
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

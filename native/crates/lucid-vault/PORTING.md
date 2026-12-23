@@ -1,11 +1,13 @@
 # Porting notes: lucid-vault
 
-Rust port of six `desktop/*.ts` modules: `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
+| `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. |
+| `getrandom` | `cred_vault`: the random part of a minted ref. |
 | `regex` | `device_code`, `oauth_failure`: the JS regexes are ported verbatim. JS `\b`, `\w`, `\d` and the `i` flag are ASCII-only without the `u` flag, so those parts use `(?i-u:...)` and explicit classes. JS `\s` is spelled out as an explicit set (includes U+FEFF, excludes U+0085). |
 | `serde_json` (`preserve_order`) | `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
@@ -44,7 +46,7 @@ No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/
 
 ## Test mapping (TS test to Rust test)
 
-Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: `ts_<file>_<describe>_<test>` in snake_case,
+Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wave) and call only the public API. Name rule: `ts_<file>_<describe>_<test>` in snake_case,
 `char_<module>_<behavior>` for modules with no TS tests, `diff_<function>` for the differential replay.
 
 | TS file | TS tests | Rust file | Rust tests |
@@ -53,9 +55,10 @@ Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: 
 | oauth_failure.test.ts | 11 | tests/oauth_failure.rs | 11 `ts_oauth_failure_*` (card names from `MAJORS` pinned as constants: auth_status.ts is outside the crate) |
 | oscrypt_seed.test.ts | 11 | tests/oscrypt_seed.rs | 11 `ts_oscrypt_seed_*` |
 | vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
+| cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures | n/a | tests/differential.rs | 18 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 25 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -73,6 +76,16 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `Number(expires_in)` coercion of arrays and hex strings in renew_record; Google sends a decimal string or number.
 
 `secret_manager_label` has only 6 possible inputs, so its differential test covers all 6 instead of the >= 10 cases rule.
+
+## cred_vault
+
+- `SafeStorage` and `VaultIo` are traits, as in TS (main.ts wires Electron and `node:fs`); no real implementation here. `SafeStorage` errors carry no detail. `VaultIo` methods return `io::Result`; `exists` is gone: a missing file is `NotFound` from `read_file` or `remove`, so nothing is checked by name before it is opened.
+- `derive_last4` counts UTF-16 units like `slice(-4)`, but drops a surrogate half the cut would leave (JS keeps a lone surrogate).
+- `CredMeta.kind` is `Option<AuthKind>`: a metadata file naming no known kind lists with `None` (TS passes the string through). Other fields of the wrong JSON type read as absent.
+- `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object (TS spreads a number or array into the new metadata, and throws a `TypeError` on `null`).
+- A lone surrogate escape in stored metadata reads as U+FFFD and is rewritten as that character.
+- A ref minted from a fractional `created_at` truncates it (TS mints a ref with a `.` and then throws `invalid-ref`). `created_at` is `Date.now()` in every caller.
+- `CredMeta`'s `Debug` omits `last4`.
 
 ## Gitignore trap
 

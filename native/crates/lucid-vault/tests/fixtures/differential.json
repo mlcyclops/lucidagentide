@@ -7073,5 +7073,1199 @@
     "calls": 1
    }
   }
+ ],
+ "derive_last4": [
+  {
+   "name": "0",
+   "input": {
+    "secret": "",
+    "kind": null
+   },
+   "expected": ""
+  },
+  {
+   "name": "1",
+   "input": {
+    "secret": "a",
+    "kind": null
+   },
+   "expected": "a"
+  },
+  {
+   "name": "2",
+   "input": {
+    "secret": "abcd",
+    "kind": null
+   },
+   "expected": "abcd"
+  },
+  {
+   "name": "3",
+   "input": {
+    "secret": "abcde",
+    "kind": null
+   },
+   "expected": "bcde"
+  },
+  {
+   "name": "4",
+   "input": {
+    "secret": "sk-live-abcdEF99",
+    "kind": "apikey"
+   },
+   "expected": "EF99"
+  },
+  {
+   "name": "5",
+   "input": {
+    "secret": "token-value\n\n",
+    "kind": null
+   },
+   "expected": "alue"
+  },
+  {
+   "name": "6",
+   "input": {
+    "secret": "  padded-key  ",
+    "kind": null
+   },
+   "expected": "-key"
+  },
+  {
+   "name": "7",
+   "input": {
+    "secret": "tail 　﻿",
+    "kind": null
+   },
+   "expected": "tail"
+  },
+  {
+   "name": "8",
+   "input": {
+    "secret": "tail",
+    "kind": null
+   },
+   "expected": "ail"
+  },
+  {
+   "name": "9",
+   "input": {
+    "secret": "ab😀cd",
+    "kind": null
+   },
+   "expected": "😀cd"
+  },
+  {
+   "name": "10",
+   "input": {
+    "secret": "😀😀",
+    "kind": null
+   },
+   "expected": "😀😀"
+  },
+  {
+   "name": "11",
+   "input": {
+    "secret": "中文中文中",
+    "kind": null
+   },
+   "expected": "文中文中"
+  },
+  {
+   "name": "12",
+   "input": {
+    "secret": "-----BEGIN PRIVATE KEY-----\nMIIBVAIBADANBg==\n-----END PRIVATE KEY-----\n",
+    "kind": "pem"
+   },
+   "expected": "Bg=="
+  },
+  {
+   "name": "13",
+   "input": {
+    "secret": "-----BEGIN A-----\n-----END A-----",
+    "kind": "pem"
+   },
+   "expected": "----"
+  },
+  {
+   "name": "14",
+   "input": {
+    "secret": "no armor body",
+    "kind": "pem"
+   },
+   "expected": "body"
+  },
+  {
+   "name": "15",
+   "input": {
+    "secret": "-----BEGIN PRIVATE KEY-----\nMIIBVAIBADANBg==\n-----END PRIVATE KEY-----\n",
+    "kind": "jwt"
+   },
+   "expected": "----"
+  },
+  {
+   "name": "16",
+   "input": {
+    "secret": "----- unterminated armor xy",
+    "kind": "pem"
+   },
+   "expected": "orxy"
+  },
+  {
+   "name": "17",
+   "input": {
+    "secret": "   ",
+    "kind": null
+   },
+   "expected": ""
+  }
+ ],
+ "is_valid_ref": [
+  {
+   "name": "0",
+   "input": "cred_jwt_abc-123",
+   "expected": true
+  },
+  {
+   "name": "1",
+   "input": "../escape",
+   "expected": false
+  },
+  {
+   "name": "2",
+   "input": "a/b",
+   "expected": false
+  },
+  {
+   "name": "3",
+   "input": "has space",
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": "",
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": "A",
+   "expected": true
+  },
+  {
+   "name": "6",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": true
+  },
+  {
+   "name": "7",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": "dot.bin",
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": "line\n",
+   "expected": false
+  },
+  {
+   "name": "10",
+   "input": "é",
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": "_-_",
+   "expected": true
+  },
+  {
+   "name": "12",
+   "input": "a\u0000b",
+   "expected": false
+  }
+ ],
+ "rotation_status": [
+  {
+   "name": "0",
+   "input": {
+    "times": {},
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "times": {
+     "rotatedAt": 5184000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 40,
+    "overdue": true,
+    "dueInDays": -10,
+    "expired": false
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "times": {
+     "rotatedAt": 8208000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 5,
+    "overdue": false,
+    "dueInDays": 25,
+    "expired": false
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "times": {
+     "rotatedAt": 8553600000,
+     "expiresAt": 7776000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 1,
+    "overdue": false,
+    "expired": true,
+    "expiresInDays": -10
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "times": {
+     "createdAt": 8467200000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 2,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "times": {
+     "rotatedAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 0,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "times": {
+     "rotatedAt": 8640000001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": -1,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "times": {
+     "rotatedAt": 8639999999
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 0,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "times": {
+     "expiresAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": true,
+    "expiresInDays": 0
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "times": {
+     "expiresAt": 8640000001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": false,
+    "expiresInDays": 1
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "times": {
+     "expiresAt": 8639999999
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": true,
+    "expiresInDays": 0
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "times": {
+     "expiresAt": 9244800000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": false,
+    "expiresInDays": 7
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "times": {
+     "expiresAt": 9244800001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": false,
+    "expiresInDays": 8
+   }
+  },
+  {
+   "name": "13",
+   "input": {
+    "times": {
+     "rotatedAt": 6048000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 30,
+    "overdue": true,
+    "dueInDays": 0,
+    "expired": false
+   }
+  },
+  {
+   "name": "14",
+   "input": {
+    "times": {
+     "rotatedAt": 6652800000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 23,
+    "overdue": false,
+    "dueInDays": 7,
+    "expired": false
+   }
+  },
+  {
+   "name": "15",
+   "input": {
+    "times": {
+     "rotatedAt": 1,
+     "rotationIntervalDays": 0
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 99,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "16",
+   "input": {
+    "times": {
+     "rotatedAt": 1,
+     "rotationIntervalDays": -5
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 99,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "17",
+   "input": {
+    "times": {
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "18",
+   "input": {
+    "times": {
+     "rotatedAt": 8596800000,
+     "rotationIntervalDays": 0.5
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 0,
+    "overdue": true,
+    "dueInDays": 0,
+    "expired": false
+   }
+  },
+  {
+   "name": "19",
+   "input": {
+    "times": {
+     "rotatedAt": 8899200000,
+     "createdAt": 1
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": -3,
+    "overdue": false,
+    "expired": false
+   }
+  },
+  {
+   "name": "20",
+   "input": {
+    "times": {
+     "rotatedAt": 0,
+     "createdAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "ageDays": 100,
+    "overdue": false,
+    "expired": false
+   }
+  }
+ ],
+ "rotation_label": [
+  {
+   "name": "0",
+   "input": {
+    "times": {},
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "times": {
+     "rotatedAt": 5184000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotation due",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "times": {
+     "rotatedAt": 8208000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 5d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "times": {
+     "rotatedAt": 8553600000,
+     "expiresAt": 7776000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "expired",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "times": {
+     "createdAt": 8467200000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 2d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "times": {
+     "rotatedAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 0d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "times": {
+     "rotatedAt": 8640000001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated -1d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "times": {
+     "rotatedAt": 8639999999
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 0d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "times": {
+     "expiresAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "expired",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "times": {
+     "expiresAt": 8640000001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "expires in 1d",
+    "tone": "warn"
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "times": {
+     "expiresAt": 8639999999
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "expired",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "times": {
+     "expiresAt": 9244800000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "expires in 7d",
+    "tone": "warn"
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "times": {
+     "expiresAt": 9244800001
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "13",
+   "input": {
+    "times": {
+     "rotatedAt": 6048000000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotation due",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "14",
+   "input": {
+    "times": {
+     "rotatedAt": 6652800000,
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotate in 7d",
+    "tone": "warn"
+   }
+  },
+  {
+   "name": "15",
+   "input": {
+    "times": {
+     "rotatedAt": 1,
+     "rotationIntervalDays": 0
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 99d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "16",
+   "input": {
+    "times": {
+     "rotatedAt": 1,
+     "rotationIntervalDays": -5
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 99d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "17",
+   "input": {
+    "times": {
+     "rotationIntervalDays": 30
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "18",
+   "input": {
+    "times": {
+     "rotatedAt": 8596800000,
+     "rotationIntervalDays": 0.5
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotation due",
+    "tone": "danger"
+   }
+  },
+  {
+   "name": "19",
+   "input": {
+    "times": {
+     "rotatedAt": 8899200000,
+     "createdAt": 1
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated -3d ago",
+    "tone": "ok"
+   }
+  },
+  {
+   "name": "20",
+   "input": {
+    "times": {
+     "rotatedAt": 0,
+     "createdAt": 8640000000
+    },
+    "now": 8640000000
+   },
+   "expected": {
+    "text": "rotated 100d ago",
+    "tone": "ok"
+   }
+  }
+ ],
+ "store_credential": [
+  {
+   "name": "0",
+   "input": {
+    "ref": "r1",
+    "kind": "jwt",
+    "secret": "fake-secret"
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r1\",\"kind\":\"jwt\",\"last4\":\"cret\"}"
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "ref": "r2",
+    "kind": "oauth",
+    "secret": "fake-secret",
+    "label": "prod",
+    "createdAt": 1000
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r2\",\"kind\":\"oauth\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"cret\",\"label\":\"prod\"}"
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "ref": "r3",
+    "kind": "saml",
+    "secret": "fake",
+    "label": ""
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r3\",\"kind\":\"saml\",\"last4\":\"fake\"}"
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "ref": "r4",
+    "kind": "pem",
+    "secret": "-----BEGIN K-----\nQUJD\n-----END K-----",
+    "createdAt": 0
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r4\",\"kind\":\"pem\",\"createdAt\":0,\"rotatedAt\":0,\"last4\":\"QUJD\"}"
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "ref": "r5",
+    "kind": "apikey",
+    "secret": "fake-secret",
+    "expiresAt": 5,
+    "rotationIntervalDays": 30,
+    "createdAt": 2
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r5\",\"kind\":\"apikey\",\"createdAt\":2,\"rotatedAt\":2,\"last4\":\"cret\",\"expiresAt\":5,\"rotationIntervalDays\":30}"
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "ref": "r6",
+    "kind": "basic",
+    "secret": "user:fake",
+    "expiresAt": 0
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r6\",\"kind\":\"basic\",\"last4\":\"fake\",\"expiresAt\":0}"
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "ref": "r7",
+    "kind": "jwt",
+    "secret": "fake",
+    "label": "quote \" back \\ tab \t nl \n del  ls   emoji 😀"
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r7\",\"kind\":\"jwt\",\"last4\":\"fake\",\"label\":\"quote \\\" back \\\\ tab \\t nl \\n del  ls   emoji 😀\"}"
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "ref": "r8",
+    "kind": "jwt",
+    "secret": "fake",
+    "rotationIntervalDays": 0
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r8\",\"kind\":\"jwt\",\"last4\":\"fake\",\"rotationIntervalDays\":0}"
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "ref": "r9",
+    "kind": "jwt",
+    "secret": "fake",
+    "rotationIntervalDays": 1.5
+   },
+   "expected": {
+    "meta": "{\"ref\":\"r9\",\"kind\":\"jwt\",\"last4\":\"fake\",\"rotationIntervalDays\":1.5}"
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "ref": "../x",
+    "kind": "jwt",
+    "secret": "fake"
+   },
+   "expected": {
+    "error": "invalid-ref"
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "ref": "ok",
+    "kind": "jwt",
+    "secret": ""
+   },
+   "expected": {
+    "error": "empty-secret"
+   }
+  }
+ ],
+ "rotate_credential": [
+  {
+   "name": "0",
+   "input": {
+    "prev": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"AAAA\",\"label\":\"prod\",\"rotationIntervalDays\":30}",
+    "secret": "new-BBBB",
+    "rotatedAt": 5000
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":5000,\"last4\":\"BBBB\",\"label\":\"prod\",\"rotationIntervalDays\":30}"
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "prev": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"AAAA\",\"label\":\"prod\",\"rotationIntervalDays\":30}",
+    "secret": "new-BBBB"
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"last4\":\"BBBB\",\"label\":\"prod\",\"rotationIntervalDays\":30}"
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "prev": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"AAAA\",\"label\":\"prod\",\"rotationIntervalDays\":30}",
+    "secret": "new-BBBB",
+    "expiresAt": 9
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"last4\":\"BBBB\",\"label\":\"prod\",\"rotationIntervalDays\":30,\"expiresAt\":9}"
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "prev": "{\"ref\":\"other\",\"kind\":\"pem\",\"extra\":{\"a\":[1,2.5,null,true]},\"last4\":\"x\"}",
+    "secret": "-----BEGIN K-----\nQUJD\n-----END K-----",
+    "rotatedAt": 1
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"kind\":\"pem\",\"extra\":{\"a\":[1,2.5,null,true]},\"last4\":\"QUJD\",\"rotatedAt\":1}"
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "prev": "{\"ref\":\"k1\",\"kind\":\"nope\",\"last4\":\"AAAA\",\"zzz\":1}",
+    "secret": "new-CCCC",
+    "rotatedAt": 2
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"kind\":\"nope\",\"last4\":\"CCCC\",\"zzz\":1,\"rotatedAt\":2}"
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "prev": "{}",
+    "secret": "new-DDDD",
+    "rotatedAt": 3,
+    "expiresAt": 4
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"last4\":\"DDDD\",\"rotatedAt\":3,\"expiresAt\":4}"
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "prev": " { \"ref\" : \"k1\" , \"n\" : 1.0 , \"e\" : 1e3 } ",
+    "secret": "new-EEEE",
+    "rotatedAt": 4
+   },
+   "expected": {
+    "meta": "{\"ref\":\"k1\",\"n\":1,\"e\":1000,\"last4\":\"EEEE\",\"rotatedAt\":4}"
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "prev": "{\"b\":1,\"a\":2,\"b\":3}",
+    "secret": "new-FFFF",
+    "rotatedAt": 5
+   },
+   "expected": {
+    "meta": "{\"b\":3,\"a\":2,\"ref\":\"k1\",\"last4\":\"FFFF\",\"rotatedAt\":5}"
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "prev": "{\"label\":\"\\ud800 lone\",\"ref\":\"k1\"}",
+    "secret": "new-GGGG",
+    "rotatedAt": 6
+   },
+   "expected": {
+    "meta": "{\"label\":\"� lone\",\"ref\":\"k1\",\"last4\":\"GGGG\",\"rotatedAt\":6}"
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "prev": "{\"10\":1,\"2\":2,\"ref\":\"k1\"}",
+    "secret": "new-HHHH",
+    "rotatedAt": 7
+   },
+   "expected": {
+    "meta": "{\"2\":2,\"10\":1,\"ref\":\"k1\",\"last4\":\"HHHH\",\"rotatedAt\":7}"
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "prev": "not json",
+    "secret": "new-IIII",
+    "rotatedAt": 8
+   },
+   "expected": {
+    "result": null
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "prev": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"AAAA\",\"label\":\"prod\",\"rotationIntervalDays\":30}",
+    "secret": "",
+    "rotatedAt": 9
+   },
+   "expected": {
+    "error": "empty-secret"
+   }
+  }
+ ],
+ "list_credentials": [
+  {
+   "name": "0",
+   "input": {},
+   "expected": []
+  },
+  {
+   "name": "1",
+   "input": {
+    "a.meta.json": "{\"ref\":\"k1\",\"kind\":\"jwt\",\"createdAt\":1000,\"rotatedAt\":1000,\"last4\":\"AAAA\",\"label\":\"prod\",\"rotationIntervalDays\":30}"
+   },
+   "expected": [
+    {
+     "ref": "k1",
+     "kind": "jwt",
+     "label": "prod",
+     "last4": "AAAA",
+     "createdAt": 1000,
+     "rotatedAt": 1000,
+     "rotationIntervalDays": 30
+    }
+   ]
+  },
+  {
+   "name": "2",
+   "input": {
+    "a.meta.json": "not json"
+   },
+   "expected": []
+  },
+  {
+   "name": "3",
+   "input": {
+    "a.meta.json": "{\"ref\":5}"
+   },
+   "expected": []
+  },
+  {
+   "name": "4",
+   "input": {
+    "a.meta.json": "null"
+   },
+   "expected": []
+  },
+  {
+   "name": "5",
+   "input": {
+    "a.meta.json": "[1]"
+   },
+   "expected": []
+  },
+  {
+   "name": "6",
+   "input": {
+    "a.meta.json": "{\"ref\":\"a\",\"kind\":\"pem\",\"extra\":1}"
+   },
+   "expected": [
+    {
+     "ref": "a",
+     "kind": "pem"
+    }
+   ]
+  },
+  {
+   "name": "7",
+   "input": {
+    "a.bin": "x",
+    "a.meta.json": "{\"ref\":\"a\",\"kind\":\"jwt\"}",
+    "b.meta.json": "{\"ref\":\"b\",\"kind\":\"basic\",\"label\":\"L\"}"
+   },
+   "expected": [
+    {
+     "ref": "a",
+     "kind": "jwt"
+    },
+    {
+     "ref": "b",
+     "kind": "basic",
+     "label": "L"
+    }
+   ]
+  },
+  {
+   "name": "8",
+   "input": {
+    "bad name.meta.json": "{\"ref\":\"a\",\"kind\":\"jwt\"}"
+   },
+   "expected": []
+  },
+  {
+   "name": "9",
+   "input": {
+    ".meta.json": "{\"ref\":\"a\",\"kind\":\"jwt\"}"
+   },
+   "expected": []
+  },
+  {
+   "name": "10",
+   "input": {
+    "a.meta.json": "{\"ref\":\"../zzz\",\"kind\":\"jwt\"}"
+   },
+   "expected": [
+    {
+     "ref": "../zzz",
+     "kind": "jwt"
+    }
+   ]
+  },
+  {
+   "name": "11",
+   "input": {
+    "a.meta.json": "{\"ref\":\"a\",\"kind\":\"jwt\",\"last4\":\"\\udc00\"}"
+   },
+   "expected": [
+    {
+     "ref": "a",
+     "kind": "jwt",
+     "last4": "�"
+    }
+   ]
+  }
  ]
 }

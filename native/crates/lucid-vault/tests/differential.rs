@@ -7,6 +7,11 @@
 //! Not differentially checkable (side effects or clock, covered by the ported tests instead):
 //! `OauthFailures::record/clear/get` (module-level `Map`, `Date.now`) and `RENEW_TIMEOUT_MS` (`AbortSignal`).
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+
+use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::{
     device_code, market_token, oauth_failure, oscrypt_seed, secret_intake_view, vault_hint,
 };
@@ -331,5 +336,185 @@ fn diff_renew_record() {
             }
         };
         json!({"result": result, "request": calls.first().cloned().unwrap_or(Value::Null), "calls": calls.len()})
+    });
+}
+
+// ---- cred_vault ----
+
+struct Identity;
+impl cred_vault::SafeStorage for Identity {
+    fn is_encryption_available(&self) -> bool {
+        true
+    }
+    fn encrypt_string(&self, p: &str) -> Result<Vec<u8>, cred_vault::SafeStorageError> {
+        Ok(p.as_bytes().to_vec())
+    }
+    fn decrypt_string(&self, e: &[u8]) -> Result<String, cred_vault::SafeStorageError> {
+        Ok(String::from_utf8_lossy(e).into_owned())
+    }
+}
+
+#[derive(Default)]
+struct MemIo(RefCell<BTreeMap<String, Vec<u8>>>);
+impl VaultIo for MemIo {
+    fn ensure_dir(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn write_file(&self, p: &str, d: &[u8]) -> io::Result<()> {
+        self.0.borrow_mut().insert(p.into(), d.to_vec());
+        Ok(())
+    }
+    fn read_file(&self, p: &str) -> io::Result<Vec<u8>> {
+        let found = self.0.borrow().get(p).cloned();
+        found.ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+    fn remove(&self, p: &str) -> io::Result<()> {
+        self.0.borrow_mut().remove(p);
+        Ok(())
+    }
+    fn list(&self, dir: &str) -> Vec<String> {
+        let prefix = format!("{dir}/");
+        let files = self.0.borrow();
+        files
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+            .collect()
+    }
+}
+
+fn kind(v: &Value) -> Option<AuthKind> {
+    v.as_str().map(|k| k.parse().expect("known kind"))
+}
+
+/// A number the way `JSON.stringify` writes it: integers without `.0`.
+fn num(n: f64) -> Value {
+    if n.fract() == 0.0 && n.abs() < 9e15 {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "checked integral and small"
+        )]
+        let i = n as i64;
+        json!(i)
+    } else {
+        json!(n)
+    }
+}
+
+/// The object without the `None` entries, like `JSON.stringify` drops `undefined`.
+fn object(fields: Vec<(&str, Option<Value>)>) -> Value {
+    Value::Object(
+        fields
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.to_owned(), v?)))
+            .collect(),
+    )
+}
+
+fn status(i: &Value) -> cred_vault::RotationStatus {
+    let t = &i["times"];
+    cred_vault::rotation_status(
+        &cred_vault::RotationTimes {
+            rotated_at: t["rotatedAt"].as_f64(),
+            created_at: t["createdAt"].as_f64(),
+            expires_at: t["expiresAt"].as_f64(),
+            rotation_interval_days: t["rotationIntervalDays"].as_f64(),
+        },
+        i["now"].as_f64().expect("now"),
+    )
+}
+
+#[test]
+fn diff_derive_last4() {
+    check("derive_last4", |i| {
+        json!(cred_vault::derive_last4(s(&i["secret"]), kind(&i["kind"])))
+    });
+}
+
+#[test]
+fn diff_is_valid_ref() {
+    check("is_valid_ref", |i| json!(cred_vault::is_valid_ref(s(i))));
+}
+
+#[test]
+fn diff_rotation_status() {
+    check("rotation_status", |i| {
+        let r = status(i);
+        object(vec![
+            ("ageDays", r.age_days.map(num)),
+            ("overdue", Some(json!(r.overdue))),
+            ("dueInDays", r.due_in_days.map(num)),
+            ("expired", Some(json!(r.expired))),
+            ("expiresInDays", r.expires_in_days.map(num)),
+        ])
+    });
+}
+
+#[test]
+fn diff_rotation_label() {
+    check("rotation_label", |i| {
+        let l = cred_vault::rotation_label(&status(i));
+        json!({"text": l.text, "tone": l.tone.as_str()})
+    });
+}
+
+#[test]
+fn diff_store_credential() {
+    check("store_credential", |i| {
+        let io = MemIo::default();
+        let reference = s(&i["ref"]);
+        let input = cred_vault::StoreCredentialInput {
+            reference: Some(reference),
+            label: i["label"].as_str(),
+            created_at: i["createdAt"].as_f64(),
+            expires_at: i["expiresAt"].as_f64(),
+            rotation_interval_days: i["rotationIntervalDays"].as_f64(),
+            ..cred_vault::StoreCredentialInput::new(
+                kind(&i["kind"]).expect("kind"),
+                s(&i["secret"]),
+            )
+        };
+        if let Err(e) = cred_vault::store_credential(&Identity, &io, "/v", &input) {
+            return json!({"error": e.to_string()});
+        }
+        let bytes = io
+            .read_file(&format!("/v/{reference}.meta.json"))
+            .expect("meta");
+        json!({"meta": String::from_utf8(bytes).expect("utf-8")})
+    });
+}
+
+#[test]
+fn diff_rotate_credential() {
+    check("rotate_credential", |i| {
+        let io = MemIo::default();
+        io.write_file("/v/k1.meta.json", s(&i["prev"]).as_bytes())
+            .expect("seed");
+        let input = cred_vault::RotateCredentialInput {
+            rotated_at: i["rotatedAt"].as_f64(),
+            expires_at: i["expiresAt"].as_f64(),
+            ..cred_vault::RotateCredentialInput::new("k1", s(&i["secret"]))
+        };
+        match cred_vault::rotate_credential(&Identity, &io, "/v", &input) {
+            Err(e) => json!({"error": e.to_string()}),
+            Ok(None) => json!({"result": null}),
+            Ok(Some(_)) => {
+                let bytes = io.read_file("/v/k1.meta.json").expect("meta");
+                json!({"meta": String::from_utf8(bytes).expect("utf-8")})
+            }
+        }
+    });
+}
+
+#[test]
+fn diff_list_credentials() {
+    check("list_credentials", |i| {
+        let io = MemIo::default();
+        for (name, text) in i.as_object().expect("files") {
+            io.write_file(&format!("/v/{name}"), s(text).as_bytes())
+                .expect("seed");
+        }
+        let list = cred_vault::list_credentials(&io, "/v");
+        Value::Array(list.iter().map(cred_vault::CredMeta::to_json).collect())
     });
 }

@@ -5,7 +5,9 @@
 //!
 //! Each module mirrors one `desktop/*.ts` file.
 
+pub mod cred_vault;
 pub mod device_code;
+mod js;
 pub mod market_token;
 pub mod oauth_failure;
 pub mod oscrypt_seed;
