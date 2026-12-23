@@ -304,6 +304,7 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
     `- Recorded engine: ${prev.engine ? `pid ${prev.engine.pid}, started ${new Date(prev.engine.startedAt).toISOString()}, ${prev.engine.exe}` : "none"}`,
   ];
   let processes: IncidentProcess[] = [];
+  let listFailed = false;
   if (prev.engine) {
     try {
       const plan = planLeftovers(await listProcesses(process.platform), prev.engine, { selfPid: process.pid, platform: process.platform });
@@ -313,7 +314,7 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
       if (unproven.length) {
         processes = unproven.map((u) => ({ pid: u.pid, name: u.name, role: u.role, startedAt: isoOrUndefined(u.startedAt), action: "left-running" as const }));
         for (const u of unproven) lines.push(`- left running: pid ${u.pid} ${u.name}, started ${u.startedAt === null ? "at an unknown time" : new Date(u.startedAt).toISOString()}; ${u.why}`);
-        events.push({ at: Date.now(), what: `${unproven.length} process(es) name the previous engine's process id as their parent but could not be proven to be ${BUILD.productName}'s, so they were left running.` });
+        events.push({ at: Date.now(), what: `${unproven.length} process(es) could not be proven to be ${BUILD.productName}'s (they name a gone engine's process id as parent, or started after the process list was read), so they were left running.` });
       }
       if (plan.targets.length) {
         const fate = await stopProcesses(plan.targets);
@@ -327,6 +328,7 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
       }
     } catch (e) {
       lines.push(`- The process list could not be read (${e instanceof Error ? e.message : String(e)}); nothing was stopped.`);
+      listFailed = true;
       events.push({ at: Date.now(), what: "The process list could not be read, so nothing was stopped." });
     }
   } else {
@@ -341,7 +343,7 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
     : "";
   const summary = stoppedAny
     ? `${BUILD.productName} did not shut down cleanly last time and left processes running. They were identified from the run ledger and stopped before the new engine started.${leftNote} The window will try to resume the previous chat session.`
-    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). ${leftRunning ? "Nothing was stopped." : "No leftover process that could be linked to the previous run needed stopping; processes that could not be linked to it are not listed."}${leftNote} The window will try to resume the previous chat session.`;
+    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). ${listFailed ? "The process list could not be read, so nothing was checked or stopped." : leftRunning ? "Nothing was stopped." : "No leftover process that could be linked to the previous run needed stopping; processes that could not be linked to it are not listed."}${leftNote} The window will try to resume the previous chat session.`;
   // Incidents live in userData, which the engine gets as LUCID_DATA_ROOT: never in ~/.omp, which the
   // contained agent may write (incident_store.ts).
   const meta = recordIncident({

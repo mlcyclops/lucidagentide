@@ -77,8 +77,9 @@ export interface LeftoverPlan {
   engineVerdict: EngineVerdict;
   /** Roots first, then descendants in walk order. */
   targets: LeftoverTarget[];
-  /** Processes that name the recorded engine pid as parent while the engine is not alive as ours. Left
-   *  running and reported. Absent when there is no engine record. */
+  /** Processes left running and reported, each with its reason in `why`: ones that name the recorded
+   *  engine pid as parent while the engine is not alive as ours, and descendants that started after the
+   *  listing. Absent when there is no engine record. */
   unproven?: LeftoverTarget[];
 }
 
