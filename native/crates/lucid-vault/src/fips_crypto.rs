@@ -128,6 +128,20 @@ pub struct Sealed {
 
 type Outcome<T> = Result<T, CryptoError>;
 
+/// What a status of `CCCryptorGCMOneshotDecrypt` says. Kept here so that every platform tests it.
+#[cfg(any(target_os = "macos", test))]
+fn cc_decrypted(status: std::ffi::c_int) -> Outcome<()> {
+    match status {
+        0 => Ok(()),
+        // A tag that does not verify: `kCCUnspecifiedError` carries corecrypto's integrity failure, and
+        // `kCCDecodeError` is documented for data that does not decrypt.
+        -4308 | -4304 => Err(CryptoError::Auth),
+        other => Err(CryptoError::Module(format!(
+            "CCCryptorGCMOneshotDecrypt failed (status {other})"
+        ))),
+    }
+}
+
 /// One implementation. [`FipsCrypto`] checks lengths before calling it.
 trait Module: Send + Sync {
     fn module(&self) -> CryptoModule;
@@ -888,5 +902,19 @@ mod tests {
             required.sha256(b"abc"),
             Err(CryptoError::FipsRequired(_))
         ));
+    }
+
+    #[test]
+    fn only_the_statuses_commoncrypto_gives_for_a_wrong_tag_say_so() {
+        assert_eq!(cc_decrypted(0), Ok(()));
+        // kCCUnspecifiedError and kCCDecodeError.
+        for status in [-4308, -4304] {
+            assert_eq!(cc_decrypted(status), Err(CryptoError::Auth));
+        }
+        // kCCParamError, kCCMemoryFailure, kCCUnimplemented, kCCRNGFailure.
+        for status in [-4300, -4302, -4305, -4307] {
+            let e = cc_decrypted(status);
+            assert!(matches!(e, Err(CryptoError::Module(_))), "{status}: {e:?}");
+        }
     }
 }

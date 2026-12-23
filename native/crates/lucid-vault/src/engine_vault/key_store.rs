@@ -8,6 +8,7 @@
 //! TypeScript: a Keychain item is bound to the program that made it, so another client would make macOS ask
 //! the user.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
@@ -129,15 +130,8 @@ pub(super) fn system_store(dir: &Path, account: &str) -> Option<Box<dyn OsKeySto
         }
         if cfg!(target_os = "linux") {
             let host = crate::secret_fallback::HostEnv::current();
-            let program = lucid_base::exe_path::program_path(
-                "secret-tool",
-                &host.env,
-                "linux",
-                lucid_base::exe_path::is_executable,
-            );
-            // Not installed: a relative name that is never run, reported as unavailable.
-            let program = program.map_or_else(PathBuf::new, PathBuf::from);
-            return Some(Box::new(LibsecretStore::new(program, account.to_owned())));
+            let path = lucid_base::exe_path::env_value(&host.env, "PATH").unwrap_or_default();
+            return Some(Box::new(LibsecretStore::on_path(path, account.to_owned())));
         }
         None
     }
@@ -314,10 +308,24 @@ impl OsKeyStore for KeychainStore {
 
 // ---- Linux ----
 
+/// Where `path` has `secret-tool`; empty, which is never run, when it has none.
+fn secret_tool_on(path: &str) -> PathBuf {
+    let env = HashMap::from([("PATH".to_owned(), path.to_owned())]);
+    let found = lucid_base::exe_path::program_path(
+        "secret-tool",
+        &env,
+        "linux",
+        lucid_base::exe_path::is_executable,
+    );
+    found.map_or_else(PathBuf::new, PathBuf::from)
+}
+
 /// The Secret Service through `secret-tool`.
 #[derive(Debug)]
 pub struct LibsecretStore {
     program: PathBuf,
+    /// A `PATH` value to find `secret-tool` on at each call, in place of `program`.
+    search: Option<String>,
     account: String,
     timeout: Duration,
 }
@@ -327,15 +335,27 @@ impl LibsecretStore {
     pub fn new(program: PathBuf, account: String) -> Self {
         LibsecretStore {
             program,
+            search: None,
             account,
             timeout: TIMEOUT,
+        }
+    }
+
+    /// `secret-tool` from the folders of `path`, a `PATH` value: one installed later is found.
+    #[cfg_attr(windows, expect(dead_code, reason = "Windows uses DPAPI"))]
+    fn on_path(path: &str, account: String) -> Self {
+        LibsecretStore {
+            search: Some(path.to_owned()),
+            ..LibsecretStore::new(PathBuf::new(), account)
         }
     }
 
     fn run(&self, command: &[&str], input: &[u8]) -> Result<Output, String> {
         let record = ["service", LIBSECRET_SERVICE, "account", &self.account];
         let args: Vec<&str> = command.iter().copied().chain(record).collect();
-        run(&self.program, &args, input, self.timeout)
+        let found = self.search.as_deref().map(secret_tool_on);
+        let program = found.as_deref().unwrap_or(&self.program);
+        run(program, &args, input, self.timeout)
     }
 }
 
@@ -540,5 +560,23 @@ mod tests {
     fn a_program_without_an_absolute_path_is_not_run() {
         let r = run(Path::new("sh"), &["-c", "exit 0"], b"", TIMEOUT);
         assert_eq!(r.err().as_deref(), Some("not installed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_tool_installed_later_is_found() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucid-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let store = LibsecretStore::on_path(dir.to_str().expect("path"), "account".to_owned());
+        assert!(matches!(store.read(), Err(MasterMiss::Unavailable(_))));
+        // It knows no item: the lookup says nothing, the search lists nothing.
+        let tool = dir.join("secret-tool");
+        let script = "#!/bin/sh\n[ \"$1\" = lookup ] && exit 1\nexit 0\n";
+        std::fs::write(&tool, script).expect("tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert!(matches!(store.read(), Err(MasterMiss::Absent)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1097,11 +1097,17 @@ impl market_auth_store::MarketVault for MemVault {
     fn get(&self, reference: &str) -> io::Result<Option<String>> {
         Ok(self.0.borrow().get(reference).cloned())
     }
-    fn put(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
+    fn put_readable(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
+        self.put(write).map(drop)
+    }
+    fn put(
+        &self,
+        write: &market_auth_store::VaultWrite<'_>,
+    ) -> io::Result<Option<std::path::PathBuf>> {
         self.0
             .borrow_mut()
             .insert(write.reference.into(), write.value.into());
-        Ok(())
+        Ok(None)
     }
     fn delete(&self, reference: &str) -> io::Result<()> {
         self.0.borrow_mut().remove(reference);

@@ -760,7 +760,14 @@ fn char_engine_vault_metadata_that_would_not_read_back_takes_the_default() {
 fn char_engine_vault_debug_prints_no_secret() {
     let s = Scratch::new("vault");
     let v = vault(&s.vault(), FakeStore::with(&VaultKey::from([0xAB; 32])));
-    let change = delta(&MAP, &[]);
+    // No digits: the output also holds a time and the process id.
+    let change = delta(
+        &[
+            ("key:OPENAI_API_KEY", "ROUNDTRIP-first-tail"),
+            ("mcp:docs", "ROUNDTRIP-second-tail"),
+        ],
+        &[],
+    );
     let shown = format!("{change:?}");
     let written = v.update(change).unwrap();
     let shown = format!(
@@ -769,7 +776,8 @@ fn char_engine_vault_debug_prints_no_secret() {
         VaultKey::from([0xAB; 32]),
         Secret::from("ROUNDTRIP"),
     );
-    for secret in ["ROUNDTRIP", "1234", "5678", "171"] {
+    // `171, 171` is the key as bytes; `tail` is what `last4` would show.
+    for secret in ["ROUNDTRIP", "tail", "171, 171"] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
 }
@@ -908,5 +916,148 @@ esac"#;
         assert_eq!(values(&v.read().entries), MAP);
         let custody = VaultCustody::Backend(VaultBackendKind::Libsecret);
         status(custody, VaultState::Ok, &v);
+    }
+}
+
+// ---- a write that stores nothing moves nothing ----
+
+/// A vault whose file was sealed under another key than `keys` holds.
+fn sealed_elsewhere(s: &Scratch) -> (EngineVault, Vec<u8>) {
+    put(
+        &vault(&s.vault(), FakeStore::with(&random_key())),
+        &[("key:OLD", "old")],
+    );
+    let before = fs::read(secrets(&s.vault())).unwrap();
+    (vault(&s.vault(), FakeStore::with(&random_key())), before)
+}
+
+fn assert_in_place(s: &Scratch, before: &[u8], v: &EngineVault) {
+    assert_eq!(names(&s.vault()), [SECRETS_FILE], "nothing set aside");
+    assert_eq!(
+        fs::read(secrets(&s.vault())).unwrap(),
+        before,
+        "the old file"
+    );
+    assert_eq!(v.status().state, VaultState::Unreadable, "still reported");
+}
+
+#[test]
+fn char_engine_vault_a_refused_change_leaves_an_unopenable_file_in_place() {
+    let s = Scratch::new("vault");
+    let (v, before) = sealed_elsewhere(&s);
+    let e = v.update(delta(&[("x", "")], &[])).expect_err("refused");
+    assert!(matches!(e, VaultError::EmptyValue(_)), "{e}");
+    assert_in_place(&s, &before, &v);
+}
+
+#[test]
+fn char_engine_vault_a_change_that_is_too_large_leaves_an_unopenable_file_in_place() {
+    let s = Scratch::new("vault");
+    let (v, before) = sealed_elsewhere(&s);
+    let big = "x".repeat(50 << 20);
+    let e = v.update(delta(&[("x", &big)], &[])).expect_err("refused");
+    assert!(matches!(e, VaultError::TooLarge), "{e}");
+    assert_in_place(&s, &before, &v);
+}
+
+#[test]
+fn char_engine_vault_a_change_that_stores_nothing_leaves_an_unopenable_file_in_place() {
+    let s = Scratch::new("vault");
+    let (v, before) = sealed_elsewhere(&s);
+    let written = v.update(delta(&[], &["key:OLD"])).expect("nothing to do");
+    assert_eq!(written.set_aside, None);
+    assert_in_place(&s, &before, &v);
+}
+
+#[test]
+fn char_engine_vault_a_refused_policy_leaves_a_cut_file_in_place() {
+    let s = Scratch::new("vault");
+    let policy = s.0.join("policy.json");
+    fs::write(&policy, r#"{"security":{"crypto":{"requireFips":true}}}"#).unwrap();
+    let strict = std::sync::Arc::new(FipsCrypto::without_native_module(FipsPolicy::new(
+        None,
+        Some(policy),
+        None,
+    )));
+    let store = FakeStore::with(&random_key());
+    let v = EngineVault::with_store(&s.vault(), strict, Some(Box::new(store)));
+    fs::create_dir_all(s.vault()).unwrap();
+    fs::write(secrets(&s.vault()), r#"{"v":2,"alg":"A2"#).unwrap();
+    let e = v.update(delta(&[("a", "b")], &[])).expect_err("refused");
+    assert!(matches!(e, VaultError::Crypto(_)), "{e}");
+    assert_eq!(names(&s.vault()), [SECRETS_FILE]);
+    assert_eq!(
+        fs::read_to_string(secrets(&s.vault())).unwrap(),
+        r#"{"v":2,"alg":"A2"#
+    );
+}
+
+#[test]
+fn char_engine_vault_a_field_that_is_not_base64_refuses_and_is_never_set_aside() {
+    let s = Scratch::new("vault");
+    let (dir, store) = (s.vault(), FakeStore::with(&random_key()));
+    let v = vault(&dir, store);
+    put(&v, &MAP);
+    let record: Value = serde_json::from_slice(&fs::read(secrets(&dir)).unwrap()).unwrap();
+    for field in ["iv", "tag", "ct"] {
+        let mut changed = record.clone();
+        let text = record[field].as_str().unwrap();
+        changed[field] = json!(format!("{}\n{}", &text[..4], &text[4..]));
+        fs::write(secrets(&dir), changed.to_string()).unwrap();
+        let e = v.update(delta(&[("a", "b")], &[])).expect_err(field);
+        assert!(matches!(e, VaultError::NotUnderstood(_)), "{field}: {e}");
+        assert_eq!(names(&dir), [SECRETS_FILE]);
+        assert_eq!(
+            fs::read_to_string(secrets(&dir)).unwrap(),
+            changed.to_string()
+        );
+    }
+}
+
+// ---- a writer that lost its lock ----
+
+#[test]
+fn char_engine_vault_a_write_whose_lock_file_was_replaced_writes_nothing() {
+    let s = Scratch::new("vault");
+    let (dir, store) = (s.vault(), FakeStore::with(&random_key()));
+    let v = vault(&dir, store.clone());
+    put(&v, &[("a", "1")]);
+    let lock = dir.join("secrets.lock");
+
+    // Removed, and another writer stores something meanwhile.
+    let e = v
+        .mutate(|_| {
+            fs::remove_file(&lock).unwrap();
+            put(&vault(&dir, store.clone()), &[("theirs", "t")]);
+            delta(&[("ours", "o")], &[])
+        })
+        .expect_err("the lock was lost");
+    assert!(matches!(e, VaultError::Lock(_)), "{e}");
+    assert_eq!(values(&v.read().entries), [("a", "1"), ("theirs", "t")]);
+    assert_eq!(names(&dir), [SECRETS_FILE]);
+
+    // Held by someone else now: their lock stays.
+    let other = r#"{"pid":1,"token":"other","ts":0}"#;
+    let e = v
+        .mutate(|_| {
+            fs::write(&lock, other).unwrap();
+            delta(&[("ours", "o")], &[])
+        })
+        .expect_err("the lock was lost");
+    assert!(matches!(e, VaultError::Lock(_)), "{e}");
+    assert_eq!(values(&v.read().entries), [("a", "1"), ("theirs", "t")]);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), other);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_engine_vault_missing_folders_are_made_user_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let s = Scratch::new("vault");
+    let dir = s.0.join("a").join("b").join("vault");
+    put(&vault(&dir, FakeStore::default()), &[("a", "1")]);
+    for d in [s.0.join("a"), s.0.join("a").join("b"), dir] {
+        let mode = fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", d.display());
     }
 }

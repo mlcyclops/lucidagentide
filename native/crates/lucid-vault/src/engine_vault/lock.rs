@@ -46,16 +46,22 @@ impl Default for LockOptions {
 }
 
 /// A held lock. Dropping it removes the file while it still carries our token.
-struct Held<'a> {
+pub(super) struct Held<'a> {
     path: &'a Path,
     token: &'a str,
 }
 
+impl Held<'_> {
+    /// The lock file is there and carries our token.
+    pub(super) fn still_ours(&self) -> bool {
+        read_bounded(self.path, MAX_LOCK_BYTES)
+            .is_ok_and(|(raw, _)| String::from_utf8_lossy(&raw).contains(self.token))
+    }
+}
+
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        if read_bounded(self.path, MAX_LOCK_BYTES)
-            .is_ok_and(|(raw, _)| String::from_utf8_lossy(&raw).contains(self.token))
-        {
+        if self.still_ours() {
             // Failing leaves a lock whose owner will be gone: it goes stale.
             let _ = fs::remove_file(self.path);
         }
@@ -98,12 +104,9 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Removes the lock at `path` if it is still stale. Only the lock judged stale is ever deleted: it is first
-/// renamed to a name only we know and compared, and anything else is put back.
+/// Removes the lock at `path` if it is still stale.
 fn take_over(path: &Path, token: &str, stale: Duration) -> io::Result<()> {
-    // One Rust process at a time judges and removes, so none can move a lock another just made. The
-    // TypeScript does not take this one; for it the comparison below stands. A file system without such
-    // locks leaves only the comparison.
+    // Stricter than the original: processes of this engine take turns to judge and remove.
     let guard = create_or_open(&suffixed(path, ".takeover"))?;
     if matches!(guard.try_lock(), Err(TryLockError::WouldBlock)) {
         return Ok(());
@@ -112,9 +115,22 @@ fn take_over(path: &Path, token: &str, stale: Duration) -> io::Result<()> {
     if !owner.is_stale(stale) {
         return Ok(());
     }
+    remove_judged(path, &owner.raw, token, || {})
+}
+
+/// Removes the lock that was judged stale, whose bytes are `judged`, and no other: what is at `path` is
+/// first renamed to a name only we know and compared, and anything else is put back. `moved_away` runs
+/// between the two, where a test lets another writer in.
+fn remove_judged(
+    path: &Path,
+    judged: &[u8],
+    token: &str,
+    moved_away: impl FnOnce(),
+) -> io::Result<()> {
     let moved = suffixed(path, &format!(".stale-{token}"));
     fs::rename(path, &moved)?;
-    if read_bounded(&moved, MAX_LOCK_BYTES).is_ok_and(|(raw, _)| raw == owner.raw) {
+    moved_away();
+    if read_bounded(&moved, MAX_LOCK_BYTES).is_ok_and(|(raw, _)| raw == judged) {
         return fs::remove_file(&moved);
     }
     // Someone's fresh lock. A hard link never replaces a newer one that took the name meanwhile.
@@ -159,6 +175,15 @@ pub fn with_file_lock<T>(
     options: LockOptions,
     f: impl FnOnce() -> Result<T, VaultError>,
 ) -> Result<T, VaultError> {
+    with_held_lock(path, options, |_| f())
+}
+
+/// [`with_file_lock`] for an `f` that asks, before it writes, whether the lock is still its own.
+pub(super) fn with_held_lock<T>(
+    path: &Path,
+    options: LockOptions,
+    f: impl FnOnce(&Held<'_>) -> Result<T, VaultError>,
+) -> Result<T, VaultError> {
     let failed = |why: String| VaultError::Lock(format!("lock {}: {why}", path.display()));
     let mut random = [0u8; 12];
     getrandom::fill(&mut random).map_err(|e| failed(e.to_string()))?;
@@ -168,11 +193,11 @@ pub fn with_file_lock<T>(
     loop {
         match create(path, &token) {
             Ok(()) => {
-                let _held = Held {
+                let held = Held {
                     path,
                     token: &token,
                 };
-                return f();
+                return f(&held);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             // Windows refuses the create while a released lock is still pending delete.
@@ -204,5 +229,52 @@ pub fn with_file_lock<T>(
         }
         thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch directory holding a lock with `body`.
+    fn lock(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lucid-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("secrets.lock");
+        fs::write(&path, body).expect("lock");
+        (dir, path)
+    }
+
+    fn only_the_lock(dir: &Path, path: &Path, body: &str) {
+        assert_eq!(fs::read_to_string(path).expect("a lock"), body);
+        assert_eq!(fs::read_dir(dir).expect("dir").count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_lock_made_after_the_stale_one_was_read_is_put_back() {
+        // The one judged was `old`; `fresh` took its name before the rename.
+        let (dir, path) = lock("put-back", "fresh");
+        remove_judged(&path, b"old", "t", || {}).expect("put back");
+        only_the_lock(&dir, &path, "fresh");
+    }
+
+    #[test]
+    fn a_lock_is_not_put_back_over_a_newer_one() {
+        let (dir, path) = lock("name-taken", "fresh");
+        remove_judged(&path, b"old", "t", || {
+            fs::write(&path, "newer").expect("newer");
+        })
+        .expect("left");
+        only_the_lock(&dir, &path, "newer");
+    }
+
+    #[test]
+    fn the_lock_that_was_judged_is_removed() {
+        let (dir, path) = lock("judged", "old");
+        remove_judged(&path, b"old", "t", || {}).expect("removed");
+        assert_eq!(fs::read_dir(&dir).expect("dir").count(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

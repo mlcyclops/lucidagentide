@@ -278,11 +278,16 @@ impl Module for OpenSsl {
         // SAFETY: `tag` is `n` bytes; OpenSSL only reads it.
         let set =
             unsafe { (self.lib.EVP_CIPHER_CTX_ctrl)(ctx.raw, SET_TAG, n, tag.as_mut_ptr().cast()) };
-        if set != 1 || !self.finish(&ctx) {
-            wipe(&mut plain);
-            return Err(CryptoError::Auth);
-        }
-        Ok(plain)
+        // Only the final step compares the tag.
+        let failed = if set != 1 {
+            CryptoError::Module("EVP_CTRL_AEAD_SET_TAG failed".into())
+        } else if !self.finish(&ctx) {
+            CryptoError::Auth
+        } else {
+            return Ok(plain);
+        };
+        wipe(&mut plain);
+        Err(failed)
     }
 
     fn pbkdf2(&self, password: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) -> Outcome<()> {
@@ -368,6 +373,16 @@ mod tests {
         let Some(m) = binding() else { return };
         let failed: Vec<_> = known_answers(&m).into_iter().filter(|k| !k.ok).collect();
         assert_eq!(failed, []);
+    }
+
+    /// Only a tag that does not verify says anything about the data.
+    #[test]
+    fn a_tag_openssl_will_not_take_is_a_module_failure() {
+        let Some(m) = binding() else { return };
+        let sealed = m.gcm_encrypt(&[1; 32], &[2; 12], b"text", b"").unwrap();
+        let long = [sealed.tag.as_slice(), &[0]].concat();
+        let opened = m.gcm_decrypt(&[1; 32], &[2; 12], &sealed.ct, &long, b"");
+        assert!(matches!(opened, Err(CryptoError::Module(_))), "{opened:?}");
     }
 
     #[test]

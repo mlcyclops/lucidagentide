@@ -302,6 +302,22 @@ fn diff_engine_vault_two_engines_writing_at_once_lose_nothing() {
 }
 
 #[test]
+fn diff_engine_vault_a_write_whose_lock_is_gone_keeps_what_the_other_engine_stored() {
+    let s = Scratch::new("bun");
+    let v = open(&s);
+    v.update(delta(&[("a", "1")], &[])).expect("stored");
+    let e = v
+        .mutate(|_| {
+            fs::remove_file(s.vault().join("secrets.lock")).expect("our lock");
+            output(ts(&s, "update", &[r#"{"set":{"theirs":"t"},"del":[]}"#]));
+            delta(&[("ours", "o")], &[])
+        })
+        .expect_err("the lock was lost");
+    assert!(matches!(e, VaultError::Lock(_)), "{e}");
+    assert_eq!(values(&v.read().entries), [("a", "1"), ("theirs", "t")]);
+}
+
+#[test]
 fn ts_engine_vault_two_processes_creating_the_master_key_agree_on_one() {
     let s = Scratch::new("bun");
     fs::create_dir_all(s.vault()).unwrap();

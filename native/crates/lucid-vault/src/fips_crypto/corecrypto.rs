@@ -186,10 +186,9 @@ impl Module for Corecrypto {
                 tag.len(),
             )
         };
-        // The lengths were checked before, so what is left to fail is the tag.
-        if status != 0 {
+        if let Err(failed) = super::cc_decrypted(status) {
             wipe(&mut plain);
-            return Err(CryptoError::Auth);
+            return Err(failed);
         }
         plain.truncate(ct.len());
         Ok(plain)

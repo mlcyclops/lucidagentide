@@ -322,7 +322,8 @@ pub struct Restored {
 /// Restores a backup into a vault, the newer entry of each ref winning.
 ///
 /// # Errors
-/// [`VaultBackupError`]: nothing was written.
+/// [`VaultBackupError`]: nothing was written, except as said at
+/// [`EngineVault::mutate`](crate::engine_vault::EngineVault::mutate).
 pub fn restore_vault_backup(
     store: &VaultStore,
     envelope: &VaultBackupEnvelope,

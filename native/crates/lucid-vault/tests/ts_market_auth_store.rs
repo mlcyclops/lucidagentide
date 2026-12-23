@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
@@ -71,7 +72,10 @@ impl MarketVault for Fake {
         }
         Ok(value)
     }
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
+    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
+        self.put(write).map(drop)
+    }
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
         if self.refuse.load(Ordering::SeqCst) {
             return Err(io::Error::other("refused"));
         }
@@ -79,7 +83,7 @@ impl MarketVault for Fake {
             write.reference.into(),
             (write.value.into(), write.kind, write.label.into()),
         );
-        Ok(())
+        Ok(None)
     }
     fn delete(&self, reference: &str) -> io::Result<()> {
         if self.refuse.load(Ordering::SeqCst) {
@@ -497,7 +501,9 @@ fn char_market_auth_store_a_sign_in_waits_for_a_commit_and_is_kept() {
         refresh_token: Some("FAKE-NEWER-REFRESH".into()),
         ..expired()
     };
-    during_commit(&fake, &s, || s.set_market_auth(&newer).unwrap());
+    during_commit(&fake, &s, || {
+        s.set_market_auth(&newer).unwrap();
+    });
     assert_eq!(s.read_market_auth(), Some(newer));
 }
 

@@ -10,12 +10,17 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::*;
 use lucid_vault::engine_vault::*;
-use lucid_vault::market_auth_store::{MarketVault, VaultWrite};
+use lucid_vault::market_auth_store::{MarketAuthStore, MarketVault, ReceiptPatch, VaultWrite};
+use lucid_vault::market_token::{
+    FetchResponse, RenewOptions, RenewStatus, TokenRecord, parse_token_record,
+};
 use lucid_vault::vault_store::*;
 use serde_json::{Value, json};
 
@@ -443,6 +448,103 @@ fn char_vault_store_is_the_vault_of_the_store_sign_in() {
         MarketVault::get(&v, "market:auth").is_err(),
         "not the same as absent"
     );
+}
+
+const CUT: &str = "{";
+
+fn sign_in() -> TokenRecord {
+    parse_token_record(&json!({"idToken": "ID", "expiresAt": 1, "refreshToken": "R"})).unwrap()
+}
+
+#[test]
+fn char_vault_store_a_sign_in_over_an_unreadable_vault_says_where_it_is_kept() {
+    let s = Scratch::new("store");
+    let v = Arc::new(store(&s.vault(), FakeStore::with(&random_key())));
+    let file = s.vault().join(SECRETS_FILE);
+    fs::create_dir_all(s.vault()).unwrap();
+    let write = VaultWrite {
+        reference: "market:auth",
+        value: "record",
+        kind: VaultKind::Oauth,
+        label: "LUCID store sign-in",
+    };
+
+    fs::write(&file, CUT).unwrap();
+    let kept = MarketVault::put(&v, &write).unwrap().expect("reported");
+    assert_eq!(fs::read_to_string(kept).unwrap(), CUT);
+    assert_eq!(MarketVault::put(&v, &write).unwrap(), None);
+
+    fs::write(&file, CUT).unwrap();
+    let auth = MarketAuthStore::new(Arc::clone(&v));
+    let kept = auth.set_market_auth(&sign_in()).unwrap().expect("reported");
+    assert_eq!(fs::read_to_string(kept).unwrap(), CUT);
+}
+
+/// A vault whose file is cut right after its `reads`th read, as by another engine.
+struct CutAfter {
+    vault: Arc<VaultStore>,
+    file: PathBuf,
+    reads: AtomicUsize,
+}
+
+impl MarketVault for &CutAfter {
+    fn get(&self, reference: &str) -> io::Result<Option<String>> {
+        let read = MarketVault::get(&self.vault, reference);
+        if self.reads.fetch_sub(1, Ordering::SeqCst) == 1 {
+            fs::write(&self.file, CUT).unwrap();
+        }
+        read
+    }
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
+        MarketVault::put(&self.vault, write)
+    }
+    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
+        MarketVault::put_readable(&self.vault, write)
+    }
+    fn delete(&self, reference: &str) -> io::Result<()> {
+        MarketVault::delete(&self.vault, reference)
+    }
+}
+
+#[test]
+fn char_vault_store_receipts_and_renewals_never_set_a_vault_aside() {
+    let s = Scratch::new("store");
+    let vault = Arc::new(store(&s.vault(), FakeStore::default()));
+    let cut = CutAfter {
+        vault,
+        file: s.vault().join(SECRETS_FILE),
+        reads: AtomicUsize::new(0),
+    };
+    let auth = MarketAuthStore::new(&cut);
+
+    auth.set_market_auth(&sign_in()).unwrap();
+    cut.reads.store(1, Ordering::SeqCst);
+    let patch = ReceiptPatch {
+        set: json!({"world": 5}).as_object().unwrap().clone(),
+        drop: Vec::new(),
+    };
+    assert!(auth.write_receipts(&patch).is_err());
+    assert_eq!(fs::read_to_string(&cut.file).unwrap(), CUT);
+    assert_eq!(names(&s.vault()), [SECRETS_FILE]);
+
+    fs::remove_file(&cut.file).unwrap();
+    auth.set_market_auth(&sign_in()).unwrap();
+    // The renewal reads before it asks, and again before it stores.
+    cut.reads.store(2, Ordering::SeqCst);
+    let forced = RenewOptions {
+        api_key: "public-web-key".into(),
+        force: true,
+        ..RenewOptions::default()
+    };
+    let reply = auth.renew_market_auth(&forced, &mut |_| {
+        Ok(FetchResponse {
+            status: 200,
+            body: r#"{"id_token":"RENEWED","expires_in":"3600"}"#.into(),
+        })
+    });
+    assert_eq!(reply.status, RenewStatus::Ok);
+    assert_eq!(fs::read_to_string(&cut.file).unwrap(), CUT);
+    assert_eq!(names(&s.vault()), [SECRETS_FILE]);
 }
 
 #[test]

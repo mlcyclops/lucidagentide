@@ -21,8 +21,8 @@ use serde_json::{Map, Value};
 pub use crate::cred_vault::is_valid_ref;
 use crate::cred_vault::{CredError, mint_ref};
 use crate::engine_vault::{
-    EngineVault, VaultCustody, VaultDelta, VaultEntries, VaultEntry, VaultEntryMeta, VaultError,
-    VaultMetaPatch, VaultState, VaultWritten,
+    EngineVault, Unopenable, VaultCustody, VaultDelta, VaultEntries, VaultEntry, VaultEntryMeta,
+    VaultError, VaultMetaPatch, VaultState, VaultWritten,
 };
 use crate::fips_crypto::{CryptoError, CryptoInfo, FipsCrypto};
 use crate::js;
@@ -395,8 +395,16 @@ impl VaultStore {
     /// rotated.
     ///
     /// # Errors
-    /// [`VaultError`]: nothing was stored.
+    /// [`VaultError`]: nothing was stored, except as said at [`EngineVault::mutate`].
     pub fn put(&self, input: &VaultPut<'_>) -> Result<Stored<VaultEntryMeta>, VaultError> {
+        self.put_as(input, Unopenable::SetAside)
+    }
+
+    fn put_as(
+        &self,
+        input: &VaultPut<'_>,
+        unopenable: Unopenable,
+    ) -> Result<Stored<VaultEntryMeta>, VaultError> {
         let reference = input.reference;
         if !is_vault_ref(reference) {
             return Err(refused("invalid vault ref"));
@@ -416,7 +424,7 @@ impl VaultStore {
             ..VaultMetaPatch::default()
         };
         let value = Secret::from(input.value);
-        let written = self.vault.mutate(|current| {
+        let written = self.vault.locked(unopenable, |current| {
             let changed = current.get(reference).is_some_and(|p| p.value != value);
             let meta = VaultMetaPatch {
                 rotated_at: changed.then(js::now_ms),
@@ -435,7 +443,7 @@ impl VaultStore {
     /// Stores many secrets in one write, all or none. Listeners hear of each, after all are stored.
     ///
     /// # Errors
-    /// [`VaultError`]: nothing was stored.
+    /// [`VaultError`]: nothing was stored, except as said at [`EngineVault::mutate`].
     pub fn put_many(
         &self,
         set: BTreeMap<String, Secret>,
@@ -471,7 +479,7 @@ impl VaultStore {
     /// Replaces the value of a ref that exists; `None` when it does not.
     ///
     /// # Errors
-    /// [`VaultError`]: the old value stands.
+    /// [`VaultError`]: the old value stands, except as said at [`EngineVault::mutate`].
     pub fn rotate(
         &self,
         reference: &str,
@@ -509,7 +517,7 @@ impl VaultStore {
     /// Deletes a ref; false when it was not there.
     ///
     /// # Errors
-    /// [`VaultError`]: nothing changed.
+    /// [`VaultError`]: nothing changed, except as said at [`EngineVault::mutate`].
     pub fn delete(&self, reference: &str) -> Result<bool, VaultError> {
         if !is_vault_ref(reference) || !self.readable()?.contains_key(reference) {
             return Ok(false);
@@ -729,6 +737,13 @@ impl From<VaultError> for io::Error {
     }
 }
 
+fn typed_put<'a>(write: &VaultWrite<'a>) -> VaultPut<'a> {
+    VaultPut {
+        label: Some(write.label),
+        ..VaultPut::new(write.reference, write.value, write.kind, VaultSource::Typed)
+    }
+}
+
 /// The vault of the LUCID store sign-in ([`crate::market_auth_store`]).
 impl MarketVault for Arc<VaultStore> {
     fn get(&self, reference: &str) -> io::Result<Option<String>> {
@@ -737,14 +752,12 @@ impl MarketVault for Arc<VaultStore> {
         Ok(entry.map(|e| e.value.expose().to_owned()))
     }
 
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
-        VaultStore::put(
-            self,
-            &VaultPut {
-                label: Some(write.label),
-                ..VaultPut::new(write.reference, write.value, write.kind, VaultSource::Typed)
-            },
-        )?;
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
+        Ok(VaultStore::put(self, &typed_put(write))?.set_aside)
+    }
+
+    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()> {
+        self.put_as(&typed_put(write), Unopenable::Refuse)?;
         Ok(())
     }
 

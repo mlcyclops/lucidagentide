@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde_json::{Map, Value};
@@ -50,7 +51,7 @@ impl std::fmt::Debug for VaultWrite<'_> {
     }
 }
 
-/// The three `vault_store` calls this module makes.
+/// The `vault_store` calls this module makes.
 pub trait MarketVault {
     /// `vaultGet`: `Ok(None)` when the ref is absent.
     ///
@@ -58,12 +59,20 @@ pub trait MarketVault {
     ///
     /// The vault could not be read, so whether the ref is held is unknown.
     fn get(&self, reference: &str) -> io::Result<Option<String>>;
-    /// `vaultPut`.
+    /// `vaultPut`. A vault that does not open is kept under another name, returned here, and a new one is
+    /// started: tell the user.
     ///
     /// # Errors
     ///
     /// Any refusal: the value was not stored. There is no plaintext fallback.
-    fn put(&self, write: &VaultWrite<'_>) -> io::Result<()>;
+    fn put(&self, write: &VaultWrite<'_>) -> io::Result<Option<PathBuf>>;
+    /// `vaultPut` into a vault that opens, for writes the user did not ask for: one that does not open
+    /// refuses and is left where it is.
+    ///
+    /// # Errors
+    ///
+    /// Any refusal: the value was not stored.
+    fn put_readable(&self, write: &VaultWrite<'_>) -> io::Result<()>;
     /// `vaultDelete`; deleting an absent ref succeeds.
     ///
     /// # Errors
@@ -178,23 +187,24 @@ impl<V: MarketVault> MarketAuthStore<V> {
         Ok(raw.and_then(|raw| parse_token_record(&js::parse_json(&raw)?)))
     }
 
-    /// Holds `rec` (a sign-in, a migrated record, a renewal).
+    /// Holds `rec` (a sign-in, a migrated record). `Some` names where a vault that did not open was kept:
+    /// tell the user.
     ///
     /// # Errors
     ///
     /// The vault refused; the held record is unchanged.
-    pub fn set_market_auth(&self, rec: &TokenRecord) -> io::Result<()> {
+    pub fn set_market_auth(&self, rec: &TokenRecord) -> io::Result<Option<PathBuf>> {
         let _writes = lock(&self.writes);
-        self.put_record(rec)
+        self.vault.put(&Self::record_write(&record_json(rec)))
     }
 
-    fn put_record(&self, rec: &TokenRecord) -> io::Result<()> {
-        self.vault.put(&VaultWrite {
+    fn record_write(value: &str) -> VaultWrite<'_> {
+        VaultWrite {
             reference: MARKET_AUTH_REF,
-            value: &record_json(rec),
+            value,
             kind: VaultKind::Oauth,
             label: "LUCID store sign-in",
-        })
+        }
     }
 
     /// Forgets the sign-in. Receipts stay: they are the offline grace.
@@ -278,7 +288,8 @@ impl<V: MarketVault> MarketAuthStore<V> {
                 // A vault that refuses the renewed record leaves the held one, whose refresh token still
                 // renews next time; the session still gets the live token.
                 if changed {
-                    let _ = self.put_record(&rec);
+                    let value = record_json(&rec);
+                    let _ = self.vault.put_readable(&Self::record_write(&value));
                 }
                 ok(&rec)
             }
@@ -345,7 +356,7 @@ impl<V: MarketVault> MarketAuthStore<V> {
             .into_iter()
             .map(|(id, at)| (id, js::number_value(at)))
             .collect();
-        self.vault.put(&VaultWrite {
+        self.vault.put_readable(&VaultWrite {
             reference: MARKET_RECEIPTS_REF,
             value: &Value::Object(value).to_string(),
             kind: VaultKind::Json,
@@ -375,7 +386,10 @@ mod tests {
                 r#"{"idToken":"ID","expiresAt":1,"refreshToken":"R"}"#.into(),
             ))
         }
-        fn put(&self, _: &VaultWrite<'_>) -> io::Result<()> {
+        fn put(&self, _: &VaultWrite<'_>) -> io::Result<Option<PathBuf>> {
+            Ok(None)
+        }
+        fn put_readable(&self, _: &VaultWrite<'_>) -> io::Result<()> {
             Ok(())
         }
         fn delete(&self, _: &str) -> io::Result<()> {

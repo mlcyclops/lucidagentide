@@ -46,17 +46,21 @@
 //!
 //! 1. After `secrets.lock` is made: nothing changed. The lock is taken over once it is 60 s old.
 //! 2. After the master key is created: an unused key, used by the next write.
-//! 3. After an unopenable file was set aside: it is there under its new name; the vault reads as empty.
-//! 4. While the temporary file is written, synced or checked: the old file stands. A `.tmp` file stays.
+//! 3. While the temporary file is written, synced or checked: the old file stands. A `.tmp` file stays.
+//! 4. After an unopenable file was set aside, before the new one took its name: it is there under its new
+//!    name; the vault reads as empty.
 //! 5. After the rename: the new file stands, whole; it was opened and compared before the rename.
 //! 6. Before the directory is synced: after a power cut either file, whole. The write has not returned yet,
 //!    so the caller still has its own copy.
 //!
 //! A file with a changed byte, a cut file and a file under another key do not open and are reported by
-//! [`EngineVault::read`], which changes nothing. A write sets such a file aside, as in the original. A write
-//! is refused, and the file left where it is, when the format is unknown, when the content was
-//! authenticated but is not understood, when the master key is missing or unreadable, and when a policy
-//! refuses the cryptography.
+//! [`EngineVault::read`], which changes nothing. A write that stores something sets such a file aside: the
+//! new file is made and checked first, the old one is moved directly before the new one takes its name, and
+//! moved back if that fails. A write is refused, and the file left where it is, when the format is unknown,
+//! when a field is not base64, when the content was authenticated but is not understood, when the master key
+//! is missing or unreadable, and when a policy refuses the cryptography.
+//!
+//! A writer whose lock file no longer carries its token when the new file is ready writes nothing.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -86,6 +90,7 @@ pub use key_store::dpapi;
 pub use key_store::{
     KeychainStore, LibsecretStore, MasterMiss, MasterRead, OsKeyStore, VaultBackendKind,
 };
+use lock::{Held, with_held_lock};
 pub use lock::{LockOptions, with_file_lock};
 
 /// Associated data of a v1 record, and the DPAPI entropy. Never changes: every existing key is bound to it.
@@ -161,6 +166,13 @@ pub enum VaultError {
     Refused(String),
     /// The file system failed at the named step.
     Io(&'static str, io::Error),
+    /// The write failed although the file that did not open had already left its name.
+    AfterSetAside {
+        /// Where that file is now.
+        kept: PathBuf,
+        /// What failed.
+        why: Box<VaultError>,
+    },
 }
 
 impl VaultError {
@@ -214,6 +226,11 @@ impl fmt::Display for VaultError {
             Self::TooLarge => f.write_str("the vault would be too large"),
             Self::NotReadBack => f.write_str("the vault did not read back what was written"),
             Self::Io(step, e) => write!(f, "cannot {step} ({e})"),
+            Self::AfterSetAside { kept, why } => write!(
+                f,
+                "{why}; the vault that did not open is kept as {}",
+                kept.display()
+            ),
         }
     }
 }
@@ -661,11 +678,13 @@ pub fn open_vault(
             ours,
         });
     }
-    let part = |s: &str, len: usize| js::from_base64(s).filter(|b| b.len() == len);
-    let (Some(iv), Some(tag)) = (part(iv, IV_LEN), part(tag, TAG_LEN)) else {
+    // Node's decoder skips what this one rejects, so such a file is not called damaged: it is never moved.
+    let part =
+        |s: &str| js::from_base64(s).ok_or(VaultError::NotUnderstood("a field is not base64"));
+    let (iv, tag, ct) = (part(iv)?, part(tag)?, part(ct)?);
+    if iv.len() != IV_LEN || tag.len() != TAG_LEN {
         return Err(VaultError::Malformed);
-    };
-    let ct = js::from_base64(ct).ok_or(VaultError::Tampered)?;
+    }
     let aad = if v2 { VAULT_AAD_V2 } else { VAULT_AAD };
     let mut plain = crypto
         .aes_gcm_decrypt(key.expose(), &iv, &ct, &tag, aad.as_bytes())
@@ -811,15 +830,22 @@ pub struct VaultDelta {
 pub struct VaultWritten {
     /// Every entry now in the vault.
     pub entries: Arc<VaultEntries>,
-    /// A file that did not open was kept under this name and the vault started empty: tell the user.
+    /// A file that did not open was kept under this name and the vault started anew: tell the user.
     pub set_aside: Option<PathBuf>,
 }
 
 /// What a write does with a file this account's key does not open.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Unopenable {
+pub(crate) enum Unopenable {
     SetAside,
     Refuse,
+}
+
+/// What becomes of the file a write replaces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Old {
+    Replaced,
+    SetAside,
 }
 
 /// Identifies the bytes of a file without reading them: it is only ever replaced whole.
@@ -1039,7 +1065,7 @@ impl EngineVault {
     /// Applies a change. See [`EngineVault::mutate`].
     ///
     /// # Errors
-    /// [`VaultError`]; the vault then holds what it held before.
+    /// As [`EngineVault::mutate`].
     pub fn update(&self, delta: VaultDelta) -> Result<VaultWritten, VaultError> {
         self.mutate(|_| delta)
     }
@@ -1048,7 +1074,9 @@ impl EngineVault {
     /// changes nothing writes nothing. Creates the master key when the directory holds no sealed data.
     ///
     /// # Errors
-    /// [`VaultError`]. The caller may drop its own copy of a secret only after `Ok`.
+    /// [`VaultError`]. The caller may drop its own copy of a secret only after `Ok`. The vault holds what it
+    /// held before, with one exception: when only the sync of the directory failed (`cannot sync the vault
+    /// directory`), the new file is already in place.
     pub fn mutate(
         &self,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
@@ -1060,7 +1088,7 @@ impl EngineVault {
     /// not open refuses instead of being set aside.
     ///
     /// # Errors
-    /// [`VaultError`]; the vault then holds what it held before.
+    /// As [`EngineVault::mutate`].
     pub fn mutate_readable(
         &self,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
@@ -1068,34 +1096,29 @@ impl EngineVault {
         self.locked(Unopenable::Refuse, plan)
     }
 
-    fn locked(
+    pub(crate) fn locked(
         &self,
         unopenable: Unopenable,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
     ) -> Result<VaultWritten, VaultError> {
         let store = self.store()?.ok_or(VaultError::NoBackend)?;
         self.make_dir()?;
-        with_file_lock(
+        with_held_lock(
             &self.dir.join("secrets.lock"),
             LockOptions::default(),
-            || self.mutate_locked(store, unopenable, plan),
+            |lock| self.mutate_locked(store, lock, unopenable, plan),
         )
     }
 
     fn make_dir(&self) -> Result<(), VaultError> {
-        #[cfg_attr(not(unix), expect(unused_mut, reason = "only unix sets a mode"))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        // Not `builder.recursive`, which would make missing parents user-only as well.
-        if let Some(parent) = self.dir.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| VaultError::Io("make the vault directory", e))?;
-        }
-        match builder.create(&self.dir) {
-            Err(e) if !self.dir.is_dir() => Err(VaultError::Io("make the vault directory", e)),
-            _ => Ok(()),
-        }
+        // Recursive: every folder made on the way is user-only too.
+        builder
+            .recursive(true)
+            .create(&self.dir)
+            .map_err(|e| VaultError::Io("make the vault directory", e))
     }
 
     /// The master key, created when `store` has none and no sealed data is in the directory. Asked of the
@@ -1119,6 +1142,7 @@ impl EngineVault {
     fn mutate_locked(
         &self,
         store: &dyn OsKeyStore,
+        lock: &Held<'_>,
         unopenable: Unopenable,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
     ) -> Result<VaultWritten, VaultError> {
@@ -1130,46 +1154,50 @@ impl EngineVault {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(VaultError::Io("read the vault", e)),
         };
-        let mut set_aside = None;
+        let mut old = Old::Replaced;
         let mut current = VaultEntries::new();
         if let Some(bytes) = &prior {
             match open_vault(&self.crypto, &key, &parse_record(bytes), now) {
                 Ok(opened) => current = opened.entries,
                 Err(e) if e.may_set_aside() && unopenable == Unopenable::SetAside => {
-                    set_aside = Some(set_file_aside(&file)?);
+                    old = Old::SetAside;
                 }
                 Err(e) => return Err(e),
             }
         }
         let next = apply(&current, plan(&current), now)?;
-        if next == current && (next.is_empty() || (prior.is_some() && set_aside.is_none())) {
+        // An unopenable file leaves `current` empty, so a change that stores nothing ends here and moves it not.
+        if next == current && (next.is_empty() || prior.is_some()) {
             return Ok(VaultWritten {
                 entries: Arc::new(next),
-                set_aside,
+                set_aside: None,
             });
         }
-        self.write(&file, &key, &next, now)?;
+        let set_aside = self.write(&file, lock, &key, &next, now, old)?;
         Ok(VaultWritten {
             entries: Arc::new(next),
             set_aside,
         })
     }
 
-    /// Replaces the file by `next`. The new file is opened and compared before it takes the name.
+    /// Replaces the file by `next`. The new file is opened and compared before it takes the name. With
+    /// [`Old::SetAside`] the old file is kept, and where is returned.
     fn write(
         &self,
         file: &Path,
+        lock: &Held<'_>,
         key: &VaultKey,
         next: &VaultEntries,
         now: f64,
-    ) -> Result<(), VaultError> {
+        old: Old,
+    ) -> Result<Option<PathBuf>, VaultError> {
         let sealed = seal_entries(&self.crypto, key, next)?;
         let text = serde_json::to_vec_pretty(&sealed)
             .map_err(|_| VaultError::NotUnderstood("the record cannot be written as JSON"))?;
         if u64::try_from(text.len()).map_or(true, |n| n > MAX_VAULT_BYTES) {
             return Err(VaultError::TooLarge);
         }
-        let mut checked = false;
+        let (mut checked, mut lost, mut kept) = (false, false, None);
         let written = write_atomic_with(file, &text, |from, to| {
             if !checked {
                 let (bytes, _) = read_bounded(from, MAX_VAULT_BYTES)?;
@@ -1179,12 +1207,28 @@ impl EngineVault {
                 }
                 checked = true;
             }
-            fs::rename(from, to)
+            if !lock.still_ours() {
+                lost = true;
+                return Err(io::Error::other("the lock was lost"));
+            }
+            swap(from, to, old, &mut kept)
         });
-        match written {
+        let done = match written {
             Ok(_) => sync_dir(&self.dir).map_err(|e| VaultError::Io("sync the vault directory", e)),
+            Err(_) if lost => Err(VaultError::Lock(format!(
+                "lock {}: no longer held by this writer, nothing was written",
+                self.dir.join("secrets.lock").display()
+            ))),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(VaultError::NotReadBack),
             Err(e) => Err(VaultError::Io("write the vault", e)),
+        };
+        match (done, kept) {
+            (Ok(()), kept) => Ok(kept),
+            (Err(why), Some(kept)) => Err(VaultError::AfterSetAside {
+                kept,
+                why: Box::new(why),
+            }),
+            (Err(why), None) => Err(why),
         }
     }
 
@@ -1343,8 +1387,26 @@ fn sealed_files_in(dir: &Path) -> Result<Vec<String>, VaultError> {
     Ok(names)
 }
 
+/// The step that gives the new file `from` the name `to`. With [`Old::SetAside`] the file there is moved
+/// aside directly before, and moved back if the step fails. `kept` names it while it is away.
+fn swap(from: &Path, to: &Path, old: Old, kept: &mut Option<PathBuf>) -> io::Result<()> {
+    if old == Old::SetAside && kept.is_none() {
+        *kept = Some(set_file_aside(to)?);
+    }
+    let renamed = fs::rename(from, to);
+    if renamed.is_err()
+        && let Some(aside) = kept
+        // Never over a file that took the name meanwhile.
+        && to.symlink_metadata().is_err()
+        && with_retry(|| fs::rename(&*aside, to)).is_ok()
+    {
+        *kept = None;
+    }
+    renamed
+}
+
 /// Renames a file that does not open to a free `.unreadable-<ms>` name.
-fn set_file_aside(file: &Path) -> Result<PathBuf, VaultError> {
+fn set_file_aside(file: &Path) -> io::Result<PathBuf> {
     let mut stamp = crate::trunc_i64(js::now_ms());
     loop {
         let mut name = file.as_os_str().to_owned();
@@ -1352,8 +1414,7 @@ fn set_file_aside(file: &Path) -> Result<PathBuf, VaultError> {
         let aside = PathBuf::from(name);
         // Inside `secrets.lock` nobody else makes such a name between this look and the rename.
         if aside.symlink_metadata().is_err() {
-            with_retry(|| fs::rename(file, &aside))
-                .map_err(|e| VaultError::Io("set the unreadable vault aside", e))?;
+            with_retry(|| fs::rename(file, &aside))?;
             return Ok(aside);
         }
         stamp += 1;
@@ -1449,6 +1510,22 @@ mod tests {
             set: BTreeMap::from([("a".to_owned(), Secret::from(value))]),
             ..VaultDelta::default()
         }
+    }
+
+    #[test]
+    fn a_rename_that_fails_puts_the_old_file_back() {
+        let dir = std::env::temp_dir().join(format!("lucid-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join(SECRETS_FILE);
+        fs::write(&file, "old").expect("old");
+        let mut kept = None;
+        // There is no new file, so giving it the name fails after the old one has left it.
+        swap(&dir.join("missing"), &file, Old::SetAside, &mut kept).expect_err("no new file");
+        assert_eq!(kept, None);
+        assert_eq!(fs::read_to_string(&file).expect("back"), "old");
+        assert_eq!(fs::read_dir(&dir).expect("dir").count(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A cryptography module that breaks while the engine runs must cost nothing that is on disk.
