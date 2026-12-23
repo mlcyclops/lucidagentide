@@ -4,6 +4,24 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 
 `ask_lucid_screen` and `ask_lucid_briefing` were ported first and keep their tests inside the source file.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/aos.ts` | `cd2a118cdb719d1538cce0812a46405c7aaa33cb` | `fca777babf` |
+| `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `c02b8bbcf0` |
+| `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
+| `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
+| `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
+| `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
+| `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
+| `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
+| `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
+| `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+
 ## Shared
 
 - `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api` exports the same fix-up (`parse_json`, `from_json_slice`), which this crate does not depend on, and `lucid-jobs/src/goal_verdict.rs` holds a private copy; a public one in `lucid-base` would replace all three.

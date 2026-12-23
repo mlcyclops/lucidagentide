@@ -1,15 +1,18 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Port ownership check for docs/parity (ADR-R001, ADR-R002): every desktop/ source module has exactly one owner
-// across the plan.md units, the modules.md crate rows and the not-ported/stays-TypeScript lists; crate rows only
-// import modules that are in a crate or stay in TypeScript; the UI list holds only modules that import electron or
-// use the DOM in code (comments and strings do not count). What stays in TypeScript is ADR-R001 amendment 1: the
-// generated "Stays in TypeScript" table, kept true by tools/parity_engine_boundary.ts --check; no rule of its own here.
+// Port ownership check for docs/parity (ADR-R001 amendment 3: the engine moves to Rust too). Every desktop/ source
+// module and every harness/ source file has exactly one owner, so none can be left out of the move. A desktop module:
+// a modules.md crate row, a plan.md unit, "Not ported", or the generated "Moves last" list. A harness file: a crate
+// row or the "Moves last" list, and failing both the crate its folder is given under "Harness folders". Crate rows
+// only import modules that are in a crate or move last; the UI list holds only modules that import electron or use
+// the DOM in code (comments and strings do not count). The "Moves last" list is kept true by
+// tools/parity_engine_boundary.ts --check; there is no rule of its own here.
 // Run: bun tools/parity_owners.ts (exit 1 and one line per problem).
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix, relative } from "node:path";
+import { harnessSources } from "./parity_engine_boundary.ts";
 
 /** Files the plan deliberately splits across units by area of the file. */
 const SPLIT = new Set(["main", "renderer/app"]);
@@ -60,7 +63,7 @@ export function imports(src: string, file: string): string[] {
   return local;
 }
 
-export interface Docs { crate: Map<string, string>; ui: Set<string>; stays: Set<string>; units: Map<string, string[]>; notPorted: string[] }
+export interface Docs { crate: Map<string, string>; ui: Set<string>; last: Set<string>; folders: Map<string, string>; units: Map<string, string[]>; notPorted: string[] }
 
 function section(md: string, heading: RegExp): string {
   const m = heading.exec(md);
@@ -85,7 +88,9 @@ export function parseDocs(modulesMd: string, planMd: string): Docs {
   const items = (h: RegExp) => new Set([...section(modulesMd, h).matchAll(/^- `([^`]+)\.ts`/gm)].map((m) => m[1]!));
   const ui = items(/^## UI modules.*$/m);
   // The generated table of parity_engine_boundary.ts: "| `x.ts` | reason |".
-  const stays = new Set([...section(modulesMd, /^## Stays in TypeScript$/m).matchAll(/^\| `([^`]+)\.ts` \|/gm)].map((m) => m[1]!));
+  const last = new Set([...section(modulesMd, /^## Moves last.*$/m).matchAll(/^\| `([^`]+)\.ts` \|/gm)].map((m) => m[1]!));
+  // "| `harness/x/` | lucid-y |", or one file in the first cell.
+  const folders = new Map([...section(modulesMd, /^## Harness folders$/m).matchAll(/^\| `(harness\/[^`]+)` \| `?(lucid-[\w-]+)`? \|/gm)].map((m) => [mod(m[1]!), m[2]!]));
 
   const units = new Map<string, string[]>();
   let inAreas = false;
@@ -107,7 +112,7 @@ export function parseDocs(modulesMd: string, planMd: string): Docs {
     if (pats.length) units.set(`plan: ${cells[0]!.replace(/`/g, "")}`, pats.map((p) => (not.has(p) ? `!${p}` : p)));
   }
   const notPorted = ticks(section(planMd, /^## Not ported$/m)).map((t) => t.replace(/^desktop\//, ""));
-  return { crate, ui, stays, units, notPorted };
+  return { crate, ui, last, folders, units, notPorted };
 }
 
 /** Does plan token `pat` (prefix glob, `x_*`, `x*`, `x.ts`, `dir/`, bare `x`) cover module `m`? */
@@ -121,32 +126,44 @@ export function covers(pat: string, m: string): boolean {
 
 export function check(docs: Docs, sources: Map<string, string>): string[] {
   const out: string[] = [];
+  const crates = new Set(docs.crate.values());
+  const used = new Set<string>();
   for (const [m, src] of sources) {
     const owners: string[] = [];
     const c = docs.crate.get(m);
     if (c) owners.push(c);
-    if (docs.stays.has(m)) owners.push("stays TypeScript");
-    // plan.md names dev.ts as not ported and the boundary list keeps it: one statement, not two owners.
+    const harness = m.startsWith("harness/");
+    if (docs.last.has(m)) owners.push("moves last");
     else if (docs.notPorted.some((p) => covers(p, m))) owners.push("not ported");
+    // The longest folder that covers a harness file; a folder row is in use even when a file of it is owned above.
+    const folder = harness ? [...docs.folders.keys()].filter((f) => covers(f, m)).sort((a, b) => b.length - a.length)[0] : undefined;
+    if (folder !== undefined && owners.length === 0) { owners.push(docs.folders.get(folder)!); used.add(folder); }
     // plan.md: a renderer/ file with a crate row belongs to that crate; the area globs skip it.
-    if (!(c && m.startsWith("renderer/")))
+    if (!harness && !(c && m.startsWith("renderer/")))
       for (const [u, pats] of docs.units)
         if (pats.some((p) => covers(p, m)) && !pats.some((p) => p.startsWith("!") && covers(p.slice(1), m))) owners.push(u);
     if (owners.length === 0) out.push(`${m}.ts: no owner`);
     else if (owners.length > 1 && !(SPLIT.has(m) && owners.every((o) => o.startsWith("plan: "))))
       out.push(`${m}.ts: ${owners.length} owners (${owners.join("; ")})`);
-    if (m.startsWith("renderer/") && !c) continue;
+    if (harness || (m.startsWith("renderer/") && !c)) continue;
     const ui = isUi(src);
     if (docs.ui.has(m) && !ui) out.push(`${m}.ts: listed as UI but imports no electron and uses no DOM`);
     if (c && ui) out.push(`${m}.ts: crate row in ${c} but is UI`);
     if (!c) continue;
-    for (const d of imports(src, m)) if (sources.has(d) && !docs.crate.has(d) && !docs.stays.has(d) && !MIXED.has(d)) out.push(`${m}.ts: crate row in ${c} imports ${d}.ts, which is in no crate`);
+    for (const d of imports(src, m)) if (sources.has(d) && !docs.crate.has(d) && !docs.last.has(d) && !MIXED.has(d)) out.push(`${m}.ts: crate row in ${c} imports ${d}.ts, which is in no crate`);
+  }
+  for (const [folder, crate] of docs.folders) {
+    const name = folder.endsWith("/") ? folder : `${folder}.ts`;
+    if (!crates.has(crate)) out.push(`${name}: unknown crate ${crate}`);
+    else if (!used.has(folder)) out.push(`${name}: covers no file`);
   }
   return out;
 }
 
-export function loadSources(desktop: string): Map<string, string> {
+/** desktop/ modules keyed relative to desktop/, harness/ sources keyed `harness/...`, both without `.ts`. */
+export function loadSources(root: string): Map<string, string> {
   const out = new Map<string, string>();
+  const desktop = join(root, "desktop");
   const walk = (dir: string) => {
     for (const d of readdirSync(dir, { withFileTypes: true })) {
       const e = d.name;
@@ -156,13 +173,14 @@ export function loadSources(desktop: string): Map<string, string> {
     }
   };
   walk(desktop);
+  for (const f of harnessSources(root)) out.set(mod(f), readFileSync(join(root, f), "utf8"));
   return out;
 }
 
 if (import.meta.main) {
   const root = join(import.meta.dir, "..");
   const docs = parseDocs(readFileSync(join(root, "docs/parity/modules.md"), "utf8"), readFileSync(join(root, "docs/parity/plan.md"), "utf8"));
-  const problems = check(docs, loadSources(join(root, "desktop")));
+  const problems = check(docs, loadSources(root));
   for (const p of problems) console.log(p);
   console.log(problems.length ? `${problems.length} problems` : "parity owners ok");
   process.exit(problems.length ? 1 : 0);

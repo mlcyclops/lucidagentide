@@ -8,6 +8,23 @@ Rows taken: 188 (127 whose Electron location is one of the files above, 61 more 
 function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the candidates left to other areas
 (vault, shell, settings, command palette, engine-side behavior) is in the PR1 body.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/local_providers.ts` | `1271580cd255df187969cc05b1ab5485d4a72dfc` | `358d7fa623` |
+| `desktop/renderer/local_presets.ts` | `b58c5737bb689b118acfbb9aef48bf1a1b0fdac2` | `358d7fa623` |
+| `desktop/renderer/local_providers_ui.ts` | `866e70cee8bc02145a8e89feb8f585dc1b3fafb2` | `358d7fa623` |
+| `desktop/renderer/mcp_catalog.ts` | `e98fa605197dcda31130285ea27ad2120d03ecf8` | `2fde8987a5` |
+| `desktop/renderer/model_families.ts` | `27c8636e7422e760827695b6a43ddddb8047337d` | `9c870e03ea` |
+| `desktop/renderer/model_favorites.ts` | `178a3ab9711f592850c8cdcfeb027226125d3ec2` | `9c870e03ea` |
+| `desktop/renderer/provider_hub.ts` | `a8bc7dfa4dce26232fb894484b680d8c5b2f7a60` | `77cce0ea60` |
+| `desktop/renderer/relogin.ts` | `74b85b909d3bd14b336c3d5bc17aa7f214ca197f` | `77cce0ea60` |
+| `desktop/renderer/role_icons.ts` | `b32111cbe9c605ab7643353598c98829ebd89a61` | `55ab9410b3` |
+
 ## Chain
 
 ### PR1 `port/ui-providers`: Provider Hub and re-login
