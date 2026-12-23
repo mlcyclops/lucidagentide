@@ -119,6 +119,7 @@
           "!scanner-sidecar/.venv/**",
           "!**/__pycache__/**",
           "desktop/**/*.ts",
+          "!desktop/**/common_lock*",
           "desktop/renderer/**/*",
           "desktop/package.json",
           "node_modules/**/*",

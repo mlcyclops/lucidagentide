@@ -44,11 +44,13 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::io;
 use std::num::NonZeroU32;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+#[cfg(not(windows))]
 use crate::child::run_bounded;
 use crate::exe_path::powershell_exe;
 use crate::jsnode::{is_js_space, js_trim};
@@ -726,6 +728,7 @@ pub trait ProcessOps {
 /// Longest one process query may take, however much time its caller has left.
 pub const QUERY_LIMIT: Duration = Duration::from_secs(5);
 /// The most a query may print.
+#[cfg(not(windows))]
 const QUERY_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Lists the whole table, or one pid, in the time left until `end` ([`QUERY_LIMIT`] at most).
@@ -745,24 +748,28 @@ pub fn list_until(
     ops.list(pid, limit)
 }
 
-/// The real process table: `ps` and signals, or PowerShell and `TerminateProcess`.
+/// The real process table: `ps` and signals, or on Windows its own table and `TerminateProcess`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
+    #[cfg(not(windows))]
     platform: String,
-    env: HashMap<String, String>,
     started: Instant,
 }
 
 impl SystemProcesses {
     /// This machine's table, for a `process.platform` string.
+    #[cfg_attr(
+        windows,
+        expect(
+            unused_variables,
+            clippy::needless_pass_by_value,
+            reason = "Windows has one way to list"
+        )
+    )]
     pub fn new(platform: impl Into<String>) -> Self {
-        let env = std::env::var_os("SystemRoot")
-            .into_iter()
-            .map(|root| ("SystemRoot".to_owned(), root.to_string_lossy().into_owned()))
-            .collect();
         Self {
+            #[cfg(not(windows))]
             platform: platform.into(),
-            env,
             started: Instant::now(),
         }
     }
@@ -963,7 +970,7 @@ impl ProcessOps for SystemProcesses {
 
     #[cfg(not(windows))]
     fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
-        let spec = process_list_spec(&self.platform, pid, &self.env);
+        let spec = process_list_spec(&self.platform, pid, &HashMap::new());
         let mut command = Command::new(&spec.cmd);
         command.args(&spec.args).envs(spec.env.iter().copied());
         let out = run_bounded(command, limit, QUERY_MAX_BYTES)?;

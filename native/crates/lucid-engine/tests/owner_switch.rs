@@ -407,7 +407,10 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert!(!format!("{calls:?}").contains(TOKEN));
     // Whatever the client had there is replaced.
     let mut headers = hyper::HeaderMap::new();
-    headers.insert("x-lucid-internal", hyper::header::HeaderValue::from_static("x"));
+    headers.insert(
+        "x-lucid-internal",
+        hyper::header::HeaderValue::from_static("x"),
+    );
     calls.mark(&mut headers).expect("a header");
     let marks: Vec<_> = headers.get_all("x-lucid-internal").iter().collect();
     assert_eq!(marks, [TOKEN]);
