@@ -110,6 +110,8 @@ test("a total is a row of its own and no part is listed twice", () => {
 test("the table shows the spread when the runs differ", () => {
   const side = fold("new", [10, 30, 20].map((n) => ({ graphics: "software", values: { windowMs: n } })));
   expect(renderTable(side, side)).toContain("20 (10 to 30)");
+  const close = fold("new", [1.61, 1.62].map((n) => ({ graphics: "software", values: { windowMs: n } })));
+  expect(renderTable(close, close)).toContain("| start to first window, ms | 1.6 | 1.6 |");
 });
 
 test("the old numbers come with their source, and their parts add up", () => {

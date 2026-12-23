@@ -151,7 +151,8 @@ function cell(side: Side, key: string): string {
   if (key.startsWith("cpu:") && !side.graphics.startsWith("GPU")) return `not printed (${side.graphics})`;
   const v = side.values[key];
   if (!v) return "-";
-  return v.min === v.max ? fmt(v.median) : `${fmt(v.median)} (${fmt(v.min)} to ${fmt(v.max)})`;
+  // A spread that the printed digits do not show is left out.
+  return fmt(v.min) === fmt(v.max) ? fmt(v.median) : `${fmt(v.median)} (${fmt(v.min)} to ${fmt(v.max)})`;
 }
 
 /** The table: old beside new. Parts of a group are listed under it. */
@@ -561,13 +562,14 @@ async function main(): Promise<void> {
   const older = released ? fold(`v${version} released app, measured now`, results.get("electron")!) : oldSide(oldFile);
   if (released) older.values.unpackedMB = spread([duMb(released)]);
   const newer = fold("Rust app", results.get("rust")!);
-  newer.values.unpackedMB = spread([layoutMb]);
+  // Without the runtimes the layout is not what a user would install, so no size is put beside the release's.
+  if (parts.length) newer.values.unpackedMB = spread([layoutMb]);
 
   const commit = sh(["git", "rev-parse", "--short=10", "HEAD"], repo) + (sh(["git", "status", "--porcelain", "--untracked-files=no"], repo) ? " with local changes" : "");
   const parity = checkInventory(readFileSync(join(repo, "docs", "parity", "inventory.md"), "utf8"), repo).totals;
   const report = [
     `Commit ${commit}, ${new Date().toISOString().slice(0, 10)}, host ${hostname()}, ${runs} run(s) per side, memory read ${rest} s after start, idle CPU over the next ${idle} s.`,
-    `Graphics: old ${older.graphics}; new ${newer.graphics}. ${released ? "" : `Old numbers: ${oldFile.source} (${oldFile.date}, ${oldFile.host}).`}`,
+    `Graphics: old ${older.graphics}; new ${newer.graphics}.${released ? "" : ` Old numbers: ${oldFile.source} (${oldFile.date}, ${oldFile.host}).`}`,
     "Middle of the runs, the spread in brackets. MB is 1024 * 1024 bytes.",
     "",
     renderTable(older, newer),
@@ -576,8 +578,8 @@ async function main(): Promise<void> {
     `- Parity table (docs/parity/inventory.md) at this commit: ${parity}`,
     "- The engine is still the TypeScript engine. Only the Electron window is replaced.",
     `- No Rust package or installer exists. It ran from a packaged layout made by this script${payload ? " with the release's runtimes and whisper-server" : " without the release's runtimes and whisper-server"}.`,
-    "- It does not set up its runtimes yet: the script names the release's omp and Python for the engine, as Electron does.",
-    `- Its size on disk is that of this layout${payload ? "" : ", which lacks the runtimes"}; lucid-app itself is ${fmt(appMb)} MB of it.`,
+    `- It does not set up its runtimes yet: the script names ${payload ? "the release's omp and Python" : "the checkout's omp"} for the engine, as Electron does for its own.`,
+    parts.length ? `- Its size on disk is that of this layout; lucid-app itself is ${fmt(appMb)} MB of it.` : `- Without the release's runtimes (--payload) its size on disk cannot be compared; lucid-app itself is ${fmt(appMb)} MB.`,
     "- The chat is sent to the engine directly, not typed into the window, and answered by a stand-in model on loopback.",
     "- The launches have no network: nothing is fetched at start. The speech model was put in place before each launch.",
   ].join("\n");
