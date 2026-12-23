@@ -801,24 +801,24 @@ impl Turns {
         observer: impl FnMut(&TurnEvent) -> ControlFlow<()>,
     ) -> Result<TurnEnd, AlreadyRunning> {
         let params = json!({ "sessionId": prompt.session, "prompt": prompt.blocks });
-        let send = |client: &AcpClient| {
+        let prompted = |client: &AcpClient| {
             client.request("session/prompt", Some(params), RequestOpts::default())
         };
-        self.run_sent(omp, prompt, send, observer)
+        self.run_sent(omp, prompt, prompted, observer)
     }
 
     /// As [`run`](Self::run), for a turn whose `session/prompt` the caller sends itself, or one an
-    /// earlier engine sent and a lane holder kept ([`AcpClient::adopt`]). `send` gives the reply to
+    /// earlier engine sent and a lane holder kept ([`AcpClient::adopt`]). `prompted` gives the reply to
     /// wait for. It is called once, when the turn is there to hear what omp says, and must not call
     /// these turns. The blocks of `prompt` are not sent here.
     ///
     /// # Errors
-    /// [`AlreadyRunning`], and `send` was not called.
+    /// [`AlreadyRunning`], and `prompted` was not called.
     pub fn run_sent(
         &self,
         omp: &Omp,
         prompt: Prompt,
-        send: impl FnOnce(&AcpClient) -> Pending,
+        prompted: impl FnOnce(&AcpClient) -> Pending,
         mut observer: impl FnMut(&TurnEvent) -> ControlFlow<()>,
     ) -> Result<TurnEnd, AlreadyRunning> {
         let inbox = Arc::new(Inbox::default());
@@ -848,7 +848,7 @@ impl Turns {
                 thought_halves: PieceJoiner::default(),
             });
             // Under the lock, so that Stop comes before this turn is there or after its prompt.
-            send(omp.client())
+            prompted(omp.client())
         };
         let running = Running(&self.inner);
         let watch = Watch {

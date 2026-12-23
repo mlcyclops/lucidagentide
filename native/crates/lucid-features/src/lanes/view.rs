@@ -193,11 +193,24 @@ impl LaneEvent {
         };
         match self {
             Self::Token(text) | Self::Thinking(text) => {
-                let kind = if matches!(self, Self::Token(_)) { "token" } else { "thinking" };
+                let kind = if matches!(self, Self::Token(_)) {
+                    "token"
+                } else {
+                    "thinking"
+                };
                 put("type", json!(kind));
                 put("text", json!(text));
             }
-            Self::Tool { id, name, detail, code, input, intent, status, elapsed_ms } => {
+            Self::Tool {
+                id,
+                name,
+                detail,
+                code,
+                input,
+                intent,
+                status,
+                elapsed_ms,
+            } => {
                 put("type", json!("tool"));
                 let ended = elapsed_ms.is_some();
                 if let Some(id) = id {
@@ -243,7 +256,11 @@ impl LaneEvent {
                 put("size", json!(size));
                 put("cost", json!(cost));
             }
-            Self::Health { action, reason, needs_user } => {
+            Self::Health {
+                action,
+                reason,
+                needs_user,
+            } => {
                 put("type", json!("health"));
                 put("action", json!(action));
                 if *needs_user {
@@ -309,6 +326,7 @@ pub struct UsageView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
+#[expect(clippy::struct_excessive_bools, reason = "the TS record")]
 pub struct LaneView {
     /// The lane.
     pub id: String,

@@ -55,23 +55,33 @@ pub fn random_hex(n: usize) -> io::Result<String> {
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     use fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// `Buffer.from(text, "hex")`: whole pairs up to the first that is no hex.
 fn unhex(text: &str) -> Vec<u8> {
-    let digit = |b: u8| char::from(b).to_digit(16).and_then(|d| u8::try_from(d).ok());
-    text.as_bytes()
-        .chunks_exact(2)
-        .map_while(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+    let digit = |b: u8| {
+        char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let (pairs, _) = text.as_bytes().as_chunks::<2>();
+    pairs
+        .iter()
+        .map_while(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
         .collect()
 }
 
 fn is_lower_hex(text: &str, len: usize) -> bool {
-    text.len() == len && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    text.len() == len
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
@@ -118,7 +128,12 @@ pub fn channel_request_mac(
     let head = format!("{method}\0{target}\0{time}\0");
     hex(&hmac_sha256(
         &unhex(key),
-        &[REQUEST_LABEL, head.as_bytes(), &unhex(nonce), &Sha256::digest(body)],
+        &[
+            REQUEST_LABEL,
+            head.as_bytes(),
+            &unhex(nonce),
+            &Sha256::digest(body),
+        ],
     ))
 }
 
@@ -127,7 +142,12 @@ pub fn channel_proof(key: &str, request_mac: &str, status: u16, body: &[u8]) -> 
     let status = format!("{status}\0");
     hex(&hmac_sha256(
         &unhex(key),
-        &[REPLY_LABEL, &unhex(request_mac), status.as_bytes(), &Sha256::digest(body)],
+        &[
+            REPLY_LABEL,
+            &unhex(request_mac),
+            status.as_bytes(),
+            &Sha256::digest(body),
+        ],
     ))
 }
 
@@ -163,21 +183,48 @@ pub struct ChannelSpeaker {
     pub is: SpeakerIs,
 }
 
-const fn speaker(within: SpeakerIn, field: &'static str, is: SpeakerIs) -> Option<ChannelSpeaker> {
-    Some(ChannelSpeaker { within, field, is })
+const fn speaker(within: SpeakerIn, field: &'static str, is: SpeakerIs) -> ChannelSpeaker {
+    ChannelSpeaker { within, field, is }
 }
 
 /// The routes a lane's channel opens, each with its speaker (`None`: the route names none).
 pub const CHANNEL_ROUTES: &[(&str, Option<ChannelSpeaker>)] = &[
-    ("/api/git/exec", speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
-    ("/api/interject/pending", speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
-    ("/api/checkout/peers", speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
-    ("/api/checkout/gate", speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
-    ("/api/checkout/write", speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
-    ("/api/checkin", speaker(SpeakerIn::Body, "from", SpeakerIs::Lane)),
-    ("/api/checkin/reply", speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
-    ("/api/agent/beat", speaker(SpeakerIn::Body, "session", SpeakerIs::Session)),
-    ("/api/judgment/trace", speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
+    (
+        "/api/git/exec",
+        Some(speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/interject/pending",
+        Some(speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/checkout/peers",
+        Some(speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/checkout/gate",
+        Some(speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/checkout/write",
+        Some(speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/checkin",
+        Some(speaker(SpeakerIn::Body, "from", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/checkin/reply",
+        Some(speaker(SpeakerIn::Query, "target", SpeakerIs::Lane)),
+    ),
+    (
+        "/api/agent/beat",
+        Some(speaker(SpeakerIn::Body, "session", SpeakerIs::Session)),
+    ),
+    (
+        "/api/judgment/trace",
+        Some(speaker(SpeakerIn::Body, "target", SpeakerIs::Lane)),
+    ),
     ("/api/tool/meta", None),
     ("/api/usage/limits/report", None),
     ("/api/kb/retrieve", None),
@@ -397,7 +444,11 @@ impl LaneChannels {
             return None;
         }
         inner.seen.insert(nonce.to_owned(), at + CHANNEL_WINDOW_MS);
-        Some(ChannelRequest { lane_id, key, mac: expected })
+        Some(ChannelRequest {
+            lane_id,
+            key,
+            mac: expected,
+        })
     }
 }
 
@@ -419,7 +470,10 @@ pub fn channel_admits(
     body: &[u8],
     session_of: impl FnOnce(&str) -> Option<String>,
 ) -> bool {
-    let Some((_, speaker)) = CHANNEL_ROUTES.iter().find(|(route, _)| *route == target.path()) else {
+    let Some((_, speaker)) = CHANNEL_ROUTES
+        .iter()
+        .find(|(route, _)| *route == target.path())
+    else {
         return false;
     };
     if target.param("target").is_some_and(|t| t != ch.lane_id) {
@@ -444,12 +498,18 @@ pub fn without_agent_token(env: &[(String, String)]) -> Vec<(String, String)> {
     let mut tokens: Vec<String> = Vec::new();
     for (k, v) in env {
         let scheme = v.get(..8).unwrap_or(v).to_ascii_lowercase();
-        if !k.starts_with("LUCID_") || !(scheme.starts_with("http://") || scheme.starts_with("https://")) {
+        if !k.starts_with("LUCID_")
+            || !(scheme.starts_with("http://") || scheme.starts_with("https://"))
+        {
             continue;
         }
-        let Ok(mut url) = url::Url::parse(v) else { continue };
+        let Ok(mut url) = url::Url::parse(v) else {
+            continue;
+        };
         let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-        let Some(first) = pairs.iter().position(|(name, _)| name == "t") else { continue };
+        let Some(first) = pairs.iter().position(|(name, _)| name == "t") else {
+            continue;
+        };
         if pairs[first].1.is_empty() {
             continue;
         }
@@ -469,7 +529,9 @@ pub fn without_agent_token(env: &[(String, String)]) -> Vec<(String, String)> {
     env.iter()
         .filter_map(|(k, v)| match rewritten.remove(k.as_str()) {
             Some(url) => Some((k.clone(), url)),
-            None => (!tokens.iter().any(|t| v.contains(t.as_str()))).then(|| (k.clone(), v.clone())),
+            None => {
+                (!tokens.iter().any(|t| v.contains(t.as_str()))).then(|| (k.clone(), v.clone()))
+            }
         })
         .collect()
 }
@@ -486,9 +548,11 @@ pub(crate) fn write_private(path: &Path, tmp: &Path, data: &[u8]) -> io::Result<
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options.open(tmp).and_then(|mut file| file.write_all(data));
-    written.and_then(|()| std::fs::rename(tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(tmp); // never created, or the rename failed
-    })
+    written
+        .and_then(|()| std::fs::rename(tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(tmp); // never created, or the rename failed
+        })
 }
 
 /// Record the port this engine is bound to, for the lanes an earlier engine started. A write that
@@ -521,5 +585,7 @@ pub fn read_engine_port(path: &Path) -> Option<u16> {
     if record.get("v")?.as_u64()? != 1 {
         return None;
     }
-    u16::try_from(record.get("port")?.as_u64()?).ok().filter(|port| *port > 0)
+    u16::try_from(record.get("port")?.as_u64()?)
+        .ok()
+        .filter(|port| *port > 0)
 }

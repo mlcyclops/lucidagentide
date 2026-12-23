@@ -41,9 +41,9 @@ const ORPHAN: u8 = b'P';
 const KILL: u8 = b'K';
 
 /// A held lane in a turn keeps its agent this long with no engine attached.
-pub const HELD_BUSY_KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+pub const HELD_BUSY_KEEP: Duration = Duration::from_hours(24);
 /// An idle held lane survives an engine restart or an update, not a night with the app closed.
-pub const HELD_IDLE_KEEP: Duration = Duration::from_secs(15 * 60);
+pub const HELD_IDLE_KEEP: Duration = Duration::from_mins(15);
 const LAUNCH: Duration = Duration::from_secs(25);
 const CONNECT: Duration = Duration::from_secs(10);
 const KILL_WAIT: Duration = Duration::from_secs(10);
@@ -92,6 +92,10 @@ fn start_id(pid: u32) -> Option<String> {
     let stat = String::from_utf8_lossy(&stat);
     // The command name (field 2) may hold spaces and parentheses; field 3 follows its last ')'.
     let after = stat.get(stat.rfind(')')? + 2..)?;
+    // A process that ended and was not yet reaped keeps its pid; it runs nothing.
+    if after.starts_with(['Z', 'X']) {
+        return None;
+    }
     after.split(' ').nth(19).map(str::to_owned)
 }
 
@@ -163,7 +167,11 @@ pub fn holder_identity(pid: u32, child_pid: u32) -> HolderIdentity {
         pid,
         child_pid,
         start: process_start_id(pid),
-        child_start: if cfg!(windows) { None } else { process_start_id(child_pid) },
+        child_start: if cfg!(windows) {
+            None
+        } else {
+            process_start_id(child_pid)
+        },
     }
 }
 
@@ -212,13 +220,24 @@ impl ProcessProbe for SystemProbe {
 
     #[cfg(unix)]
     fn exists(&self, pid: u32) -> bool {
-        i32::try_from(pid).is_ok_and(|pid| pid > 0 && signal(pid, 0))
+        // On Linux a process that ended and was not yet reaped still takes a signal.
+        let ended = cfg!(target_os = "linux")
+            && std::fs::read(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                let state = stat
+                    .iter()
+                    .rposition(|b| *b == b')')
+                    .and_then(|at| stat.get(at + 2));
+                matches!(state, Some(b'Z' | b'X'))
+            });
+        !ended && i32::try_from(pid).is_ok_and(|pid| pid > 0 && signal(pid, 0))
     }
 
     #[cfg(windows)]
     fn kill(&self, pid: u32) {
         use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+        };
         // SAFETY: takes no pointers.
         let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
         if handle.is_null() {
@@ -236,7 +255,9 @@ impl ProcessProbe for SystemProbe {
     #[cfg(windows)]
     fn exists(&self, pid: u32) -> bool {
         use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
-        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
         // SAFETY: takes no pointers.
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
@@ -292,7 +313,9 @@ pub fn socket_folder_problem(endpoint: &str) -> Option<String> {
 #[cfg(unix)]
 fn socket_problem(endpoint: &str) -> Option<String> {
     use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
-    let folder = Path::new(endpoint).parent().unwrap_or_else(|| Path::new("/"));
+    let folder = Path::new(endpoint)
+        .parent()
+        .unwrap_or_else(|| Path::new("/"));
     // SAFETY: getuid takes no arguments and cannot fail.
     let uid = unsafe { libc::getuid() };
     let check = || -> io::Result<Option<String>> {
@@ -309,7 +332,11 @@ fn socket_problem(endpoint: &str) -> Option<String> {
         }
         Ok(None)
     };
-    check().unwrap_or_else(|e| Some(format!("holder endpoint {endpoint} cannot be checked ({e})")))
+    check().unwrap_or_else(|e| {
+        Some(format!(
+            "holder endpoint {endpoint} cannot be checked ({e})"
+        ))
+    })
 }
 
 #[cfg(windows)]
@@ -421,7 +448,12 @@ impl Lines {
                 Ok(0) => return Err(format!("holder {endpoint} closed the connection")),
                 Ok(n) => self.head.extend_from_slice(&chunk[..n]),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
                     return Err(format!(
                         "holder {endpoint} did not answer in {} ms",
                         CONNECT.as_millis()
@@ -447,7 +479,10 @@ fn shake(
             .and_then(|()| writer.flush())
             .map_err(|e| e.to_string())
     };
-    send(writer, format!("{{\"v\":{HANDSHAKE},\"nonce\":\"{ours}\"}}\n"))?;
+    send(
+        writer,
+        format!("{{\"v\":{HANDSHAKE},\"nonce\":\"{ours}\"}}\n"),
+    )?;
     let first = lines.next(endpoint)?;
     if first.get("ok") == Some(&Value::Bool(false)) {
         return Err(format!("holder refused the attach: {}", refusal(&first)));
@@ -463,7 +498,10 @@ fn shake(
         return Err(format!("{endpoint} did not prove it is this lane's holder"));
     }
     let proof = holder_proof(token, "engine", theirs);
-    send(writer, format!("{{\"v\":{HANDSHAKE},\"proof\":\"{proof}\",\"from\":{from}}}\n"))?;
+    send(
+        writer,
+        format!("{{\"v\":{HANDSHAKE},\"proof\":\"{proof}\",\"from\":{from}}}\n"),
+    )?;
     let hello = lines.next(endpoint)?;
     match hello.get("ok") {
         Some(Value::Bool(true)) => {}
@@ -519,7 +557,9 @@ impl Shared {
         if self.closed.load(Ordering::SeqCst) || self.detaching.load(Ordering::SeqCst) {
             return false;
         }
-        let Ok(len) = u32::try_from(payload.len()) else { return false };
+        let Ok(len) = u32::try_from(payload.len()) else {
+            return false;
+        };
         let mut frame = Vec::with_capacity(5 + payload.len());
         frame.push(kind);
         frame.extend_from_slice(&len.to_le_bytes());
@@ -548,10 +588,13 @@ impl Shared {
                 if len > MAX_FRAME {
                     break 'read;
                 }
-                let Some(payload) = buf.get(at + 5..at + 5 + len) else { break };
+                let Some(payload) = buf.get(at + 5..at + 5 + len) else {
+                    break;
+                };
                 match (head[0], sink) {
                     (OUT, Some(sink)) => {
-                        let end = self.offset.fetch_add(len_u64(len), Ordering::SeqCst) + len_u64(len);
+                        let end =
+                            self.offset.fetch_add(len_u64(len), Ordering::SeqCst) + len_u64(len);
                         sink.stdout(payload, end);
                     }
                     (OUT, None) => {
@@ -626,7 +669,13 @@ impl HolderLink {
         if let Some(problem) = socket_folder_problem(endpoint) {
             return Err(problem);
         }
-        let Dialed { lines, writer, closer, hello, start } = dial(endpoint, token, from)?;
+        let Dialed {
+            lines,
+            writer,
+            closer,
+            hello,
+            start,
+        } = dial(endpoint, token, from)?;
         Ok(Self {
             shared: Arc::new(Shared {
                 endpoint: endpoint.to_owned(),
@@ -658,7 +707,9 @@ impl HolderLink {
 
     /// Start the reader. False when it already runs or the link has ended.
     fn start_reader(&self, sink: Option<HeldSink>) -> bool {
-        let Some((reader, rest)) = locked(&self.shared.reader).take() else { return false };
+        let Some((reader, rest)) = locked(&self.shared.reader).take() else {
+            return false;
+        };
         let shared = Arc::clone(&self.shared);
         let started = thread::Builder::new()
             .name("lane-link".to_owned())
@@ -683,12 +734,21 @@ struct Dialed {
 
 fn dial_now(endpoint: &str, token: &str, from: u64) -> Result<Dialed, String> {
     let (reader, mut writer, closer) = open_wire(endpoint).map_err(|e| e.to_string())?;
-    let mut lines = Lines { reader, head: Vec::new() };
+    let mut lines = Lines {
+        reader,
+        head: Vec::new(),
+    };
     closer.read_timeout(Some(CONNECT));
-    let (hello, start) = shake(endpoint, token, from, &mut lines, &mut writer)
-        .inspect_err(|_| closer.close())?;
+    let (hello, start) =
+        shake(endpoint, token, from, &mut lines, &mut writer).inspect_err(|_| closer.close())?;
     closer.read_timeout(None);
-    Ok(Dialed { lines, writer, closer, hello, start })
+    Ok(Dialed {
+        lines,
+        writer,
+        closer,
+        hello,
+        start,
+    })
 }
 
 /// Connect and shake hands within [`CONNECT`]. A Unix socket reads with that timeout.
@@ -710,7 +770,10 @@ fn dial(endpoint: &str, token: &str, from: u64) -> Result<Dialed, String> {
         })
         .map_err(|e| e.to_string())?;
     rx.recv_timeout(CONNECT).unwrap_or_else(|_| {
-        Err(format!("holder {endpoint} did not answer in {} ms", CONNECT.as_millis()))
+        Err(format!(
+            "holder {endpoint} did not answer in {} ms",
+            CONNECT.as_millis()
+        ))
     })
 }
 
@@ -817,6 +880,7 @@ pub struct LaneTurnRecord {
 #[expect(clippy::exhaustive_structs, reason = "the TS record")]
 pub struct RemotePolicy {
     /// How long an ask waits for a remote decision.
+    #[serde(serialize_with = "crate::js::number")]
     pub approval_ms: f64,
     /// Whether the off-task check runs.
     pub off_task: bool,
@@ -1007,7 +1071,11 @@ impl HolderPool {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
-        Ok(Self { dir, binary: binary.into(), channels: Arc::new(LaneChannels::new()) })
+        Ok(Self {
+            dir,
+            binary: binary.into(),
+            channels: Arc::new(LaneChannels::new()),
+        })
     }
 
     /// The records' folder.
@@ -1054,26 +1122,51 @@ impl HolderPool {
         }
         let token = random(32)?;
         let channel = random(32)?;
-        let mut plan = HeldSpawn { env: env_without_agent_token(spawn.env), ..spawn };
+        let mut plan = HeldSpawn {
+            env: env_without_agent_token(spawn.env),
+            ..spawn
+        };
         set_env(&mut plan.env, CHANNEL_ENV, OsStr::new(&channel));
-        set_env(&mut plan.env, ENDPOINT_ENV, self.endpoint_file().as_os_str());
+        set_env(
+            &mut plan.env,
+            ENDPOINT_ENV,
+            self.endpoint_file().as_os_str(),
+        );
         let ready = self.start(&holder_id, &token, cwd, &plan)?;
         let link = HolderLink::connect(&ready, &token, 0)?;
         self.channels.register(lane_id, &channel);
         // Sampled now, while the connection is open, so no later kill can reach another process.
         let identity = holder_identity(link.hello().pid, link.hello().child_pid);
-        Ok(LaunchedHolder { holder_id, endpoint: ready, token, channel, identity, link })
+        Ok(LaunchedHolder {
+            holder_id,
+            endpoint: ready,
+            token,
+            channel,
+            identity,
+            link,
+        })
     }
 
     /// Run `lucid-holder run` to its ready record; the endpoint it names.
-    fn start(&self, holder_id: &str, token: &str, cwd: &Path, plan: &HeldSpawn) -> Result<String, String> {
+    fn start(
+        &self,
+        holder_id: &str,
+        token: &str,
+        cwd: &Path,
+        plan: &HeldSpawn,
+    ) -> Result<String, String> {
         let mut command = Command::new(&self.binary);
         command
             .args(["run", "--dir"])
             .arg(&self.dir)
             .args(["--id", holder_id, "--cwd"])
             .arg(cwd)
-            .args(["--orphan-ms", &HELD_IDLE_KEEP.as_millis().to_string(), "--", &plan.cmd])
+            .args([
+                "--orphan-ms",
+                &HELD_IDLE_KEEP.as_millis().to_string(),
+                "--",
+                &plan.cmd,
+            ])
             .args(&plan.args)
             .current_dir(cwd)
             .env_clear()
@@ -1102,8 +1195,10 @@ impl HolderPool {
                 String::from_utf8_lossy(&text).into_owned()
             })
         };
-        let out = read(pipes.0.map(|p| Box::new(p) as Box<dyn Read + Send>));
-        let err = read(pipes.1.map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let stdout: Option<Box<dyn Read + Send>> = pipes.0.map(boxed);
+        let out = read(stdout);
+        let stderr: Option<Box<dyn Read + Send>> = pipes.1.map(boxed);
+        let err = read(stderr);
         let deadline = Instant::now() + LAUNCH;
         let code = loop {
             match child.try_wait() {
@@ -1116,7 +1211,10 @@ impl HolderPool {
                 }
             }
         };
-        let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        let (out, err) = (
+            out.join().unwrap_or_default(),
+            err.join().unwrap_or_default(),
+        );
         if code != Some(0) {
             let why = if err.trim().is_empty() {
                 code.map_or_else(|| "exit null".to_owned(), |code| format!("exit {code}"))
@@ -1163,9 +1261,25 @@ impl HolderPool {
         let named = crate::state_file::read_capped(&self.path(lane_id), RECORD_MAX)
             .ok()
             .and_then(|text| lucid_base::json::parse(&text).ok())
-            .is_some_and(|record| record.get("holderId").and_then(Value::as_str) == Some(holder_id));
+            .is_some_and(|record| {
+                record.get("holderId").and_then(Value::as_str) == Some(holder_id)
+            });
         if named {
             self.remove(lane_id);
+        }
+    }
+
+    /// Remove what a holder that is gone left in the folder: its socket, its spool and its ready
+    /// record, all named by its id. Only for a holder whose process no longer runs.
+    pub fn remove_left(&self, holder_id: &str) {
+        if !is_holder_id(holder_id) {
+            return;
+        }
+        let prefix = format!("{holder_id}.");
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(entry.path()); // gone already
+            }
         }
     }
 
@@ -1195,7 +1309,9 @@ impl HolderPool {
         for name in names {
             let record = crate::state_file::read_capped(&self.dir.join(&name), RECORD_MAX)
                 .ok()
-                .and_then(|text| lucid_base::json::from_slice::<HeldLaneRecord>(text.as_bytes()).ok())
+                .and_then(|text| {
+                    lucid_base::json::from_slice::<HeldLaneRecord>(text.as_bytes()).ok()
+                })
                 .filter(|r| {
                     r.v == 1
                         && format!("{}.lane.json", r.lane_id) == name
@@ -1230,12 +1346,19 @@ impl HolderPool {
         let uid = unsafe { libc::getuid() };
         let sock = format!("{holder_id}.sock");
         Path::new(endpoint) == self.dir.join(&sock)
-            || Path::new(endpoint) == Path::new("/tmp").join(format!("lucid-holder-{uid}")).join(&sock)
+            || Path::new(endpoint)
+                == Path::new("/tmp")
+                    .join(format!("lucid-holder-{uid}"))
+                    .join(&sock)
     }
 }
 
 /// The most a holder record may hold: a transcript of 40 turns of 200,000 characters and its tools.
 const RECORD_MAX: usize = 64 * 1024 * 1024;
+
+fn boxed(pipe: impl Read + Send + 'static) -> Box<dyn Read + Send> {
+    Box::new(pipe)
+}
 
 /// The first `max` UTF-16 units of `text`.
 fn clip(text: &str, max: usize) -> String {

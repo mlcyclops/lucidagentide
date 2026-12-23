@@ -21,6 +21,8 @@ mod attention;
 mod browser_snapshot;
 #[path = "differential/eta_backtest.rs"]
 mod eta_backtest;
+#[path = "differential/lanes.rs"]
+mod lanes;
 #[path = "differential/turn_progress.rs"]
 mod turn_progress;
 
@@ -87,4 +89,9 @@ fn diff_turn_progress() {
 #[test]
 fn diff_eta_backtest() {
     eta_backtest::run(&FIXTURE["eta_backtest"]);
+}
+
+#[test]
+fn diff_lanes() {
+    lanes::run(&FIXTURE["lanes"]);
 }
