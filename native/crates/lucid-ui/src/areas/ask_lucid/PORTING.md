@@ -4,6 +4,23 @@ Source: `desktop/renderer/ask_lucid_panel.ts`, `ask_image_card.ts`, `dock.ts`, `
 `screen_shot.ts`, `capture_driver.ts`, and the Ask Lucid wiring in `app.ts`. Rows from the parity inventory
 (`origin/parity/inventory`, area ASK, 250 rows).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `f375fb0025` |
+| `desktop/ask_lucid_shot.ts` | `b88007db7a0de6e89aa406583a6c1f7e5a88a611` | `80d36e9202` |
+| `desktop/renderer/ask_image_card.ts` | `4d2a363cbacc6e019a1c70cc9cf732d5e6a9ed00` | `f375fb0025` |
+| `desktop/renderer/ask_lucid_panel.ts` | `25401e78886f5c6d0bf04c54bd5a7d9576e1b350` | `951503efe6` |
+| `desktop/renderer/dock.ts` | `a7d5cd7c06958f534e2b9c80448ef174d3abf70a` | `e4f9c170df` |
+| `desktop/renderer/dock_genie.ts` | `23ab2fe1e87d1137512d8c0a3c30456f1d28cb55` | `e4f9c170df` |
+| `desktop/renderer/lucid_recs.ts` | `1054d82e23d5808db9618a7e45badab8f07ad0c6` | `669a030b00` |
+| `desktop/renderer/screen_digest.ts` | `20262b37d9b41ba0c3fc1cc57aaefd16bdc6fb21` | `80d36e9202` |
+| `desktop/renderer/screen_shot.ts` | `d1f1217f85385c33d6b81f6fc103103ef54ee1fe` | `80d36e9202` |
+
 ## Rows taken (95)
 
 ASK-001 to ASK-058, ASK-060, ASK-061, ASK-062 (the refusal as shown), ASK-069 to ASK-076 (what the UI shows of
@@ -123,8 +140,8 @@ the engine's; the area is its client.
   The welcome folds their whitespace to one line, as HTML does in a button.
 - A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
   `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
-- Follow-ups: the renderer takes the reply's list as sent; the engine's `splitFollowups` caps it at three and
-  drops lines with control characters. The area does the same as the renderer (`// quirk:` in `wire.rs`).
+- Follow-ups are kept as in the original: the area shows the reply's list, bounded by the engine's
+  `splitFollowups` (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
 
@@ -240,8 +257,7 @@ Notes:
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
 - File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
   (the size comes from the file system).
-- An image is attached with the managed policy off, as `attach_ui.ts` routes images past the `enabled` check;
-  only the engine can enforce the policy on images.
+- The image attach policy is kept as in the original: the engine enforces the policy on images.
 - A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).
 
 ## Action cards (`cards.rs`, PR 5)

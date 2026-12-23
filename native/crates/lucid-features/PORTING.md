@@ -4,17 +4,34 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 
 `ask_lucid_screen` and `ask_lucid_briefing` were ported first and keep their tests inside the source file.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/aos.ts` | `cd2a118cdb719d1538cce0812a46405c7aaa33cb` | `fca777babf` |
+| `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `c02b8bbcf0` |
+| `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
+| `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
+| `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
+| `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
+| `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
+| `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
+| `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
+| `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+
 ## Shared
 
-- `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api` exports the same fix-up (`parse_json`, `from_json_slice`), which this crate does not depend on, and `lucid-jobs/src/goal_verdict.rs` holds a private copy; a public one in `lucid-base` would replace all three.
-- `to_fixed` also has copies in `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (two); one in `lucid-base` would replace them.
-- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 128: the whole document fails here.
+- JSON is read with `lucid_base::json::parse` and numbers are rounded with `lucid_base::number::to_fixed`.
+- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
 - An `AskAction` is an enum of parameters plus `id`, `label`, `why` and `risk`. It serializes to the TS shape and has no `Deserialize`, so `validate_action` is the only way the engine builds one.
-- The `lucid-actions` fence regex needs a back-reference, so `split_fenced` scans lines. `ask_lucid_followups` shares it. It is linear where the regex is quadratic on many unclosed openers.
+- The `lucid-actions` fence regex needs a back-reference, so `split_fenced` scans lines, in linear time. `ask_lucid_followups` shares it.
 - `KnownIds::images` is a count (TS `images?: number`, absent is 0).
 - A lone surrogate inside a proposed text becomes U+FFFD (TS keeps it).
 - `Debug` of actions and replies prints ids and lengths, not the texts.
@@ -39,9 +56,9 @@ Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "
 - Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
 - `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
 - Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
-- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types (TS coerces `"5" > 0` and `String(["active"])`), unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
-- A task depending on a task that is not there (hand edit) is cancelled; TS throws inside the tick and counts a heartbeat error forever.
-- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check: the TS scan is quadratic on unmatched braces. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it. TS reads it, and takes its `checks` or goes on.
+- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- Stricter than the original: a task depending on a task that is not there (hand edit) is cancelled.
+- Stricter than the original: `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
 - A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
 - `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
 - `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
@@ -54,7 +71,7 @@ Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of 
 - `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
 - The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
 - The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
-- Dismissing reports a failed delete other than "not found"; TS ignores it and the goal returns at the next start.
+- Stricter than the original: dismissing reports a failed delete other than "not found".
 - On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
 - New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
 

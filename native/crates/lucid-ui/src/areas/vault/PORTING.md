@@ -7,6 +7,22 @@ their `*.test.ts`, and the `/api/vault/*` and `/api/secret-requests*` routes in 
 Rows come from `docs/parity/inventory.md` on `origin/parity/inventory` (PR #921). A row is taken when its
 Electron location is one of the files above, or it describes a screen those files draw.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/secret_intake.ts` | `0853c171da8fce5018eeef981cdef76c95407869` | `a641df40a0` |
+| `desktop/renderer/vault_dest_card.ts` | `947a57ac70227a68db035e0b25a84ad3f06ee9b3` | `cbd9656f7e` |
+| `desktop/renderer/vault_dest_ui.ts` | `195d99edede3eb152ea51d2d075516c194a0131b` | `cbd9656f7e` |
+| `desktop/renderer/vault_env_panel.ts` | `1f60f1137d1dae2dcd579f3f0ee4994f065d3acc` | `588c728e10` |
+| `desktop/renderer/vault_env_view.ts` | `e148658f515f19a73b0c4734cc08ed67e89baa13` | `588c728e10` |
+| `desktop/renderer/vault_settings.ts` | `148473cacabcf277ad75db8dc04fd85b404fdf92` | `951503efe6` |
+| `desktop/renderer/vault_settings_view.ts` | `43edc15e2422b2792498ff013371afda8dea9fe2` | `627e91e08f` |
+| `desktop/secret_intake_view.ts` | `859536f417adf009381a1859ab78de99ae06322e` | `a641df40a0` |
+
 ## Chain
 
 | PR | Screen | Rows | Count |
@@ -22,8 +38,8 @@ Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inven
 
 - Settings search keywords (SETTINGS-565, 621, 662) and the Overview tile (SETTINGS-615 to 619): the
   `settings` area owns the search index and the Overview.
-- Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): the engine
-  stays TypeScript; the Rust UI shows what it reports.
+- Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): open engine
+  work (ADR-R001 amendment 3). Until then the Rust UI shows what the TypeScript engine reports.
 - Vault rows wired from other screens (provider keys, whitelist credentials, git tokens, Meeting Hub,
   Figma): those screens' areas (`providers`, `settings`, `repo_git`, `remote`, `design`).
 
@@ -31,7 +47,7 @@ Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inven
 
 Rows of the chain table are done, with a test in `tests/vault_*.rs`, except:
 
-- Partial: SETTINGS-597, 603, 604 and SHELL-074 (no native file dialog; a path field stands in, `rfd` is the candidate); SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
+- Partial: SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
 - Partial: SETTINGS-141 (typed key file path, no picker); APPA-383 (dialog only over the vault area until the shell has an overlay slot).
 - Left: SETTINGS-142 (browser file input fallback, no browser in a native window); SETTINGS-158 (render-failure fallback, no such failure in egui).
 
@@ -48,12 +64,16 @@ Filled in per PR below as each screen lands.
 - Remove asks with an inline confirm row under the entry (Cancel, Remove), not a toast: the kit's
   toasts have no action buttons. The texts are the original's.
 - Toasts drop their `OK` action button for the same reason; they fade on the original timeouts.
-- No native file dialog exists (SHELL-074, SETTINGS-597 partial): Back up now writes to a path field
-  (empty, the default, means the engine's file name in the home folder), created 0600 on unix.
-  Restore reads a typed path instead of a picker, and refuses anything but a regular file (a FIFO
-  would block the read). `rfd` is the dependency candidate for the real dialogs.
-- Back up now never replaces an existing file (nor follows a link at that name): it says "Backup not
-  saved: a file with that name already exists". The original's save dialog asks before replacing.
+- Back up now saves through `AreaCtx::file_dialog` (`SaveText`, owner-only). Restore picks its file
+  with `PickFile` and refuses anything but a regular file (a FIFO would block the read).
+- The Settings cards "Credential vault", "Vault destinations (Enterprise)" and "Import from .env"
+  draw these cards' bodies (`settings/cards/vault.rs`); the Vault rail area draws them too.
+  Each holds its own instance and state: the rail area re-reads its list when it is shown again.
+  Replies and dialog results land in `background`, drawn or not, and a card with a call or dialog
+  under way survives a Settings reopen.
+- A load that failed is retried when the card is expanded again (the original does not retry).
+- On Linux without a file-chooser portal or zenity, a file dialog ends in `Failed("no file dialog
+  on this system")`, not rfd's cancel.
 - Field placeholders show as a label column beside each field: the kit's `text_field` and
   `secret_field` take no hint text.
 - A reply that is not a `{ok,data}`/`{ok:false,error}` envelope reads "the engine answered with
@@ -67,8 +87,8 @@ Filled in per PR below as each screen lands.
 - An empty `last4` is treated as absent, matching the original's truthy check.
 - No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
-- Back up now clears both passphrase fields (and the meter) when the request is sent; the original
-  clears them only after the file is saved, keeping them on a failure.
+- Back up now clears both passphrase fields (and the meter) only after the file is saved, as the
+  original does; a refusal, write error or cancel keeps them.
 
 ### PR 2: Import from .env card
 

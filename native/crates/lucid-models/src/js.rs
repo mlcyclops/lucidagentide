@@ -32,3 +32,9 @@ pub(crate) fn head16(s: &str, n: usize) -> String {
     let u: Vec<u16> = s.encode_utf16().take(n).collect();
     String::from_utf16_lossy(&u)
 }
+
+/// `Math.round`: halves go up.
+pub(crate) fn round(n: f64) -> f64 {
+    let floor = n.floor();
+    if n - floor >= 0.5 { floor + 1.0 } else { floor }
+}

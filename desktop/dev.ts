@@ -204,6 +204,8 @@ import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
+import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
@@ -421,7 +423,7 @@ async function whistleProbe(): Promise<WhistleProbeAnswer> {
 // reported by name and skipped, never fatal, and NOTHING is imported without passing the fail-closed
 // contract gate (parseVoiceEndpointConfig - version/kind/slug/no-secrets).
 const voiceEndpointHandoffDir = (): string => join(homedir(), ".omp", "voice_endpoints");
-function scanVoiceEndpointHandoff(): { imported: number; rejects: { file: string; reason: string }[] } {
+async function scanVoiceEndpointHandoff(): Promise<{ imported: number; rejects: { file: string; reason: string }[] }> {
   const rejects: { file: string; reason: string }[] = [];
   let imported = 0;
   let files: string[];
@@ -436,6 +438,7 @@ function scanVoiceEndpointHandoff(): { imported: number; rejects: { file: string
     const existing = have.find((e) => e.id === r.config.id);
     if (existing && (existing.exportedAt ?? 0) >= (r.config.exportedAt ?? 0)) continue; // already current
     importVoiceEndpoint(r.config);
+    await settingsSaved(); // the next import builds on this one
     imported += 1;
   }
   return { imported, rejects };
@@ -660,7 +663,7 @@ import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remot
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
 import { handleRemoteSpokes, REMOTE_SPOKES_PLUGIN, remoteSpokesPanelUrl, type RemoteSpokesDeps } from "./remote_spokes.ts"; // P-IDE-SPOKES.1 (ADR-0506)
 import { recentTurns } from "./turns_log.ts";
-import { headroomStatus, setHeadroomEnabled, startHeadroom } from "./headroom.ts";
+import { headroomStatus, setHeadroomEnabled, startHeadroom, stopHeadroom } from "./headroom.ts";
 import { addReportToKg, agentRecall, agentRetain, changePersonalPassphrase, currentStore, destroyCui, enablePersonal, estimateChatExport, exportCuiArchive, exportHistory, exportVault, forgetFact, importChatExport, lockCui, lockPersonal, migrateCuiIntoStore, personalGraph, personalStatus, relateEntities, setScope, setupCui, setupPersonal, unlockCui, unlockPersonal, unlockPersonalWithKey, unrelateEntities } from "./personal.ts";
 import { EXPLAIN_SYSTEM, explainCommand, explainUserPrompt } from "./explain_command.ts";
 import type { PersonalScope } from "../harness/personal/store.ts";
@@ -700,6 +703,23 @@ import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.
 const BEHIND = takePublicPort(process.env);
 const PUBLIC_PORT = BEHIND?.publicPort ?? null;
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
+// What the routes below do after the same change, for one that another program made (settings-path.md, "The settings").
+onSettingsChanged((effects) => {
+  const s = loadSettings();
+  try {
+    if (effects.has("env") || effects.has("credentials")) reloadEnv();
+    if (effects.has("credentials")) applyVaultEnv();
+    if (effects.has("archive")) scheduleAutoArchive();
+    if (effects.has("developer")) { if (s.developerMode) startNetdiagWatch(); else stopNetdiagWatch(); }
+    if (effects.has("fleet")) { if (s.fleetAutoApprove) fleet.setAutoDefault(true); else fleet.setAutoAll(false); }
+    if (effects.has("headroom")) { if (s.headroomEnabled) startHeadroom(); else stopHeadroom(); }
+    if (effects.has("personal")) { if (!s.personalizationEnabled) lockPersonal(); else if (s.personalScope !== "cui") lockCui(); }
+    if (effects.has("wake")) applyJobsExternalWake(s.jobsExternalWake === true);
+  } finally { // whatever failed above: no agent goes on with the old value
+    if (effects.has("restart") || effects.has("workspace")) backend.restart();
+    if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
+  }
+});
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
@@ -1270,12 +1290,12 @@ function dotsTtsEndpointDef(url: string): CreatorEndpointDef {
 // lucid-creator-endpoint v1: the Private AI Platform writes <personal dir>/creator_endpoints/<id>.json. Scanned at
 // engine start (Creator builds) and on POST /api/creator/endpoint/import-mailbox.
 const creatorEndpointMailboxDir = (): string => join(personalBaseDir(), "creator_endpoints");
-function scanCreatorEndpointMailbox(): CreatorMailboxReport {
+function scanCreatorEndpointMailbox(): Promise<CreatorMailboxReport> {
   return scanCreatorMailbox({
     listJson: (dir) => readdirSync(dir),
     readText: (path) => readFileSync(path, "utf8"),
     endpoints: () => listCreatorEndpoints(),
-    upsert: (def) => upsertCreatorEndpoint(def),
+    upsert: async (def) => { const r = upsertCreatorEndpoint(def); await settingsSaved(); return r; },
   }, creatorEndpointMailboxDir());
 }
 
@@ -2038,6 +2058,12 @@ function externalWakeView(): { userOn: boolean; on: boolean; offReason?: string;
   const s = externalWake();
   return { userOn: loadSettings().jobsExternalWake === true, on: s.allowExternalWake, offReason: s.offReason, managed: m.externalWakeForcedOff || !m.enabled ? "off" : m.allowExternalWake ? "on" : null, platform: process.platform };
 }
+/** Register an OS task for every armed job, or take them away, after the switch has changed. */
+function applyJobsExternalWake(on: boolean): void {
+  const r = reconcileJobOsTasks(loadJobs(), { sync: syncJobOsTask, wake: externalWake(), register: on });
+  if (r.changed.length) saveJobs(r.jobs);
+  emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
+}
 const osTaskDeps: OsTaskDeps = {
   platform: process.platform as OsPlatform,
   policy: externalWake,
@@ -2106,7 +2132,7 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
     hold: <T>(work: () => Promise<T>) => backend.holdForFolderChange(work),
     restart: () => { backend.restart(); if (collabManager.active) collabManager.refreshOptions(); },
   },
-  settings: { load: loadSettings, save: saveSettings },
+  settings: { load: loadSettings, save: (s) => saveSettings(Object.assign(loadSettings(), s)), undo: undoSettings, saved: settingsSaved },
   // P-WAKE.1 (ADR-0483): a folder change is LUCID's own edit of a job's target, so an armed job whose stored snapshot
   // still verified before the change is signed again (new nonce and snapshot, OS task re-registered for the new
   // folder). A job that did not verify keeps its stale snapshot, so the tick still suspends it as edited.
@@ -2604,6 +2630,7 @@ async function ttsEngines(): Promise<(TtsProviderInfo & { ready: boolean; reason
 // A caught exception must never reach the client verbatim (CWE-209/497). Log it, return a curated message.
 function clientError(e: unknown, generic: string): string {
   console.error(`[dev] ${generic}:`, e);
+  if (e instanceof SettingsNotSaved) return e.message; // written for the user
   return generic;
 }
 
@@ -2968,7 +2995,7 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   // persist that reason (oauth_failure.ts) so /api/auth can show it instead of a forever-"not set" badge.
   const dec = new TextDecoder();
   let out = "", err = "";
-  proc.exited.then((code) => {
+  proc.exited.then(async (code) => {
     // P-ACCT.2 (ADR-0831): the exit code only gates a rewrite of a row that was already active (see landedIdentity).
     const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId), code === 0);
     if (!landed) {
@@ -2985,6 +3012,7 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
     const r = activateLandedIdentity(vaultId, landed.identityKey);
     const prov = [...GATEWAY, ...MAJORS, ...OTHERS].find((x) => x.oauthId === vaultId);
     if (prov) setActiveAccount(prov.id, oauthAccountId(landed.identityKey));
+    await settingsSaved().catch(() => {}); // the credential landed either way; the log names a choice that was not saved
     console.log(`[oauth] ${oauthId} credential landed - ${r.parked} other account(s) parked; respawning omp so its models surface`);
     backend.restart();
   }).catch(() => { /* ignore */ });
@@ -3056,10 +3084,9 @@ function sendOauthCode(oauthId: string, code: string): { sent: boolean; reason?:
 // lucid-creator-endpoint v1: import whatever the Private AI Platform dropped in the mailbox while LUCID was closed.
 // Per-file fail-soft; a scan failure never blocks the engine from starting.
 if (BUILD.creatorBuild) {
-  try {
-    const r = scanCreatorEndpointMailbox();
+  void scanCreatorEndpointMailbox().then((r) => {
     if (r.imported.length || r.rejected.length) console.log(`[creator] mailbox: imported ${r.imported.join(", ") || "nothing"}; rejected ${r.rejected.map((x) => `${x.file} (${x.reason})`).join("; ") || "nothing"}`);
-  } catch (e) { console.warn("[creator] mailbox scan failed:", e); }
+  }).catch((e) => { console.warn("[creator] mailbox scan failed:", e); });
 }
 
 // P-ACCT.2 (ADR-0831): engine start leaves each provider ONE active OAuth account (a login that landed while LUCID
@@ -3083,7 +3110,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await (async (): Promise<Response> => {
+  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3092,6 +3119,7 @@ return Bun.serve({
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
     // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -3315,7 +3343,7 @@ return Bun.serve({
         let changed = false;
         let detail = "";
         if (plan.action === "refuse") detail = plan.reason;
-        else if (plan.action === "set-off") { setSandboxWindowsMode("off"); changed = true; detail = "the sandbox is off - the agent restarts as the disclosed passthrough"; }
+        else if (plan.action === "set-off") { setSandboxWindowsMode("off"); await settingsSaved(); changed = true; detail = "the sandbox is off - the agent restarts as the disclosed passthrough"; }
         else if (plan.action === "unregister") {
           const launched = setLoopbackRegistrationElevated(helper, false);
           resetLoopbackExemptCache();
@@ -3327,7 +3355,7 @@ return Bun.serve({
             resetLoopbackExemptCache();
             if (!launched || !loopbackExempted()) detail = launched ? "the helper ran but Windows still lists no loopback exemption" : "the administrator prompt was declined - the sandbox stays off";
           }
-          if (!detail) { setSandboxWindowsMode("auto"); changed = true; detail = "the sandbox is on - the agent restarts inside the AppContainer if its runtime boots there"; }
+          if (!detail) { setSandboxWindowsMode("auto"); await settingsSaved(); changed = true; detail = "the sandbox is on - the agent restarts inside the AppContainer if its runtime boots there"; }
         }
         emitSecurityEvent({ category: "approval", type: "sandbox_mode", decision: changed ? "allow" : "block", severity: "medium", tool: "sandbox_mode", reason: `${mode}: ${detail}`.slice(0, 200) });
         console.log(`[sandbox] panel request ${mode}: ${detail}`);
@@ -3404,13 +3432,14 @@ return Bun.serve({
         if (req.method === "POST") {
           const b = await readBody<{ id?: string; name?: unknown; transport?: unknown; url?: unknown; token?: unknown; enabled?: boolean }>(req);
           const e = upsertMcpServer({ id: b.id, name: String(b.name ?? ""), transport: b.transport === "sse" ? "sse" : "http", url: String(b.url ?? ""), token: b.token != null ? String(b.token) : undefined, enabled: b.enabled });
+          await settingsSaved();
           backend.restart(); // omp re-reads mcpServers on the next session
           return json({ ok: true, data: { id: e.id, name: e.name, transport: e.transport, url: e.url, enabled: e.enabled, hasToken: !!e.token } });
         }
         return json({ ok: true, data: listMcpServers().map((e) => ({ id: e.id, name: e.name, transport: e.transport, url: e.url, enabled: e.enabled, hasToken: !!e.token, tokenLast4: e.token ? e.token.slice(-4) : undefined })) });
       }
-      if (p === "/api/mcp/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); removeMcpServer(String(b.id ?? "")); backend.restart(); return json({ ok: true }); }
-      if (p === "/api/mcp/toggle" && req.method === "POST") { const b = await readBody<{ id?: unknown; enabled?: unknown }>(req); setMcpServerEnabled(String(b.id ?? ""), !!b.enabled); backend.restart(); return json({ ok: true }); }
+      if (p === "/api/mcp/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); removeMcpServer(String(b.id ?? "")); await settingsSaved(); backend.restart(); return json({ ok: true }); }
+      if (p === "/api/mcp/toggle" && req.method === "POST") { const b = await readBody<{ id?: unknown; enabled?: unknown }>(req); setMcpServerEnabled(String(b.id ?? ""), !!b.enabled); await settingsSaved(); backend.restart(); return json({ ok: true }); }
       // P-AGENTFW.2 (ADR-0149): remote ACP agent (hermes/openclaw) connections the firewall proxies to. The
       // registry stores command/args (NOT secrets — prefer --token-file); a change respawns omp so enabled
       // connections attach as `agentfw-*` MCP servers on the next session.
@@ -3465,6 +3494,7 @@ return Bun.serve({
           const next = !!b.enabled;
           const changed = loadSettings().developerMode !== next;
           const data = setDeveloperMode(next);
+          await settingsSaved();
           // P-ASKSAGE.1 (ADR-0059): the omp child reads LUCID_ASKSAGE_DEBUG only at spawn. Respawn on a
           // real change so toggling developer mode takes effect immediately (no app restart) — the fresh
           // omp picks up / drops the debug env. Same pattern as an API-key change (backend.restart()).
@@ -3708,7 +3738,7 @@ return Bun.serve({
       // P-KG-SYM.1: expose the code graph to the agent (adds the `codegraph_query` omp tool). POST restarts
       // the backend so the extension loads/unloads; GET reports the current setting.
       if (p === "/api/codegraph/agent") {
-        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setCodeGraphAgent(!!b.enabled); backend.restart(); return json({ ok: true, data: { enabled: !!b.enabled } }); }
+        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setCodeGraphAgent(!!b.enabled); await settingsSaved(); backend.restart(); return json({ ok: true, data: { enabled: !!b.enabled } }); }
         return json({ ok: true, data: { enabled: !!loadSettings().codeGraphAgent } });
       }
       // P-AGENT.2b (ADR-0133): Agent Builder spec persistence as workspace files (.omp/agents/). GET = list
@@ -3750,6 +3780,7 @@ return Bun.serve({
               confirmOrigin: typeof b.confirmOrigin === "string" ? b.confirmOrigin : undefined,
               confirmVaultRef: typeof b.confirmVaultRef === "string" ? b.confirmVaultRef : undefined,
             });
+            await settingsSaved();
             // The provider's env var must never keep a key for a binding it no longer has.
             applyVaultEnv();
             return json({ ok: true, data: { saved: true, id: saved.id } });
@@ -3767,7 +3798,7 @@ return Bun.serve({
       // P-CTX.2b (ADR-0579): the tool-result window. GET reports the stored choice and what it resolves to
       // for the current chat model; POST stores a choice. The window is written at the next omp spawn.
       if (p === "/api/result-window") {
-        if (req.method === "POST") { const b = await readBody<{ setting?: unknown }>(req); setResultWindowSetting(b.setting); }
+        if (req.method === "POST") { const b = await readBody<{ setting?: unknown }>(req); setResultWindowSetting(b.setting); await settingsSaved(); }
         const setting = resultWindowSetting();
         const model = lastChatModel();
         const contextTokens = chatModelContextWindow(model, listLocalProviders());
@@ -3798,6 +3829,7 @@ return Bun.serve({
         if (review.confirm.length && !confirmCovers(review, confirmOrigin, confirmVaultRef)) return json({ ok: true, data: { status: "confirm", review } });
         try {
           const saved = upsertLocalProvider(def, { confirmOrigin, confirmVaultRef });
+          await settingsSaved();
           applyVaultEnv(); // a rebound provider's env var now holds its new entry's key, or nothing
           return json({ ok: true, data: { status: review.action === "update" ? "updated" : "saved", review, provider: { id: saved.id, name: saved.name, vaultRef: saved.vaultRef ?? null } } });
         } catch (e) {
@@ -4225,7 +4257,7 @@ return Bun.serve({
       }
       // P-VOICE.1 (ADR-0115): voice config (STT engine + TTS voice/favorites). GET reads; POST patches.
       if (p === "/api/voice-settings") {
-        if (req.method === "POST") { const b = await readBody<Record<string, unknown>>(req); return json({ ok: true, data: setVoiceSettings(b as never) }); }
+        if (req.method === "POST") { const b = await readBody<Record<string, unknown>>(req); setVoiceSettings(b as never); await settingsSaved(); }
         return json({ ok: true, data: voiceSettings() });
       }
       // P-JEV.1 (ADR-0374): the judgment backend (omp `providers.judgmentProvider`). GET returns the stored
@@ -4241,6 +4273,7 @@ return Bun.serve({
           const b = await readBody<{ mode?: unknown }>(req);
           const before = judgePlan().chain.join(",");
           setJudgmentProvider(b.mode);
+          await settingsSaved();
           const plan = judgePlan();
           if (plan.chain.join(",") !== before) backend.restart();
           return json({ ok: true, data: judgmentView(plan) });
@@ -4256,6 +4289,7 @@ return Bun.serve({
           const b = await readBody<{ setting?: unknown }>(req);
           const before = perCallModelView().effective;
           setPerCallModelSetting(b.setting);
+          await settingsSaved();
           const view = perCallModelView();
           if (view.effective !== before) backend.restart();
           return json({ ok: true, data: view });
@@ -4320,7 +4354,7 @@ return Bun.serve({
       // manual-upload fallback (the renderer posts the file's text); activate makes an endpoint THE
       // speaking engine in one click; remove forgets it.
       if (p === "/api/voice/endpoints") {
-        const scan = scanVoiceEndpointHandoff();
+        const scan = await scanVoiceEndpointHandoff();
         const v = voiceSettings();
         return json({ ok: true, data: { endpoints: v.voiceEndpoints, active: v.activeVoiceEndpointId, handoffDir: voiceEndpointHandoffDir(), ...scan } });
       }
@@ -4331,17 +4365,23 @@ return Bun.serve({
         catch { return json({ ok: false, error: "That file is not JSON." }); }
         const r = parseVoiceEndpointConfig(parsedJson);
         if (!r.ok) return json({ ok: false, error: r.reason });
-        const v = importVoiceEndpoint(r.config);
+        importVoiceEndpoint(r.config);
+        await settingsSaved();
+        const v = voiceSettings();
         return json({ ok: true, data: { endpoints: v.voiceEndpoints, active: v.activeVoiceEndpointId, imported: r.config.id } });
       }
       if (p === "/api/voice/endpoints/activate" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
-        const v = activateVoiceEndpoint(typeof b.id === "string" ? b.id : "");
+        activateVoiceEndpoint(typeof b.id === "string" ? b.id : "");
+        await settingsSaved();
+        const v = voiceSettings();
         return json({ ok: true, data: { endpoints: v.voiceEndpoints, active: v.activeVoiceEndpointId, url: v.dotsTtsUrl } });
       }
       if (p === "/api/voice/endpoints/remove" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
-        const v = removeVoiceEndpoint(typeof b.id === "string" ? b.id : "");
+        removeVoiceEndpoint(typeof b.id === "string" ? b.id : "");
+        await settingsSaved();
+        const v = voiceSettings();
         return json({ ok: true, data: { endpoints: v.voiceEndpoints, active: v.activeVoiceEndpointId } });
       }
       // P-VOICE.6: compress a settled reply into a short SPOKEN digest (slow-engine mode). The verbatim
@@ -4968,7 +5008,9 @@ return Bun.serve({
         if (!BUILD.creatorBuild) return json({ ok: false, error: "The Creator registry is only in the Creator build." });
         const b = await readBody<{ remove?: unknown; endpoint?: unknown }>(req);
         if (typeof b.remove === "string" && b.remove) {
-          return json({ ok: true, data: { removed: removeCreatorEndpoint(b.remove), registry: creatorRegistryData() } });
+          const removed = removeCreatorEndpoint(b.remove);
+          await settingsSaved();
+          return json({ ok: true, data: { removed, registry: creatorRegistryData() } });
         }
         const raw = (b.endpoint ?? {}) as Partial<CreatorEndpointDef>;
         const def: CreatorEndpointDef = {
@@ -4986,13 +5028,14 @@ return Bun.serve({
           enabled: raw.enabled !== false,
         };
         const r = upsertCreatorEndpoint(def);
+        await settingsSaved();
         return json({ ok: r.ok, error: r.ok ? undefined : r.errors.join("; "), data: { registry: creatorRegistryData() } });
       }
       // lucid-creator-endpoint v1: rescan the Private AI Platform mailbox (<personal dir>/creator_endpoints). Each file
       // passes the fail-closed contract gate and the declaration validator, or is reported by name.
       if (p === "/api/creator/endpoint/import-mailbox" && req.method === "POST") {
         if (!BUILD.creatorBuild) return json({ ok: false, error: "The Creator registry is only in the Creator build." });
-        const r = scanCreatorEndpointMailbox();
+        const r = await scanCreatorEndpointMailbox();
         return json({ ok: true, data: { imported: r.imported, rejected: r.rejected, mailbox: creatorEndpointMailboxDir(), registry: creatorRegistryData() } });
       }
       // CREATOR-0 (ADR-0283): remote monitoring targets (a DGX Spark, a GPU VM behind the VPN).
@@ -5947,6 +5990,7 @@ return Bun.serve({
           const s = loadSettings();
           s.sessionArchive = archivePolicy(await readBody<unknown>(req));
           saveSettings(s);
+          await settingsSaved();
           scheduleAutoArchive();
         }
         const policy = archivePolicy(loadSettings().sessionArchive);
@@ -5974,7 +6018,7 @@ return Bun.serve({
 
       // workspace (the folder the agent works in; local or cloned remote)
       if (p === "/api/workspace") {
-        if (req.method === "POST") { const b = await readBody<{ path?: unknown }>(req); setWorkspace(String(b.path ?? "")); backend.restart(); if (collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the folder switch to edit guests */ }
+        if (req.method === "POST") { const b = await readBody<{ path?: unknown }>(req); setWorkspace(String(b.path ?? "")); await settingsSaved(); backend.restart(); if (collabManager.active) collabManager.refreshOptions(); /* P-COLLAB.14: mirror the folder switch to edit guests */ }
         return json({ ok: true, data: workspaceInfo() });
       }
       // P-REPO.1 (ADR-0406): which repo Main works on (from its own tool calls, else the workspace folder)
@@ -6027,7 +6071,7 @@ return Bun.serve({
         // (redacted from any error) and is never logged, persisted here, or forwarded to the agent.
         const { url, pat } = await readBody<{ url?: unknown; pat?: unknown }>(req);
         const r = await cloneRepo(String(url ?? ""), typeof pat === "string" ? pat : undefined);
-        if (r.ok && r.path) { setWorkspace(r.path); backend.restart(); }
+        if (r.ok && r.path) { setWorkspace(r.path); await settingsSaved(); backend.restart(); }
         return json({ ok: r.ok, data: { ...workspaceInfo(), cloned: r.ok, error: r.error } });
       }
       // P-WSSETUP: the workspace-initialization offer. Profile the current folder (is it empty?
@@ -6076,6 +6120,7 @@ return Bun.serve({
           }
           if (b.skip) setAttributionSkip(); // user skipped the email prompt → workstation attribution
           else if (b.email != null || b.username != null) setProfile({ username: b.username != null ? String(b.username) : undefined, email: b.email != null ? String(b.email) : undefined });
+          await settingsSaved();
         }
         return json({ ok: true, data: settingsData() });
       }
@@ -6111,7 +6156,7 @@ return Bun.serve({
           const b = await readBody<{ id?: unknown; mode?: unknown }>(req);
           const id = (typeof b.id === "string" && b.id) ? b.id : (backend.currentSessionId() ?? "");
           const mode = b.mode === "search" ? "search" : "cui";
-          if (id) setSessionMode(id, mode);
+          if (id) { setSessionMode(id, mode); await settingsSaved(); }
           return json({ ok: true, data: { id, mode: id ? sessionMode(id) : "cui" } });
         }
         const id = url.searchParams.get("id") || (backend.currentSessionId() ?? "");
@@ -6124,7 +6169,7 @@ return Bun.serve({
         if (req.method === "POST") {
           const b = await readBody<{ config?: unknown }>(req);
           const c = b.config as Record<string, unknown> | null;
-          if (c === null) { setEmbeddingsConfig(null); return json({ ok: true, data: { config: null, active: false } }); }
+          if (c === null) { setEmbeddingsConfig(null); await settingsSaved(); return json({ ok: true, data: { config: null, active: false } }); }
           if (!c || typeof c.baseUrl !== "string" || typeof c.model !== "string" || !c.baseUrl.trim() || !c.model.trim())
             return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder(), error: "Base URL and model are required." } });
           const authKind = c.authKind === "bearer" || c.authKind === "apikey" ? c.authKind : "none";
@@ -6135,6 +6180,7 @@ return Bun.serve({
             authKind, headerName: typeof c.headerName === "string" ? c.headerName : undefined,
             vaultRef: typeof c.vaultRef === "string" ? c.vaultRef : undefined,
           });
+          await settingsSaved();
           return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder() } });
         }
         return json({ ok: true, data: { config: embeddingsConfig(), active: !!desktopEmbedder() } });
@@ -6301,11 +6347,13 @@ return Bun.serve({
         if (!prov?.env) return json({ ok: false, error: "unknown provider or no key slot" });
         const rec = addKeyAccount(prov.id, String(b.name ?? ""), String(b.key ?? ""));
         if (!rec) return json({ ok: false, error: "invalid name or empty key" });
+        await settingsSaved();
         return json({ ok: true, data: accountsSnapshot() });
       }
       if (p === "/api/accounts/rename" && req.method === "POST") {
         const b = await readBody<{ providerId?: unknown; accountId?: unknown; name?: unknown }>(req);
         renameAccount(String(b.providerId ?? ""), String(b.accountId ?? ""), String(b.name ?? ""));
+        await settingsSaved();
         return json({ ok: true, data: accountsSnapshot() });
       }
       if (p === "/api/accounts/remove" && req.method === "POST") {
@@ -6327,7 +6375,7 @@ return Bun.serve({
           if (rec?.key && (loadSettings().keys ?? {})[prov.env] === rec.key) setKey(prov.env, "");
         }
         removeAccount(prov.id, accountId);
-        backend.restart();
+        try { await settingsSaved(); } finally { backend.restart(); } // the credential is gone either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       if (p === "/api/accounts/switch" && req.method === "POST") {
@@ -6348,7 +6396,7 @@ return Bun.serve({
           if (rec?.key) setKey(prov.env, rec.key); // legacy slot already holds its own key
         }
         setActiveAccount(prov.id, accountId);
-        backend.restart();
+        try { await settingsSaved(); } finally { backend.restart(); } // the credential has changed either way
         return json({ ok: true, data: accountsSnapshot() });
       }
       // P-IMG.1 (ADR-0208): "Send to preview" for a chat image. Validate the image through the strict gate,
@@ -6381,6 +6429,7 @@ return Bun.serve({
             queryModel: typeof b.queryModel === "string" ? b.queryModel : undefined,
             persona: typeof b.persona === "string" ? b.persona : undefined,
           });
+          await settingsSaved();
           const next = asksageConfig();
           // The omp child reads datasets/model/persona/base from env at spawn - restart to apply. P-JEV.1: a
           // lockdown flip that changes the judgment pin (auto/typesafe -> llm, or back) restarts too, so a
@@ -6427,7 +6476,7 @@ return Bun.serve({
       // P-MODELDEF: the user's explicitly-chosen model (sticky default across launches). GET reads it;
       // POST {value} persists it ("" clears). The renderer sets it only on a genuine user pick.
       if (p === "/api/model/chosen") {
-        if (req.method === "POST") { const b = await readBody<{ value?: unknown }>(req); setChosenModel(typeof b.value === "string" ? b.value : ""); }
+        if (req.method === "POST") { const b = await readBody<{ value?: unknown }>(req); setChosenModel(typeof b.value === "string" ? b.value : ""); await settingsSaved(); }
         return json({ ok: true, data: chosenModel() });
       }
       // P-MODEL.2: the LAST model the composer actually ran on, as persisted by the backend's syncModelEnv.
@@ -7133,14 +7182,14 @@ return Bun.serve({
         return json({ ok: true, data: { deleted: deleteUserCommand(String(b.name ?? "")) } });
       }
       if (p === "/api/headroom") {
-        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); return json({ ok: true, data: setHeadroomEnabled(!!b.enabled) }); }
+        if (req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); return json({ ok: true, data: await setHeadroomEnabled(!!b.enabled) }); }
         return json({ ok: true, data: headroomStatus() });
       }
       // Personalization knowledge graph (ADR-0010 P9.1 / ADR-0012). Passphrase custody;
       // the passphrase never leaves this handler and is never persisted.
       if (p === "/api/personal") return json({ ok: true, data: personalStatus() });
-      if (p === "/api/personal/enable" && req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); return json({ ok: true, data: enablePersonal(!!b.enabled) }); }
-      if (p === "/api/personal/ai-extract" && req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setPersonalAiExtract(!!b.enabled); return json({ ok: true, data: personalStatus() }); }
+      if (p === "/api/personal/enable" && req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); enablePersonal(!!b.enabled); await settingsSaved(); return json({ ok: true, data: personalStatus() }); }
+      if (p === "/api/personal/ai-extract" && req.method === "POST") { const b = await readBody<{ enabled?: unknown }>(req); setPersonalAiExtract(!!b.enabled); await settingsSaved(); return json({ ok: true, data: personalStatus() }); }
       if (p === "/api/personal/setup" && req.method === "POST") { const b = await readBody<{ passphrase?: unknown }>(req); return json({ ok: true, data: setupPersonal(String(b.passphrase ?? "")) }); }
       if (p === "/api/personal/unlock" && req.method === "POST") { const b = await readBody<{ passphrase?: unknown }>(req); return json({ ok: true, data: unlockPersonal(String(b.passphrase ?? "")) }); }
       // P-KGBIO.1 (ADR-0454): the desktop main process hands over the DEK a Windows Hello / Touch ID check released.
@@ -7148,7 +7197,7 @@ return Bun.serve({
       // P-KGPASS.1 (ADR-0455): change the main or CUI store's passphrase (a DEK re-wrap; both passphrases stay in this handler).
       if (p === "/api/personal/passphrase" && req.method === "POST") { const b = await readBody<{ which?: unknown; current?: unknown; next?: unknown }>(req); return json({ ok: true, data: changePersonalPassphrase(b.which === "cui" ? "cui" : "main", String(b.current ?? ""), String(b.next ?? "")) }); }
       if (p === "/api/personal/lock" && req.method === "POST") return json({ ok: true, data: lockPersonal() });
-      if (p === "/api/personal/scope" && req.method === "POST") { const b = await readBody<{ scope?: unknown }>(req); return json({ ok: true, data: setScope(String(b.scope ?? "personal") as any) }); }
+      if (p === "/api/personal/scope" && req.method === "POST") { const b = await readBody<{ scope?: unknown }>(req); setScope(String(b.scope ?? "personal") as any); await settingsSaved(); return json({ ok: true, data: personalStatus() }); }
       // P9.5a: the isolated CUI store has its OWN setup/unlock/lock (separate file + passphrase).
       if (p === "/api/personal/cui/setup" && req.method === "POST") { const b = await readBody<{ passphrase?: unknown }>(req); return json({ ok: true, data: setupCui(String(b.passphrase ?? "")) }); }
       if (p === "/api/personal/cui/unlock" && req.method === "POST") { const b = await readBody<{ passphrase?: unknown }>(req); return json({ ok: true, data: unlockCui(String(b.passphrase ?? "")) }); }
@@ -7313,9 +7362,8 @@ return Bun.serve({
         const on = b.enabled === true;
         if (on && managedJobsPolicy().externalWakeForcedOff) return json({ ok: false, error: "your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off)" });
         setJobsExternalWake(on);
-        const r = reconcileJobOsTasks(loadJobs(), { sync: syncJobOsTask, wake: externalWake(), register: on });
-        if (r.changed.length) saveJobs(r.jobs);
-        emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
+        await settingsSaved();
+        applyJobsExternalWake(on);
         return json({ ok: true, data: externalWakeView() });
       }
       if (p === "/api/jobs" && req.method === "POST") {
@@ -7846,12 +7894,14 @@ return Bun.serve({
         const on = b.on === true;
         if (on && !loadSettings().fleetAutoRiskAcceptedAt) {
           if (b.acceptRisk !== true) return json({ ok: false, error: "full auto-mode needs an explicit risk acceptance first" });
-          const accepted = loadSettings(); accepted.fleetAutoRiskAcceptedAt = Date.now(); saveSettings(accepted); // a load()-sourced object: secret deltas stay exact (ADR-0472)
+          const accepted = loadSettings(); accepted.fleetAutoRiskAcceptedAt = Date.now(); saveSettings(accepted); await settingsSaved(); // a load()-sourced object: secret deltas stay exact (ADR-0472)
         }
         const laneId = typeof b.laneId === "string" && b.laneId ? b.laneId : "";
         if (laneId) return json({ ok: true, data: fleet.setAuto(laneId, on) });
-        fleet.setAutoAll(on);
+        if (!on) fleet.setAutoAll(false);
         const s = loadSettings(); s.fleetAutoApprove = on; saveSettings(s);
+        await settingsSaved();
+        if (on) fleet.setAutoAll(true);
         return json({ ok: true, data: { ok: true } });
       }
       if (p === "/api/fleet/cancel" && req.method === "POST") {
@@ -8266,6 +8316,7 @@ return Bun.serve({
           ...(typeof b.url === "string" ? { url: b.url } : {}),
           ...(typeof b.publicOptIn === "boolean" ? { publicOptIn: b.publicOptIn } : {}),
         });
+        await settingsSaved();
         return json({ ok: true, data: { relay: collabRelayConfig() } });
       }
       // P-COLLAB.17 (ADR-0202): the "prefer direct P2P (WebRTC)" preference + STUN/TURN config. The renderer
@@ -8283,6 +8334,7 @@ return Bun.serve({
           ...(typeof b.turnUsername === "string" ? { turnUsername: b.turnUsername } : {}),
           ...(typeof b.turnCredential === "string" ? { turnCredential: b.turnCredential } : {}),
         });
+        await settingsSaved();
         return json({ ok: true, data: { config: collabP2PConfig() } });
       }
       // P-COLLAB.17: authorize a relay endpoint for a DIRECT P2P join BEFORE the renderer connects to it - the
@@ -8355,7 +8407,9 @@ return Bun.serve({
       if (p === "/api/checker-model" && req.method === "GET") return json({ ok: true, data: backend.checkerModelInfo() });
       if (p === "/api/checker-model" && req.method === "POST") {
         const b = await readBody<{ value?: unknown }>(req);
-        return json({ ok: true, data: backend.setCheckerModelChoice(String(b.value ?? "")) });
+        backend.setCheckerModelChoice(String(b.value ?? ""));
+        await settingsSaved();
+        return json({ ok: true, data: backend.checkerModelInfo() });
       }
       if (p === "/api/goal/resumable") return json({ ok: true, data: listResumableLoops(currentWorkspace()) });
       // P-GOAL.14 (ADR-0112): browse PAST After-Action Reports for this workspace. GET lists them
@@ -8459,11 +8513,12 @@ return Bun.serve({
         else if (ompFailures % 100 === 0) console.error(`[dev] the omp agent still cannot be started (${ompFailures} requests affected)`);
         return json({ ok: false, error: "the omp agent cannot be started", detail: ompUnrunnable });
       }
+      if (err instanceof SettingsNotSaved) return json({ ok: false, error: err.message }); // written for the user
       console.error(`[dev] ${p}:`, err);
       return json({ ok: false, error: "internal error" });
     }
     return new Response("not found", { status: 404 });
-  })(); return channel === null ? reply : answerChannel(channel, reply); },
+  }, req.method !== "GET" && req.method !== "HEAD"); return channel === null ? reply : answerChannel(channel, reply); },
 });
 } catch (err) {
   const e = err as NodeJS.ErrnoException;

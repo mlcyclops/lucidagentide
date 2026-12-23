@@ -2,6 +2,34 @@
 
 Two halves: `engine` (engine start and supervision) and `os` (the OS services behind the `lucid:*` IPC channels).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/admin_window.ts` | `7445333e20f7c862869462a7c313e874dd5a1222` | `8f8d3229f6` |
+| `desktop/attention.ts` | `f9e1ad38980b23b7015dd27ff0a98bf13113a87f` | `8f8d3229f6` |
+| `desktop/attention_notifier.ts` | `693ed9ffffaaaa921ec08d206c1ff7c4aacc916c` | `525d3fcd93` |
+| `desktop/build_flavor.ts` | `71b2a0bf5cdeb7f4732bf048a7588cacd9ee0e40` | `8f8d3229f6` |
+| `desktop/crash_dumps.ts` | `463852c8d9b5daff00e2b5e68701fecef5789fce` | `8f8d3229f6` |
+| `desktop/dev.ts` | not ported: named for who writes the discovery files | |
+| `desktop/engine_discovery.ts` | `d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220` | `8f8d3229f6` |
+| `desktop/engine_launch.ts` | `3a1b80b4a90c66b7b2c8ed0ccf782ab7fd2a56b5` | `8f8d3229f6` |
+| `desktop/gpu_watchdog.ts` | `817885bb9a120c852c436fabc8b994b9c1380343` | `8f8d3229f6` |
+| `desktop/leftover_reaper.ts` | `ce1d0702b22473b7d1f4c5e6f0a2e900526e7b4f` | `8f8d3229f6` |
+| `desktop/main.ts` | `778aeabae491d4e08bb18afbb33eb42abfa06c3f` | `525d3fcd93` |
+| `desktop/navigation_policy.ts` | `c7cf4dad3b7c832dc8c56bc948427b0302cdd2eb` | `8f8d3229f6` |
+| `desktop/orphan_engine.ts` | `27f08bea26e6253cd822b39784082379e8b3987b` | `8f8d3229f6` |
+| `desktop/parent_watch.ts` | `bb6f0dcb33e4947e5a30f9fb496934dcbc0b4e65` | `8f8d3229f6` |
+| `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | `8f8d3229f6` |
+| `desktop/port_guard.ts` | `f6b1d47e5d1b8f0776f6935e3c12592389784de6` | `8f8d3229f6` |
+| `desktop/preload.ts` | `92dff718018a273cc2a9de3e325d1acd3c02003d` | `525d3fcd93` |
+| `desktop/run_ledger.ts` | `755aa0acd27eb0b2741feb7b33bdcfe795da20f4` | `8f8d3229f6` |
+| `desktop/runtime.ts` | `f821a6801f4107dc400f3e9982450ef7f08da1cc` | `525d3fcd93` |
+| `desktop/splash.ts` | `f868087ef38e71e8c5c360b05bec7398ede3b992` | `525d3fcd93` |
+
 ## PORTING notes: `lucid_shell::engine`
 
 The engine half of `desktop/main.ts` and the modules it wires. TypeScript is the spec; golden values come from
@@ -115,14 +143,13 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.
-- Windows env (`scrub_inherited_env`): the `LUCID_MAIN_PID` trigger ignores case (Node's `process.env.X` does)
-  but the drop filter is the case-sensitive `startsWith("LUCID_")` over `Object.keys`, so a `lucid_x` key survives.
+- Windows env (`scrub_inherited_env`): case handling of the `LUCID_MAIN_PID` trigger and of the `LUCID_` filter is kept as in the original.
 
 ### Deviations (flagged, not silent)
 
 - `process_list_spec` adds `TZ=UTC0` to the `ps` env. TS reads `lstart` as local time through `Date`; std Rust has
   no zone database, so ps prints UTC and Rust reads UTC: the same epoch ms.
-- Health polls are bounded at 3s per GET inside `wait_for_server` (TS `fetch` there has no timeout).
+- Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
 - Pids in `EngineRecord` and discovery records are `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
 - `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
@@ -266,7 +293,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 ### Deliberate differences
 
 - Run ledger pids must fit `u32` (TS accepts any positive integer); an OS pid always does.
-- Dialog filters from the renderer drop malformed entries; TS passed the array to Electron unchecked.
+- Stricter than the original: dialog filters from the renderer drop malformed entries.
 - Dialog `buttonLabel` is parsed but not shown: `rfd` has no accept-label option. No parent window is set.
 - `crash_dump_dir_for` on `win32` collapses separators but does not resolve `.` or `..` segments, unlike `path.win32.join`; real userData and LOCALAPPDATA paths carry none.
 - `is_dump` uses the file extension, so a file named exactly `.dmp` is not a dump (TS: it is).

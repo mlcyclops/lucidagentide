@@ -78,13 +78,31 @@ pub(crate) fn run(d: &dyn Dialogs, dialog: FileDialog) -> FileDialogResult {
     }
 }
 
-/// Whether a folder dialog can open here. On Linux rfd asks the XDG `FileChooser` portal, then
-/// zenity, and reports having neither as a cancel; the caller must hear a failure instead, to open
-/// its own folder browser.
+/// The failure a dialog ends in when none can open here, instead of rfd's silent cancel.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one probe result, passed in so a test can choose it"
+)]
+fn unavailable(dialog: &FileDialog, installed: bool) -> Option<FileDialogResult> {
+    if installed {
+        return None;
+    }
+    let kind = match dialog {
+        FileDialog::PickFolder { .. } => "folder",
+        _ => "file",
+    };
+    Some(FileDialogResult::Failed(format!(
+        "no {kind} dialog on this system"
+    )))
+}
+
+/// Whether a file or folder dialog can open here. On Linux rfd asks the XDG `FileChooser` portal,
+/// then zenity, and reports having neither as a cancel; the caller must hear a failure instead
+/// (to toast it, or to open its own folder browser).
 // ponytail: looks for an installed backend, not a running one; a broken portal still reads as a
 // cancel until rfd reports errors.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn folder_dialog_installed(path: &OsStr, data_dirs: &OsStr) -> bool {
+fn file_chooser_installed(path: &OsStr, data_dirs: &OsStr) -> bool {
     std::env::split_paths(path).any(|d| d.join("zenity").is_file())
         || std::env::split_paths(data_dirs)
             .filter_map(|d| std::fs::read_dir(d.join("xdg-desktop-portal/portals")).ok())
@@ -97,16 +115,22 @@ fn folder_dialog_installed(path: &OsStr, data_dirs: &OsStr) -> bool {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn can_pick_folder() -> bool {
+fn can_show_dialog() -> bool {
     let data = std::env::var_os("XDG_DATA_DIRS")
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    folder_dialog_installed(&std::env::var_os("PATH").unwrap_or_default(), &data)
+    file_chooser_installed(&std::env::var_os("PATH").unwrap_or_default(), &data)
 }
 
 #[cfg(not(all(unix, not(target_os = "macos"))))]
-fn can_pick_folder() -> bool {
+fn can_show_dialog() -> bool {
     true
+}
+
+/// A panic in the dialog thread still owes its caller an answer.
+fn guarded(dialog: impl FnOnce() -> FileDialogResult) -> FileDialogResult {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(dialog))
+        .unwrap_or_else(|_| FileDialogResult::Failed("the file dialog stopped working".into()))
 }
 
 type Done = Arc<Mutex<Vec<(DialogTicket, FileDialogResult)>>>;
@@ -135,11 +159,9 @@ impl FileDialogs for AppDialogs {
         // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
         // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
         std::thread::spawn(move || {
-            let r = if matches!(dialog, FileDialog::PickFolder { .. }) && !can_pick_folder() {
-                FileDialogResult::Failed("no folder dialog on this system".into())
-            } else {
-                run(&RfdDialogs, dialog)
-            };
+            let r = guarded(|| {
+                unavailable(&dialog, can_show_dialog()).unwrap_or_else(|| run(&RfdDialogs, dialog))
+            });
             done.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((ticket, r));
@@ -187,6 +209,12 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_in_the_dialog_is_a_failure() {
+        let r = guarded(|| panic!("boom"));
+        assert!(matches!(r, FileDialogResult::Failed(_)), "{r:?}");
+    }
+
+    #[test]
     fn empty_titles_take_the_typescript_defaults_and_cancel_is_cancelled() {
         let f = Fake::default();
         let r = run(
@@ -219,6 +247,42 @@ mod tests {
     }
 
     #[test]
+    fn every_dialog_fails_out_loud_when_none_can_open() {
+        let failed = |d: FileDialog| unavailable(&d, false);
+        let file = Some(FileDialogResult::Failed(
+            "no file dialog on this system".into(),
+        ));
+        assert_eq!(
+            failed(FileDialog::PickFile {
+                title: String::new(),
+                filters: Vec::new(),
+            }),
+            file
+        );
+        assert_eq!(
+            failed(FileDialog::SaveText {
+                title: String::new(),
+                default_name: String::new(),
+                filters: Vec::new(),
+                text: String::new(),
+            }),
+            file
+        );
+        let folder = FileDialog::PickFolder {
+            title: String::new(),
+            default_path: None,
+            button_label: String::new(),
+        };
+        assert_eq!(unavailable(&folder, true), None);
+        assert_eq!(
+            failed(folder),
+            Some(FileDialogResult::Failed(
+                "no folder dialog on this system".into()
+            ))
+        );
+    }
+
+    #[test]
     fn save_text_writes_the_file_at_the_picked_path() {
         let dir = std::env::temp_dir().join(format!("lucid-app-dialogs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
@@ -247,13 +311,13 @@ mod tests {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    fn folder_dialog_needs_zenity_or_a_file_chooser_portal() {
+    fn a_dialog_needs_zenity_or_a_file_chooser_portal() {
         let dir = std::env::temp_dir().join(format!("lucid-dialogs-{}", std::process::id()));
         let portals = dir.join("share/xdg-desktop-portal/portals");
         std::fs::create_dir_all(&portals).unwrap();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let has =
-            || folder_dialog_installed(dir.join("bin").as_os_str(), dir.join("share").as_os_str());
+            || file_chooser_installed(dir.join("bin").as_os_str(), dir.join("share").as_os_str());
         std::fs::write(portals.join("wlr.portal"), "Interfaces=a.ScreenCast;").unwrap();
         assert!(!has());
         std::fs::write(dir.join("bin/zenity"), "").unwrap();

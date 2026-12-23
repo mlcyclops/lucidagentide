@@ -27,3 +27,40 @@ pub(crate) fn slice_utf16(s: &str, max: usize) -> String {
     }
     s.to_string()
 }
+
+/// JS `Math.round`: ties go towards positive infinity.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+/// JS `WhiteSpace` + `LineTerminator` (`trim` and regex `\s`): includes U+FEFF, excludes U+0085.
+pub(crate) fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+/// JS `s.trim()`.
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(is_js_ws)
+}
+
+/// JS `s.length`.
+pub(crate) fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// JS `Number(x.toFixed(digits))`.
+pub(crate) fn to_fixed(x: f64, digits: u8) -> f64 {
+    lucid_base::number::to_fixed(x, digits.into())
+        .parse()
+        .unwrap_or(x)
+}

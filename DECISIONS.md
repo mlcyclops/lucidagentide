@@ -26546,6 +26546,8 @@ Every change tightens: nothing that was refused or parked before runs now. Proof
 
 **Status:** Accepted -- BUILT with P-HOLDER.1 (ADR-0534). The owner asked for it: "lets implement and build the source in rust if needed".
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** decision point 2, "Nothing in the harness moves to Rust".
+
 **Context.** Invariant 2 fixes the harness as TypeScript and `scanner-sidecar/` as the only Python. A lane holder (ADR-0534) must be a process that outlives the engine, owns an agent's whole process tree (a Windows job object, a POSIX process group) and serves a named pipe or Unix socket, per lane, for as long as the agent runs. A compiled Bun binary would do it at about 60 MB on disk and 30 MB of memory per running lane, and needs FFI for job objects. A Rust binary does it in 0.3 MB on disk and a few MB per lane with the OS APIs directly. herdr-core (Apache-2.0), the design this follows, is Rust for the same reason.
 
 **Decision.**
@@ -30155,6 +30157,8 @@ Three shipped binaries start with an agent-writable working folder:
 
 **Status:** Proposed. Becomes Accepted when the owner approves PR `staging/rust-integration` into `master`. The owner asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the scope that keeps the engine in TypeScript (item 1, and the consequence that Bun ships inside the product).
+
 **Numbering.** ADRs written on `staging/rust-integration` use the series `ADR-R001`, `ADR-R002` and so on, as the managed-config decisions use `ADR-A0..`. Master allocates plain numbers every day (0837 and 0838 are in open PRs today), so a plain number picked on a long-lived branch would collide. `harness/adr_numbering.test.ts` is extended to check the R series in the workspace scaffold PR.
 
 **Context.** Measured on `staging/rust-integration` at 83896e85:
@@ -30292,6 +30296,8 @@ Relates to ADR-R001.
 
 **Status:** Proposed, with ADR-R001. Answers the review of PR #914 (comments 5010938957 and 5010938966). ADR-R001's text is unchanged; where this amendment and ADR-R001 disagree, this amendment holds.
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the rule that some modules stay in TypeScript. The import rules now only pick the modules that move last.
+
 **Context.** ADR-R001 item 1 keeps in TypeScript "every engine module that imports `@oh-my-pi/*` or the harness". `docs/parity/modules.md` (PR #913) maps many harness importers to crates, and `docs/parity/inventory.md` and `docs/parity/engine-behaviors.md` (PR #921) give a third set. Measured with `tools/parity_engine_boundary.ts` on `staging/rust-integration` at 4875bcd8, over the 342 source modules of `desktop/` (tests, `renderer/`, `build/` and `scripts/` left out):
 
 | Reading | Modules |
@@ -30335,6 +30341,32 @@ The `lucid-api` chain (#929, #930, #937 to #951), `lucid-shell` (#935), `lucid-u
 
 Relates to ADR-R001, ADR-R002 and ADR-R003.
 
+### ADR-R001 amendment 3 -- The engine moves to Rust too (2026-12-23)
+
+**Status:** Accepted (owner, 2026-12-23).
+
+**Context.** The owner: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
+
+**Decision.**
+1. **Target.** The whole app is Rust, the engine included: `desktop/dev.ts`, the desktop modules and `harness/` (hooks, custom tools, the gate, prompt assembly, the event log).
+2. **The crates are the engine.** The Rust crates that port engine modules are not a side track next to a TypeScript engine that stays.
+3. **The count.** Engine-only rows are open work: the 1,300 rows of `engine-behaviors.md` count beside the rows of `inventory.md`. A row with nothing on screen is proven by a test, not a picture.
+4. **Owners.** Every `desktop/` module and `harness/` source file (QA scripts and tests aside) has a crate, or is in the list "Moves last" of `docs/parity/modules.md`: the sources that depend on omp, the gate or prompt assembly. `bun tools/parity_engine_boundary.ts --check` and `bun tools/parity_owners.ts` fail otherwise.
+5. **Until the cutover ships** the TypeScript engine keeps running in the app, and the Rust app stays a client of its loopback API.
+
+**Supersedes.**
+- ADR-R001, as far as its scope keeps the engine in TypeScript.
+- Amendment 1: the rule that some modules stay. Its import rules now only pick the sources that move last, and its point 3 no longer bars porting code that decides on a verdict or a trust label.
+- ADR-0533 decision point 2: "Nothing in the harness moves to Rust". A sidecar still holds no policy.
+
+**Unchanged.** Every invariant of `AGENTS.md` holds for both engines: fail closed; the gate decides in our own process, never behind a network call; the frozen prompt prefix is byte-stable; trust labels are a closed set; events use their exact names; the Python scanner stays the only Python. ADR-R001 item 8 stays: UI and shell crates hold no security policy.
+
+**Not decided.**
+- How the Rust engine works with omp, which is TypeScript and third-party. Invariant 1 rules out a fork, invariant 4 puts the gate in a `pre` hook inside omp's runtime, and ADR-R001 records that a Rust process cannot host omp. A design that cannot keep an invariant as written has to amend it in its own ADR.
+- The order of the cutover: which area the running app switches to Rust first, and when.
+
+Both come from a design note and the owner.
+
 ## ADR-R005: UI views are egui native views, no embedded browser
 
 **Date:** 2026-12-22
@@ -30349,3 +30381,43 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
+
+## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
+
+**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+
+**Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
+
+**Decision.**
+1. `native/lucid-scanner` speaks the ADR-0002 contract as `scanner-sidecar/server.py` does: the same requests, replies, finding types, severities and names, and `index` counted in code points. It has no dependencies and its own lock file. Its JSON reader accepts what Python's accepts, half a surrogate pair included.
+2. Its Unicode tables are written from Python by `scanner-sidecar/gen_rust.py`, for Unicode 15.0.0, the version of the CPython the app bundles. A change to the scanner's rules is made in `scanner.py`, then in `scan.rs`, then the files are written again.
+3. `scanner-sidecar/tests/test_rust_parity.py` compares the two byte for byte: the fixtures, the clean texts, every code point from U+0000 to U+10FFFF and a million random texts with a printed seed.
+4. Python decides. With `LUCID_SCANNER_BESIDE=1` (off by default), `ScannerClient` sends each request also to the program built in `native/lucid-scanner`, compares the two replies and records a difference. The answer is always Python's, at Python's time. A dead Python scanner blocks as before.
+5. What the Rust program prints is untrusted. A reply has a size limit, its types and severities come from the closed lists of `harness/contracts.ts`, and it answers a request that is waiting. Anything else ends the program (SIGKILL), and a request after 30 seconds starts it again. It runs in its own folder, and Python's version question runs isolated (`-I`) in the scanner's folder.
+6. A record holds fixed words, numbers and a hash: finding types and counts, the first field that differs with both indexes, the text's length, and an HMAC-SHA-256 of the text whose key is made for each run and never written. One process writes 200 records and then only how many it dropped.
+7. A request may have 64 objects and arrays open at once, itself included, on both sides (`MAX_DEPTH` in `server.py`).
+8. `.github/workflows/scanner.yml` runs the comparison for changes to either scanner, on every base branch. Under CI the client's tests need the built program.
+
+**Differences that are meant.** The words after `invalid-json: ` are each parser's own.
+
+**The Rust scanner decides** after a decision of its own, which shows all of these:
+1. The parity test passes on Linux, macOS and Windows.
+2. Both sides use one named Unicode version on every install, a source checkout included.
+3. Two weeks of daily use with the comparison on, on all three systems, with every `difference` and `unavailable` record explained.
+4. Every installer builds, signs and ships the program, and the packaged tree check requires it.
+5. A Rust scanner that is dead, slow or malformed blocks, proven by the same kill test the Python one has.
+6. A scan's record says which scanner answered it.
+7. The speed of one call, through the client, is measured on all three systems.
+8. Invariant 2 is amended.
+### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
+
+**Status:** Proposed, with ADR-R001. Adds one crate to item 7; ADR-R001's text is unchanged.
+
+**Context.** The Design editor's renderer runs `harness/creator/design/*` (document model, tiles, blending, masks, paths, tracing and the encoders, 6,936 lines without tests) besides `desktop/renderer/design_*` (4,778 lines). Item 7 names no crate for that code. A module in `lucid-ui` would put the pixel code and its tests behind an egui build and keep the engine from reusing its document and file checks. The port lead approved a crate of its own on 2026-12-23; `docs/parity/creator-design.md` has the design.
+
+**Decision.**
+1. `native/crates/lucid-design` joins the workspace. It holds the port of `harness/creator/design/*` and of the DOM-free renderer files `design_logic.ts`, `design_tasks.ts`, `design_png.ts` and `design_hyperframes.ts`.
+2. `lucid-ui` depends on `lucid-design`. `lucid-design` depends on no UI crate and not on egui.
+3. The crate makes no trust decision (amendment 1, item 3): it asks neither the gate nor the scanner and reads no trust label. `sniff` and `svg_check` are file format checks, and the engine keeps running its TypeScript checks before it stores anything.
+
+Relates to ADR-R001.

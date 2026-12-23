@@ -2,6 +2,28 @@
 
 Base: `desktop/*.ts` at repo HEAD 83896e85. Dependency: `serde_json` (preserve_order) for JSON parsing and printing; no std equivalent. No async runtime: nothing here is inherently async I/O.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/ailoc_log.ts` | `b11cb1ad62c2cdc53bcc9372d196fa08728f54a2` | `4eebb16fc6` |
+| `desktop/ailoc_read.ts` | `d753c0fd68012040583462f3810c88765089cf12` | `4eebb16fc6` |
+| `desktop/chat_bg.ts` | `3317c9d23c48cf9245fb0d50496ba176b75886cb` | `4eebb16fc6` |
+| `desktop/chat_gate.ts` | `16e2560a61afd4d59d9cde07b52cf3a49255f293` | `4eebb16fc6` |
+| `desktop/chat_stream.ts` | `06ee6be22598113b9c86b70c0c59c024626614dd` | `4eebb16fc6` |
+| `desktop/preamble.ts` | `f79a2e0c3592753261978371dc34a9d939130e5f` | `4eebb16fc6` |
+| `desktop/session_owner.ts` | `a8463b08b85822f27e6b4e71fed791448187e963` | `4eebb16fc6` |
+| `desktop/session_steps.ts` | `d1ce14b18dae31237268561b9a6064433b889d2b` | `4eebb16fc6` |
+| `desktop/subagent_activity.ts` | `06fe0de8c6088ac5eb987e6fd6dce89327c74f79` | `4eebb16fc6` |
+| `desktop/tool_code.ts` | `0ed45a58811afa0c758bdbcfca6a568894e6245d` | `4eebb16fc6` |
+| `desktop/tool_failure.ts` | `0e3497f7346b904718c00cebf831c5b39f24e940` | `4eebb16fc6` |
+| `desktop/tool_input.ts` | `9f84ce8f70411e2f67cad4b7cb5506a0e6c7b5a9` | `4eebb16fc6` |
+| `desktop/turn_pending.ts` | `31120f5d150d6c8eb17d1dd9ddab745995565bb1` | `4eebb16fc6` |
+| `desktop/turn_recovery.ts` | `6fa7486e5c778f5bd0aa66c22f60716aefc5d4e6` | `4eebb16fc6` |
+
 ## Modules (TS source, sha1 prefix)
 
 | Module | TS | sha1 |
@@ -39,7 +61,7 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - chat_stream: only framing, heartbeat rule and failure path. Bun `Response`, `AbortSignal` and timers are not ported; the caller drives `tick` every `HEARTBEAT_CHECK_MS`.
 - turn_recovery: no `AbortSignal`, no `ended` promise; `detach` is the abort path. `attach` adds the observer after replaying (a closure cannot re-enter the turn). `snowflake_next` is a process-local time-ordered 16-digit hex id, not omp's Snowflake format (`@oh-my-pi/pi-utils` has no Rust equivalent).
 - turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}` where TS would throw on null.
-- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the TS parser throws (`null` JSON line, non-string truthy text); `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs like the TS catch. Paths join with `/`, no `..` normalization.
+- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the original throws, kept as in the original; `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.

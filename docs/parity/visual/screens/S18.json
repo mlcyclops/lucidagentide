@@ -1,0 +1,57 @@
+{
+ "id": "S18",
+ "title": "Preview panel beside the chat",
+ "old": {
+  "manifest": "WORKSPACE",
+  "entry": "WORKSPACE-PREVIEW-OPEN"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Preview",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "preview.panel",
+   "old": {
+    "css": "#preview"
+   },
+   "new": {
+    "contains": "Preview"
+   }
+  },
+  {
+   "name": "preview.title",
+   "old": {
+    "css": "#preview .set-title"
+   },
+   "new": {
+    "label": "Preview"
+   }
+  },
+  {
+   "name": "preview.fit",
+   "old": {
+    "css": "#prevZoomFit"
+   },
+   "new": {
+    "label": "Fit",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "preview.empty",
+   "old": {
+    "css": "#prevEmptyMsg"
+   },
+   "new": {
+    "contains": "Open a local"
+   }
+  }
+ ]
+}

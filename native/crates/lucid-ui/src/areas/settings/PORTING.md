@@ -2,11 +2,45 @@
 
 Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/renderer/app.ts` (`settingsShell`, `setCard`, `openSettings`, `openSettingsTo`, `closeSettings`, `showSettingsCat`, `renderSetNav`, `applySettingsLayout`, `initSettingsChrome`, the `sec*` card builders), the `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*` modules, and `styles.css` (`#settings`, `.set-*`). Inventory: `origin/parity/inventory` `docs/parity/inventory.md` (PR #921), areas SETTINGS and SECURITY.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/browser_relay_host.ts` | not ported: engine side; the card calls its routes | |
+| `desktop/chat_bg.ts` | `3317c9d23c48cf9245fb0d50496ba176b75886cb` | `2fde8987a5` |
+| `desktop/dev.ts` | not ported: named for the routes the screens call | |
+| `desktop/fs_browse.ts` | not ported: engine side; the browser shows its listing | |
+| `desktop/network_whitelist.ts` | not ported: engine side; the card shows its verdict | |
+| `desktop/renderer/app.ts` | `7d0a8c5473e169a95b33b977cb4687b8280a4bac` | `951503efe6` |
+| `desktop/renderer/browser_relay_settings.ts` | `6aff87e2f94712a9dd14ae2a45c9fd858c8f2588` | `2fde8987a5` |
+| `desktop/renderer/budget_gate.ts` | `b15c1016299ad98830d328cf7599e5c0fbb96bf6` | `d60a8d5f15` |
+| `desktop/renderer/config_warm.ts` | `a24e72ac864a0fb20f5e1203e77bcce9551b3f8e` | `d60a8d5f15` |
+| `desktop/renderer/gov_onboarding.ts` | `409d14354d0dd563f3884c6ffa9741fe4f1b3747` | `d60a8d5f15` |
+| `desktop/renderer/gpu_probe.ts` | `53297cf9d9feb87d0ddad6f0042f9c2e584c5e25` | `d60a8d5f15` |
+| `desktop/renderer/lucid_suggest.ts` | `0f405f35f23a0646e85593ec71e40b50c9d11fd8` | `2fde8987a5` |
+| `desktop/renderer/mini_lucid.ts` | `b05fe15b8fd2fe12ec1105ff76659c291bf39218` | `2fde8987a5` |
+| `desktop/renderer/net_monitor.ts` | `2699ca117a7bc903fb92aa2e682fcdcd7e16c264` | `d60a8d5f15` |
+| `desktop/renderer/net_status.ts` | `5b06789c80707fa2701172ee503ee69ea1e44f89` | `d60a8d5f15` |
+| `desktop/renderer/perf_tier.ts` | `1f49ad19c064d13c81fb82b0248d299fa0785a94` | `d60a8d5f15` |
+| `desktop/renderer/personal_stats.ts` | `68b1d35d413978c055f5de13a3a62332561b94ec` | `2fde8987a5` |
+| `desktop/renderer/sandbox_panel.ts` | `dd6a35a8263af06c411f45028eefb2a678ddc69e` | `d60a8d5f15` |
+| `desktop/renderer/sec_review.ts` | `9ccf68efcbd1d668d91ef945c69617dc6cdf0711` | `d60a8d5f15` |
+| `desktop/renderer/settings_nav.ts` | `0fe86af889edffbe11b609e3d4b0654440d7bb0d` | `91d18abea6` |
+| `desktop/renderer/system_guard.ts` | `fcd1f1fb204c7fe423f403077ca12dd0ed34e04e` | `d60a8d5f15` |
+| `desktop/renderer/token_meter.ts` | `13a6ee9d79e2be583339b39d7e9f86c137c9eb2d` | `d60a8d5f15` |
+| `desktop/renderer/usage_meter_seg.ts` | `d5bb2f1c3a954c3ae897d4f206fd499562bd0780` | `d60a8d5f15` |
+| `desktop/settings_store.ts` | not ported: engine side; holds the flag the card calls for | |
+| `desktop/usage_meter.ts` | not ported: the module header says it is not part of this port | |
+| `desktop/vault_routes.ts` | not ported: engine side; the card calls its routes | |
+
 ## How rows were assigned
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 6: done 112, partial 96, left 164 (each with its reason), planned in later PRs 0, moved between subs 0.
+Taken: 372. Through PR 6: done 121, partial 95, left 156 (each with its reason), planned in later PRs 0, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -277,7 +311,7 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-194 | Models category footer note "Keys are stored on this machine and passed to omp as env vars - never sent any... | left: Models category footer is drawn by the Settings frame |
 | SETTINGS-266 | Providers card mount (skeleton, then hydrated; "Open the Provider Hub", "Sign out of all providers") | partial: mount and hub button done; skeleton is the shared fetch spinner (providers_lists_majors_with_status_and_custody) |
 | SETTINGS-267 | AskSage gov gateway card mount, plus the unlisted monthly-tokens strip shown only when configured | done (asksage_status_note_and_quota_strip_follow_configured) |
-| SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | partial: mount is a note plus Open Providers; the local providers UI module lives in the providers area and needs mounting at integration (local_providers_mount_opens_providers) |
+| SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | done (local_providers_card_holds_the_whole_screen): the card draws the whole screen |
 | SETTINGS-269 | "More providers" gate: danger note + "Type ACKNOWLEDGE to reveal" input, "Reveal" enabled only for exact te... | done (more_providers_relock) |
 | SETTINGS-270 | "Restricted-origin models" card (only when China-origin models exist): "<n> hidden" + "Type ACKNOWLEDGE to... | partial: header subtitle stays static nav text, count shown in body (sovereignty_counts_and_unlocks) |
 | SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | done (subagents_select_and_clamp, subagents_org_model_policy_note) |
@@ -285,14 +319,14 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-273 | Token compression card: "Compress context with headroom" toggle with "running · :<port>" badge when install... | done (compression_toggle_posts_and_toasts) |
 | SETTINGS-409 | Model list re-loaded once the link stabilizes during boot (at most every 15 s); engine probe recovery hides... | left: shell boot model reload |
 | SETTINGS-434 | Ask Lucid action open_view "local-models" opens Settings at Local Providers | left: Ask Lucid open_view handler, Ask Lucid area |
-| SETTINGS-442 | Enclave toggle toasts: "Marked as a DGX enclave host", "Enclave attestation removed", or "Couldn't save the... | left: local providers UI, providers area module |
-| SETTINGS-444 | Reachability toasts: "Testing connection…", "Endpoint reachable" ("HTTP n · auth required (the key is sent... | left: local providers UI, providers area module |
-| SETTINGS-446 | Row Discover toasts: "Asking the endpoint…", "Not reachable", "The endpoint refused the key", "No models re... | left: local providers UI, providers area module |
-| SETTINGS-448 | Inline key field "Paste the key/token → OS-encrypted vault" plus "Save key" stores it in the vault; toasts... | left: local providers UI, providers area module |
-| SETTINGS-454 | Tool output window save toasts "Tool output window saved" ("It applies the next time LUCID starts.") or "Co... | left: local providers UI, providers area module |
-| SETTINGS-457 | Preset chip click appends its model id to Model ids (deduped), switches auth from none to Bearer token, nam... | left: local providers UI, providers area module |
-| SETTINGS-479 | Discover-models toasts: "Enter a base URL first", "Asking the endpoint…", "Not reachable", "This endpoint n... | left: local providers UI, providers area module |
-| SETTINGS-496 | Endpoint add result toasts: "Confirm the host first", "Already added", "Couldn't add the endpoint", "Local... | left: local providers UI, providers area module |
+| SETTINGS-442 | Enclave toggle toasts: "Marked as a DGX enclave host", "Enclave attestation removed", or "Couldn't save the... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-444 | Reachability toasts: "Testing connection…", "Endpoint reachable" ("HTTP n · auth required (the key is sent... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-446 | Row Discover toasts: "Asking the endpoint…", "Not reachable", "The endpoint refused the key", "No models re... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-448 | Inline key field "Paste the key/token → OS-encrypted vault" plus "Save key" stores it in the vault; toasts... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-454 | Tool output window save toasts "Tool output window saved" ("It applies the next time LUCID starts.") or "Co... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-457 | Preset chip click appends its model id to Model ids (deduped), switches auth from none to Bearer token, nam... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-479 | Discover-models toasts: "Enter a base URL first", "Asking the endpoint…", "Not reachable", "This endpoint n... | done: the Settings card draws the providers area screen (settings_mount_states) |
+| SETTINGS-496 | Endpoint add result toasts: "Confirm the host first", "Already added", "Couldn't add the endpoint", "Local... | done: the Settings card draws the providers area screen (settings_mount_states) |
 | SETTINGS-498 | Mailbox file rejections shown as reasons: credential-like field, unsupported version, bad id slug, baseUrl... | left: local providers UI, providers area module |
 | SETTINGS-519 | Family header click collapses/expands the section; state persists in localStorage "lucid.model-fam-collapse... | left: model picker surface |
 | SETTINGS-531 | "Restricted-origin models" Settings card: "N hidden" with danger note, input "Type ACKNOWLEDGE to unlock",... | partial: header subtitle stays static nav text, count shown in body (sovereignty_hidden_without_china_models) |
@@ -381,11 +415,11 @@ Differences from the Electron app, all deliberate:
 | SECURITY-127 | Approve & retry one block: status approved, SIEM event block_approved | left: live block Approve row is the Security rail queue (app.ts), not a ported module |
 | SECURITY-129 | "Dismiss all N" two-click armed button acknowledging every active block | left: Dismiss all armed button is the Security rail queue (app.ts), not a ported module |
 | SECURITY-131 | CUI lockdown label "CUI lockdown" / "Only AskSage (CUI-authorized) and local DGX enclave services" | partial: LOCKDOWN_LABEL constant only, the toggle is on the AskSage card (Models sub) |
-| SECURITY-213 | Startup recovery after an unclean exit: notice "<headline> Restoring your previous session…" while the prev... | left: startup recovery is app.ts boot flow, needs the shell and composer |
-| SECURITY-214 | Startup recovery outcome "<headline> Your previous session was restored." (incident settled as recovered) | left: startup recovery is app.ts boot flow, needs the shell and composer |
-| SECURITY-215 | Startup recovery outcome "Your previous session could not be recovered. A new session was started." (incide... | left: startup recovery is app.ts boot flow, needs the shell and composer |
-| SECURITY-216 | Startup recovery skips the restore when there was no previous session (settled recovered) or a live turn wa... | left: startup recovery is app.ts boot flow, needs the shell and composer |
-| SECURITY-217 | Other unseen incidents (up to 3) each get their own notice at launch and are marked seen | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-213 | Startup recovery after an unclean exit: notice "<headline> Restoring your previous session…" while the prev... | partial: ported in `jobs/recovery/startup.rs`; the walker over the composer is FLEET-471 (security_213_214_an_unclean_exit_is_named_then_restored) |
+| SECURITY-214 | Startup recovery outcome "<headline> Your previous session was restored." (incident settled as recovered) | done in `jobs/recovery/startup.rs` (security_213_214_an_unclean_exit_is_named_then_restored) |
+| SECURITY-215 | Startup recovery outcome "Your previous session could not be recovered. A new session was started." (incide... | done in `jobs/recovery/startup.rs` (security_215_no_valid_yes_from_the_engine_is_a_failed_restore) |
+| SECURITY-216 | Startup recovery skips the restore when there was no previous session (settled recovered) or a live turn wa... | done in `jobs/recovery/startup.rs` (security_216_the_restore_is_skipped) |
+| SECURITY-217 | Other unseen incidents (up to 3) each get their own notice at launch and are marked seen | done in `jobs/recovery/startup.rs` (security_217_up_to_three_other_incidents_after_the_startup_one) |
 | SECURITY-243 | Memory panel accordion "AI-authored code" with header "+N / −M lines" and badge = model count, always prese... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
 | SECURITY-244 | AI-authored code empty state: header "none yet" and "No AI-authored lines recorded yet - they'll appear her... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
 | SECURITY-245 | AI-authored code summary: added (+, green), removed (−, red), edits, "N models · M repos", attribution line... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
@@ -410,7 +444,7 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-099 | Status-bar "Gov <pct>%" chip (lock tag when lockdown on); click re-checks with toast "Gov usage refreshed"... | left: status-bar Gov chip needs the status bar and the AskSage usage route; not in the ported modules |
 | SETTINGS-109 | Store-from-file native dialog "Choose an auth file (token / PEM / API key / config)" with filters "Keys & t... | left: native file dialog and credStoreFile live in the Electron main process, no engine route |
 | SETTINGS-112 | Rotation badges "expired", "rotation due" (danger), "expires in Nd", "rotate in Nd" (warn), "rotated Nd ago... | left: rotation badges need credential metadata from main-process credList, no engine route |
-| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | left: card mounts belong to the Security & secrets category (vault cards owned by other subs) |
+| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | done: cards mounted (settings_mounts) |
 | SETTINGS-334 | Network Whitelist toggle "Allow web search" (pre-checked) with shield info tooltip; toast "Web search on/off" | done (web_search_toggle_posts_and_toasts) |
 | SETTINGS-335 | Network Whitelist toggle "Allow all websites + local LAN" (pre-checked); toast "Allow all on" / "Whitelist... | done (allow_all_toggle_posts_and_toasts) |
 | SETTINGS-336 | Managed lock: both posture toggles disabled, note "Managed by your organization - the curated whitelist is... | done (managed_policy_locks_toggles) |
