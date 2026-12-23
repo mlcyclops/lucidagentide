@@ -17,9 +17,8 @@
 //! - PORT ROLL SEAM: the busy default port rolls to a free one, but the holder text
 //!   (`LUCID_PORT_ROLL_HOLDER`) and the interactive orphan dialog (`reapOrphanedEngine`) are not
 //!   ported; leftovers of an unclean run are reaped from the run ledger instead.
-//! - PACKAGING SEAM: a build counts as packaged when `<exe dir>/resources/repo` exists. There is
-//!   no native package yet, so no `lucidBuildFlavor` or capability stamp is read: a packaged
-//!   build is the Agent flavor with no capabilities.
+//!
+//! An installed app finds its engine through [`packaged`]. It is the Agent flavor with no capabilities.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,6 +42,8 @@ use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
 };
 use lucid_ui::areas::RelaunchOutcome;
+
+use crate::packaged::{self, Package};
 
 /// The supervisor the app runs.
 pub(crate) type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -118,8 +119,8 @@ pub(crate) struct Launch {
     pub(crate) identity_port: f64,
     /// The inherited env, scrubbed. May hold secrets: `Debug` prints its keys only.
     pub(crate) inherited: Vec<(String, String)>,
-    /// `process.resourcesPath` when packaged.
-    pub(crate) resources: Option<PathBuf>,
+    /// The installed app's own programs; `None` in a source checkout.
+    pub(crate) package: Option<Package>,
     /// The build flavor.
     pub(crate) flavor: &'static FlavorInfo,
     /// `LUCID_BUILD_CAPABILITIES` of a dev run.
@@ -157,12 +158,19 @@ impl Launch {
         scrub_inherited_env(&mut inherited, p);
         let keys = EnvKeys::for_platform(p);
         let get = |k: &str| env_value(&inherited, keys, k);
+        let host_exe =
+            std::env::current_exe().map_err(|e| format!("The app cannot find itself: {e}"))?;
+        let package = packaged::find(&host_exe, p)?;
         let flavor = flavor_info(resolve_build_flavor(
             get("LUCID_BUILD_FLAVOR").as_deref(),
-            None,
+            package.as_ref().map(|_| "agent"),
         ));
-        let lucid_port = get("LUCID_PORT");
-        let identity = identity_port(lucid_port.as_deref(), flavor.default_port);
+        let lucid_port = get("LUCID_PORT").filter(|v| package.is_none() || !v.trim().is_empty());
+        let named = lucid_port.as_deref();
+        let identity = identity_port(
+            named.or(package.as_ref().map(|_| packaged::PORT)),
+            flavor.default_port,
+        );
         // Number -> port without a cast: "5319" parses, NaN, fractions and 0 do not.
         let port: u16 = format!("{identity}")
             .parse()
@@ -177,28 +185,25 @@ impl Launch {
         let home = std::env::home_dir().ok_or("This account has no home folder.")?;
         let base = app_data(&home).join(flavor.product_name);
         let user_data = user_data_dir(&base, identity, flavor.default_port);
-        let host_exe =
-            std::env::current_exe().map_err(|e| format!("The app cannot find itself: {e}"))?;
-        let exe_dir = host_exe.parent().unwrap_or(&host_exe).to_owned();
-        let packaged = exe_dir.join("resources").join("repo");
-        let (resources, repo) = if packaged.is_dir() {
-            (Some(exe_dir.join("resources")), packaged)
-        } else {
-            let repo = dev_repo(&host_exe).ok_or(
+        let repo = match &package {
+            Some(p) => p.repo(),
+            None => dev_repo(&host_exe).ok_or(
                 "No engine to start: this build is not packaged and no LUCID checkout (desktop/dev.ts) was found.",
-            )?;
-            (None, repo)
+            )?,
         };
         // A packaged build never takes capabilities from the environment (ADR-0829).
         let capabilities = get("LUCID_BUILD_CAPABILITIES")
-            .filter(|_| resources.is_none())
+            .filter(|_| package.is_none())
             .unwrap_or_default()
             .split(',')
             .map(str::trim)
             .filter(|c| !c.is_empty())
             .map(str::to_owned)
             .collect();
-        let bun = resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p));
+        let bun = match &package {
+            Some(p) => p.bun.clone(),
+            None => resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p)),
+        };
         Ok(Self {
             repo,
             user_data,
@@ -207,7 +212,7 @@ impl Launch {
             port_explicit: port_explicit(lucid_port.as_deref()),
             identity_port: identity,
             inherited,
-            resources,
+            package,
             flavor,
             capabilities,
             bun,
@@ -218,6 +223,10 @@ impl Launch {
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
     fn runtime_env(&self) -> Vec<(String, String)> {
         let p = platform();
+        let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
+        if let Some(package) = &self.package {
+            return package.env(inherited_path.as_deref(), p);
+        }
         let omp_global = self.user_data.join("runtimes").join("bun-global");
         let mut env = Vec::new();
         if self.bun.is_absolute() && self.bun.is_file() {
@@ -229,17 +238,12 @@ impl Launch {
         if omp.is_file() {
             env.push(("LUCID_OMP_BIN".to_owned(), omp.display().to_string()));
         }
-        let inherited_path = self
-            .inherited
-            .iter()
-            .find(|(k, _)| k == "PATH" || (p == "win32" && k.eq_ignore_ascii_case("PATH")))
-            .map(|(_, v)| v.as_str());
         env.push((
             "PATH".to_owned(),
             runtime_path(
                 self.bun.is_file().then_some(self.bun.as_path()),
                 &omp_global,
-                inherited_path,
+                inherited_path.as_deref(),
                 &self.repo,
                 p,
                 Path::exists,
@@ -249,7 +253,7 @@ impl Launch {
     }
 
     fn install(&self) -> Install {
-        if self.resources.is_some() {
+        if self.package.is_some() {
             Install::Packaged
         } else {
             Install::Dev
@@ -340,7 +344,7 @@ impl EngineRun {
             build_capabilities: &l.capabilities,
             user_data: &l.user_data,
             home: &l.home,
-            resources_path: l.resources.as_deref(),
+            resources_path: l.package.as_ref().map(|p| p.resources.as_path()),
             port: f64::from(port),
             identity_port: l.identity_port,
             port_roll_holder: None,
@@ -583,7 +587,7 @@ mod tests {
             port_explicit: true,
             identity_port: f64::from(port),
             inherited,
-            resources: None,
+            package: None,
             flavor,
             capabilities: Vec::new(),
             bun: resolve_bun(&real_home).expect("bun on PATH or in ~/.bun/bin"),
@@ -788,7 +792,7 @@ mod tests {
             port_explicit: true,
             identity_port: 0.0,
             inherited: Vec::new(),
-            resources: None,
+            package: None,
             flavor: flavor_info(launch::BuildFlavor::Agent),
             capabilities: Vec::new(),
             bun: root.join("no-such-bun"),

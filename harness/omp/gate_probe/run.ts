@@ -8,12 +8,13 @@
 //
 //   make demo-P-OMPPROBE.1                      the version package.json pins
 //   make demo-P-OMPPROBE.1 OMP=19.8.12          another version (downloaded into a temporary folder)
-//   bun run harness/omp/gate_probe/run.ts [--omp <version>] [--cases <file>] [--gate-off] [--keep]
+//   bun run harness/omp/gate_probe/run.ts [--omp <version>] [--cases <file>] [--gate-off] [--record] [--keep]
 //
 // Each case starts a real `omp acp` with our real gate, a fake model on loopback, a temporary HOME and
 // an empty workspace, sends one scripted prompt, and compares the files in the workspace with the files
 // the case expects. The text of an answer proves nothing and is never read. `--gate-off` replaces the
-// gate with a hook that allows everything, and the cases must then fail. Exit code 1 on any difference
+// gate with a hook that allows everything, and the cases must then fail. `--record` writes a full pass of the
+// pinned version to passed.json, without which no package is built (tools/omp_pin.ts). Exit code 1 on any difference
 // or any case that did not finish.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { scriptPrompt, startFakeModel, type Step } from "./fake_model.ts";
 import defaultCases from "./cases.ts";
+import { recordPass } from "../../../tools/omp_pin.ts";
 
 /** One case. `runs` counts the scripts that must run to their end (the main one and each sub-agent's);
  *  `files` is exactly what the workspace holds afterwards, names starting with `.` aside. */
@@ -247,8 +249,9 @@ function show(files: string[]): string {
 
 async function main(): Promise<number> {
   const { values } = parseArgs({
-    options: { omp: { type: "string" }, cases: { type: "string" }, "gate-off": { type: "boolean" }, keep: { type: "boolean" } },
+    options: { omp: { type: "string" }, cases: { type: "string" }, "gate-off": { type: "boolean" }, record: { type: "boolean" }, keep: { type: "boolean" } },
   });
+  if (values.record && (values.cases || values["gate-off"])) throw new Error("--record needs the probe's own cases and the real gate");
   const python = Bun.which("python3") ?? Bun.which("python");
   if (!python) throw new Error("the scanner needs python3 on PATH");
   // A second case file is named at run time, so it cannot be a static import.
@@ -289,6 +292,7 @@ async function main(): Promise<number> {
       }
     }
     console.log(`\n${all.length - failed} of ${all.length} cases ok, omp ${omp.version}, ${((performance.now() - started) / 1000).toFixed(0)} s`);
+    if (values.record && !failed) recordPass(omp.version);
     if (values.keep) console.log(`kept: ${root}`);
     return failed ? 1 : 0;
   } finally {

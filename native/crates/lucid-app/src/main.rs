@@ -11,9 +11,13 @@
 //! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
 //! to the UI (`lucid_shell::os::deep_link::AuthUrlInbox` has no receiving area).
 
+// An installed app opens no console window beside its own.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod boot;
 mod dialogs;
 mod frameless;
+mod packaged;
 mod prefs;
 mod screens;
 

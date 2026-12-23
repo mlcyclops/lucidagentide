@@ -5,12 +5,15 @@
 //!
 //! `cargo xtask affected <base>` chooses the tests a pull request runs; see `affected.rs`.
 //!
+//! `cargo xtask package <system>` builds the app to install; see `package.rs`.
+//!
 //! `cargo xtask parity [path]` reads the parity inventory (format in `docs/parity/README.md`),
 //! prints the row counts per status and per OS, and exits 0 only when the merge gate is met.
 //! A missing inventory prints "inventory not written yet" and exits 1: no inventory means the
 //! gate is unmet.
 
 mod affected;
+mod package;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -250,10 +253,11 @@ fn main() -> ExitCode {
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("parity") => {}
         Some("affected") => return affected::affected(args),
+        Some("package") => return package::package(args),
         Some("test-runner") => return affected::test_runner(args),
         _ => {
             eprintln!(
-                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected <base>"
+                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected <base> | cargo xtask package <system>"
             );
             return ExitCode::from(2);
         }

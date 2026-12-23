@@ -55,6 +55,11 @@ tokio-util = { version = "0.7", default-features = false }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"          # each unsafe op needs its own unsafe block

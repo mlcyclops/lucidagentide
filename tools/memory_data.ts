@@ -450,6 +450,8 @@ export async function codeActivity(opts: { workspaces?: string[]; root?: string;
 // ── omp compaction policy ─────────────────────────────────────────────────────
 /** Resolve the omp binary: PATH (inside an omp session) or the global bun bin. */
 export function ompBin(): string {
+  const only = process.env.LUCID_OMP_ONLY?.trim(); // the packaged Rust app: its own omp and no other
+  if (only) return only;
   for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
     if (existsSync(c)) return c;
   }
