@@ -47,7 +47,9 @@ function findMember(root: string, member: string): string | null {
 // AppContainer smoke (appcontainer-smoke.yml reads BUN_VERSION from here) proves the contained boot.
 // All five hashes below are from …/bun-v1.4.4/SHASUMS256.txt; windows-x64 was also downloaded and hashed.
 const BUN_VERSION = "1.4.4"; // github.com/oven-sh/bun -> release tag bun-v<ver>
-const UV_VERSION = "0.11.23"; // github.com/astral-sh/uv -> release tag <ver>
+// 0.13.17: from 0.13.15 on, `uv venv --python 3.15` installs the final 3.15.3; 0.11.23 knew only a beta.
+// Hashes are the per-asset .sha256 files of the release, checked against the downloaded archives.
+const UV_VERSION = "0.13.17"; // github.com/astral-sh/uv -> release tag <ver>
 // python-build-standalone (astral-sh): a RELOCATABLE CPython we bundle so the scanner
 // interpreter is provisioned OFFLINE (air-gap, ADR-0225 / add-on ADR-A009). Without it,
 // `desktop/runtime.ts` falls back to `uv venv --python 3.15`, which DOWNLOADS a managed
@@ -101,7 +103,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		member: "uv",
 		url: uvUrl("aarch64-apple-darwin"),
-		sha256: "71ef9de85db820749b3b12b7585624ee279e9c5afcbc6f8236bc3d628c4305b0",
+		sha256: "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab",
 	},
 	{
 		platform: "darwin",
@@ -109,7 +111,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		member: "uv",
 		url: uvUrl("x86_64-apple-darwin"),
-		sha256: "7a88155033cc469bba5bd5a24212e355eb92e3e2a276320b669ec576296c1e25",
+		sha256: "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff",
 	},
 	// Windows x64 — output names carry the `.exe` so they match runtime.ts bundled() (EXE = ".exe").
 	{
@@ -126,7 +128,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "zip",
 		member: "uv.exe",
 		url: uvUrl("x86_64-pc-windows-msvc", "zip"),
-		sha256: "02ad29f07e674d68726ba3bb1ff25b335d83515756e2b1a194bb56c3cc30e07c",
+		sha256: "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
 	},
 	// Linux x64
 	{
@@ -143,7 +145,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		member: "uv",
 		url: uvUrl("x86_64-unknown-linux-gnu"),
-		sha256: "e12c4cda2fe8c305510a78380a88f2c32a27e90cdcd123cefd2873388f0ebb5f",
+		sha256: "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
 	},
 	// Linux arm64 (P-ARM64.B). Every hash below was downloaded and then CROSS-CHECKED against the
 	// vendor's own published manifest, never just self-hashed: bun against
@@ -164,7 +166,7 @@ const SPECS: readonly RuntimeSpec[] = [
 		kind: "tgz",
 		member: "uv",
 		url: uvUrl("aarch64-unknown-linux-gnu"),
-		sha256: "1873a77350f6621279ae1a0d2227f2bd8b67131598f14a7eb0ba2215d3da2c98",
+		sha256: "2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4",
 	},
 	// Relocatable CPython for the scanner (air-gap) — copy the whole extracted `python/` tree.
 	// Hashes below were cross-checked against python-build-standalone's published SHA256SUMS

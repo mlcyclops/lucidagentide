@@ -39,9 +39,9 @@ def _unicode(version: str):
 
         def refuse(*_args):
             raise UnicodeVersionError(
-                f"this Python has Unicode {version} and the scanner needs {UNICODE_VERSION}. Use Python 3.15: set "
-                "SCANNER_PYTHON to its path, or run 'uv venv --clear --python 3.15 scanner-sidecar/.venv', then "
-                "restart LUCID"
+                f"this Python has Unicode {version} and the scanner needs {UNICODE_VERSION}. Use Python 3.15: unset "
+                "SCANNER_PYTHON or set it to a Python 3.15; or, in the LUCID folder, run "
+                "'uv venv --clear --python 3.15 scanner-sidecar/.venv'; then restart LUCID"
             )
 
         return refuse, refuse
@@ -152,11 +152,11 @@ def _script_of(ch: str) -> str | None:
     return name.split(" ", 1)[0]
 
 
-def _iter_letter_tokens(text: str):
-    """Yield (start_index, token_str) for maximal runs of letters/marks."""
+def _iter_letter_tokens(text: str, letters: set[str]):
+    """Yield (start_index, token_str) for maximal runs of `letters`."""
     start = None
     for i, ch in enumerate(text):
-        is_wordch = _category(ch)[0] in ("L", "M")
+        is_wordch = ch in letters
         if is_wordch and start is None:
             start = i
         elif not is_wordch and start is not None:
@@ -166,20 +166,27 @@ def _iter_letter_tokens(text: str):
         yield start, text[start:]
 
 
-def _detect_homoglyphs(text: str) -> list[dict]:
+def _detect_homoglyphs(text: str, chars: set[str]) -> list[dict]:
     """Flag tokens that mix Latin with a homoglyph-prone script (Cyrillic/Greek).
-    One finding per smuggled (non-Latin, prone-script) character."""
+    One finding per smuggled (non-Latin, prone-script) character.
+    `chars` holds the distinct characters of `text`."""
     findings: list[dict] = []
-    for start, token in _iter_letter_tokens(text):
-        if _LATIN_CONFUSABLE.isdisjoint(map(ord, token)):  # nothing to flag, so its scripts do not matter
+    letters = {ch for ch in chars if _category(ch)[0] in ("L", "M")}
+    if _LATIN_CONFUSABLE.isdisjoint(map(ord, letters)):  # nothing to flag
+        return findings
+    script_of = {ch: _script_of(ch) for ch in letters}
+    latin = {ch for ch, s in script_of.items() if s == "LATIN"}
+    if not latin:
+        return findings
+    for start, token in _iter_letter_tokens(text, letters):
+        # Only a word with a Latin letter and a look-alike can have a finding.
+        if latin.isdisjoint(token) or _LATIN_CONFUSABLE.isdisjoint(map(ord, token)):
             continue
         scripts: dict[str, list[int]] = {}
         for j, ch in enumerate(token):
-            s = _script_of(ch)
+            s = script_of[ch]
             if s:
                 scripts.setdefault(s, []).append(start + j)
-        if "LATIN" not in scripts:
-            continue
         for prone in _HOMOGLYPH_PRONE & scripts.keys():
             for idx in scripts[prone]:
                 # Only a genuine Latin look-alike is a spoof; non-confusable math/
@@ -206,26 +213,33 @@ def inspect_text(text: str) -> list[dict]:
     `index` is the Python character offset; `codepoint` is "U+XXXX".
     """
     findings: list[dict] = []
+    # Each distinct character is looked up once, however often it occurs.
+    chars = set(text)
     # pass 1: per-character classification (invisible / control / out-of-band)
-    for i, ch in enumerate(text):
+    flagged: dict[str, tuple[str, str]] = {}
+    for ch in chars:
         code = ord(ch)
-        if code < 0x80:  # none of these is a finding, and most of a text is ASCII
+        if code < 0x80:  # no ASCII character is a finding
             continue
-        cat = _category(ch)
         name = _name(ch, "<unnamed>")
-        ftype = _classify(code, name, cat)
-        if ftype is None:
-            continue
-        findings.append(
-            {
-                "type": ftype,
-                "codepoint": f"U+{code:04X}",
-                "index": i,
-                "severity": _SEVERITY[ftype],
-                "name": name,
-            }
-        )
+        ftype = _classify(code, name, _category(ch))
+        if ftype is not None:
+            flagged[ch] = (ftype, name)
+    if flagged:
+        for i, ch in enumerate(text):
+            if ch not in flagged:
+                continue
+            ftype, name = flagged[ch]
+            findings.append(
+                {
+                    "type": ftype,
+                    "codepoint": f"U+{ord(ch):04X}",
+                    "index": i,
+                    "severity": _SEVERITY[ftype],
+                    "name": name,
+                }
+            )
     # pass 2: token-level mixed-script / homoglyph spoofing
-    findings.extend(_detect_homoglyphs(text))
+    findings.extend(_detect_homoglyphs(text, chars))
     findings.sort(key=lambda f: f["index"])
     return findings

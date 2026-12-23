@@ -77,7 +77,9 @@ def test_a_python_with_another_version_answers_with_what_to_do(monkeypatch):
     category, name = scanner._unicode("99.0.0")
     monkeypatch.setattr(scanner, "_category", category)
     monkeypatch.setattr(scanner, "_name", name)
-    reply = _handle('{"id": "v", "text": "hello"}')
-    assert reply["id"] == "v" and "findings" not in reply
-    for word in ("99.0.0", unicode_data.UNICODE_VERSION, "SCANNER_PYTHON", "uv venv"):
-        assert word in reply["error"]
+    # Plain ASCII is refused as well as anything else.
+    for text in ("hello", " ", "h\u00e9llo"):
+        reply = _handle(json.dumps({"id": "v", "text": text}))
+        assert reply["id"] == "v" and "findings" not in reply, text
+        for word in ("99.0.0", unicode_data.UNICODE_VERSION, "unset SCANNER_PYTHON", "uv venv"):
+            assert word in reply["error"]
