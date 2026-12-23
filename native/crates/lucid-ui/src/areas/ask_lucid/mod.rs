@@ -12,6 +12,7 @@ pub mod dock;
 pub mod image_card;
 pub mod panel;
 pub mod recs;
+pub mod screen;
 pub mod window;
 pub mod wire;
 
