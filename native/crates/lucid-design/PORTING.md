@@ -9,6 +9,11 @@ no async, no I/O. `docs/parity/creator-design.md` sets the crate boundary.
 | `limits` | `limits.ts` |
 | `util` | `util.ts` |
 | `color` | `color.ts` |
+| `doc` | `doc.ts` |
+| `tiles` | `tiles.ts` |
+| `blend` | `blend.ts` |
+| `sniff` | `sniff.ts` |
+| `svg_check` | `svg_check.ts` |
 
 ## Naming
 
@@ -29,9 +34,37 @@ no async, no I/O. `docs/parity/creator-design.md` sets the crate boundary.
   `[T]::concat`.
 - `normalizeColor` of a non-string cannot be written. `to_hex` of NaN gives `00` (TypeScript: `NaN`).
 
+- `doc`: errors are `Refusal`, the same `<path>: <reason>` text. `apply_ops` takes `&[Value]` (the wire
+  form), so the "ops: must be an array" case cannot be written; it clones the doc once and every op checks
+  everything before it writes, instead of a scratch copy per op. `Applied.requests` holds `Request`s.
+  `new_id` is seeded by `std`'s `RandomState`. `create_doc` takes integer sides.
+- `tiles`: `TileStore` methods replace `writeRaster`, `readRect`, `writeMask`, `readMaskRect`. Coordinates
+  are unsigned, rects are integer `PixelRect`s, so fractions and negative sizes are type errors. `keys` is
+  sorted (TypeScript: first insertion). The eviction handler is owned and `Send`.
+- `blend`: `compositeInto` is `composite_into`; `blend_channel` and `blend_non_separable` return `None`
+  instead of throwing for the other family.
+- `sniff`: `SniffResult` is `Sniff`; `checkDecodeBudget` returns `Result` with the reason as the error. A
+  pixel total past 2^53 prints exactly (JavaScript rounds it).
+- `svg_check`: `svgSafetyCheck` returns `Result<(), Unsafe>` with the same reasons. Input is `&str`, so the
+  caller decodes strictly and refuses invalid UTF-8, as the engine does with a fatal `TextDecoder`. A
+  reason that quotes a name never ends in half a surrogate pair.
+
+Kept quirk: a tile with the wrong channel count under a key stops `write_raster` after the tiles before it
+were written.
+
 ## Test map
 
 | TypeScript | Rust |
 | --- | --- |
 | `color.test.ts` (4) | `tests/ts_color.rs` (4, same names, plus JS trim) |
+| `doc.test.ts` (20) | `tests/ts_doc.rs` (20, plus the layer, depth and key caps) |
+| `tiles.test.ts` (14) | `tests/ts_tiles.rs` (14, plus mismatched buffers) |
+| `blend.test.ts` (18) | `tests/ts_blend.rs` (18, plus malformed buffers) |
+| `sniff.test.ts` (10) | `tests/ts_sniff.rs` (10, plus the largest frame count) |
+| `svg_check.test.ts` (3) | `tests/ts_svg_check.rs` (3) |
 | none for `util.ts` | `tests/util.rs`, one per branch |
+
+`tests/differential.rs` compares against `tests/fixtures/differential.json`, written from the TypeScript by
+`bun native/crates/lucid-design/diff/gen.ts`: document JSON byte for byte, every field of a full document
+mutated and removed (refusal text included), op batches, `apply_ops`, color parsing, the composite bytes
+of all 16 modes, damaged image headers, and about a thousand SVG fragments with their verdict and reason.
