@@ -144,6 +144,7 @@ pub struct WebRtcHostCoordinator {
     /// The per-guest fan-out.
     pub fanout: Rc<FanoutHostTransport<Frame, PeerLink>>,
     pipes: Pipes,
+    reconnects: Rc<Cell<u64>>,
 }
 
 impl std::fmt::Debug for WebRtcHostCoordinator {
@@ -169,6 +170,13 @@ impl WebRtcHostCoordinator {
             pipe.transport.pump();
             pipe.peer.pump();
         }
+    }
+
+    /// How often the relay socket has reconnected so far: closes that will be retried, and opens after one of them or
+    /// after the first.
+    #[must_use]
+    pub fn reconnects(&self) -> u64 {
+        self.reconnects.get()
     }
 
     /// Stops the share and closes the socket.
@@ -230,8 +238,14 @@ pub fn webrtc_host_coordinator(
     host.start();
 
     // Every (re)opened socket starts with no pipe and no guest, and asks whoever is in the room to join again.
+    let reconnects = Rc::new(Cell::new(0));
+    let opened = Rc::new(Cell::new(false));
+    let (count, before) = (Rc::clone(&reconnects), Rc::clone(&opened));
     let (fan, relay) = (Rc::clone(&fanout), socket.downgrade());
     socket.set_on_open(move || {
+        if before.replace(true) {
+            count.set(count.get() + 1);
+        }
         fan.reconcile(&[]);
         if let Some(socket) = relay.upgrade() {
             socket.send(&Frame::Host(HostFrame::Rejoin), 0);
@@ -256,9 +270,13 @@ pub fn webrtc_host_coordinator(
             frame => fan.on_relay_session(frame, from),
         }
     });
-    let share = host.clone();
+    let (share, count) = (host.clone(), Rc::clone(&reconnects));
     socket.set_on_close(move |reason, will_reconnect| {
-        if !will_reconnect {
+        if will_reconnect {
+            // The next open is a reconnect, also when the first dial never opened.
+            opened.set(true);
+            count.set(count.get() + 1);
+        } else {
             share.stop(&format!("relay closed: {reason}"));
         }
     });
@@ -269,6 +287,7 @@ pub fn webrtc_host_coordinator(
         socket,
         fanout,
         pipes,
+        reconnects,
     }
 }
 

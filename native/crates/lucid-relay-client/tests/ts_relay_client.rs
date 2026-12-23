@@ -10,6 +10,7 @@
 )]
 
 mod common;
+mod hosting;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use std::rc::Rc;
 use common::{
     ManualClock, MockWs, Sockets, envelope, error_frame, factory, new_key, share_key, unseal,
 };
+use hosting::{Facts, host_url};
 use lucid_relay_client::crypto::{EndKey, RoomKey, ShareKey, unpack_envelope};
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{Frame, HostFrame};
@@ -78,6 +80,8 @@ struct Rig {
     clock: ManualClock,
     key: RoomKey,
     token_calls: Rc<Cell<usize>>,
+    /// The policy of a host.
+    facts: Rc<Facts>,
 }
 
 impl Rig {
@@ -106,21 +110,22 @@ impl Rig {
 
 fn rig(o: Opts) -> Rig {
     let (share, key) = share_key();
+    let (host, facts) = host_url("wss://relay.example", "room1");
     if o.role == Role::Host {
-        rig_with(o, share, key)
+        rig_with(o, (host, share), key, facts)
     } else {
-        rig_with(o, key.clone(), key)
+        let url = RelayUrl::authorize("wss://relay.example/r/room1", &RelayPolicy::Open)
+            .expect("open policy");
+        rig_with(o, (url, key.clone()), key, facts)
     }
 }
 
-fn rig_with<K: EndKey>(o: Opts, end: K, key: RoomKey) -> Rig {
+fn rig_with<K: EndKey>(o: Opts, end: (K::Address, K), key: RoomKey, facts: Rc<Facts>) -> Rig {
     let sockets: Sockets = Rc::default();
     let events: Rc<Events> = Rc::default();
     let clock = ManualClock::new();
     let token_calls = Rc::new(Cell::new(0));
-    let url = RelayUrl::authorize("wss://relay.example/r/room1", &RelayPolicy::Open)
-        .expect("open policy");
-    let mut options = CollabSocketOptions::new(url, end, factory(&sockets));
+    let mut options = CollabSocketOptions::new(end.0, end.1, factory(&sockets));
     options.keepalive_ms = Some(o.keepalive_ms);
     options.max_connection_ms = Some(o.max_connection_ms);
     let jitter = o.jitter;
@@ -154,6 +159,7 @@ fn rig_with<K: EndKey>(o: Opts, end: K, key: RoomKey) -> Rig {
         clock,
         key,
         token_calls,
+        facts,
     }
 }
 
@@ -712,7 +718,7 @@ fn an_authentic_frame_the_reader_will_not_take_is_dropped_not_fatal() {
     let seal_raw =
         |text: &str| lucid_relay_client::crypto::pack_envelope(3, &common::seal_text(&raw, text));
     let sockets: Sockets = Rc::default();
-    let url = RelayUrl::authorize("ws://relay.test/r/x", &RelayPolicy::Open).expect("open");
+    let (url, _) = host_url("ws://relay.test", "x");
     let sock = CollabSocket::new(CollabSocketOptions::new(url, share, factory(&sockets)));
     let frames: Rc<RefCell<Vec<Frame>>> = Rc::default();
     let got = Rc::clone(&frames);
@@ -966,4 +972,86 @@ fn a_message_the_other_end_would_not_read_is_not_sent() {
         .send(&error_frame(&"x".repeat(MAX_ENVELOPE_BYTES)), 0);
     assert!(ws.binaries.borrow().is_empty());
     assert_eq!(r.events.logged("message too large to send"), 1);
+}
+
+// --- desktop/collab/hosting_relay_dial.test.ts, and the rotation and the token ---
+
+const REFUSED: &str = "relay relay.example is not in the approved relay list (Acme)";
+
+fn refuse(r: &Rig) {
+    let policy = r#"{ "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"] } }"#;
+    let policy = lucid_policy::json::Value::parse(policy).expect("json");
+    *r.facts.policy.borrow_mut() =
+        lucid_relay_client::relay_policy::HostingPolicy::from_config(&policy);
+}
+
+fn host() -> Rig {
+    rig(Opts {
+        role: Role::Host,
+        tokens: Some(tokens(&["t1", "t2"])),
+        ..Opts::default()
+    })
+}
+
+#[test]
+fn a_refused_first_dial_opens_no_socket_and_ends_with_the_reason() {
+    let r = host();
+    refuse(&r);
+    r.sock.connect();
+    assert_eq!(r.dials(), 0);
+    assert_eq!(closes(&r), [(REFUSED.to_owned(), false)]);
+    assert!(r.sock.is_closed());
+}
+
+#[test]
+fn a_retry_is_not_dialed_once_the_relay_is_refused_and_no_token_is_sent() {
+    let r = host();
+    r.sock.connect();
+    r.ws(0).emit_close(1006, "dropped");
+    r.pump();
+    refuse(&r);
+    r.pass(60_000);
+    r.pass(60_000);
+    assert_eq!(r.dials(), 1);
+    assert_eq!(r.token_calls.get(), 0);
+    assert_eq!(closes(&r).last(), Some(&(REFUSED.to_owned(), false)));
+}
+
+#[test]
+fn a_rotation_is_not_dialed_once_the_relay_is_refused() {
+    let r = host();
+    let ws = r.up();
+    ws.emit_text(AUTH_OK);
+    r.pump();
+    refuse(&r);
+    r.sock.resume(30_000);
+    assert_eq!(r.dials(), 1);
+    assert_eq!(ws.closed_with.get(), Some(1000));
+    assert_eq!(closes(&r), [(REFUSED.to_owned(), false)]);
+}
+
+#[test]
+fn a_relay_refused_between_the_dial_and_its_open_gets_no_token() {
+    let r = host();
+    r.sock.connect();
+    refuse(&r);
+    r.ws(0).open();
+    r.pump();
+    assert!(r.ws(0).texts.borrow().is_empty());
+    assert_eq!(r.token_calls.get(), 0);
+    assert_eq!(closes(&r), [(REFUSED.to_owned(), false)]);
+}
+
+#[test]
+fn every_dial_reads_the_policy_anew() {
+    let r = host();
+    let start = r.facts.asked.get();
+    r.up().emit_text(AUTH_OK);
+    r.pump();
+    assert_eq!(r.facts.asked.get(), start + 2, "the dial and the token");
+    r.ws(0).emit_close(1006, "");
+    r.pump();
+    r.pass(60_000);
+    assert_eq!(r.dials(), 2);
+    assert_eq!(r.facts.asked.get(), start + 3);
 }

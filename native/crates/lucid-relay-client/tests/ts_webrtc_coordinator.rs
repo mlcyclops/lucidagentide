@@ -19,6 +19,8 @@
     reason = "ts_relay_client uses the rest of the socket double"
 )]
 mod common;
+#[expect(dead_code, reason = "ts_relay_client changes the policy")]
+mod hosting;
 #[expect(dead_code, reason = "other tests cut connections")]
 mod memory_relay;
 
@@ -27,7 +29,8 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use common::{ManualClock, Sockets, envelope, factory, new_key, share_key};
-use lucid_relay_client::crypto::{EndKey, RoomKey};
+use hosting::host_url;
+use lucid_relay_client::crypto::{RoomKey, ShareKey};
 use lucid_relay_client::frames::{Frame, GuestFrame, HostFrame, Participant, SessionHeader};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::host::{CollabHost, GuestPrompt, HostHooks, HostStartOpts, MAX_GUESTS};
@@ -94,7 +97,11 @@ fn hooks(app: &Rc<App>) -> Rc<dyn GuestHooks> {
     Rc::<App>::clone(app)
 }
 
-fn socket_opts<K: EndKey>(key: K, factory: WebSocketFactory) -> CollabSocketOptions<K> {
+fn host_socket(key: ShareKey, factory: WebSocketFactory) -> CollabSocketOptions<ShareKey> {
+    CollabSocketOptions::new(host_url("wss://relay.test", "room").0, key, factory)
+}
+
+fn socket_opts(key: RoomKey, factory: WebSocketFactory) -> CollabSocketOptions {
     let url = RelayUrl::authorize("wss://relay.test/r/room", &RelayPolicy::Open).expect("open");
     CollabSocketOptions::new(url, key, factory)
 }
@@ -262,7 +269,7 @@ fn session(up: bool) {
     let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
 
     let host = webrtc_host_coordinator(
-        socket_opts(share, relay.factory()),
+        host_socket(share, relay.factory()),
         peer_factory(&net, &peers),
         host_opts(&host_app),
     );
@@ -311,7 +318,7 @@ fn both_ends_run_over_the_relay_socket_alone() {
     let relay = MemoryRelay::new();
     let (share, key) = share_key();
     let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
-    let host_socket = CollabSocket::new(socket_opts(share, relay.factory()));
+    let host_socket = CollabSocket::new(host_socket(share, relay.factory()));
     let guest_socket = CollabSocket::new(socket_opts(key, relay.factory()));
     let host = CollabHost::new(host_socket.clone(), host_opts(&host_app));
     let guest = CollabGuest::new(guest_socket.clone(), guest_opts(), hooks(&guest_app));
@@ -342,7 +349,7 @@ fn a_second_host_is_refused_by_the_relay_and_stops() {
     let app = Rc::new(App::default());
     let make = || {
         webrtc_host_coordinator(
-            socket_opts(share_key().0, relay.factory()),
+            host_socket(share_key().0, relay.factory()),
             peer_factory(&net, &peers),
             host_opts(&app),
         )
@@ -364,7 +371,7 @@ fn the_demux_bounds_pipes_and_signals() {
     let peers: Peers = Rc::default();
     let app = Rc::new(App::default());
     let clock = ManualClock::new();
-    let mut opts = socket_opts(share, factory(&sockets));
+    let mut opts = host_socket(share, factory(&sockets));
     opts.clock = Some(clock.clock());
     let host = webrtc_host_coordinator(opts, peer_factory(&net, &peers), host_opts(&app));
     let ws = Rc::clone(&sockets.borrow()[0]);
@@ -416,7 +423,7 @@ fn a_relay_reconnect_gives_every_guest_a_new_pipe_and_empties_the_roster() {
     let net = Rc::new(Net::default());
     let peers: Peers = Rc::default();
     let app = Rc::new(App::default());
-    let mut opts = socket_opts(share, factory(&sockets));
+    let mut opts = host_socket(share, factory(&sockets));
     opts.jitter = Some(Box::new(|| -1.5));
     opts.auth_token = Some(Box::new(|| Some("id-token".to_owned())));
     let host = webrtc_host_coordinator(opts, peer_factory(&net, &peers), host_opts(&app));
@@ -457,7 +464,7 @@ fn both_ends_get_back_together_after_the_host_has_a_new_relay_connection() {
     let peers: Peers = Rc::default();
     let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
     let host = webrtc_host_coordinator(
-        socket_opts(share, relay.factory()),
+        host_socket(share, relay.factory()),
         peer_factory(&net, &peers),
         host_opts(&host_app),
     );
@@ -545,7 +552,7 @@ fn a_guest_says_hello_again_over_the_relay_when_the_data_channel_drops() {
     let peers: Peers = Rc::default();
     let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
     let host = webrtc_host_coordinator(
-        socket_opts(share, relay.factory()),
+        host_socket(share, relay.factory()),
         peer_factory(&net, &peers),
         host_opts(&host_app),
     );
@@ -582,7 +589,7 @@ fn dropping_a_coordinator_frees_the_apps_side() {
     let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
     {
         let host = webrtc_host_coordinator(
-            socket_opts(share, relay.factory()),
+            host_socket(share, relay.factory()),
             peer_factory(&net, &peers),
             host_opts(&host_app),
         );

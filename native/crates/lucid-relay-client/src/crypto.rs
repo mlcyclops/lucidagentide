@@ -11,6 +11,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use crate::frames::Frame;
 use crate::link::{ROOM_KEY_BYTES, WRITE_TOKEN_BYTES};
 use crate::relay_client::Role;
+use crate::relay_policy::{DialAddress, HostUrl, RelayUrl};
 
 pub(crate) const IV_LENGTH: usize = 12;
 
@@ -118,12 +119,15 @@ mod sealed {
 pub trait EndKey: sealed::Sealed {
     /// The end.
     const ROLE: Role;
+    /// What this end dials: a host only a room on a relay it may host through.
+    type Address: DialAddress;
     /// The key itself.
     fn into_room_key(self) -> RoomKey;
 }
 
 impl EndKey for ShareKey {
     const ROLE: Role = Role::Host;
+    type Address = HostUrl;
     fn into_room_key(self) -> RoomKey {
         self.key
     }
@@ -131,6 +135,7 @@ impl EndKey for ShareKey {
 
 impl EndKey for RoomKey {
     const ROLE: Role = Role::Guest;
+    type Address = RelayUrl;
     fn into_room_key(self) -> RoomKey {
         self
     }

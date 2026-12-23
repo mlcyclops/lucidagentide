@@ -9,6 +9,8 @@
     reason = "ts_relay_client uses the rest of the socket double"
 )]
 mod common;
+#[expect(dead_code, reason = "ts_relay_client changes the policy")]
+mod hosting;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,6 +18,7 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use common::{ManualClock, MockWs, Sockets, factory, new_key, unseal};
+use hosting::host_url;
 use lucid_relay_client::crypto::{RoomKey, ShareKey, pack_envelope, seal, unpack_envelope};
 use lucid_relay_client::frames::{
     Access, AnswerScope, Frame, GuestFrame, HostFrame, MAX_WID_LENGTH, Participant, SessionHeader,
@@ -203,7 +206,11 @@ impl Rig {
                 End::Guest(socket, guest)
             }
         } else {
-            let mut opts = CollabSocketOptions::new(url, share_key, factory(&sockets));
+            let mut opts = CollabSocketOptions::new(
+                host_url("wss://r.test", "x").0,
+                share_key,
+                factory(&sockets),
+            );
             set(&mut opts, case, &clock);
             let mut share = HostStartOpts::new(SessionHeader {
                 session_id: "s".into(),
