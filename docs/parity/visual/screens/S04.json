@@ -1,0 +1,101 @@
+{
+ "id": "S04",
+ "title": "Command approval card",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-TURN-SETTLED",
+  "upto": 5
+ },
+ "new": {
+  "steps": [
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "Write the release notes and changelog"
+   },
+   {
+    "key": "Enter"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "composer.box",
+   "old": {
+    "css": "div.composer"
+   },
+   "new": {
+    "panel": "lucid-composer"
+   }
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "composer.send",
+   "old": {
+    "css": "#send"
+   },
+   "new": {
+    "label": "Send",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "composer.plus",
+   "old": {
+    "css": "#ctPlus"
+   },
+   "new": {
+    "label": "Add files and more",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "approval.card",
+   "old": {
+    "css": ".perm"
+   },
+   "new": {
+    "contains": "Allow"
+   }
+  },
+  {
+   "name": "approval.command",
+   "old": {
+    "css": ".perm-url"
+   },
+   "new": {
+    "contains": "git tag"
+   }
+  },
+  {
+   "name": "approval.allow",
+   "old": {
+    "css": ".perm-btn",
+    "text": "Allow once"
+   },
+   "new": {
+    "contains": "Allow once",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "approval.block",
+   "old": {
+    "css": ".perm-btn.eg-block"
+   },
+   "new": {
+    "label": "Block",
+    "role": "Button"
+   }
+  }
+ ]
+}
