@@ -1,0 +1,92 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! An engine around the routes that records what it is asked. Text holding `FLAG` is flagged, `HOLD` is
+//! suspicious, and a `dead` host has no scanner.
+
+#![allow(dead_code, reason = "each test binary uses a part")]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use lucid_skills::gov::TrustLabel;
+use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
+
+/// A directory that is removed when dropped.
+pub(crate) struct TempDir(pub(crate) PathBuf);
+
+impl TempDir {
+    pub(crate) fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lucid-skl-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        Self(std::fs::canonicalize(&dir).expect("canonical"))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Host {
+    pub(crate) dead: bool,
+    pub(crate) running: AtomicBool,
+    pub(crate) skills: Mutex<Vec<DiscoveredSkill>>,
+    pub(crate) blocks: Mutex<Vec<Block>>,
+    pub(crate) events: Mutex<Vec<String>>,
+    pub(crate) scanned: Mutex<Vec<String>>,
+    pub(crate) restarts: AtomicU64,
+}
+
+pub(crate) fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the gate says about `text`, as the differential generator's stand-in does.
+pub(crate) fn decide(text: &str) -> GateDecision {
+    let (block, trust, findings, reason) = if text.contains("FLAG") {
+        (true, TrustLabel::Quarantined, 2, "quarantined: flagged")
+    } else if text.contains("HOLD") {
+        (false, TrustLabel::Suspicious, 1, "suspicious: held")
+    } else {
+        (false, TrustLabel::Trusted, 0, "clean")
+    };
+    GateDecision {
+        block,
+        reason: reason.into(),
+        trust,
+        findings,
+    }
+}
+
+impl SkillsHost for Host {
+    fn scan(&self, text: &str) -> Result<GateDecision, String> {
+        locked(&self.scanned).push(text.to_owned());
+        if self.dead {
+            return Err("scanner not running".into());
+        }
+        Ok(decide(text))
+    }
+    fn record_block(&self, block: &Block) {
+        locked(&self.blocks).push(block.clone());
+    }
+    fn emit(&self, event: &'static str, fields: &[(&'static str, &str)]) {
+        let fields: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        locked(&self.events).push(format!("{event} {}", fields.join(" ")));
+    }
+    fn discover(&self, _: &Path) -> Vec<DiscoveredSkill> {
+        locked(&self.skills).clone()
+    }
+    fn turn_running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
+    }
+    fn restart_backend(&self) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+    }
+}

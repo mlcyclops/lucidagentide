@@ -374,7 +374,7 @@ fn receipt(a: &SkillArtifact, publisher: &str, result: Result<String, String>) -
 }
 
 /// `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
-fn valid_name(slug: &str) -> bool {
+pub(crate) fn valid_name(slug: &str) -> bool {
     slug.split('-')
         .all(|w| !w.is_empty() && w.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')))
 }
@@ -416,7 +416,7 @@ struct Manifest<'a> {
     published_at: String,
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
