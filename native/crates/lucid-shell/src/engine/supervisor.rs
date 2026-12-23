@@ -1947,8 +1947,8 @@ mod tests {
 
         #[test]
         fn a_helper_started_while_the_engine_stops_is_reported() {
-            let script =
-                "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 0.1; done";
+            // Longer than one look at a full process table takes, which leaves out what ends meanwhile.
+            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 1; done";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
