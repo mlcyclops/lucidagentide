@@ -30,3 +30,5 @@ pub mod omp_bin;
 mod proc;
 /// Tool-result window sized to the chat model (port of `desktop/result_window.ts` and its overlay writer).
 pub mod result_window;
+/// Rate-limit usage per provider from response headers (port of `desktop/usage_meter.ts`).
+pub mod usage_meter;

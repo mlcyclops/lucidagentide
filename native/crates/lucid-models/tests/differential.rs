@@ -33,6 +33,8 @@ mod model_roles;
 mod omp_bin;
 #[path = "differential/result_window.rs"]
 mod result_window;
+#[path = "differential/usage_meter.rs"]
+mod usage_meter;
 
 fn fixture() -> Value {
     let p = concat!(
@@ -107,4 +109,9 @@ fn diff_local_providers_runtime() {
 #[test]
 fn diff_result_window() {
     result_window::run(&fixture()["result_window"]);
+}
+
+#[test]
+fn diff_usage_meter() {
+    usage_meter::run(&fixture()["usage_meter"]);
 }

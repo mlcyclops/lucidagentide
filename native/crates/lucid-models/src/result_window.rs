@@ -13,6 +13,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::js::round;
 use crate::local_providers::LocalProviderDef;
 
 /// What the user chose: size the window to the model, leave omp's default, or a fixed size in KB.
@@ -63,12 +64,6 @@ pub fn parse_result_window_setting(v: &Value) -> ResultWindowSetting {
         Some(kb) if (1.0..=OMP_DEFAULT_THRESHOLD_KB).contains(&kb) => ResultWindowSetting::Kb(kb),
         _ => ResultWindowSetting::Auto,
     }
-}
-
-/// JS `Math.round`: halves go up.
-fn round(n: f64) -> f64 {
-    let floor = n.floor();
-    if n - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
 /// The spill threshold in KB for a window of `tokens`, in half-KB steps, never under

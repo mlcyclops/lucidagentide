@@ -81,3 +81,9 @@ fn lone_surrogates_to_fffd(s: &str) -> Option<String> {
     out.push_str(&s[copied..]);
     Some(out)
 }
+
+/// `Math.round`: halves go up.
+pub(crate) fn round(n: f64) -> f64 {
+    let floor = n.floor();
+    if n - floor >= 0.5 { floor + 1.0 } else { floor }
+}

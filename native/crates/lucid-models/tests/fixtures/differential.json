@@ -38129,5 +38129,2478 @@
     }
    }
   ]
+ },
+ "usage_meter": {
+  "parse_usage_headers": [
+   {
+    "in": null,
+    "out": null
+   },
+   {
+    "in": 1,
+    "out": null
+   },
+   {
+    "in": "x",
+    "out": null
+   },
+   {
+    "in": [],
+    "out": null
+   },
+   {
+    "in": {},
+    "out": null
+   },
+   {
+    "in": {
+     "content-type": "a"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "x-ratelimit-limit-tokens": 5
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "x-ratelimit-limit-tokens": "abc"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-status": " rejected "
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [],
+     "status": "rejected",
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-status": "  "
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-reset": "1796490840"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-status": "allowed",
+     "anthropic-ratelimit-unified-reset": "-1"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [],
+     "status": "allowed",
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-30d-utilization": "1.5",
+     "anthropic-ratelimit-unified-7d_opus-utilization": "-1",
+     "anthropic-ratelimit-unified-7d-utilization": "0.995",
+     "anthropic-ratelimit-unified-5h-utilization": "0.8",
+     "anthropic-ratelimit-unified-1h_x1-reset": "1796490840000",
+     "anthropic-ratelimit-unified-7d_oi-status": "allowed_warning"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "5-hour",
+       "usedFraction": 0.8,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "7d",
+       "label": "7-day",
+       "usedFraction": 0.995,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "1h_x1",
+       "label": "1-hour (x1)",
+       "usedFraction": null,
+       "resetsAt": 1796490840000,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "30d",
+       "label": "30-day",
+       "usedFraction": 1,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "7d_oi",
+       "label": "7-day (model scoped)",
+       "usedFraction": null,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": "allowed_warning"
+      },
+      {
+       "id": "7d_opus",
+       "label": "7-day (opus)",
+       "usedFraction": 0,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-5h-utilization": " 0.5 ",
+     "anthropic-ratelimit-unified-5H-utilization": "0.1",
+     "anthropic-ratelimit-unified-7w-utilization": "0.1",
+     "anthropic-ratelimit-unified-7d_-utilization": "0.1",
+     "anthropic-ratelimit-unified-2d_a-reset": "0"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "5-hour",
+       "usedFraction": 0.1,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-unified-5h-utilization": "1e-1",
+     "x-codex-primary-used-percent": "99"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "5-hour",
+       "usedFraction": 0.1,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-codex-primary-used-percent": "40",
+     "x-codex-primary-window-minutes": "90",
+     "x-codex-secondary-used-percent": "150",
+     "x-codex-secondary-window-minutes": "2880"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "primary",
+       "label": "90-minute",
+       "usedFraction": 0.4,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "secondary",
+       "label": "2-day",
+       "usedFraction": 1,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-codex-primary-window-minutes": "300",
+     "x-codex-secondary-reset-after-seconds": "0"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "secondary",
+       "label": "Secondary",
+       "usedFraction": null,
+       "resetsAt": 1796482800000,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-codex-primary-used-percent": "-5",
+     "x-codex-primary-reset-after-seconds": "-1",
+     "x-codex-primary-window-minutes": "-60",
+     "x-codex-secondary-reset-at": "1.5"
+    },
+    "out": {
+     "auth": "subscription",
+     "windows": [
+      {
+       "id": "primary",
+       "label": "Primary",
+       "usedFraction": 0,
+       "resetsAt": null,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "secondary",
+       "label": "Secondary",
+       "usedFraction": null,
+       "resetsAt": 1500,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-codex-turn-state": "s",
+     "x-ratelimit-limit-tokens": "5"
+    },
+    "out": {
+     "auth": "api-key",
+     "windows": [
+      {
+       "id": "tokens",
+       "label": "Tokens",
+       "usedFraction": null,
+       "resetsAt": null,
+       "limit": 5,
+       "remaining": null,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-tokens-limit": "0",
+     "anthropic-ratelimit-tokens-remaining": "5",
+     "anthropic-ratelimit-requests-reset": "2026-12-05T15:00:06.789+02:00",
+     "anthropic-ratelimit-input-tokens-reset": "nonsense",
+     "anthropic-ratelimit-output-tokens-limit": "10",
+     "anthropic-ratelimit-output-tokens-remaining": "20"
+    },
+    "out": {
+     "auth": "api-key",
+     "windows": [
+      {
+       "id": "requests",
+       "label": "Requests",
+       "usedFraction": null,
+       "resetsAt": 1796475606789,
+       "limit": null,
+       "remaining": null,
+       "status": null
+      },
+      {
+       "id": "tokens",
+       "label": "Tokens",
+       "usedFraction": null,
+       "resetsAt": null,
+       "limit": 0,
+       "remaining": 5,
+       "status": null
+      },
+      {
+       "id": "output-tokens",
+       "label": "Output tokens",
+       "usedFraction": 0,
+       "resetsAt": null,
+       "limit": 10,
+       "remaining": 20,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "anthropic-ratelimit-requests-reset": "1969-01-01T00:00:00Z"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "x-ratelimit-limit-requests": "10",
+     "x-ratelimit-remaining-requests": "1",
+     "x-ratelimit-reset-requests": "1h2m3.5s",
+     "x-ratelimit-limit-tokens": "Infinity",
+     "x-ratelimit-reset-tokens": "5s"
+    },
+    "out": {
+     "auth": "api-key",
+     "windows": [
+      {
+       "id": "requests",
+       "label": "Requests",
+       "usedFraction": 0.9,
+       "resetsAt": 1796486523500,
+       "limit": 10,
+       "remaining": 1,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-ratelimit-reset-requests": "5s"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "X-Ratelimit-Remaining-Tokens": "3",
+     "x-ratelimit-limit-tokens": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+    },
+    "out": {
+     "auth": "api-key",
+     "windows": [
+      {
+       "id": "tokens",
+       "label": "Tokens",
+       "usedFraction": 1,
+       "resetsAt": null,
+       "limit": 1e+200,
+       "remaining": 3,
+       "status": null
+      }
+     ],
+     "status": null,
+     "statusResetsAt": null
+    }
+   },
+   {
+    "in": {
+     "x-ratelimit-limit-tokens": "999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+     "x-ratelimit-remaining-tokens": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "x-ratelimit-h0": "1",
+     "x-ratelimit-h1": "1",
+     "x-ratelimit-h2": "1",
+     "x-ratelimit-h3": "1",
+     "x-ratelimit-h4": "1",
+     "x-ratelimit-h5": "1",
+     "x-ratelimit-h6": "1",
+     "x-ratelimit-h7": "1",
+     "x-ratelimit-h8": "1",
+     "x-ratelimit-h9": "1",
+     "x-ratelimit-h10": "1",
+     "x-ratelimit-h11": "1",
+     "x-ratelimit-h12": "1",
+     "x-ratelimit-h13": "1",
+     "x-ratelimit-h14": "1",
+     "x-ratelimit-h15": "1",
+     "x-ratelimit-h16": "1",
+     "x-ratelimit-h17": "1",
+     "x-ratelimit-h18": "1",
+     "x-ratelimit-h19": "1",
+     "x-ratelimit-h20": "1",
+     "x-ratelimit-h21": "1",
+     "x-ratelimit-h22": "1",
+     "x-ratelimit-h23": "1",
+     "x-ratelimit-h24": "1",
+     "x-ratelimit-h25": "1",
+     "x-ratelimit-h26": "1",
+     "x-ratelimit-h27": "1",
+     "x-ratelimit-h28": "1",
+     "x-ratelimit-h29": "1",
+     "x-ratelimit-h30": "1",
+     "x-ratelimit-h31": "1",
+     "x-ratelimit-h32": "1",
+     "x-ratelimit-h33": "1",
+     "x-ratelimit-h34": "1",
+     "x-ratelimit-h35": "1",
+     "x-ratelimit-h36": "1",
+     "x-ratelimit-h37": "1",
+     "x-ratelimit-h38": "1",
+     "x-ratelimit-h39": "1",
+     "x-ratelimit-h40": "1",
+     "x-ratelimit-h41": "1",
+     "x-ratelimit-h42": "1",
+     "x-ratelimit-h43": "1",
+     "x-ratelimit-h44": "1",
+     "x-ratelimit-h45": "1",
+     "x-ratelimit-h46": "1",
+     "x-ratelimit-h47": "1",
+     "x-ratelimit-h48": "1",
+     "x-ratelimit-h49": "1",
+     "x-ratelimit-h50": "1",
+     "x-ratelimit-h51": "1",
+     "x-ratelimit-h52": "1",
+     "x-ratelimit-h53": "1",
+     "x-ratelimit-h54": "1",
+     "x-ratelimit-h55": "1",
+     "x-ratelimit-h56": "1",
+     "x-ratelimit-h57": "1",
+     "x-ratelimit-h58": "1",
+     "x-ratelimit-h59": "1",
+     "x-ratelimit-h60": "1",
+     "x-ratelimit-h61": "1",
+     "x-ratelimit-h62": "1",
+     "x-ratelimit-h63": "1",
+     "x-ratelimit-h64": "1",
+     "x-ratelimit-h65": "1",
+     "x-ratelimit-h66": "1",
+     "x-ratelimit-h67": "1",
+     "x-ratelimit-h68": "1",
+     "x-ratelimit-h69": "1",
+     "x-ratelimit-limit-tokens": "1"
+    },
+    "out": null
+   }
+  ],
+  "parse_duration": [
+   {
+    "in": "6m0s",
+    "out": 1796483160000
+   },
+   {
+    "in": "1.5s",
+    "out": 1796482801500
+   },
+   {
+    "in": "100ms",
+    "out": 1796482800100
+   },
+   {
+    "in": "1h2m",
+    "out": 1796486520000
+   },
+   {
+    "in": "2d",
+    "out": 1796655600000
+   },
+   {
+    "in": "0s",
+    "out": 1796482800000
+   },
+   {
+    "in": "1m1ms",
+    "out": 1796482860001
+   },
+   {
+    "in": " 3s ",
+    "out": 1796482803000
+   },
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "5",
+    "out": null
+   },
+   {
+    "in": "s",
+    "out": null
+   },
+   {
+    "in": "-5s",
+    "out": null
+   },
+   {
+    "in": "5 s",
+    "out": null
+   },
+   {
+    "in": "1..2s",
+    "out": null
+   },
+   {
+    "in": "5x3s",
+    "out": null
+   },
+   {
+    "in": "١s",
+    "out": null
+   },
+   {
+    "in": "1.s",
+    "out": null
+   },
+   {
+    "in": "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999s",
+    "out": null
+   }
+  ],
+  "used_percent": [
+   {
+    "in": 0,
+    "out": 0
+   },
+   {
+    "in": 0.004,
+    "out": 0
+   },
+   {
+    "in": 0.005,
+    "out": 1
+   },
+   {
+    "in": 0.5,
+    "out": 50
+   },
+   {
+    "in": 0.825,
+    "out": 83
+   },
+   {
+    "in": 0.826,
+    "out": 83
+   },
+   {
+    "in": 0.9849,
+    "out": 98
+   },
+   {
+    "in": 0.98999,
+    "out": 99
+   },
+   {
+    "in": 0.99,
+    "out": 99
+   },
+   {
+    "in": 0.995,
+    "out": 99.5
+   },
+   {
+    "in": 0.999,
+    "out": 99.9
+   },
+   {
+    "in": 0.99999,
+    "out": 99.9
+   },
+   {
+    "in": 1,
+    "out": 100
+   },
+   {
+    "in": 2,
+    "out": 100
+   }
+  ],
+  "usage_level": [
+   {
+    "in": {
+     "f": null,
+     "s": null
+    },
+    "out": "unknown"
+   },
+   {
+    "in": {
+     "f": null,
+     "s": ""
+    },
+    "out": "unknown"
+   },
+   {
+    "in": {
+     "f": null,
+     "s": "allowed"
+    },
+    "out": "unknown"
+   },
+   {
+    "in": {
+     "f": null,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": null,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": null,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": null
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": ""
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": "allowed"
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": null
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": ""
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": "allowed"
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.004,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": null
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": ""
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": "allowed"
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.005,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": null
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": ""
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": "allowed"
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.5,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.825,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.826,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.9849,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.98999,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.99,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.995,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.999,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.99999,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": null
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": ""
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": "allowed"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 1,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": null
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": ""
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": "allowed"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 2,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": null
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": ""
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": "allowed"
+    },
+    "out": "ok"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.799,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": null
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": ""
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": "allowed"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": "ALLOWED_WARNING"
+    },
+    "out": "warn"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": "rejected"
+    },
+    "out": "limit"
+   },
+   {
+    "in": {
+     "f": 0.8,
+     "s": "Rejected"
+    },
+    "out": "limit"
+   }
+  ],
+  "reset_in": [
+   {
+    "in": null,
+    "out": "not reported"
+   },
+   {
+    "in": 1796482799999,
+    "out": "passed"
+   },
+   {
+    "in": 1796482800000,
+    "out": "passed"
+   },
+   {
+    "in": 1796482800001,
+    "out": "passed"
+   },
+   {
+    "in": 1796482800499,
+    "out": "passed"
+   },
+   {
+    "in": 1796482800500,
+    "out": "in 1s"
+   },
+   {
+    "in": 1796482845000,
+    "out": "in 45s"
+   },
+   {
+    "in": 1796482859999,
+    "out": "in 1m"
+   },
+   {
+    "in": 1796482860000,
+    "out": "in 1m"
+   },
+   {
+    "in": 1796486399000,
+    "out": "in 59m"
+   },
+   {
+    "in": 1796490840000,
+    "out": "in 2h 14m"
+   },
+   {
+    "in": 1796569200000,
+    "out": "in 1d 0h"
+   },
+   {
+    "in": 1796756400000,
+    "out": "in 3d 4h"
+   }
+  ],
+  "seen_ago": [
+   {
+    "in": -1000,
+    "out": "just now"
+   },
+   {
+    "in": 0,
+    "out": "just now"
+   },
+   {
+    "in": 59999,
+    "out": "just now"
+   },
+   {
+    "in": 60000,
+    "out": "1m ago"
+   },
+   {
+    "in": 3599999,
+    "out": "59m ago"
+   },
+   {
+    "in": 3600000,
+    "out": "1h ago"
+   },
+   {
+    "in": 169200000,
+    "out": "47h ago"
+   },
+   {
+    "in": 172800000,
+    "out": "2d ago"
+   },
+   {
+    "in": 10000000000,
+    "out": "115d ago"
+   }
+  ],
+  "provider_name": [
+   {
+    "in": "anthropic",
+    "out": "Claude"
+   },
+   {
+    "in": "OpenAI",
+    "out": "OpenAI"
+   },
+   {
+    "in": "google-gemini-cli",
+    "out": "Gemini"
+   },
+   {
+    "in": "Unknown-X",
+    "out": "Unknown-X"
+   },
+   {
+    "in": "",
+    "out": ""
+   }
+  ],
+  "record": [
+   {
+    "in": {
+     "report": {
+      "provider": " OpenAI-Codex ",
+      "model": "  m  ",
+      "headers": {
+       "x-codex-primary-used-percent": "40",
+       "x-codex-primary-reset-at": "1796488200"
+      }
+     },
+     "now": 1796482800000
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "anthropic",
+      "model": 7,
+      "headers": {
+       "anthropic-ratelimit-unified-status": "rejected",
+       "anthropic-ratelimit-unified-reset": "1796490840",
+       "anthropic-ratelimit-unified-5h-utilization": "0.1"
+      }
+     },
+     "now": 1796482800001
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "constructor2",
+      "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "headers": {
+       "anthropic-ratelimit-unified-status": "allowed_warning"
+      }
+     },
+     "now": 1796482800002
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "bad id",
+      "headers": {
+       "x-codex-primary-used-percent": "40",
+       "x-codex-primary-reset-at": "1796488200"
+      }
+     },
+     "now": 1796482800003
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "x_y.z-1",
+      "model": "",
+      "headers": {}
+     },
+     "now": 1796482800004
+    },
+    "out": false
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "openai",
+      "headers": {
+       "x-ratelimit-limit-tokens": "10",
+       "x-ratelimit-remaining-tokens": "4"
+      }
+     },
+     "now": 1796482800005
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "openai-codex",
+      "headers": {
+       "x-codex-primary-used-percent": "100"
+      }
+     },
+     "now": 1796482800006
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "ANTHROPIC",
+      "headers": {
+       "anthropic-ratelimit-tokens-reset": "2026-12-05T15:00:06Z"
+      }
+     },
+     "now": 1796482800007
+    },
+    "out": true
+   },
+   {
+    "in": {
+     "report": {
+      "provider": "groq",
+      "headers": {
+       "x-ratelimit-limit-tokens": "10",
+       "x-ratelimit-remaining-tokens": "4"
+      }
+     },
+     "now": 1796482800008
+    },
+    "out": true
+   }
+  ],
+  "view": [
+   {
+    "in": 1796482800000,
+    "out": {
+     "view": {
+      "providers": [
+       {
+        "key": "openai-codex|subscription",
+        "provider": "openai-codex",
+        "name": "Codex",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800006,
+        "ageMs": 0,
+        "stale": false,
+        "level": "limit",
+        "peak": {
+         "id": "primary",
+         "label": "Primary",
+         "percent": 100,
+         "resetsAt": null,
+         "expired": false,
+         "level": "limit",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "primary",
+          "label": "Primary",
+          "percent": 100,
+          "resetsAt": null,
+          "expired": false,
+          "level": "limit",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "groq|api-key",
+        "provider": "groq",
+        "name": "Groq",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800008,
+        "ageMs": 0,
+        "stale": false,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "openai|api-key",
+        "provider": "openai",
+        "name": "OpenAI",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800005,
+        "ageMs": 0,
+        "stale": false,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "anthropic|subscription",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800001,
+        "ageMs": 0,
+        "stale": false,
+        "level": "limit",
+        "peak": {
+         "id": "5h",
+         "label": "5-hour",
+         "percent": 10,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "5h",
+          "label": "5-hour",
+          "percent": 10,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "anthropic|api-key",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800007,
+        "ageMs": 0,
+        "stale": false,
+        "level": "unknown",
+        "peak": null,
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": null,
+          "resetsAt": 1796482806000,
+          "expired": false,
+          "level": "unknown",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "constructor2|subscription",
+        "provider": "constructor2",
+        "name": "constructor2",
+        "auth": "subscription",
+        "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observedAt": 1796482800002,
+        "ageMs": 0,
+        "stale": false,
+        "level": "unknown",
+        "peak": null,
+        "windows": []
+       }
+      ],
+      "level": "limit"
+     },
+     "bar": "Codex 100% · Groq 60% +4"
+    }
+   },
+   {
+    "in": 1796483700001,
+    "out": {
+     "view": {
+      "providers": [
+       {
+        "key": "openai-codex|subscription",
+        "provider": "openai-codex",
+        "name": "Codex",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800006,
+        "ageMs": 899995,
+        "stale": false,
+        "level": "limit",
+        "peak": {
+         "id": "primary",
+         "label": "Primary",
+         "percent": 100,
+         "resetsAt": null,
+         "expired": false,
+         "level": "limit",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "primary",
+          "label": "Primary",
+          "percent": 100,
+          "resetsAt": null,
+          "expired": false,
+          "level": "limit",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "groq|api-key",
+        "provider": "groq",
+        "name": "Groq",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800008,
+        "ageMs": 899993,
+        "stale": false,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "openai|api-key",
+        "provider": "openai",
+        "name": "OpenAI",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800005,
+        "ageMs": 899996,
+        "stale": false,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "anthropic|subscription",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800001,
+        "ageMs": 900000,
+        "stale": false,
+        "level": "limit",
+        "peak": {
+         "id": "5h",
+         "label": "5-hour",
+         "percent": 10,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "5h",
+          "label": "5-hour",
+          "percent": 10,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "anthropic|api-key",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800007,
+        "ageMs": 899994,
+        "stale": false,
+        "level": "unknown",
+        "peak": null,
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": null,
+          "resetsAt": 1796482806000,
+          "expired": true,
+          "level": "unknown",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "constructor2|subscription",
+        "provider": "constructor2",
+        "name": "constructor2",
+        "auth": "subscription",
+        "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observedAt": 1796482800002,
+        "ageMs": 899999,
+        "stale": false,
+        "level": "unknown",
+        "peak": null,
+        "windows": []
+       }
+      ],
+      "level": "limit"
+     },
+     "bar": "Codex 100% · Groq 60% +4"
+    }
+   },
+   {
+    "in": 1796488200000,
+    "out": {
+     "view": {
+      "providers": [
+       {
+        "key": "openai-codex|subscription",
+        "provider": "openai-codex",
+        "name": "Codex",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800006,
+        "ageMs": 5399994,
+        "stale": true,
+        "level": "limit",
+        "peak": {
+         "id": "primary",
+         "label": "Primary",
+         "percent": 100,
+         "resetsAt": null,
+         "expired": false,
+         "level": "limit",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "primary",
+          "label": "Primary",
+          "percent": 100,
+          "resetsAt": null,
+          "expired": false,
+          "level": "limit",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "groq|api-key",
+        "provider": "groq",
+        "name": "Groq",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800008,
+        "ageMs": 5399992,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "openai|api-key",
+        "provider": "openai",
+        "name": "OpenAI",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800005,
+        "ageMs": 5399995,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "anthropic|subscription",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800001,
+        "ageMs": 5399999,
+        "stale": true,
+        "level": "limit",
+        "peak": {
+         "id": "5h",
+         "label": "5-hour",
+         "percent": 10,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "5h",
+          "label": "5-hour",
+          "percent": 10,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "anthropic|api-key",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800007,
+        "ageMs": 5399993,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": null,
+          "resetsAt": 1796482806000,
+          "expired": true,
+          "level": "unknown",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "constructor2|subscription",
+        "provider": "constructor2",
+        "name": "constructor2",
+        "auth": "subscription",
+        "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observedAt": 1796482800002,
+        "ageMs": 5399998,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": []
+       }
+      ],
+      "level": "limit"
+     },
+     "bar": "Codex 100% · Groq 60% +4"
+    }
+   },
+   {
+    "in": 1796490840000,
+    "out": {
+     "view": {
+      "providers": [
+       {
+        "key": "openai-codex|subscription",
+        "provider": "openai-codex",
+        "name": "Codex",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800006,
+        "ageMs": 8039994,
+        "stale": true,
+        "level": "limit",
+        "peak": {
+         "id": "primary",
+         "label": "Primary",
+         "percent": 100,
+         "resetsAt": null,
+         "expired": false,
+         "level": "limit",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "primary",
+          "label": "Primary",
+          "percent": 100,
+          "resetsAt": null,
+          "expired": false,
+          "level": "limit",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "groq|api-key",
+        "provider": "groq",
+        "name": "Groq",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800008,
+        "ageMs": 8039992,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "openai|api-key",
+        "provider": "openai",
+        "name": "OpenAI",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800005,
+        "ageMs": 8039995,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "anthropic|subscription",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800001,
+        "ageMs": 8039999,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "5h",
+         "label": "5-hour",
+         "percent": 10,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "5h",
+          "label": "5-hour",
+          "percent": 10,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "anthropic|api-key",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800007,
+        "ageMs": 8039993,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": null,
+          "resetsAt": 1796482806000,
+          "expired": true,
+          "level": "unknown",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "constructor2|subscription",
+        "provider": "constructor2",
+        "name": "constructor2",
+        "auth": "subscription",
+        "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observedAt": 1796482800002,
+        "ageMs": 8039998,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": []
+       }
+      ],
+      "level": "limit"
+     },
+     "bar": "Codex 100% · Groq 60% +4"
+    }
+   },
+   {
+    "in": 1796800000000,
+    "out": {
+     "view": {
+      "providers": [
+       {
+        "key": "openai-codex|subscription",
+        "provider": "openai-codex",
+        "name": "Codex",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800006,
+        "ageMs": 317199994,
+        "stale": true,
+        "level": "limit",
+        "peak": {
+         "id": "primary",
+         "label": "Primary",
+         "percent": 100,
+         "resetsAt": null,
+         "expired": false,
+         "level": "limit",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "primary",
+          "label": "Primary",
+          "percent": 100,
+          "resetsAt": null,
+          "expired": false,
+          "level": "limit",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "groq|api-key",
+        "provider": "groq",
+        "name": "Groq",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800008,
+        "ageMs": 317199992,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "openai|api-key",
+        "provider": "openai",
+        "name": "OpenAI",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800005,
+        "ageMs": 317199995,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "tokens",
+         "label": "Tokens",
+         "percent": 60,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": 10,
+         "remaining": 4
+        },
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": 60,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": 10,
+          "remaining": 4
+         }
+        ]
+       },
+       {
+        "key": "anthropic|subscription",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "subscription",
+        "model": null,
+        "observedAt": 1796482800001,
+        "ageMs": 317199999,
+        "stale": true,
+        "level": "ok",
+        "peak": {
+         "id": "5h",
+         "label": "5-hour",
+         "percent": 10,
+         "resetsAt": null,
+         "expired": false,
+         "level": "ok",
+         "limit": null,
+         "remaining": null
+        },
+        "windows": [
+         {
+          "id": "5h",
+          "label": "5-hour",
+          "percent": 10,
+          "resetsAt": null,
+          "expired": false,
+          "level": "ok",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "anthropic|api-key",
+        "provider": "anthropic",
+        "name": "Claude",
+        "auth": "api-key",
+        "model": null,
+        "observedAt": 1796482800007,
+        "ageMs": 317199993,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": [
+         {
+          "id": "tokens",
+          "label": "Tokens",
+          "percent": null,
+          "resetsAt": 1796482806000,
+          "expired": true,
+          "level": "unknown",
+          "limit": null,
+          "remaining": null
+         }
+        ]
+       },
+       {
+        "key": "constructor2|subscription",
+        "provider": "constructor2",
+        "name": "constructor2",
+        "auth": "subscription",
+        "model": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observedAt": 1796482800002,
+        "ageMs": 317199998,
+        "stale": true,
+        "level": "unknown",
+        "peak": null,
+        "windows": []
+       }
+      ],
+      "level": "limit"
+     },
+     "bar": "Codex 100% · Groq 60% +4"
+    }
+   }
+  ]
  }
 }

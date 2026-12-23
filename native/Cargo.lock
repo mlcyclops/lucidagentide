@@ -2420,6 +2420,7 @@ dependencies = [
 name = "lucid-models"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "lucid-base",
  "lucid-policy",
  "regex",

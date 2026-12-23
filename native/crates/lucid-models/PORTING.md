@@ -424,3 +424,13 @@ Rust: `src/result_window.rs` (policy and the overlay writer in one module: the T
 Not ported (10 of the 29 TS cases), each needing a module or runtime this crate does not have: the two `Settings.isolated` cases (omp), the chip line, summary and control cases and the two card cases (`renderer/local_providers_ui.ts`, `renderer/result_window_view.ts`), and the two `renderer/app.ts` source cases. `Bun.YAML.parse` assertions compare the exact text instead; the differential pins the bytes against the TS.
 
 Duplicates: `lucid-api/src/providers.rs` has wire types `ResultWindowSetting` and `ResultWindow`; `lucid-ui/src/areas/chat/steps.rs` has `human_bytes`, `ResultSpill` and `result_window_line`; `lucid-ui/src/areas/providers/local_model.rs` has `RwSetting` (whole KB only, so a stored 2.5 reads as Auto there).
+
+## usage_meter (desktop/usage_meter.ts c56e856d27a4003ef7a842a818a2a372a499ff7d)
+
+Rust: `src/usage_meter.rs`, `tests/ts_usage_meter.rs` (all 20 TS cases, plus 1 characterization), differential `diff/cases_usage_meter.ts`. `tests/fixtures/usage_headers.json` is a copy of `desktop/scripts/fixtures/usage_headers.json`.
+
+`now` is always a parameter. `UsageReading extends ParsedUsage` is `UsageReading { usage, .. }`. `worstLevel` is `Ord::max` on `UsageLevel`. `record` takes the posted report as JSON. New dependency edge: `jiff` (RFC 3339 reset times), already in the workspace lock through lucid-jobs and lucid-ui.
+
+Differences, exotic input only: header numbers do not accept JS's `0x`/`0o`/`0b` forms; a reset time without a UTC offset is "not reported" (`Date.parse` reads it as local time); `providerName("constructor")` returns the id (TS returns `Object.prototype.constructor`).
+
+Duplicate: `lucid-api/src/providers.rs` has the client's `UsageMeterView`, `UsageProviderView` and `UsageWindowView` wire types.
