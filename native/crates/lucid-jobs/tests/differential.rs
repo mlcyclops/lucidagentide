@@ -10,6 +10,7 @@ use lucid_jobs::goal_verdict::GoalVerdict;
 use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
 use lucid_jobs::loop_estimate::*;
+use lucid_jobs::loop_preflight::*;
 use lucid_jobs::loop_report::*;
 use lucid_jobs::loop_runlog::*;
 #[cfg(unix)]
@@ -825,5 +826,124 @@ fn diff_goal_ops() {
             .collect();
         eq(Value::from(results), c["expected"].clone())?;
         eq(ws.tree(), c["tree"].clone())
+    });
+}
+
+// ---- loop_preflight ------------------------------------------------------------------------------
+
+fn preflight_spec(v: &Value) -> PreflightSpec {
+    let answer = |k: &str| v[k].as_str().map(str::to_owned);
+    let number = |k: &str| v.get(k).map(num);
+    PreflightSpec {
+        goal: text(&v["goal"]).to_owned(),
+        command: answer("command"),
+        scope: answer("scope"),
+        budget_usd: number("budgetUsd"),
+        max_iters: number("maxIters"),
+        checker_is_cheap: v["checkerIsCheap"].as_bool() == Some(true),
+        done_definition: answer("doneDefinition"),
+        non_goals: answer("nonGoals"),
+        risks: answer("risks"),
+        feedback: answer("feedback"),
+        engineer_notes: answer("engineerNotes"),
+    }
+}
+
+/// An object of the set fields only, as `JSON.stringify` leaves out undefined ones.
+fn set_fields(fields: &[(&str, &Option<String>)]) -> Value {
+    Value::Object(
+        fields
+            .iter()
+            .filter_map(|(k, v)| Some(((*k).to_owned(), Value::from(v.as_deref()?))))
+            .collect(),
+    )
+}
+
+#[test]
+fn diff_preflight_spec() {
+    run("preflight_spec", |c| {
+        let s = preflight_spec(&c["spec"]);
+        let r = assess_readiness(&s);
+        eq(r.summary.as_str(), text(&c["readiness"]["summary"]))?;
+        eq(
+            u64::from(r.score),
+            c["readiness"]["score"].as_u64().unwrap(),
+        )?;
+        let checks: Vec<Value> = r
+            .checks
+            .iter()
+            .map(|k| serde_json::json!([k.key, k.label, k.ok, k.weight, k.nudge]))
+            .collect();
+        eq(Value::from(checks), c["checks"].clone())?;
+        let goal = matured_goal_from(&s);
+        eq(goal.as_str(), text(&c["goal"]))?;
+        eq(success_criteria(&s).as_str(), text(&c["criteria"]))?;
+        eq(
+            preflight_user_prompt(&s, text(&c["digest"])).as_str(),
+            text(&c["prompt"]),
+        )?;
+        eq(
+            render_loop_design(&s, &r, &goal, None).as_str(),
+            text(&c["design"]),
+        )
+    });
+    run("preflight_system", |c| {
+        eq(preflight_system_prompt(), text(&c["expected"]))
+    });
+}
+
+#[test]
+fn diff_preflight_history() {
+    run("preflight_history", |c| {
+        let records = parse_run_log(text(&c["log"]));
+        let limit = usize::try_from(small(&c["limit"])).expect("limit fits usize");
+        let relevant = relevant_prior_runs(&records, text(&c["goal"]), limit);
+        let ids: Vec<&str> = relevant.iter().map(|r| r.id.as_str()).collect();
+        eq(Value::from(ids), c["ids"].clone())?;
+        eq(summarize_prior_runs(&relevant).as_str(), text(&c["digest"]))?;
+        let total = usize::try_from(small(&c["total"])).expect("total fits usize");
+        eq(
+            render_prior_runs(total, &relevant).as_str(),
+            text(&c["section"]),
+        )?;
+        let spec = PreflightSpec {
+            goal: text(&c["goal"]).to_owned(),
+            ..PreflightSpec::default()
+        };
+        let history = PriorHistory {
+            total,
+            relevant: &relevant,
+        };
+        eq(
+            render_loop_design(&spec, &assess_readiness(&spec), "a\nb", Some(history)).as_str(),
+            text(&c["design"]),
+        )
+    });
+}
+
+#[test]
+fn diff_preflight_reply() {
+    run("preflight_reply", |c| {
+        let m = parse_preflight_json(text(&c["out"]));
+        eq(
+            set_fields(&[
+                ("maturedGoal", &m.matured_goal),
+                ("definitionOfDone", &m.definition_of_done),
+                ("suggestedCommand", &m.suggested_command),
+                ("nonGoals", &m.non_goals),
+                ("risks", &m.risks),
+            ]),
+            c["expected"].clone(),
+        )?;
+        let merged = merge_matured(&preflight_spec(&c["spec"]), &m);
+        eq(
+            set_fields(&[
+                ("doneDefinition", &merged.done_definition),
+                ("command", &merged.command),
+                ("nonGoals", &merged.non_goals),
+                ("risks", &merged.risks),
+            ]),
+            c["merged"].clone(),
+        )
     });
 }

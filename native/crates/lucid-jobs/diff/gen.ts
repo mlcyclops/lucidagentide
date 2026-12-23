@@ -15,6 +15,7 @@ import { enc } from "./cases_common.ts";
 import loopReportCases from "./cases_loop_report.ts";
 import loopRunlogCases from "./cases_loop_runlog.ts";
 import goalMemoryCases from "./cases_goal_memory.ts";
+import loopPreflightCases from "./cases_loop_preflight.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,7 +208,7 @@ for (const ops of opScen) {
 rmSync(scratch, { recursive: true, force: true });
 
 // ---- one file per later module
-for (const cases of [loopReportCases, loopRunlogCases, goalMemoryCases]) Object.assign(out, cases());
+for (const cases of [loopReportCases, loopRunlogCases, goalMemoryCases, loopPreflightCases]) Object.assign(out, cases());
 
 const body = Object.entries(out).map(([k, v]) => `${JSON.stringify(k)}: [\n${v.map((c) => "  " + JSON.stringify(c)).join(",\n")}\n]`).join(",\n");
 // JSON.stringify writes a lone surrogate as a `\udXXX` escape (an odd run of backslashes), a pair as raw text.

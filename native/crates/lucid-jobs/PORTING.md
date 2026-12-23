@@ -9,6 +9,7 @@
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
 | src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/loop_preflight.rs | desktop/loop_preflight.ts | 385e9315fcb714e21c0092dc0e0a0c53bcb2a3ec |
 | src/goal_memory.rs | desktop/goal_memory.ts | 113bc357b1a01e37f1aafdc20fe44d23d2ddb4af |
 | src/loop_runlog.rs | desktop/loop_runlog.ts | 45245b3ff543f5766bf02b3e540f4c32680ed549 |
 | src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
@@ -94,6 +95,12 @@ All 13 TS tests, `ts_goal_memory_<area>_<name>`. `char_` tests: the delete guard
 cut, listing order and limit, the run log (order, size cap), a relative workspace, FIFOs. Differential cases:
 `diff/cases_goal_memory.ts` (`goal_parse`, `goal_summary` on any platform; `goal_files`, `goal_ops` unix only).
 
+### desktop/loop_preflight.test.ts -> tests/ts_loop_preflight.rs
+
+All 21 TS tests, `ts_loop_preflight_<area>_<name>`. `char_` tests: redacting `Debug`, a model reply with a lone
+surrogate. Differential cases: `diff/cases_loop_preflight.ts` (`preflight_spec`, `preflight_system`,
+`preflight_history`, `preflight_reply`).
+
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
 Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
@@ -143,6 +150,8 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 - goal_memory: `GoalStore::new(workspace)` replaces the `workspace` argument (a relative path is made absolute once). Where the TS returns `null` / `false` the store returns `io::Result`; the two memory appends stay best effort and take a `GoalVerdict`. `archived` is the `Shelf` enum.
 - goal_memory, stricter than TS: `delete_report` also requires the resolved path to be inside the archive. The TS checks only the spelling of `rel`, so `.omp/loops/archived/../x.report.md` deletes an active report. Memory and reports are written by temp file and rename (0600, a symlink at the target is replaced); appends create 0600 and refuse anything but a regular file. Reads take regular files of at most 8 MiB (`MAX_BRIEF_BYTES`), opened `O_NONBLOCK` on Linux and macOS. `read_run_log` reads the newest `MAX_RUN_LOG_BYTES` (8 MiB) and drops the cut first line (TS: the whole file).
 - goal_memory, kept: containment is lexical (symlinks inside the folder are followed). A report's id is the file name up to its first `-` (the TS regex differs only for names holding line breaks). A move creates the target folder before the rename.
+
+- loop_preflight: `scopeOk` is "scope is not blank" (both branches of the TS conditional say that). `relevant_prior_runs` returns borrowed records; the TS default limit (3) is the caller's. `parse_preflight_json` uses `lucid_policy::json::Value` (lone surrogates become U+FFFD; nesting past 512 is refused). `PreflightSpec` and `MaturedFields` have hand-written `Debug` without any text. The suggested command is model output; nothing here runs it.
 
 ## Preserved quirks
 
