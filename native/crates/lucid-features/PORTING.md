@@ -19,7 +19,7 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 - `Debug` of actions and replies prints ids and lengths, not the texts.
 - `lucid-ui/src/areas/ask_lucid/cards.rs` already carries the card side of the same labels (`Kind::label`, `Risk::label`, `setting_label`, detail rows). The UI crate does not depend on this one, so both exist.
 
-Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported (one more, "the brief teaches the block", in part: its `ASK_LUCID_SYSTEM` sentences). Not ported, because they test code that stays in TypeScript: the 7 other `answerAskLucid` service tests (`ask_lucid_service.ts` is a gate decision) and the 4 that read the sources of `dev.ts`, the renderer and the validator itself.
+Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported. Two of them check less: the brief test reads `ASK_ACTIONS_BRIEF` (`ASK_LUCID_SYSTEM` stays in TypeScript) and the label test leaves out the renderer's `droppedLine`. The 12 not ported test code that stays in TypeScript: 8 `answerAskLucid` service tests (`ask_lucid_service.ts` is a gate decision) and 4 that read the sources of `dev.ts`, the renderer and the validator.
 
 ## ask_lucid_followups (`desktop/ask_lucid_followups.ts`)
 
@@ -31,7 +31,7 @@ Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported (one more, "the br
 - TS `view?` and `setting?` are one `FeatureOffer`, so every entry has exactly one way in by type; the TS "explain it" row, which no entry reaches, is gone.
 - `FeatureSignals.lanes` is a count.
 
-Tests: 15 of the 24 in `ask_lucid_features.test.ts` are ported (one more, "the brief names the new kind", in part: without `ASK_LUCID_SYSTEM`). Not ported: 1 catalog test that reads `renderer/app.ts`, the 2 `rank` tests of `renderer/lucid_recs.ts` (only the question text is checked here), the 2 `answerAskLucid` service tests, and the 4 "confirm handler" source tests.
+Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "the brief names the new kind" without `ASK_LUCID_SYSTEM`, and the question text of one `rank` test (`renderer/lucid_recs.ts` is the UI's). Not ported: 1 catalog test that reads `renderer/app.ts`, the other `rank` test, 2 `answerAskLucid` service tests and the 4 "confirm handler" source tests.
 
 ## aos (`desktop/aos.ts`)
 
