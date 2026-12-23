@@ -5,7 +5,7 @@
 //! board, whether the tab row is open, card order and sizes, named groups and "Group by repo".
 //!
 //! [`restore`] reads them once, before the first frame draws. [`remember`] runs after each frame
-//! and writes only what changed, so an idle frame compares and copies nothing.
+//! and writes only what changed: an idle frame compares each value and copies nothing.
 
 use serde_json::Value as Json;
 

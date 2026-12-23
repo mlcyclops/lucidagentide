@@ -178,11 +178,21 @@ pub(super) fn live_agents(f: &Fleet) -> Vec<LiveAgent> {
     out
 }
 
-/// Shows a lane the Agents rail just started (`revealFleetLane`): the dock opens, Everything is
-/// shown and the card scrolls into view.
-pub(super) fn reveal(f: &mut Fleet, lane: &str) {
+/// Shows a lane the Agents rail just started (`revealFleetLane`): the dock opens, the lane joins
+/// the board shown (`addToShownBoard`) and its card scrolls into view.
+pub(super) fn reveal(f: &mut Fleet, lane: &str, now: f64) {
     f.dock.minimized = false;
-    EVERYTHING.clone_into(&mut f.current);
+    if let Some(b) = find_board(f.boards.as_ref(), &f.current) {
+        let id = b.id.clone();
+        f.dock.act(Action::Agents {
+            id,
+            add: vec![lane.to_owned()],
+            drop: Vec::new(),
+            fail: "The new agent was not added to this board",
+        });
+    }
+    // A status asked before the spawn does not list this lane: pruning on it would drop it.
+    f.dock.pruned_at = Some(now);
     f.dock.scroll_to = Some(lane.to_owned());
 }
 
@@ -307,9 +317,16 @@ fn post(
 /// Sends this frame's actions, keeps the card order in step with the lanes, and prunes gone
 /// agents off the boards at most once a minute.
 pub(super) fn apply(f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
-    // While lanes are still coming back, the remembered order must not lose them.
-    if let Some(st) = f.last.as_ref().filter(|s| !s.restoring) {
-        let ids: Vec<&str> = st.lanes.iter().map(|l| l.id.as_str()).collect();
+    if let Some(st) = &f.last {
+        let mut ids: Vec<&str> = st.lanes.iter().map(|l| l.id.as_str()).collect();
+        // While lanes are still coming back, the remembered order must not lose them: new ones
+        // join it, none leaves.
+        if st.restoring {
+            let order = &f.dock.layout.order;
+            let back: Vec<&str> = order.iter().map(String::as_str).collect();
+            ids.retain(|id| !back.contains(id));
+            ids.splice(0..0, back);
+        }
         // Only a changed lane SET reconciles; a user's reorder is not a change.
         let order = &f.dock.layout.order;
         if order.len() != ids.len() || !ids.iter().all(|id| order.iter().any(|o| o == id)) {

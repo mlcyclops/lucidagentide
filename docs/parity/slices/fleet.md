@@ -4,7 +4,7 @@ Cut of the 711 FLEET rows that read `missing` on staging at d19c26192. Each slic
 
 ## Read this first
 
-The count overstates the work. Of the 711, `areas/fleet/PORTING.md` already lists 330 as done (295 fully, 35 with a named part left) with code and tests; their inventory rows were never filled in. They need evidence, not a port: slices FL-R1 to FL-R5, which can run beside the port slices. Another 146 are listed there as left, and 235 are not listed (mostly Orbit).
+Of the 711, `areas/fleet/PORTING.md` already lists 330 as done (295 fully, 35 with a named part left); their inventory rows were never filled in. A listing there is not proof. At least 37 of the 330 are marked by `PORTING.md` itself as having no test, no direct test, no snapshot or "inherent", and a sample of 20 found 13 with a fitting test, 4 citing a test that does not cover the row and 3 with none. So FL-R1 to FL-R5 include writing the missing tests and checking each citation, not only adding stills; they can run beside the port slices. Another 146 are listed there as left, and 235 are not listed (mostly Orbit).
 
 ## Port slices, in order
 
@@ -24,11 +24,11 @@ Rust paths are under `native/crates/lucid-ui/src/areas/`. TS paths are under `de
 | FL-10 | Agent Builder leftovers: resize, credential help, Import, save to file, MCP tools, `/agent`: 527, 537, 547-549, 555-557, 568, 569 | `renderer/agent_builder.ts:112-206`, `renderer/app.ts:12829-12850` | `/api/agent/import`, `/api/agent/export`, `/api/agent/tools` | `fleet/builder/` | file dialog seam | export writes a file; import of it is held for review | M |
 | FL-11 | Floating agent buddies and their ideas: 422-459, 461, 469, 471 | `renderer/agent_buddy.ts`, `agent_buddy_service.ts` | `/api/fleet/status`, buddy idea routes in `dev.ts` | new `fleet/buddy/` | VisualKit; owner to confirm it is not "visualization" | buddy shows over a card; click lists ideas | L |
 
-## Evidence slices (code exists)
+## Evidence slices (code exists; tests partly)
 
-| Id | Rows (from `PORTING.md`) | Proof |
+| Id | Rows (from `PORTING.md`) | Proof: check each citation, write the missing tests, add stills; start from |
 | --- | --- | --- |
-| FL-R1 | Grid read side and lane transcript (PR1, lane) | existing `fleet_grid`, `fleet_lane` tests; add stills |
+| FL-R1 | Grid read side and lane transcript (PR1, lane) | `fleet_grid`, `fleet_lane` |
 | FL-R2 | Queue and card actions | `fleet_actions`, `fleet_lane` |
 | FL-R3 | Spawn form and dock | `fleet_spawn`, `fleet_dock` |
 | FL-R4 | Review, commit, shots | `fleet_review`, `fleet_commit`, `fleet_shots` |
@@ -41,5 +41,5 @@ Run these after the fonts are switched on, so stills are made once.
 - Spawn form repo picker (106): WORKSPACE WS-10.
 - Orbit and its goal panel, spoke spawn form, takeover banner and remote spokes (057, 113-292, 414-419, 686, 704-708, 885-911): visualization, deferred.
 - Dock window chrome (004-006, 009, 762, 856, 861): the window shell's (VisualShell).
-- Engine behaviour with no UI (420, 421, 581, 592, 599-612, 639, 651-655, 660-662, 938, 941-955): the engine stays TypeScript. A lead decision is needed on how these rows are closed.
+- Engine behaviour with no UI (420, 421, 581, 592, 599-612, 639, 651-655, 660-662, 938, 941-955): the engine moves to Rust too, so these stay open work; each needs a test, not a picture. They are not in a slice here.
 - Owned by other areas: 033 (needs the orbit's home setting), 460-463 (Settings), 516 (Chat), 521-524 (Shell), 703 (Providers).

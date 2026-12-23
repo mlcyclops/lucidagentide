@@ -239,7 +239,7 @@ impl Area for FleetArea {
         }
         self.agents.ui(ui, ctx, self.fleet.last.as_ref());
         if let Some(lane) = self.agents.take_reveal() {
-            dock::reveal(&mut self.fleet, &lane);
+            dock::reveal(&mut self.fleet, &lane, ui.input(|i| i.time));
         }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {

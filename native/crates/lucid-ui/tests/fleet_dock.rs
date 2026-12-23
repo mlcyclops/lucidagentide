@@ -643,10 +643,14 @@ fn kept(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// The next launch over what `h` left behind.
 fn restart(h: &Harness<'static, State>) -> Harness<'static, State> {
+    restart_on(h, BOARDS_TWO)
+}
+
+fn restart_on(h: &Harness<'static, State>, boards: &str) -> Harness<'static, State> {
     let mut next = harness_kept(
         "lucid-dark",
         WIDE,
-        BOARDS_TWO,
+        boards,
         0.25,
         h.state().prefs.entries(),
         None,
@@ -681,7 +685,15 @@ fn fleet_memory_group_by_repo_survives_a_restart() {
     h.run();
     h.get_by_label("Group by repo").click();
     h.run();
-    assert_eq!(restart(&h).state().prefs.get(BY_REPO).as_deref(), Some("1"));
+    let mut next = restart(&h);
+    next.get_by_label("More").click();
+    next.run();
+    assert_eq!(
+        next.get_by_label("Group by repo")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
 }
 
 #[test]
@@ -692,6 +704,31 @@ fn fleet_memory_tab_row_starts_shut_and_remembers_opening() {
     h.get_by_label("Show boards").click();
     h.run();
     restart(&h).get_by_label("Backend");
+}
+
+#[test]
+fn fleet_memory_shut_handle_names_the_board_and_flags_another() {
+    let mut h = harness_kept(
+        "lucid-dark",
+        WIDE,
+        BOARDS_TWO,
+        0.25,
+        kept(&[(BOARD, "b2")]),
+        None,
+    );
+    h.run();
+    let handle = h.get_by_label("Show boards").rect();
+    h.hover_at(handle.center());
+    for _ in 0..8 {
+        h.step();
+    }
+    h.get_by_label_contains("Showing Ops. An agent on another board needs you.");
+    // The dot sits right after the handle.
+    h.hover_at(handle.right_center() + egui::vec2(11.0, 0.0));
+    for _ in 0..8 {
+        h.step();
+    }
+    h.get_by_label("An agent on another board needs you");
 }
 
 #[test]
@@ -730,6 +767,146 @@ fn fleet_memory_card_order_is_restored_and_a_drag_is_kept() {
     let next = restart(&h);
     let (db, api) = (left(&next, "migrations"), left(&next, "api-server"));
     assert!((api.y, api.x) < (db.y, db.x), "{api:?} leads {db:?}");
+}
+
+fn left_top(h: &Harness<'static, State>, name: &str) -> egui::Pos2 {
+    h.get_by_label(name).rect().min
+}
+
+/// How far right of `migrations` the card after it starts.
+fn pitch(h: &Harness<'static, State>) -> f32 {
+    left_top(h, "api-server").x - left_top(h, "migrations").x
+}
+
+fn seeded(boards: &str, entries: &[(&str, &str)]) -> Harness<'static, State> {
+    let mut h = harness_kept("lucid-dark", WIDE, boards, 0.25, kept(entries), None);
+    h.run();
+    h
+}
+
+/// Drags the `migrations` card's east edge, which lies left of its neighbour, `by` px right.
+fn drag_east_edge(h: &mut Harness<'static, State>, by: f32) {
+    let at = left_top(h, "api-server");
+    let edge = (0..60_u8)
+        .map(|i| egui::pos2(at.x - f32::from(i), at.y + 60.0))
+        .find(|p| {
+            h.hover_at(*p);
+            h.step();
+            h.step();
+            h.output().platform_output.cursor_icon == egui::CursorIcon::ResizeHorizontal
+        })
+        .expect("east edge");
+    let to = edge + egui::vec2(by, 0.0);
+    h.drag_at(edge);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.drop_at(to);
+    h.run();
+}
+
+#[test]
+fn fleet_memory_free_card_size_is_restored_and_a_drag_is_kept() {
+    let mut h = seeded(
+        FREE,
+        &[(LAYOUT, r#"{"order":["lane-4","lane-1"],"size":{}}"#)],
+    );
+    let before = pitch(&h);
+    drag_east_edge(&mut h, 120.0);
+    let dragged = pitch(&h);
+    assert!(dragged > before + 50.0, "{before} then {dragged}");
+    let next = restart_on(&h, FREE);
+    assert!(
+        (pitch(&next) - dragged).abs() < 1.0,
+        "{dragged} then {}",
+        pitch(&next)
+    );
+
+    let plain = pitch(&seeded(
+        FREE,
+        &[(LAYOUT, r#"{"order":["lane-4","lane-1"],"size":{}}"#)],
+    ));
+    let sized = r#"{"order":["lane-4","lane-1"],"size":{"lane-4":{"w":610,"h":300}}}"#;
+    let wide = pitch(&seeded(FREE, &[(LAYOUT, sized)]));
+    assert!(wide > 600.0 && wide > plain + 100.0, "{plain} then {wide}");
+}
+
+#[test]
+fn fleet_memory_side_by_side_share_is_restored_and_a_drag_is_kept() {
+    let backend = |layout| seeded(BOARDS_TWO, &[(BOARD, "b1"), (LAYOUT, layout)]);
+    let mut h = backend(r#"{"order":["lane-4","lane-1"],"size":{}}"#);
+    let even = pitch(&h);
+    let uneven = r#"{"order":["lane-4","lane-1"],"size":{},"fit":{"lane-4":{"fw":1.5,"fh":1}}}"#;
+    assert!(pitch(&backend(uneven)) > even + 50.0);
+
+    drag_east_edge(&mut h, 120.0);
+    let dragged = pitch(&h);
+    assert!(dragged > even + 50.0, "{even} then {dragged}");
+    let next = restart_on(&h, BOARDS_TWO);
+    assert!(
+        (pitch(&next) - dragged).abs() < 1.0,
+        "{dragged} then {}",
+        pitch(&next)
+    );
+}
+
+const GONE_AND_EMPTY: &str =
+    r#"{"groups":["core","empty"],"byLane":{"lane-4":"core","gone":"core"},"collapsed":{}}"#;
+
+/// Folds `core` over a status of lanes that are or are not still coming back, and returns what
+/// the store then holds.
+fn folded_groups(restoring: &serde_json::Value) -> serde_json::Value {
+    let mut status: serde_json::Value = serde_json::from_str(POPULATED).expect("json");
+    status["data"]["restoring"] = restoring.clone();
+    let mut h = harness_kept(
+        "lucid-dark",
+        WIDE,
+        BOARDS_TWO,
+        0.25,
+        kept(&[(GROUPS, GONE_AND_EMPTY)]),
+        Some(&status.to_string()),
+    );
+    h.run();
+    h.get_by_label("Collapse core").click();
+    h.run();
+    serde_json::from_str(&h.state().prefs.get(GROUPS).expect("groups")).expect("json")
+}
+
+#[test]
+fn fleet_memory_a_group_change_prunes_gone_lanes_and_keeps_empty_groups() {
+    assert_eq!(
+        folded_groups(&false.into()),
+        serde_json::json!({"groups": ["core", "empty"], "byLane": {"lane-4": "core"}, "collapsed": {"core": true}})
+    );
+    assert_eq!(
+        folded_groups(&true.into())["byLane"],
+        serde_json::json!({"lane-4": "core", "gone": "core"}),
+        "no lane is gone while lanes are still coming back"
+    );
+}
+
+#[test]
+fn fleet_memory_restoring_lanes_join_the_order_without_dropping_any() {
+    let order = r#"{"order":["gone","lane-4"],"size":{}}"#;
+    let mut status: serde_json::Value = serde_json::from_str(POPULATED).expect("json");
+    status["data"]["restoring"] = true.into();
+    let mut h = harness_kept(
+        "lucid-dark",
+        WIDE,
+        BOARDS_TWO,
+        0.25,
+        kept(&[(LAYOUT, order)]),
+        Some(&status.to_string()),
+    );
+    h.run();
+    let saved: serde_json::Value =
+        serde_json::from_str(&h.state().prefs.get(LAYOUT).expect("layout")).expect("json");
+    assert_eq!(
+        saved["order"],
+        serde_json::json!([
+            "gone", "lane-4", "lane-1", "lane-2", "lane-3", "lane-5", "lane-6"
+        ])
+    );
 }
 
 #[test]
@@ -815,6 +992,36 @@ mod tabs_shut {
         let mut h = harness_kept(theme_id, size, BOARDS_TWO, 0.25, BTreeMap::new(), None);
         h.run();
         still("035", theme_id, tag, h);
+    }
+
+    #[test]
+    fn lucid_dark_wide() {
+        shot("lucid-dark", "wide");
+    }
+    #[test]
+    fn lucid_dark_narrow() {
+        shot("lucid-dark", "narrow");
+    }
+    #[test]
+    fn lucid_light_wide() {
+        shot("lucid-light", "wide");
+    }
+    #[test]
+    fn lucid_light_narrow() {
+        shot("lucid-light", "narrow");
+    }
+}
+
+/// "Group by repo" as the store left it: one heading per codebase.
+mod by_repo {
+    use super::*;
+
+    fn shot(theme_id: &str, tag: &str) {
+        let size = if tag == "wide" { WIDE } else { NARROW };
+        let kept = kept(&[(BOARDS_OPEN, "1"), (BY_REPO, "1")]);
+        let mut h = harness_kept(theme_id, size, BOARDS_TWO, 0.25, kept, None);
+        h.run();
+        still("031", theme_id, tag, h);
     }
 
     #[test]
