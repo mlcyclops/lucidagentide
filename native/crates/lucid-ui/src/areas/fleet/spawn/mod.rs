@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{Checkbox, Color32, ComboBox, Frame, Key, Label, RichText, Role, Stroke, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
-    button, icon_button, one_line_label, secret_field, text_field, tooltip,
+    button, icon_button, one_line_label, secret_field, text_field, text_field_hint, tooltip,
 };
 use serde_json::{Map, Value as Json};
 
@@ -486,10 +486,11 @@ impl SpawnForm {
             .id_salt("fleet-spawn-more")
             .show(ui, |ui| {
                 ui.label(dim("Repo URL (optional)"));
-                let r = text_field(
+                let r = text_field_hint(
                     ui,
                     &mut self.repo,
                     "A GitHub, GitLab or Azure DevOps repository URL to clone",
+                    "https://github.com/org/repo.git or git@github.com:org/repo.git",
                 );
                 submit_on(&r, ui);
             });
@@ -746,7 +747,7 @@ fn parse_put(body: &str) -> Result<(), String> {
 }
 
 /// `/api/fleet/spawn`: `Ok` on `data.ok`, else the engine's reason verbatim.
-fn parse_spawn(body: &str) -> Result<(), String> {
+pub(crate) fn parse_spawn(body: &str) -> Result<(), String> {
     let v: Json = serde_json::from_str(body).map_err(|_| REFUSED.to_owned())?;
     let err = || {
         v.get("error")

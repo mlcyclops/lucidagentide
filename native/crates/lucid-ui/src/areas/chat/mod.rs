@@ -12,6 +12,7 @@ pub mod images;
 mod jsnum;
 pub mod judgment;
 pub mod queue;
+mod session;
 pub mod stall;
 pub mod steps;
 pub mod stop_guard;
@@ -31,6 +32,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
+use lucid_ui_kit::markdown::CodeView;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -52,9 +54,11 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
+use super::jobs::recovery::machine::Trigger;
+use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
-    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
-    StreamItem,
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
+    StreamCall, StreamItem,
 };
 
 /// Status checks after a refused send, one a second.
@@ -69,6 +73,10 @@ enum Incoming {
     RecoveryChecked(bool),
     /// `/api/interject` answered.
     Interject(Result<String, String>),
+    /// The transcript page of an opened session, by request number.
+    Page(u64, Option<String>),
+    /// `/api/chat/status` after that page.
+    OpenStatus(u64, Option<String>),
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
@@ -85,7 +93,7 @@ impl Incoming {
     fn outlives_turn(&self) -> bool {
         matches!(
             self,
-            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_)
+            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_) | Self::Page(..)
         )
     }
 }
@@ -113,6 +121,8 @@ struct TurnView {
 pub struct ChatArea {
     transcript: Transcript,
     composer: Composer,
+    /// Text arrived from another area: focus the composer on its next draw.
+    focus_composer: bool,
     inbox: Inbox,
     /// Bumped on every Send and Stop; replies tagged with an older value are stale.
     seq: u64,
@@ -125,6 +135,8 @@ pub struct ChatArea {
     approvals: Approvals,
     /// The turn-reconnect banner (`#turnReconnect`).
     banner: Option<String>,
+    /// A recovery run serves the live turn view: the banner is held (`active.deferred`).
+    recovering: bool,
     saw_snapshot: bool,
     rejoined: bool,
     /// The stream already said why it was lost.
@@ -161,6 +173,8 @@ pub struct ChatArea {
     restage_before: Option<QueueEntry>,
     /// When the latest turn ended, epoch ms; arms the delegation settle check.
     turn_ended_at: Option<f64>,
+    /// The session opened from the list.
+    opened: session::Opened,
 }
 
 impl Default for ChatArea {
@@ -170,6 +184,7 @@ impl Default for ChatArea {
             composer: Composer::new(
                 ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
             ),
+            focus_composer: false,
             inbox: Arc::default(),
             seq: 0,
             stream: None,
@@ -178,6 +193,7 @@ impl Default for ChatArea {
             turns: HashMap::new(),
             approvals: Approvals::default(),
             banner: None,
+            recovering: false,
             saw_snapshot: false,
             rejoined: false,
             lost: false,
@@ -198,6 +214,7 @@ impl Default for ChatArea {
             downloads: None,
             restage_before: None,
             turn_ended_at: None,
+            opened: session::Opened::default(),
         }
     }
 }
@@ -326,6 +343,8 @@ impl ChatArea {
         self.stopping = false;
         match r {
             Ok(()) => {
+                ctx.recovery_moved_on();
+                self.recovering = false;
                 // Anything after the confirmed cancel belongs to the stopped turn.
                 self.seq += 1;
                 self.stream = None;
@@ -372,10 +391,22 @@ impl ChatArea {
                         Ok(_) => {
                             self.banner = Some("Unable to reconnect: The original turn is no longer available; Stop to release this composer".to_owned());
                         }
-                        Err(e) => self.banner = Some(format!("Unable to reconnect: {e}")),
+                        Err(e) => {
+                            self.banner = Some(format!("Unable to reconnect: {e}"));
+                            // The engine did not answer: find out why.
+                            ctx.recovery_trigger(
+                                Trigger::ConnectionFailed,
+                                RunOpts {
+                                    waiting: false,
+                                    can_retry: true,
+                                },
+                            );
+                        }
                     }
                 }
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
+                Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
+                Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
                 Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
@@ -445,6 +476,18 @@ impl ChatArea {
                 // The next snapshot arrives on the re-attach stream.
                 self.rejoined = true;
                 self.lost = state == "failed";
+                let trigger = if self.lost {
+                    Trigger::ConnectionFailed
+                } else {
+                    Trigger::Reconnecting
+                };
+                ctx.recovery_trigger(
+                    trigger,
+                    RunOpts {
+                        waiting: true,
+                        can_retry: true,
+                    },
+                );
             }
             // A stream error before any snapshot: the engine refused the send.
             ChatEvent::Error(_) if !self.saw_snapshot => {
@@ -537,9 +580,11 @@ impl ChatArea {
         } else {
             StreamJoin::Fresh
         };
-        if let (Some((started, running, session, pending)), Some(v)) =
-            (snapshot_fields(raw), self.live_view())
-        {
+        let fields = snapshot_fields(raw);
+        if let Some((_, _, Some(session), _)) = &fields {
+            self.opened.id = Some(session.clone());
+        }
+        if let (Some((started, running, session, pending)), Some(v)) = (fields, self.live_view()) {
             let at = epoch_ms();
             v.hud.restart_from(at - started, now);
             let snap = SnapshotView {
@@ -591,6 +636,14 @@ impl ChatArea {
         self.refused = Some(self.last_prompt.clone());
         self.rechecks = 0;
         self.check_status(ctx);
+        // The user's next send is the retry.
+        ctx.recovery_trigger(
+            Trigger::SendAlreadyRunning,
+            RunOpts {
+                waiting: false,
+                can_retry: false,
+            },
+        );
     }
 
     fn check_status(&self, ctx: &AreaCtx<'_>) {
@@ -611,7 +664,9 @@ impl ChatArea {
             self.recheck_at = Some(now + 1.0);
             return;
         }
-        self.composer.resume();
+        if !self.opened.switching {
+            self.composer.resume();
+        }
         let Some(prompt) = self.refused.take() else {
             return;
         };
@@ -685,7 +740,42 @@ impl ChatArea {
         );
     }
 
+    /// A step of the shell's recovery run (`RecoveryHooks` in app.ts).
+    fn on_recovery(&mut self, e: &RecoveryEvent, ctx: &AreaCtx<'_>) {
+        match e {
+            RecoveryEvent::Reattach(run) => {
+                // A send refused while another turn runs has no view to reattach.
+                let live = self.transcript.is_running();
+                if live && self.lost {
+                    self.reconnect(ctx);
+                }
+                let outcome = if live {
+                    Outcome::Worked
+                } else {
+                    Outcome::Failed
+                };
+                ctx.recovery_remedy(*run, outcome);
+            }
+            // The Rust conversation cannot reload a session's thread yet: say so.
+            RecoveryEvent::Resync(run) => ctx.recovery_remedy(*run, Outcome::Failed),
+            RecoveryEvent::Retry => self.reconnect(ctx),
+            RecoveryEvent::EngineReplaced => {
+                if self.transcript.is_running() {
+                    self.seq += 1;
+                    self.stream = None;
+                    self.settle_files(false);
+                    self.finish_turn(ctx, ctx.time());
+                }
+                self.banner = None;
+            }
+            RecoveryEvent::Started { holds_banner } => self.recovering = *holds_banner,
+            RecoveryEvent::Ended => self.recovering = false,
+        }
+    }
+
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        ctx.recovery_moved_on();
+        self.recovering = false;
         // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
         let out = self.composer.take_outgoing();
@@ -761,6 +851,21 @@ fn respond(ctx: &AreaCtx<'_>, a: Answer) {
     }
 }
 
+/// The thread while an opened session has nothing to show yet; true when Retry was pressed.
+fn session_state_ui(ui: &mut Ui, opened: &session::Opened) -> bool {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() * 0.35);
+        if opened.failed {
+            one_line_label(ui, "Couldn't load this session's transcript.");
+            button(ui, "Retry").clicked()
+        } else {
+            one_line_label(ui, "Loading session...");
+            false
+        }
+    })
+    .inner
+}
+
 /// A blinking stream cursor (app.ts `.cursor`).
 fn cursor(ui: &mut Ui, now: f64) {
     ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -771,14 +876,64 @@ fn cursor(ui: &mut Ui, now: f64) {
     }
 }
 
+/// "View in IDE" on a code block (app.ts:21302-21310).
+fn raise_view_code(ui: &Ui, ctx: &AreaCtx<'_>) {
+    let Some(code) = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<CodeView>(transcript::view_code_id()))
+    else {
+        return;
+    };
+    let title = if code.lang.is_empty() {
+        "Snippet".to_owned()
+    } else {
+        format!("Snippet \u{b7} {}", code.lang)
+    };
+    ctx.raise(ShellEvent::OpenInIde {
+        title,
+        code: code.text,
+        language: code.lang,
+    });
+    ui.ctx().request_repaint();
+}
+
 impl Area for ChatArea {
     fn id(&self) -> AreaId {
         AreaId::Chat
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
-        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
-            self.reset();
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        match event {
+            ShellEvent::Recovery(e) => self.on_recovery(e, ctx),
+            // The Editor's "Send to chat" (`setIdeHooks`, app.ts): append to the draft, never
+            // replace it.
+            ShellEvent::SendToChat(text) => {
+                let add = text.trim_start();
+                let draft = self.composer.text();
+                let next = if draft.is_empty() {
+                    add.to_owned()
+                } else {
+                    format!("{}\n{add}", draft.trim_end())
+                };
+                self.composer.set_text(next);
+                self.focus_composer = true;
+                ctx.toast(
+                    ToastOpts::new(
+                        "Added to the composer",
+                        "Review it and press send when ready.",
+                    )
+                    .timeout(2500.0),
+                );
+            }
+            ShellEvent::WorkspaceOpened(_)
+            | ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept => self.on_session_event(event, ctx),
+            ShellEvent::OpenInIde { .. }
+            | ShellEvent::RightSurfaceOpened
+            | ShellEvent::TurnEnded
+            | ShellEvent::SettingsTarget(_) => {}
         }
     }
 
@@ -794,9 +949,14 @@ impl Area for ChatArea {
         let mut picked = None;
         let mut ask = false;
         let mut reconnect = false;
+        let mut retry = false;
         let download;
-        {
-            let (turns, approvals, banner) = (&mut self.turns, &self.approvals, &self.banner);
+        if self.transcript.entries().is_empty() && (self.opened.loading || self.opened.failed) {
+            download = None;
+            retry = session_state_ui(ui, &self.opened);
+        } else {
+            let (turns, approvals) = (&mut self.turns, &self.approvals);
+            let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
             download = self
                 .transcript
@@ -852,6 +1012,10 @@ impl Area for ChatArea {
         if reconnect {
             self.reconnect(ctx);
         }
+        if retry && let Some(id) = self.opened.id.clone() {
+            self.open_session(&id, ctx);
+            self.composer.pause();
+        }
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));
             let mut urls = Vec::new();
@@ -869,9 +1033,15 @@ impl Area for ChatArea {
             }
         }
         self.timeline.ui(ui.ctx(), ctx);
+        raise_view_code(ui, ctx);
         if let Some(d) = download {
             self.download(&d, ctx);
         }
+    }
+
+    /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.drain(ctx, ctx.time());
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -932,6 +1102,17 @@ impl Area for ChatArea {
             })
         {
             self.stage_composer(ctx);
+        }
+        if std::mem::take(&mut self.focus_composer) {
+            let id = self.composer.field_id();
+            ui.memory_mut(|m| m.request_focus(id));
+            // The caret goes after what arrived, as assigning `textarea.value` leaves it.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let end = egui::text::CCursor::new(self.composer.text().chars().count());
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
         }
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {

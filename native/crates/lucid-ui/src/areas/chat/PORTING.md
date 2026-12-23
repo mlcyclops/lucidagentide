@@ -403,3 +403,9 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-401: left, the composer row does not grow in kittest (Send stays put at 1 to 6 lines), so the 3-row cap is unverified
 - APPA-403: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
 - APPA-404: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+
+## Opened sessions (port/ws06-open-session)
+
+- `session.rs` answers `ShellEvent::SessionSwitching` (Send pauses), `SessionOpened` (loads `GET /api/session?id=&limit=400`), `SessionReset` (empty thread) and `SessionKept`.
+- Leaving a turn's view drops its stream and cancels nothing (`leaveTurnView`). Staged prompts stay with the composer.
+- When `/api/chat/status` names the opened session as running, the area attaches to that turn.

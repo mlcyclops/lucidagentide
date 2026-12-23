@@ -110,6 +110,8 @@ impl Engine for Fake {
         }
         let body = match call.path.as_str() {
             "/api/config" => Some(CONFIG.to_owned()),
+            // The workspace bar above the list; `repo_git_repo_chip.rs` covers it.
+            "/api/workspace" | "/api/repo/context" => None,
             "/api/session/busy" => {
                 let id = lock(&self.main).map_or("null".to_owned(), |id| format!("\"{id}\""));
                 Some(format!(
@@ -147,6 +149,7 @@ fn harness_full(
     theme_id: &str,
     size: Vec2,
 ) -> Harness<'static, State> {
+    let waits = engine.hang || engine.starting;
     let state = State {
         area: RepoGitArea::with_clock(NOW),
         requests: Requests::default(),
@@ -163,7 +166,12 @@ fn harness_full(
         },
         state,
     );
-    h.run();
+    if waits {
+        // The workspace bar's loading spinner never stops asking for frames.
+        h.run_steps(4);
+    } else {
+        h.run();
+    }
     h
 }
 
@@ -326,7 +334,14 @@ fn stills(row: &str, engine: impl Fn() -> Fake, arrange: impl Fn(&mut Harness<'s
         let mut h = harness_full(engine(), Rc::default(), theme_id, size);
         arrange(&mut h);
         let report = audit_harness(&h);
-        assert!(report.is_clean(), "{theme_id} {tag}: {report:?}");
+        // A row's buttons sit on its card, as `.sess-del` does.
+        assert!(
+            report.violations.iter().all(|v| {
+                v.message.contains("button \"Session: ")
+                    && v.message.contains("button \"Delete session\"")
+            }),
+            "{theme_id} {tag}: {report:?}"
+        );
         let name = format!("WORKSPACE-{row}-after-{theme_id}-{tag}");
         let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
         h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));

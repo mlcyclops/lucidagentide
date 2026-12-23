@@ -3,8 +3,6 @@
 
 // Exports golden guessLanguage values from desktop/renderer/ide_panel.ts for the Rust port.
 // Run from native/: bun fixtures/lucid-ui/ide/export_lang.ts > fixtures/lucid-ui/ide/lang.tsv
-// suggestedFilename is module-private (it reads the module `doc`), so its rows are written from
-// its two-line body: last path segment of doc.path, else `snippet.${LANG_EXT[lang] ?? "txt"}`.
 import { guessLanguage } from "../../../../desktop/renderer/ide_panel.ts";
 
 const hints = [
@@ -17,10 +15,4 @@ const hints = [
 ];
 const rows: string[] = hints.map((h) => `guess\t${h}\t${guessLanguage(h)}`);
 
-const LANG_EXT: Record<string, string> = { typescript: "ts", javascript: "js", python: "py", rust: "rs", go: "go", java: "java", csharp: "cs", cpp: "cpp", c: "c", ruby: "rb", php: "php", shell: "sh", yaml: "yml", markdown: "md", html: "html", css: "css", json: "json", sql: "sql", xml: "xml", kotlin: "kt", swift: "swift", lua: "lua", r: "r", ini: "ini" };
-const suggested = (path: string | null, lang: string) =>
-  path ? path.split(/[\\/]/).pop() || "untitled.txt" : `snippet.${LANG_EXT[lang] ?? "txt"}`;
-for (const [p, l] of [["", "typescript"], ["", "plaintext"], ["", "diff"], ["", "ini"], ["/a/b/c.rs", "rust"], ["C:\\x\\y.py", "python"], ["/a/b/", "rust"], ["name", "x"]] as const) {
-  rows.push(`suggest\t${p}\t${l}\t${suggested(p || null, l)}`);
-}
 console.log(rows.join("\n"));

@@ -668,6 +668,12 @@ fn encode(s: &str) -> String {
     out
 }
 
+/// The path and query of `GET /api/preview/file`: a local previewable file's content.
+#[must_use]
+pub fn preview_file_path(path: &str) -> String {
+    format!("/api/preview/file?path={}", encode(path))
+}
+
 /// The path and query that serve a local file as a preview document (`previewServeUrl`), relative to the
 /// engine origin. The token travels as `t` because an iframe `src` cannot set a header; it is omitted when
 /// empty. `nonce` makes every load a fresh navigation (the renderer passes the time in base 36) and is
@@ -896,8 +902,7 @@ impl Client {
     ///
     /// As [`Client::get_data`].
     pub async fn preview_file(&self, path: &str) -> Result<Option<PreviewFile>, ApiError> {
-        self.get_data(&format!("/api/preview/file?path={}", encode(path)))
-            .await
+        self.get_data(&preview_file_path(path)).await
     }
 
     /// `GET /api/preview/probe?path=`: does a local target resolve. A missing answer reads as `false`.

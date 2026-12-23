@@ -17,16 +17,15 @@ lucid-features.workspace = true
 png.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true
+base64 = "0.22"
+# The preview panel's pictures; the formats of the preview kind table that have a pure Rust decoder.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
-syntect = { workspace = true, optional = true }
-two-face = { workspace = true, optional = true }
-
-[features]
-# The IDE editor spike (ADR in PR #931): rejected as the editing surface, kept for its
-# highlighter. Off by default so syntect and two-face stay out of the app build.
-ide-spike = ["dep:syntect", "dep:two-face"]
+syntect.workspace = true
+two-face.workspace = true
 
 [dev-dependencies]
 lucid-ui-kit = { workspace = true, features = ["kittest"] }

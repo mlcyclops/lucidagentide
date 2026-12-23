@@ -1,20 +1,34 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `repo_git` area (repository, git and sessions). Ported so far: the session list
-//! (`desktop/renderer/app.ts` `renderSessions`). See `PORTING.md`.
+//! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
+//! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`), the session list
+//! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session, starting a new
+//! one, archiving, restoring and deleting, and the Archived and ingest groups.
+//! See `PORTING.md`.
 
+mod archive;
+mod chip;
+mod glyph;
+mod repo;
+mod search;
 mod sessions;
+mod switch;
 mod view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::Ui;
+use egui::{Rect, Ui};
+use lucid_api::sessions::Lanes;
 use serde_json::Value;
 
+use self::archive::Shelf;
+use self::repo::RepoState;
+use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
+use self::switch::Switcher;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
@@ -51,9 +65,22 @@ fn lock(inbox: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
     inbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether agent sessions are listed.
+fn spokes(ctx: &AreaCtx<'_>) -> Lanes {
+    if ctx.prefs().get(SPOKES_KEY).as_deref() == Some("1") {
+        Lanes::WithLanes
+    } else {
+        Lanes::MainOnly
+    }
+}
+
 /// The repository and sessions area.
 #[derive(Debug)]
 pub struct RepoGitArea {
+    /// The workspace and the repo Main works in.
+    repo: RepoState,
+    /// The title bar chip and its details card.
+    chip: chip::Chip,
     inbox: Arc<Mutex<Inbox>>,
     /// Frame time of the last load; `None` loads on the next frame.
     polled_at: Option<f64>,
@@ -63,6 +90,9 @@ pub struct RepoGitArea {
     cache_read: bool,
     failed: bool,
     main_session: Option<String>,
+    switcher: Switcher,
+    search: Search,
+    shelf: Shelf,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -72,6 +102,8 @@ pub struct RepoGitArea {
 impl Default for RepoGitArea {
     fn default() -> Self {
         Self {
+            repo: RepoState::default(),
+            chip: chip::Chip::default(),
             inbox: Arc::default(),
             polled_at: None,
             list: None,
@@ -79,6 +111,9 @@ impl Default for RepoGitArea {
             cache_read: false,
             failed: false,
             main_session: None,
+            switcher: Switcher::default(),
+            search: Search::default(),
+            shelf: Shelf::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -118,8 +153,10 @@ impl RepoGitArea {
         if std::mem::replace(&mut lock(&self.inbox).listing, true) {
             return;
         }
-        let spokes = ctx.prefs().get(SPOKES_KEY).as_deref() == Some("1");
-        let path = if spokes {
+        let spokes = spokes(ctx);
+        // Each reload of the list also repeats a search that is on screen.
+        self.search.send(spokes, ctx);
+        let path = if spokes == Lanes::WithLanes {
             "/api/sessions?spokes=1"
         } else {
             "/api/sessions"
@@ -212,6 +249,35 @@ impl RepoGitArea {
             .request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
+    /// The Agents toggle: remembered, and both lists are asked again.
+    fn toggle_spokes(&mut self, ctx: &AreaCtx<'_>) {
+        let value = if spokes(ctx) == Lanes::WithLanes {
+            "0"
+        } else {
+            "1"
+        };
+        // Best effort, as the renderer: a store that refuses keeps the old choice.
+        let _ = ctx.prefs().set(SPOKES_KEY, value);
+        // The counts belong to the other choice.
+        if let Some(list) = &mut self.list {
+            list.hidden_spokes = 0;
+        }
+        if let Some(Some(found)) = &mut self.search.answer {
+            found.listing.hidden_spokes = 0;
+        }
+        self.refresh();
+    }
+
+    /// Every listing a row on screen can come from.
+    fn known<'a>(
+        list: Option<&'a Listing>,
+        search: &'a Search,
+        shelf: &'a Shelf,
+    ) -> switch::Known<'a> {
+        let archived = shelf.archived.as_ref().and_then(|a| a.as_ref().ok());
+        [list, search.hits(), archived]
+    }
+
     /// The row to highlight: Main's session when listed, else the newest (the first).
     fn active<'a>(&'a self, list: &'a Listing) -> Option<&'a str> {
         let main = self.main_session.as_deref();
@@ -232,12 +298,41 @@ impl Area for RepoGitArea {
         self.read_cache(ctx);
         self.poll(ui, ctx);
         self.land(ctx);
+        self.repo.poll_repo(ui, ctx);
+        self.repo.poll_workspace(ui, ctx);
+        let ws_bar = self.repo.bar();
+        if view::workspace_bar(ui, ctx.palette(), &ws_bar) {
+            ctx.open(AreaId::Settings);
+            ctx.raise(ShellEvent::SettingsTarget("workspace"));
+            ui.ctx().request_repaint();
+        }
+        if ws_bar != view::WsBar::Hidden {
+            ui.add_space(10.0);
+        }
         let now_ms = self.now_ms.unwrap_or_else(|| {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
         });
-        let state = match &self.list {
+        let show_spokes = spokes(ctx);
+        self.search.tick(ui, show_spokes, ctx);
+        // Lent to the view while `state` borrows the rest of the area.
+        let mut text = std::mem::take(&mut self.search.text);
+        let state = if self.search.query.is_empty() {
+            None
+        } else {
+            // Until the first answer, the list stays.
+            self.search.answer.as_ref().map(|answer| match answer {
+                Some(found) => view::State::Found {
+                    found,
+                    query: &self.search.query,
+                    names: &self.names,
+                    now_ms,
+                },
+                None => view::State::SearchFailed,
+            })
+        };
+        let state = state.unwrap_or_else(|| match &self.list {
             Some(list) => view::State::Ready {
                 list,
                 active: self.active(list),
@@ -246,13 +341,110 @@ impl Area for RepoGitArea {
             },
             None if self.failed => view::State::Failed,
             None => view::State::Loading,
+        });
+        let hidden = match &state {
+            view::State::Found { found, .. } => found.listing.hidden_spokes,
+            _ => self.list.as_ref().map_or(0, |l| l.hidden_spokes),
         };
-        view::draw(ui, ctx.palette(), state);
+        let bar = view::Bar {
+            text: &mut text,
+            spokes: show_spokes,
+            hidden,
+        };
+        let groups = view::Groups {
+            ingest_open: self.shelf.ingest_open,
+            archived_open: self.shelf.archived_open,
+            archived: self.shelf.archived.as_ref(),
+        };
+        let act = view::draw(ui, ctx.palette(), bar, state, groups);
+        self.search.text = text;
+        match act {
+            Some(view::Act::Open(id)) => {
+                let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
+                self.switcher.click(&id, known, ctx);
+            }
+            Some(view::Act::New) => self.switcher.new_session(ctx),
+            Some(view::Act::Typed) => {
+                self.search.typed(ui.input(|i| i.time));
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::Archive(id)) => self.shelf.archive(&id, ctx),
+            Some(view::Act::Restore(id)) => self.shelf.restore(&id, ctx),
+            Some(view::Act::Delete(id)) => {
+                let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
+                let title = switch::row(known, &id).map_or("this session", |r| r.title.as_str());
+                self.shelf.delete(&id, title, ctx);
+            }
+            Some(view::Act::ClearIngest) => self.shelf.clear_ingest(ctx),
+            Some(view::Act::ToggleIngest) => {
+                self.shelf.ingest_open = !self.shelf.ingest_open;
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ToggleArchived) => {
+                self.shelf.toggle_archived();
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ToggleSpokes) => {
+                self.toggle_spokes(ctx);
+                ui.ctx().request_repaint();
+            }
+            None => {}
+        }
+    }
+
+    /// A switch finishes even after the user moved to another screen.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
+        let mut reload = self.switcher.land(known, ctx);
+        if let Some(switch::Landed(main)) = self.switcher.take_landed() {
+            self.main_session = main;
+        }
+        reload |= self.shelf.land(ctx);
+        if reload {
+            self.refresh();
+        }
+        if let Some(list) = &self.list {
+            self.shelf.follow(list.archived, ctx);
+        }
+    }
+
+    fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
+        self.switcher.has_dialog()
+    }
+
+    fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
+        self.switcher.rect(window)
+    }
+
+    fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.switcher.dialog_ui(ui, ctx)
+    }
+
+    fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.repo.poll_repo(ui, ctx);
+        self.chip.ui(ui, ctx, self.repo.context());
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         match event {
-            ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => self.refresh(),
+            ShellEvent::WorkspaceOpened(_) => {
+                self.refresh();
+                self.repo.switched();
+            }
+            ShellEvent::TurnEnded => {
+                self.refresh();
+                self.repo.refresh();
+            }
+            // Other areas handle these; neither the list nor the repo changes.
+            ShellEvent::Recovery(_)
+            | ShellEvent::OpenInIde { .. }
+            | ShellEvent::SendToChat(_)
+            | ShellEvent::RightSurfaceOpened
+            | ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept
+            | ShellEvent::SettingsTarget(_) => {}
         }
     }
 }

@@ -54,7 +54,7 @@ fn now_ms() -> u64 {
 }
 
 /// `encodeURIComponent` for an id in a query string.
-fn encode_component(s: &str) -> String {
+pub(crate) fn encode_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {

@@ -7,9 +7,6 @@
 //! is what an area draws, and [`AreaCtx`] is what the shell hands it each frame. An area unit
 //! owns `areas/<module>/` and replaces that module's `area()` constructor; it never edits this
 //! file. There is no plugin system and no dynamic registration: [`create`] is a plain match.
-//!
-//! `ide` is the rejected editor spike of PR #931, built only with the `ide-spike` feature.
-//! [`create`] shows [`NotPorted`] for [`AreaId::Ide`] in every build.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
@@ -20,12 +17,14 @@ use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
 
+use self::jobs::recovery::machine::Trigger;
+use self::jobs::recovery::{Outcome, RunId, RunOpts};
+
 pub mod ask_lucid;
 pub mod chat;
 pub mod creator;
 pub mod design;
 pub mod fleet;
-#[cfg(feature = "ide-spike")]
 pub mod ide;
 pub mod jobs;
 pub mod kgw;
@@ -76,7 +75,7 @@ pub enum AreaId {
     Remote,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
-    /// The IDE editor (ADR-R003, PR #931).
+    /// The Editor panel, read-only (ADR-R003).
     Ide,
     /// Tour, trivia and seasons.
     Onboarding,
@@ -282,8 +281,72 @@ pub trait Area: fmt::Debug {
 pub enum ShellEvent {
     /// A workspace folder was opened.
     WorkspaceOpened(PathBuf),
+    /// Show a snippet in the Editor panel (`openIde`, "View in IDE" on a chat code block).
+    OpenInIde {
+        /// Panel title.
+        title: String,
+        /// The code.
+        code: String,
+        /// Fence language, empty when none.
+        language: String,
+    },
+    /// Append text to the conversation's composer (the panel's "Send to chat").
+    SendToChat(String),
+    /// The shell opened a surface that shares the right edge (Settings, the knowledge graph,
+    /// Preview, ...), so the Editor panel closes.
+    RightSurfaceOpened,
     /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
     TurnEnded,
+    /// What the recovery supervisor needs from the conversation.
+    Recovery(RecoveryEvent),
+    /// Main was asked to load or start a session: Send waits for one of the next three.
+    SessionSwitching,
+    /// Main holds this session: the conversation shows it.
+    SessionOpened {
+        /// Session id.
+        id: String,
+    },
+    /// Main holds a new, empty session.
+    SessionReset,
+    /// The switch was refused: nothing changed.
+    SessionKept,
+    /// Settings was asked to show a card or category (`openSettingsTo`, app.ts). Raise it with
+    /// [`AreaCtx::open`] of [`AreaId::Settings`].
+    SettingsTarget(&'static str),
+}
+
+/// A step of the shell's recovery run that the conversation carries out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RecoveryEvent {
+    /// Follow the running turn again; answer with [`AreaCtx::recovery_remedy`].
+    Reattach(RunId),
+    /// A run started. `holds_banner`: it serves the live turn view, so the manual Reconnect
+    /// banner waits for it (`hooks.defers`).
+    Started {
+        /// Whether the banner is held until [`RecoveryEvent::Ended`].
+        holds_banner: bool,
+    },
+    /// Reload the thread from the session; answer with [`AreaCtx::recovery_remedy`].
+    Resync(RunId),
+    /// The user pressed "Try again" on a give-up notice.
+    Retry,
+    /// The engine behind the window was replaced: live turn views are stale.
+    EngineReplaced,
+    /// No run is in flight any more.
+    Ended,
+}
+
+/// What the conversation tells the recovery supervisor, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RecoveryMsg {
+    /// [`AreaCtx::recovery_trigger`].
+    Trigger(Trigger, RunOpts),
+    /// [`AreaCtx::recovery_moved_on`].
+    MovedOn,
+    /// [`AreaCtx::recovery_remedy`].
+    Remedy(RunId, Outcome),
 }
 
 /// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron
@@ -455,7 +518,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::RepoGit => repo_git::area(),
         AreaId::Remote => remote::area(),
         AreaId::Preview => preview::area(),
-        AreaId::Ide => Box::new(NotPorted::new(AreaId::Ide)),
+        AreaId::Ide => ide::area(),
         AreaId::Onboarding => onboarding::area(),
         AreaId::Mascot => mascot::area(),
         AreaId::Orbit => orbit::area(),
@@ -474,6 +537,7 @@ pub struct AreaCtx<'a> {
     requests: &'a Requests,
     engine: &'a dyn Engine,
     prefs: &'a dyn UiPrefs,
+    time: f64,
 }
 
 impl<'a> AreaCtx<'a> {
@@ -485,7 +549,48 @@ impl<'a> AreaCtx<'a> {
             requests,
             engine,
             prefs: &NoPrefs,
+            time: 0.0,
         }
+    }
+
+    /// Takes what areas told the recovery supervisor, for the shell.
+    pub(crate) fn take_recovery(&self) -> Vec<RecoveryMsg> {
+        self.requests.take_recovery()
+    }
+
+    /// The same context at egui time `time`, for work [`Area::background`] does without a `Ui`.
+    #[must_use]
+    pub fn with_time(self, time: f64) -> Self {
+        Self { time, ..self }
+    }
+
+    /// This frame's egui time in seconds (`ui.input(|i| i.time)`).
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// Asks the shell's recovery supervisor to look into a stuck turn (`superviseRecovery`).
+    pub fn recovery_trigger(&self, trigger: Trigger, opts: RunOpts) {
+        self.requests
+            .recovery
+            .borrow_mut()
+            .push(RecoveryMsg::Trigger(trigger, opts));
+    }
+
+    /// The turn a recovery run served is no longer the one on screen (`hooks.alive()` false).
+    pub fn recovery_moved_on(&self) {
+        self.requests
+            .recovery
+            .borrow_mut()
+            .push(RecoveryMsg::MovedOn);
+    }
+
+    /// Answers [`RecoveryEvent::Reattach`] or [`RecoveryEvent::Resync`] of run `run`.
+    pub fn recovery_remedy(&self, run: RunId, outcome: Outcome) {
+        self.requests
+            .recovery
+            .borrow_mut()
+            .push(RecoveryMsg::Remedy(run, outcome));
     }
 
     /// The same context over `prefs` (a context from [`AreaCtx::new`] keeps none: reads find
@@ -617,6 +722,8 @@ pub struct RelaunchTicket(u64);
 pub enum RelaunchOutcome {
     /// The engine restarted and passed its health check.
     Healthy,
+    /// The engine answered its health check, so it was left alone (`engine-healthy`).
+    LeftRunning,
     /// Refused: the engine restarted too often in a short time.
     TooManyRestarts,
     /// Not possible in this build or state; a short message for the user.
@@ -779,12 +886,18 @@ pub struct Requests {
     next_ticket: Cell<u64>,
     dialogs: RefCell<Vec<(DialogTicket, FileDialog)>>,
     dialog_results: RefCell<BTreeMap<DialogTicket, FileDialogResult>>,
+    recovery: RefCell<Vec<RecoveryMsg>>,
 }
 
 impl Requests {
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
+    }
+
+    /// Whether a queued event or open request needs another frame to take effect.
+    pub fn needs_frame(&self) -> bool {
+        !self.events.borrow().is_empty() || self.open.get().is_some()
     }
 
     /// Takes the toast keys to dismiss.
@@ -810,6 +923,11 @@ impl Requests {
     /// Takes the theme id asked for, if any.
     pub fn take_theme(&self) -> Option<String> {
         self.theme.take()
+    }
+
+    /// Takes what the conversation told the recovery supervisor, oldest first.
+    pub fn take_recovery(&self) -> Vec<RecoveryMsg> {
+        self.recovery.take()
     }
 
     /// Takes the events raised this frame, oldest first.

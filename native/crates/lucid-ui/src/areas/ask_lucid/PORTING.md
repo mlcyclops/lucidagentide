@@ -181,10 +181,9 @@ Shell seam the left rows need (the integration lead's `Area` contract change):
 
 Notes:
 
-- Persistence: the state goes to `ctx.data_mut(|d| d.insert_persisted(Id::unique(STORAGE_KEY), text))` as the
-  exact `serializeDockState` text and comes back through `parse_dock_state`. The workspace builds egui without
-  its `persistence` feature, so it lasts for the process; across launches it needs the shell to turn that on
-  (a Cargo.toml change, not in this PR).
+- Persistence: the exact `serializeDockState` text goes to the window's `UiPrefs` store under `STORAGE_KEY`
+  (`lucid-app` keeps it in `lucid-native-ui-prefs.json`) and comes back through `parse_dock_state` on the
+  next launch. A drag is written once, on release.
 - The figure, title and status line share the panel header with the dock tools only inside the dock; `panel.show`
   on its own draws the header as before.
 - Differences: no slide-in or genie animation; no `fitHeight` (an unplaced float has no composer or rail to
