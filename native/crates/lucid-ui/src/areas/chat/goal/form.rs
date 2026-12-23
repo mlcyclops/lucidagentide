@@ -1,0 +1,1216 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The goal form (`openGoalForm` in app.ts): a guided walkthrough or every step at once.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{Align, ComboBox, Id, Key, Layout, Modifiers, TextEdit, Ui};
+use lucid_jobs::loop_estimate::{
+    CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, Price, estimate_goal_cost,
+    estimate_goal_tokens, format_tokens, format_usd,
+};
+use lucid_models::model_pricing::{LedgerLike, PriceSource, assumed_cache_rate, price_for};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::Dialog;
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, PANEL_TITLE, ROW_TITLE, SMALL, TITLE};
+use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+use serde_json::{Value as Json, json};
+
+use super::brief::Brief;
+use super::history::History;
+use super::preflight::Preflight;
+use super::wire::{self, Checker, Choice, Control};
+use super::{Launch, user_line, warn};
+use crate::areas::fleet::policy::PolicyReads;
+use crate::areas::fleet::shots::automations::{Form as Schedule, Sched, Unit};
+use crate::areas::providers::picker_families::is_auxiliary_model;
+use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
+use crate::areas::{AreaCtx, EngineCall, EngineError};
+
+const STEPS: usize = 5;
+const MODE_KEY: &str = "lucid.goalMode";
+const DIAL_KEY: &str = "lucid.goalDial";
+
+/// `COMMON_VERIFY_COMMANDS`.
+const COMMANDS: [&str; 20] = [
+    "npm test",
+    "npm test && npm run lint",
+    "npm run build",
+    "npm run lint",
+    "pnpm test",
+    "yarn test",
+    "bun test",
+    "pytest",
+    "pytest -q",
+    "python -m pytest",
+    "go test ./...",
+    "cargo test",
+    "cargo check",
+    "make test",
+    "make",
+    "bun run typecheck",
+    "tsc --noEmit",
+    "dotnet test",
+    "mvn test",
+    "gradle test",
+];
+/// Skills that do not help drive a loop (`GOAL_SKILL_DENY`).
+const SKILL_DENY: [&str; 5] = [
+    "goal",
+    "loop-engineering",
+    "plan",
+    "explain",
+    "session-handoff",
+];
+const DIAL_ROWS: [(&str, &str); 6] = [
+    ("shell", "Shell"),
+    ("edit", "Edit files"),
+    ("delete", "Delete"),
+    ("web-fetch", "Web fetch"),
+    ("web-search", "Web search"),
+    ("subagent", "Subagents"),
+];
+const TIERS: [(&str, &str); 5] = [
+    ("T0", "read-only"),
+    ("T1", "local"),
+    ("T2", "reach-out"),
+    ("T3", "destructive"),
+    ("T4", "full auto"),
+];
+
+/// A read of the engine.
+#[derive(Debug, Default)]
+pub(super) enum Fetch<T> {
+    #[default]
+    Loading,
+    Failed(String),
+    Ready(T),
+}
+
+impl<T> Fetch<T> {
+    pub(super) fn ready(&self) -> Option<&T> {
+        match self {
+            Self::Ready(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub(super) fn of(data: Result<Json, String>, read: impl FnOnce(&Json) -> Option<T>) -> Self {
+        match data {
+            Ok(v) => read(&v).map_or_else(
+                || Self::Failed("the engine's reply was not readable".into()),
+                Self::Ready,
+            ),
+            Err(why) => Self::Failed(why),
+        }
+    }
+}
+
+/// What a reply does to the form.
+pub(super) type Land = Box<dyn FnOnce(&mut Form, &AreaCtx<'_>) + Send>;
+type Inbox = Arc<Mutex<VecDeque<Land>>>;
+
+/// Sends the form's engine calls; their replies land on the next frame it draws. A closed
+/// form's late replies go nowhere.
+#[derive(Clone, Default)]
+pub(super) struct Asker(Inbox);
+
+impl std::fmt::Debug for Asker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Asker")
+    }
+}
+
+impl Asker {
+    pub(super) fn send(
+        &self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        land: impl FnOnce(Result<String, EngineError>) -> Land + Send + 'static,
+    ) {
+        let inbox = Arc::clone(&self.0);
+        ctx.engine().call(
+            call,
+            Box::new(move |r| {
+                let f = land(r);
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push_back(f);
+            }),
+        );
+    }
+
+    /// A call whose `data` sets something of the form.
+    pub(super) fn data(
+        &self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        set: impl FnOnce(&mut Form, Result<Json, String>, &AreaCtx<'_>) + Send + 'static,
+    ) {
+        self.send(ctx, call, move |r| {
+            let data = wire::data(r);
+            Box::new(move |form, ctx| set(form, data, ctx))
+        });
+    }
+
+    fn take(&self) -> VecDeque<Land> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// What the form asks of its part.
+#[derive(Debug)]
+pub(super) enum Outcome {
+    Open,
+    Closed,
+    Run(Launch),
+}
+
+/// Settings still to apply before the run (`applyRunWith`).
+#[derive(Debug)]
+struct Apply {
+    steps: VecDeque<(&'static str, EngineCall)>,
+    launch: Launch,
+    ready: bool,
+}
+
+/// What `/api/config` and friends say the run may use.
+#[derive(Debug, Default)]
+struct RunWith {
+    config: Fetch<(Control, Control)>,
+    /// The `AskSage` persona now, and those offered under its lock.
+    persona_now: String,
+    personas: Vec<Choice>,
+    /// The picks; `None` keeps the session's.
+    model: Option<String>,
+    thinking: Option<String>,
+    skill: String,
+    persona: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct Form {
+    pub(super) ask: Asker,
+    guided: bool,
+    step: usize,
+    pub(super) goal: String,
+    pub(super) command: String,
+    suggest: Option<usize>,
+    suggest_hover: bool,
+    /// Success criteria adopted from a Pre-Flight Audit.
+    pub(super) criteria: String,
+    pub(super) max: String,
+    pub(super) budget: String,
+    dial: BTreeMap<String, String>,
+    with: RunWith,
+    policy: PolicyReads,
+    pub(super) checker: Fetch<Checker>,
+    ledger: Option<LedgerLike>,
+    /// "Run once now" when false; else the automation's cadence is `schedule`.
+    scheduled: bool,
+    schedule: Schedule,
+    pub(super) history: History,
+    preflight: Option<Preflight>,
+    brief: Brief,
+    apply: Option<Apply>,
+    focus: bool,
+    closing: bool,
+}
+
+/// The iteration cap of the field (`Math.min(20, Math.max(1, Number(v) || 6))`).
+fn iterations(text: &str) -> u64 {
+    let n = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| *n != 0.0 && n.is_finite());
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 1..=20"
+    )]
+    let n = n.unwrap_or(6.0).clamp(1.0, 20.0) as u64;
+    n
+}
+
+/// The budget cap; 0 is none.
+fn budget(text: &str) -> f64 {
+    let n = text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    n.unwrap_or(0.0).max(0.0)
+}
+
+fn section(ui: &mut Ui, text: &str) {
+    ROW_TITLE.line_label(ui, text, look(ui.ctx()).txt_2);
+}
+
+fn note(ui: &mut Ui, text: &str) {
+    NOTE.label(ui, text, look(ui.ctx()).txt_3);
+}
+
+fn heading(ui: &mut Ui, icon_text: &str, opt: &str) {
+    let l = look(ui.ctx());
+    ui.horizontal(|ui| {
+        section(ui, icon_text);
+        CAPTION.line_label(ui, opt, l.txt_4);
+    });
+}
+
+/// A select over `choices`; `name` is its accessible name. True when changed.
+pub(super) fn select(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut String,
+    choices: &[Choice],
+    width: f32,
+) -> bool {
+    let before = value.clone();
+    let shown = choices
+        .iter()
+        .find(|c| c.value == *value)
+        .map_or_else(|| value.clone(), |c| c.label.clone());
+    let r = ComboBox::from_id_salt(("goal", name))
+        .selected_text(shown)
+        .width(width)
+        .truncate()
+        .show_ui(ui, |ui| {
+            for c in choices {
+                ui.selectable_value(value, c.value.clone(), &c.label);
+            }
+        });
+    ui.ctx()
+        .accesskit_node_builder(r.response.id, |n| n.set_label(name));
+    before != *value
+}
+
+impl Form {
+    pub(super) fn open(ctx: &AreaCtx<'_>) -> Self {
+        let dial = ctx
+            .prefs()
+            .get(DIAL_KEY)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let mut f = Self {
+            ask: Asker::default(),
+            guided: ctx.prefs().get(MODE_KEY).as_deref() != Some("advanced"),
+            step: 1,
+            goal: String::new(),
+            command: String::new(),
+            suggest: None,
+            suggest_hover: false,
+            criteria: String::new(),
+            max: "6".into(),
+            budget: String::new(),
+            dial,
+            with: RunWith::default(),
+            policy: PolicyReads::default(),
+            checker: Fetch::Loading,
+            ledger: None,
+            scheduled: false,
+            schedule: Schedule::default(),
+            history: History::default(),
+            preflight: None,
+            brief: Brief::open(ctx),
+            apply: None,
+            focus: true,
+            closing: false,
+        };
+        f.history.load(&f.ask, ctx);
+        f.read_config(ctx);
+        f.ask
+            .data(ctx, EngineCall::get("/api/checker-model"), |f, d, _| {
+                f.checker = Fetch::of(d, wire::checker);
+            });
+        f.ask.data(ctx, EngineCall::get("/api/usage"), |f, d, _| {
+            f.ledger = d.ok().map(|v| wire::ledger(&v));
+        });
+        f.ask
+            .data(ctx, EngineCall::get("/api/asksage"), |f, d, ctx| {
+                let Ok(v) = d else { return };
+                f.with.persona_now = wire::text(&v, "persona");
+                if v["only"] == true {
+                    f.ask
+                        .data(ctx, EngineCall::get("/api/asksage/personas"), |f, d, _| {
+                            f.with.personas = d
+                                .ok()
+                                .and_then(|v| v.as_array().cloned())
+                                .into_iter()
+                                .flatten()
+                                .map(|p| {
+                                    let id = p["id"]
+                                        .as_str()
+                                        .map_or_else(|| p["id"].to_string(), str::to_owned);
+                                    let label = persona_title(&wire::text(&p, "description"), &id);
+                                    Choice { value: id, label }
+                                })
+                                .collect();
+                        });
+                }
+            });
+        f
+    }
+
+    fn read_config(&mut self, ctx: &AreaCtx<'_>) {
+        self.ask
+            .data(ctx, EngineCall::get("/api/config"), |f, d, _| {
+                f.with.config = Fetch::of(d, |v| {
+                    v.is_array()
+                        .then(|| (wire::control(v, "model"), wire::control(v, "thinking")))
+                });
+            });
+    }
+
+    /// The model the maker runs on: the pick, else the session's.
+    fn maker(&self) -> Option<&str> {
+        self.with
+            .model
+            .as_deref()
+            .or_else(|| self.with.config.ready().map(|(m, _)| m.current.as_str()))
+            .filter(|m| !m.is_empty())
+    }
+
+    /// The models offered for the run: chat models the lockdown settings allow.
+    fn models(&self) -> Vec<Choice> {
+        let Some((models, _)) = self.with.config.ready() else {
+            return Vec::new();
+        };
+        models
+            .options
+            .iter()
+            .filter(|o| {
+                let low = o.value.to_lowercase();
+                !is_auxiliary_model(&o.value)
+                    && !low.ends_with("/rag")
+                    && !low.ends_with("-rag")
+                    && self.policy.allows(&o.value)
+            })
+            .map(|o| Choice {
+                value: o.value.clone(),
+                label: format!(
+                    "{} \u{b7} {}",
+                    o.label,
+                    o.value.split('/').next().unwrap_or_default()
+                ),
+            })
+            .collect()
+    }
+
+    pub(super) fn preflight_mut(&mut self) -> Option<&mut Preflight> {
+        self.preflight.as_mut()
+    }
+
+    pub(super) fn brief_mut(&mut self) -> &mut Brief {
+        &mut self.brief
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Outcome {
+        for land in self.ask.take() {
+            land(self, ctx);
+        }
+        self.policy.pump(ctx.time(), ctx);
+        if let Some(a) = &mut self.apply
+            && a.ready
+        {
+            if let Some((what, call)) = a.steps.pop_front() {
+                a.ready = false;
+                self.ask.data(ctx, call, move |f, d, ctx| match d {
+                    Ok(_) => {
+                        let _ = ctx;
+                        if let Some(a) = &mut f.apply {
+                            a.ready = true;
+                        }
+                    }
+                    Err(why) => {
+                        f.apply = None;
+                        warn(
+                            ctx,
+                            "Loop not started",
+                            format!("Could not set the {what}: {why}"),
+                        );
+                    }
+                });
+            } else if let Some(a) = self.apply.take() {
+                return Outcome::Run(a.launch);
+            }
+        }
+        let egui = ui.ctx().clone();
+        let mut open = true;
+        let mut run = None;
+        Dialog::new(Id::unique("goal-form"), "Run a goal loop")
+            .width(560.0)
+            .show(&egui, &mut open, |ui| run = self.body(ui, ctx));
+        if let Some(launch) = run {
+            return Outcome::Run(launch);
+        }
+        if let Some(p) = &mut self.preflight {
+            let limits = (iterations(&self.max), budget(&self.budget));
+            match p.show(&egui, limits, &self.ask, ctx) {
+                super::preflight::Step::Open => {}
+                super::preflight::Step::Closed => self.preflight = None,
+                super::preflight::Step::Adopt {
+                    goal,
+                    command,
+                    criteria,
+                } => {
+                    self.preflight = None;
+                    self.goal = goal;
+                    if self.command.trim().is_empty() {
+                        self.command = command;
+                    }
+                    self.criteria = criteria;
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Adopted into the goal",
+                            "Tweak it in the Goal field, then Run - the checker will grade against your criteria.",
+                        )
+                        .timeout(3400.0),
+                    );
+                }
+            }
+        }
+        self.history.viewer(&egui, ctx);
+        if !open && self.preflight.is_none() && !self.history.viewing() || self.closing {
+            Outcome::Closed
+        } else {
+            Outcome::Open
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Launch> {
+        let l = look(ui.ctx());
+        ui.spacing_mut().item_spacing.y = 7.0;
+        ui.horizontal(|ui| {
+            TITLE.line_label(ui, "Run a goal loop", l.txt);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (label, tip) = if self.guided {
+                    ("Advanced", "Advanced mode|Show every option on one screen, for power users. You can switch back to the guided walkthrough anytime.")
+                } else {
+                    ("Guided walkthrough", "Show one step at a time.")
+                };
+                if ui.add(Button::new(label).kind(ButtonKind::Link).tip(tip)).clicked() {
+                    self.guided = !self.guided;
+                    if self.guided {
+                        self.step = 1;
+                    }
+                    self.focus = true;
+                    let _ = ctx
+                        .prefs()
+                        .set(MODE_KEY, if self.guided { "guided" } else { "advanced" });
+                }
+            });
+        });
+        note(
+            ui,
+            "The agent iterates until a verifiable condition holds. A separate checker grades each round; the security gate scans every action.",
+        );
+        let folded = !self.guided || self.step > 1;
+        let mut run = self
+            .history
+            .ui(ui, &self.ask, ctx, folded, &mut self.closing);
+        for step in 1..=STEPS {
+            if self.guided && step != self.step {
+                continue;
+            }
+            ui.push_id(step, |ui| {
+                if self.guided {
+                    CAPTION
+                        .upper()
+                        .line_label(ui, &format!("Step {step} of {STEPS}"), l.accent_2);
+                }
+                match step {
+                    1 => self.step_goal(ui, ctx),
+                    2 => self.step_command(ui),
+                    3 => self.step_with(ui),
+                    4 => self.step_effort(ui, ctx),
+                    _ => self.step_schedule(ui, ctx),
+                }
+            });
+            self.focus = false;
+        }
+        ui.add_space(7.0);
+        run = run.or(self.actions(ui, ctx));
+        run
+    }
+
+    fn step_goal(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.guided {
+            PANEL_TITLE.line_label(ui, "What should the agent accomplish?", look(ui.ctx()).txt);
+        }
+        note(
+            ui,
+            "Describe the end state in plain language. The clearer the target, the fewer rounds it takes.",
+        );
+        let b = Button::new("Pre-Flight Audit \u{b7} optional design & readiness check")
+            .icon("shield")
+            .tip("Pre-Flight Audit|Pause and design the loop first: pick a scope, answer a few prompt-engineering questions, fold in user/engineer feedback and past-run history, and get a readiness-scored Loop Design you can adopt as the goal.");
+        if ui.add(b).clicked() {
+            self.preflight = Some(Preflight::open(&self.goal, &self.command, &self.ask, ctx));
+        }
+        section(ui, "Goal");
+        let r = ui.add(
+            TextEdit::multiline(&mut self.goal)
+                .desired_rows(3)
+                .desired_width(f32::INFINITY)
+                .hint_text("e.g. Make all auth tests pass and fix any lint errors"),
+        );
+        ui.ctx()
+            .accesskit_node_builder(r.id, |n| n.set_label("Goal"));
+        if self.focus {
+            r.request_focus();
+        }
+    }
+
+    fn step_command(&mut self, ui: &mut Ui) {
+        if self.guided {
+            PANEL_TITLE.line_label(ui, "How do we know it is done?", look(ui.ctx()).txt);
+        }
+        note(
+            ui,
+            "A shell command that exits 0 when the goal is met. This is the strongest signal of done; without one the checker judges the agent's own report.",
+        );
+        heading(
+            ui,
+            "Verification command",
+            "optional, proves \"done\" by exit 0",
+        );
+        let id = ui.make_persistent_id("goal-command");
+        let needle = self.command.trim().to_lowercase();
+        let matches: Vec<&str> = COMMANDS
+            .into_iter()
+            .filter(|c| needle.is_empty() || c.contains(&needle))
+            .filter(|c| *c != self.command)
+            .collect();
+        let mut pick = None;
+        if ui.memory(|m| m.has_focus(id)) && !matches.is_empty() {
+            let last = matches.len() - 1;
+            ui.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    self.suggest = Some(self.suggest.map_or(0, |a| (a + 1).min(last)));
+                }
+                if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    self.suggest = Some(self.suggest.map_or(0, |a| a.saturating_sub(1)));
+                }
+                if self.suggest.is_some() && i.consume_key(Modifiers::NONE, Key::Enter) {
+                    pick = self.suggest.and_then(|a| matches.get(a).copied());
+                }
+            });
+        }
+        let r = ui.add(
+            TextEdit::singleline(&mut self.command)
+                .id(id)
+                .desired_width(f32::INFINITY)
+                .hint_text("e.g. npm test && npm run lint"),
+        );
+        ui.ctx()
+            .accesskit_node_builder(r.id, |n| n.set_label("Verification command"));
+        if r.changed() {
+            self.suggest = None;
+        }
+        if self.focus && self.guided {
+            r.request_focus();
+        }
+        // The list stays while the pointer is on it, so a press lands.
+        if (r.has_focus() || self.suggest_hover) && !matches.is_empty() {
+            let list = egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("goal-suggest")
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        for (n, c) in matches.iter().enumerate() {
+                            let row = ui.selectable_label(self.suggest == Some(n), *c);
+                            if self.suggest == Some(n) {
+                                row.scroll_to_me(None);
+                            }
+                            if row.clicked() {
+                                pick = Some(*c);
+                            }
+                        }
+                    });
+            });
+            self.suggest_hover = list.response.contains_pointer();
+        } else {
+            self.suggest_hover = false;
+        }
+        if let Some(c) = pick {
+            c.clone_into(&mut self.command);
+            self.suggest = None;
+            self.suggest_hover = false;
+        }
+    }
+
+    fn step_with(&mut self, ui: &mut Ui) {
+        if self.guided {
+            PANEL_TITLE.line_label(ui, "Run with", look(ui.ctx()).txt);
+        }
+        note(
+            ui,
+            "Optional: pick the base model the agent uses, its thinking level, and a skill or persona to steer it. Defaults match your current session.",
+        );
+        let l = look(ui.ctx());
+        let models = self.models();
+        let width = (ui.available_width() - 110.0).max(120.0);
+        let row = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(90.0, ui.spacing().interact_size.y),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(90.0);
+                        LABEL.line_label(ui, name, l.txt_3);
+                    },
+                );
+                add(ui);
+            });
+        };
+        let waiting = match (&self.with.config, self.policy.state()) {
+            (Fetch::Failed(_), _) => Some("Could not read the session's models."),
+            (_, crate::areas::fleet::policy::Policy::Failed) => {
+                Some("Could not read which models are allowed.")
+            }
+            (Fetch::Loading, _) | (_, crate::areas::fleet::policy::Policy::Loading) => {
+                Some("Reading models\u{2026}")
+            }
+            _ => None,
+        };
+        row(ui, "Base model", &mut |ui| {
+            if let Some(why) = waiting {
+                SMALL.line_label(ui, why, l.txt_4);
+                return;
+            }
+            let mut value = self.maker().unwrap_or_default().to_owned();
+            if !models.iter().any(|m| m.value == value) {
+                value = models.first().map(|m| m.value.clone()).unwrap_or_default();
+                // The session's model is not offered here: the first allowed one runs.
+                self.with.model = Some(value.clone()).filter(|v| !v.is_empty());
+            }
+            if select(ui, "Base model", &mut value, &models, width) {
+                self.with.model = Some(value);
+            }
+        });
+        if let Some((_, think)) = self.with.config.ready()
+            && !think.options.is_empty()
+        {
+            let options: Vec<Choice> = think
+                .options
+                .iter()
+                .map(|o| Choice {
+                    value: o.value.clone(),
+                    label: pretty_level(&o.label),
+                })
+                .collect();
+            let mut value = self
+                .with
+                .thinking
+                .clone()
+                .unwrap_or_else(|| think.current.clone());
+            row(ui, "Thinking", &mut |ui| {
+                if select(ui, "Thinking", &mut value, &options, width) {
+                    self.with.thinking = Some(value.clone());
+                }
+            });
+        }
+        let mut skills = vec![Choice {
+            value: String::new(),
+            label: "None".into(),
+        }];
+        skills.extend(skill_list().map(|s| Choice {
+            value: s.command.into(),
+            label: s.name.into(),
+        }));
+        row(ui, "Skill", &mut |ui| {
+            select(ui, "Skill", &mut self.with.skill, &skills, width);
+        });
+        if !self.with.personas.is_empty() {
+            let mut options = vec![Choice {
+                value: String::new(),
+                label: "None".into(),
+            }];
+            options.extend(self.with.personas.iter().cloned());
+            let mut value = self
+                .with
+                .persona
+                .clone()
+                .unwrap_or_else(|| self.with.persona_now.clone());
+            row(ui, "Persona", &mut |ui| {
+                if select(ui, "Persona", &mut value, &options, width) {
+                    self.with.persona = Some(value.clone());
+                }
+            });
+        }
+    }
+
+    fn step_effort(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.guided {
+            PANEL_TITLE.line_label(ui, "Effort and grading", look(ui.ctx()).txt);
+        }
+        note(
+            ui,
+            "Cap how many rounds it may take, and pick who grades each round. A cheaper checker keeps cost low.",
+        );
+        let l = look(ui.ctx());
+        ui.horizontal(|ui| {
+            section(ui, "Max iterations");
+            let r = ui.add(TextInput::new(&mut self.max, "Max iterations").width(80.0));
+            if self.focus && self.guided {
+                r.request_focus();
+            }
+        });
+        heading(
+            ui,
+            "Budget cap",
+            "optional $ ceiling; stops the loop if spend hits it",
+        );
+        ui.add(
+            TextInput::new(&mut self.budget, "Budget cap")
+                .hint("no cap")
+                .width(80.0),
+        );
+        heading(
+            ui,
+            "Checker model",
+            "grades each round; a cheaper model is fine",
+        );
+        match &mut self.checker {
+            Fetch::Loading => note(ui, "Reading the checker model\u{2026}"),
+            Fetch::Failed(why) => note(ui, &format!("Could not read the checker model: {why}")),
+            Fetch::Ready(c) => {
+                let rec = c
+                    .options
+                    .iter()
+                    .find(|o| o.value == c.recommended)
+                    .map_or_else(|| wire::model_name(&c.recommended, ""), |o| o.label.clone());
+                let mut options = vec![Choice {
+                    value: String::new(),
+                    label: format!("Auto (recommended: {rec})"),
+                }];
+                options.extend(c.options.iter().cloned());
+                let width = ui.available_width() - 20.0;
+                if select(ui, "Checker model", &mut c.selected, &options, width) {
+                    let body = json!({ "value": c.selected }).to_string();
+                    let call = EngineCall::post("/api/checker-model", body);
+                    self.ask
+                        .data(ctx, call, |f, d, ctx| match Fetch::of(d, wire::checker) {
+                            Fetch::Ready(c) => f.checker = Fetch::Ready(c),
+                            Fetch::Failed(why) => {
+                                warn(ctx, "Checker model not saved", why);
+                                f.ask.data(
+                                    ctx,
+                                    EngineCall::get("/api/checker-model"),
+                                    |f, d, _| {
+                                        f.checker = Fetch::of(d, wire::checker);
+                                    },
+                                );
+                            }
+                            Fetch::Loading => {}
+                        });
+                }
+                if c.selected.is_empty() && !c.why.is_empty() {
+                    note(ui, &c.why);
+                }
+            }
+        }
+        egui::CollapsingHeader::new("Speed vs risk \u{b7} per-command auto-run ceiling")
+            .id_salt("goal-dial")
+            .show(ui, |ui| {
+                for (key, name) in DIAL_ROWS {
+                    let mut tier = self
+                        .dial
+                        .get(key)
+                        .and_then(|t| TIERS.iter().position(|(id, _)| id == t))
+                        .unwrap_or(0);
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(90.0, ui.spacing().interact_size.y),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_min_width(90.0);
+                                SMALL.line_label(ui, name, l.txt_2);
+                            },
+                        );
+                        ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(80.0);
+                        let r = ui.add(egui::Slider::new(&mut tier, 0..=4).show_value(false));
+                        ui.ctx().accesskit_node_builder(r.id, |n| {
+                            n.set_label(format!("{name} auto-run ceiling"));
+                        });
+                        if r.changed() {
+                            self.dial.insert(key.to_owned(), TIERS[tier.min(4)].0.to_owned());
+                            let _ = ctx.prefs().set(DIAL_KEY, &json!(self.dial).to_string());
+                        }
+                        let (id, word) = TIERS[tier.min(4)];
+                        CAPTION.line_label(ui, &format!("{id} {word}"), l.txt_2);
+                    });
+                }
+                note(ui, "Catastrophic commands (rm -rf, sudo, pipe-to-shell\u{2026}) run only at T4, full auto. Default is the safest (T0) posture.");
+            });
+    }
+
+    fn step_schedule(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.guided {
+            PANEL_TITLE.line_label(ui, "Run now or on a schedule?", look(ui.ctx()).txt);
+        }
+        note(
+            ui,
+            "Run once now, or save it as an automation that runs on a cadence while the app is open.",
+        );
+        heading(ui, "Schedule", "save as an automation");
+        ui.horizontal(|ui| {
+            let options = [
+                ("off", "Run once now"),
+                ("interval", "Every\u{2026}"),
+                ("daily", "Daily at\u{2026}"),
+            ]
+            .map(|(v, t)| Choice {
+                value: v.into(),
+                label: t.into(),
+            });
+            let mut kind = match (self.scheduled, self.schedule.sched) {
+                (false, _) => "off",
+                (true, Sched::Every) => "interval",
+                (true, Sched::Daily) => "daily",
+            }
+            .to_owned();
+            if select(ui, "Schedule", &mut kind, &options, 130.0) {
+                self.scheduled = kind != "off";
+                self.schedule.sched = if kind == "daily" {
+                    Sched::Daily
+                } else {
+                    Sched::Every
+                };
+            }
+            if !self.scheduled {
+                return;
+            }
+            if self.schedule.sched == Sched::Daily {
+                ui.add(TextInput::new(&mut self.schedule.hhmm, "Time (HH:MM)").width(70.0));
+            } else {
+                ui.add(TextInput::new(&mut self.schedule.every, "Every how many").width(64.0));
+                let units = [("min", "minutes"), ("hour", "hours")].map(|(v, t)| Choice {
+                    value: v.into(),
+                    label: t.into(),
+                });
+                let mut unit = if self.schedule.unit == Unit::Hours {
+                    "hour"
+                } else {
+                    "min"
+                }
+                .to_owned();
+                if select(ui, "Unit", &mut unit, &units, 100.0) {
+                    self.schedule.unit = if unit == "hour" {
+                        Unit::Hours
+                    } else {
+                        Unit::Minutes
+                    };
+                }
+            }
+        });
+        self.brief.ui(ui, &self.ask, ctx);
+    }
+
+    /// The estimate, Back, Cancel, Save automation, Next and Run loop.
+    fn actions(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Launch> {
+        let l = look(ui.ctx());
+        self.estimate(ui);
+        if self.apply.is_some() {
+            SMALL.line_label(ui, "Applying your choices\u{2026}", l.txt_3);
+        }
+        let last = !self.guided || self.step == STEPS;
+        let mut run = None;
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if last && self.apply.is_none() {
+                    let b = Button::new("Run loop").icon("bolt").kind(ButtonKind::Ok);
+                    if ui.add(b).clicked() {
+                        run = self.press_run(ctx);
+                        // A queued setting is sent on the next frame.
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if !last && ui.add(Button::new("Next").kind(ButtonKind::Ok)).clicked() {
+                    if self.step == 1 && self.goal.trim().is_empty() {
+                        warn(
+                            ctx,
+                            "Add a goal",
+                            "Describe what the loop should accomplish.",
+                        );
+                    } else {
+                        self.step += 1;
+                        self.focus = true;
+                    }
+                }
+                if last
+                    && self.scheduled
+                    && ui
+                        .add(Button::new("Save automation").icon("clock"))
+                        .clicked()
+                {
+                    self.save(ctx);
+                }
+                if ui.add(Button::new("Cancel")).clicked() {
+                    self.closing = true;
+                }
+                if self.guided && self.step > 1 && ui.add(Button::new("Back")).clicked() {
+                    self.step -= 1;
+                    self.focus = true;
+                }
+            });
+        });
+        run
+    }
+
+    fn estimate(&self, ui: &mut Ui) {
+        let Some(maker) = self.maker() else { return };
+        #[expect(clippy::cast_precision_loss, clippy::as_conversions, reason = "1..=20")]
+        let max = iterations(&self.max) as f64;
+        let checker = self.checker.ready().map_or(maker, |c| {
+            if c.selected.is_empty() {
+                c.recommended.as_str()
+            } else {
+                c.selected.as_str()
+            }
+        });
+        let ledger = self.ledger.as_ref();
+        let (maker_price, maker_from) = price_for(maker, ledger);
+        let (checker_price, checker_from) = price_for(checker, ledger);
+        let rate = assumed_cache_rate(ledger);
+        let tok = estimate_goal_tokens(max);
+        let per_m = |p: lucid_models::model_pricing::Price| Price {
+            in_per_m: p.in_per_m,
+            out_per_m: p.out_per_m,
+        };
+        let cost = estimate_goal_cost(max, per_m(maker_price), per_m(checker_price), rate);
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "small counts"
+        )]
+        let tokens = format_tokens(tok.total as f64);
+        let loops = if tok.iters == 1 { "loop" } else { "loops" };
+        let text = format!(
+            "~{} \u{b7} ~{tokens} tokens \u{b7} {} {loops}",
+            format_usd(cost.net),
+            tok.iters
+        );
+        let r = CAPTION.line_label(ui, &text, look(ui.ctx()).txt_3);
+        let priced = if maker_from == PriceSource::Actual || checker_from == PriceSource::Actual {
+            "your actual metered prices"
+        } else {
+            "list-price estimates"
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "small constants"
+        )]
+        let (per_maker, per_checker) = (
+            format_tokens(MAKER_TOKENS_PER_ITER as f64),
+            format_tokens(CHECKER_TOKENS_PER_ITER as f64),
+        );
+        tooltip(
+            r,
+            &format!(
+                "Estimated run cost|Up to ~{} and ~{tokens} tokens: maker {} (~{per_maker}/iter), checker {} (~{per_checker}/iter). Priced with {priced}, after ~{:.0}% prompt-cache savings (about {} saved). This is a ceiling; a loop usually stops earlier the moment its condition holds.",
+                format_usd(cost.net),
+                wire::model_name(maker, ""),
+                wire::model_name(checker, ""),
+                rate * 100.0,
+                format_usd(cost.savings),
+            ),
+        );
+    }
+
+    fn press_run(&mut self, ctx: &AreaCtx<'_>) -> Option<Launch> {
+        let goal = self.goal.trim();
+        if goal.is_empty() {
+            warn(
+                ctx,
+                "Add a goal",
+                "Describe what the loop should accomplish.",
+            );
+            return None;
+        }
+        let command = self.command.trim();
+        let max = iterations(&self.max);
+        let mut body = json!({
+            "goal": goal,
+            "condition": if command.is_empty() { goal } else { command },
+            "maxIters": max,
+            "budgetUsd": budget(&self.budget),
+            "dial": self.dial,
+        });
+        if !command.is_empty() {
+            body["command"] = command.into();
+        }
+        if !self.criteria.is_empty() {
+            body["criteria"] = self.criteria.as_str().into();
+        }
+        let launch = Launch {
+            path: "/api/goal",
+            body,
+            line: user_line("/goal", false, goal, command, max),
+        };
+        let steps = self.changes();
+        if steps.is_empty() {
+            return Some(launch);
+        }
+        self.apply = Some(Apply {
+            steps,
+            launch,
+            ready: true,
+        });
+        None
+    }
+
+    /// What differs from the session and must be set before the run.
+    fn changes(&self) -> VecDeque<(&'static str, EngineCall)> {
+        let mut out = VecDeque::new();
+        let mut config = |what, id: &str, pick: &Option<String>, now: &str| {
+            if let Some(v) = pick.as_deref().filter(|v| !v.is_empty() && *v != now) {
+                let body = json!({ "configId": id, "value": v }).to_string();
+                out.push_back((what, EngineCall::post("/api/setConfig", body)));
+            }
+        };
+        if let Some((model, think)) = self.with.config.ready() {
+            config("model", "model", &self.with.model, &model.current);
+            config(
+                "thinking level",
+                "thinking",
+                &self.with.thinking,
+                &think.current,
+            );
+        }
+        if let Some(s) = skill_list().find(|s| s.command == self.with.skill) {
+            let body = json!({ "name": s.name, "prompt": s.system_prompt }).to_string();
+            out.push_back(("skill", EngineCall::post("/api/skill", body)));
+        }
+        if let Some(p) = self
+            .with
+            .persona
+            .as_deref()
+            .filter(|p| *p != self.with.persona_now)
+        {
+            let body = if p.is_empty() {
+                json!({ "clear": true })
+            } else {
+                json!({ "id": p })
+            };
+            out.push_back((
+                "persona",
+                EngineCall::post("/api/asksage/persona", body.to_string()),
+            ));
+        }
+        out
+    }
+
+    fn save(&mut self, ctx: &AreaCtx<'_>) {
+        let goal = self.goal.trim();
+        if goal.is_empty() {
+            warn(ctx, "Add a goal", "An automation needs a goal to pursue.");
+            return;
+        }
+        let command = self.command.trim();
+        let mut body = json!({
+            "goal": goal,
+            "condition": if command.is_empty() { goal } else { command },
+            "maxIters": iterations(&self.max),
+            "cadence": self.schedule.cadence(),
+        });
+        if !command.is_empty() {
+            body["command"] = command.into();
+        }
+        let call = EngineCall::post("/api/automations", body.to_string());
+        self.ask.data(ctx, call, |f, d, ctx| {
+            match d {
+                Ok(_) => ctx.toast(
+                    ToastOpts::new(
+                        "Automation saved",
+                        "It's disabled until you enable it below.",
+                    )
+                    .timeout(2600.0),
+                ),
+                Err(why) => warn(ctx, "Could not save", why),
+            }
+            f.history.load_automations(&f.ask, ctx);
+        });
+    }
+}
+
+/// The skills a loop may run with: the Agent build's built-ins, minus the planning ones.
+fn skill_list() -> impl Iterator<Item = &'static BundledSkill> {
+    installed_skills(Flavor::Agent).filter(|s| !SKILL_DENY.contains(&s.command))
+}
+
+/// `prettyLevel`.
+fn pretty_level(name: &str) -> String {
+    let v = name.to_lowercase();
+    if v == "xhigh" {
+        return "X-High".into();
+    }
+    let mut c = v.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// `personaTitle`: the first few words of the description, without its boilerplate start.
+fn persona_title(desc: &str, id: &str) -> String {
+    const STARTS: [&str; 10] = [
+        "use this persona when exploring ",
+        "use this persona when ",
+        "use this persona to ",
+        "use this persona for ",
+        "use this persona if ",
+        "this persona acts as ",
+        "this persona is an ",
+        "this persona is a ",
+        "this is an ",
+        "this is a ",
+    ];
+    let d = desc.trim();
+    let d = STARTS
+        .iter()
+        .find(|p| d.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)))
+        .map_or(d, |p| &d[p.len()..]);
+    let first = d.split(['.', '\n']).next().unwrap_or_default();
+    let words: Vec<&str> = first.split_whitespace().take(6).collect();
+    let mut t = words.join(" ");
+    if t.is_empty() {
+        return format!("Persona {id}");
+    }
+    if t.chars().count() > 36 {
+        t = t.chars().take(35).collect::<String>().trim_end().to_owned() + "\u{2026}";
+    }
+    let mut c = t.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iteration_and_budget_fields_read_as_the_original() {
+        for (text, n) in [("", 6), ("0", 6), ("-3", 1), ("99", 20), ("4", 4), ("x", 6)] {
+            assert_eq!(iterations(text), n, "{text}");
+        }
+        assert!(budget("-1").abs() < f64::EPSILON);
+        assert!((budget("0.5") - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn persona_titles_and_levels() {
+        assert_eq!(
+            persona_title("This is a careful reviewer. More.", "7"),
+            "Careful reviewer"
+        );
+        assert_eq!(persona_title("  ", "7"), "Persona 7");
+        assert_eq!(pretty_level("xhigh"), "X-High");
+        assert_eq!(pretty_level("low"), "Low");
+    }
+}

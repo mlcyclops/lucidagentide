@@ -1,0 +1,262 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! A goal loop inside its turn of the thread (`runGoalLoop` in app.ts): the memory file, one box
+//! per iteration with the agent's text, its tool lines and the checker's verdict, the closing
+//! banner and the After-Action Report.
+
+use egui::{Id, Ui};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::markdown::{self, Doc, prose::Ends};
+use lucid_ui_kit::paint::{alpha, paint_icon};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, ROW, TypeStyle};
+
+use super::super::answer::phase_icon;
+use super::super::events::ChatEvent;
+use super::super::hud::phase_for_tool;
+use super::super::transcript::prose;
+use super::super::views::common::block_row;
+
+/// Markdown that is parsed again only after it grew.
+#[derive(Debug, Default)]
+struct Markdown {
+    text: String,
+    doc: Option<Doc>,
+}
+
+impl Markdown {
+    fn of(text: String) -> Self {
+        Self { text, doc: None }
+    }
+
+    fn push(&mut self, more: &str) {
+        self.text.push_str(more);
+        self.doc = None;
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        if !self.text.is_empty() {
+            prose(
+                ui,
+                self.doc.get_or_insert_with(|| markdown::parse(&self.text)),
+                Ends::Trim,
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Line {
+    /// Icon and text of a tool call or delegation.
+    Act(&'static str, String),
+    Blocked(String, String),
+    Verdict(bool, String),
+}
+
+#[derive(Debug)]
+struct Iteration {
+    head: String,
+    text: Markdown,
+    lines: Vec<Line>,
+}
+
+/// How the loop closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Outcome {
+    /// The checker said the goal is met.
+    Met(String),
+    /// It stopped, or its end is not known.
+    Stopped(String),
+}
+
+#[derive(Debug)]
+struct Report {
+    head: String,
+    body: Markdown,
+}
+
+/// What one goal loop has shown so far.
+#[derive(Debug, Default)]
+pub(in crate::areas::chat) struct RunView {
+    memory: String,
+    iterations: Vec<Iteration>,
+    outcome: Option<Outcome>,
+    report: Option<Report>,
+}
+
+fn whole(n: f64) -> String {
+    format!("{n:.0}")
+}
+
+impl RunView {
+    /// The loop said how it ended.
+    pub(super) fn closed(&self) -> bool {
+        self.outcome.is_some()
+    }
+
+    /// Closes a loop that did not say how it ended.
+    pub(super) fn stop(&mut self, why: String) {
+        self.outcome.get_or_insert(Outcome::Stopped(why));
+    }
+
+    fn line(&mut self, line: Line) {
+        if let Some(i) = self.iterations.last_mut() {
+            i.lines.push(line);
+        }
+    }
+
+    /// Applies one event of the loop's stream.
+    pub(super) fn apply(&mut self, event: ChatEvent) {
+        match event {
+            ChatEvent::GoalMemory { path } => self.memory = path,
+            ChatEvent::GoalIter { n, max } => self.iterations.push(Iteration {
+                head: format!("Iteration {} of {}", whole(n), whole(max)),
+                text: Markdown::default(),
+                lines: Vec::new(),
+            }),
+            ChatEvent::Token(t) => {
+                if let Some(i) = self.iterations.last_mut() {
+                    i.text.push(&t);
+                }
+            }
+            ChatEvent::Tool { name, detail, .. } => {
+                self.line(Line::Act(phase_icon(&name), phase_for_tool(&name, &detail)))
+            }
+            ChatEvent::Subagent { agent, .. } => {
+                self.line(Line::Act("bolt", format!("Delegated to {agent}")));
+            }
+            ChatEvent::Block { tool, reason, .. } => self.line(Line::Blocked(tool, reason)),
+            ChatEvent::GoalCheck { done, reason, .. } => self.line(Line::Verdict(done, reason)),
+            ChatEvent::GoalDone { iters, reason } => {
+                let s = if (iters - 1.0).abs() < f64::EPSILON {
+                    ""
+                } else {
+                    "s"
+                };
+                self.outcome = Some(Outcome::Met(format!(
+                    "Goal met in {} iteration{s}. {reason}",
+                    whole(iters)
+                )));
+            }
+            ChatEvent::GoalStop { reason } => self.outcome = Some(Outcome::Stopped(reason)),
+            ChatEvent::GoalReport {
+                path,
+                summary,
+                markdown,
+            } => {
+                let mut head = format!("After-Action Report \u{b7} {summary}");
+                if !path.is_empty() {
+                    head.push_str(" \u{b7} ");
+                    head.push_str(&path);
+                }
+                self.report = Some(Report {
+                    head,
+                    body: Markdown::of(markdown),
+                });
+            }
+            ChatEvent::Error(message) => self.stop(message),
+            _ => {}
+        }
+    }
+
+    pub(in crate::areas::chat) fn ui(&mut self, ui: &mut Ui, id: Id) {
+        let l = look(ui.ctx());
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            if !self.memory.is_empty() {
+                icon_line(
+                    ui,
+                    "folder",
+                    &format!("loop memory: {}", self.memory),
+                    CAPTION,
+                    l.txt_4,
+                );
+            }
+            for i in &mut self.iterations {
+                egui::Frame::new()
+                    .fill(l.bg_1)
+                    .stroke(egui::Stroke::new(1.0, l.line_soft))
+                    .corner_radius(11)
+                    .inner_margin(egui::Margin::symmetric(13, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        icon_line(
+                            ui,
+                            "refresh",
+                            &i.head,
+                            LABEL.weight(600.0).mono(),
+                            l.accent_2,
+                        );
+                        i.text.ui(ui);
+                        for line in &i.lines {
+                            line_ui(ui, line);
+                        }
+                    });
+            }
+            match &self.outcome {
+                Some(Outcome::Met(text)) => banner(ui, "check", text, l.green),
+                Some(Outcome::Stopped(text)) => banner(ui, "info", text, l.txt_2),
+                None => {}
+            }
+            if let Some(r) = &mut self.report {
+                egui::CollapsingHeader::new(&r.head)
+                    .id_salt(id.with("aar"))
+                    .default_open(true)
+                    .show(ui, |ui| r.body.ui(ui));
+            }
+        });
+    }
+}
+
+/// An icon and a wrapping text beside it.
+fn icon_line(ui: &mut Ui, icon: &str, text: &str, style: TypeStyle, color: egui::Color32) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (at, _) =
+            ui.allocate_exact_size(egui::vec2(13.0, style.line_px()), egui::Sense::hover());
+        paint_icon(
+            ui.painter(),
+            egui::Rect::from_center_size(at.center(), egui::Vec2::splat(12.0)),
+            icon,
+            color,
+        );
+        ui.vertical(|ui| style.label(ui, text, color));
+    });
+}
+
+fn boxed(ui: &mut Ui, fill: egui::Color32, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(9, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+fn line_ui(ui: &mut Ui, line: &Line) {
+    let l = look(ui.ctx());
+    match line {
+        Line::Act(icon, text) => icon_line(ui, icon, text, LABEL.mono(), l.txt_3),
+        Line::Blocked(tool, why) => block_row(ui, tool, why, why),
+        Line::Verdict(done, reason) => {
+            let (icon, color, word) = if *done {
+                ("check", l.green, "condition met")
+            } else {
+                ("refresh", l.amber, "not yet")
+            };
+            boxed(ui, alpha(color, 0.11), |ui| {
+                let text = format!("checker: {word} \u{b7} {reason}");
+                icon_line(ui, icon, &text, NOTE, color);
+            });
+        }
+    }
+}
+
+fn banner(ui: &mut Ui, icon: &str, text: &str, color: egui::Color32) {
+    boxed(ui, alpha(color, 0.12), |ui| {
+        icon_line(ui, icon, text, ROW.weight(600.0), color);
+    });
+}

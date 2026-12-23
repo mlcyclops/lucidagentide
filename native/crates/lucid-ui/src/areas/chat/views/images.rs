@@ -127,13 +127,15 @@ pub fn save(dir: &Path, d: &Download) -> io::Result<PathBuf> {
     let bytes = parse_image_data_url(&d.data_url)
         .and_then(|p| decode_base64(p.base64))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a valid image"))?;
-    let (stem, ext) = d
-        .file_name
-        .rsplit_once('.')
-        .unwrap_or((&d.file_name, "png"));
+    save_new(dir, &d.file_name, &bytes)
+}
+
+/// Writes `bytes` as `file_name` in `dir`, never over an existing file.
+pub(crate) fn save_new(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let (stem, ext) = file_name.rsplit_once('.').unwrap_or((file_name, "png"));
     for n in 1..1000 {
         let name = if n == 1 {
-            d.file_name.clone()
+            file_name.to_owned()
         } else {
             format!("{stem} ({n}).{ext}")
         };
@@ -144,7 +146,7 @@ pub fn save(dir: &Path, d: &Download) -> io::Result<PathBuf> {
             .open(&path)
         {
             Ok(mut f) => {
-                io::Write::write_all(&mut f, &bytes)?;
+                io::Write::write_all(&mut f, bytes)?;
                 return Ok(path);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -158,7 +160,7 @@ pub fn save(dir: &Path, d: &Download) -> io::Result<PathBuf> {
 }
 
 /// Standard base64 (padding optional); `None` on a byte outside the alphabet.
-fn decode_base64(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
         Some(u32::from(match c {
             b'A'..=b'Z' => c - b'A',

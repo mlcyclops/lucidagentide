@@ -20,7 +20,7 @@ use crate::areas::{AreaCtx, EngineCall};
 
 /// A cadence (`Cadence`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Cadence {
+pub(crate) enum Cadence {
     /// Every N minutes since the last run.
     Interval(u32),
     /// Once a day at `HH:MM`, local time.
@@ -89,7 +89,7 @@ pub(super) fn cadence_label(c: &Cadence) -> String {
 /// The list's own short label (`cadLabel` inside `renderAutomations`).
 // PORT-QUIRK: the Goal panel list does not use `cadenceLabel`; it says "every 2h", "every 24h"
 // and "every 90m" where the engine says "every 2 hours", "every 1 day", "every 90 min".
-pub(super) fn list_label(c: &Cadence) -> String {
+pub(crate) fn list_label(c: &Cadence) -> String {
     match c {
         Cadence::Daily(h) => format!("daily at {h}"),
         Cadence::Interval(m) if m % 60 == 0 => format!("every {}h", m / 60),
@@ -99,19 +99,19 @@ pub(super) fn list_label(c: &Cadence) -> String {
 
 /// One saved automation, as the list draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Automation {
-    id: String,
-    goal: String,
-    cadence: Cadence,
-    enabled: bool,
-    last_result: Option<String>,
+pub(crate) struct Automation {
+    pub(crate) id: String,
+    pub(crate) goal: String,
+    pub(crate) cadence: Cadence,
+    pub(crate) enabled: bool,
+    pub(crate) last_result: Option<String>,
     /// `kind: "agent"`: runs a built agent (P-AGENT.14).
-    agent: bool,
+    pub(crate) agent: bool,
 }
 
 /// `GET /api/automations`: `None` unless `{ ok: true, data: [...] }`. Records without an id, a
 /// goal or a valid cadence are skipped, as `listAutomations` does.
-pub(super) fn parse_list(body: &str) -> Option<Vec<Automation>> {
+pub(crate) fn parse_list(body: &str) -> Option<Vec<Automation>> {
     let v: Json = serde_json::from_str(body).ok()?;
     if v.get("ok").and_then(Json::as_bool) != Some(true) {
         return None;
@@ -148,7 +148,7 @@ const GOAL_H: f32 = 96.0;
 
 /// The schedule picker (`#goalCadKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Sched {
+pub(crate) enum Sched {
     /// "Every...".
     #[default]
     Every,
@@ -158,7 +158,7 @@ pub(super) enum Sched {
 
 /// The interval unit (`#goalCadUnit`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Unit {
+pub(crate) enum Unit {
     /// minutes.
     #[default]
     Minutes,
@@ -168,12 +168,12 @@ pub(super) enum Unit {
 
 /// The schedule step's fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Form {
-    goal: String,
-    sched: Sched,
-    every: String,
-    unit: Unit,
-    hhmm: String,
+pub(crate) struct Form {
+    pub(crate) goal: String,
+    pub(crate) sched: Sched,
+    pub(crate) every: String,
+    pub(crate) unit: Unit,
+    pub(crate) hhmm: String,
 }
 
 impl Default for Form {
@@ -190,7 +190,7 @@ impl Default for Form {
 
 impl Form {
     /// `readCadence` over the form's text (`Number(v) || 60`, at least 1; hours times 60).
-    pub(super) fn cadence(&self) -> Json {
+    pub(crate) fn cadence(&self) -> Json {
         if self.sched == Sched::Daily {
             let h = if self.hhmm.is_empty() {
                 "09:00"

@@ -7,6 +7,7 @@ pub mod answer;
 pub mod approvals;
 pub mod composer;
 pub mod events;
+pub(crate) mod goal;
 mod hero;
 pub mod hud;
 pub mod images;
@@ -1275,7 +1276,9 @@ impl Area for ChatArea {
                 match intent {
                     StopIntent::Stop => {
                         self.stop_holds = true;
-                        self.stop();
+                        if !self.stop_part(ctx) {
+                            self.stop();
+                        }
                     }
                     StopIntent::Send => self.stage_composer(ctx),
                 }

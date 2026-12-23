@@ -52,6 +52,7 @@ mod view_code;
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(super::goal::Part::default()),
         Box::new(send_to_chat::Part::default()),
         Box::new(view_code::Part),
     ]
@@ -62,6 +63,11 @@ pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
 /// what it sets off in the area calls no other hook, with one exception: a thread that started
 /// over is told to every part ([`ChatPart::on_reset`]) once that round of hooks ends.
 pub(super) trait ChatPart: fmt::Debug {
+    /// Stop was pressed. True when the running turn is this part's and it asked for the stop.
+    fn on_stop(&mut self, _chat: &mut ChatArea, _ctx: &AreaCtx<'_>) -> bool {
+        false
+    }
+
     /// A [`ShellEvent`] arrived, after the area handled it.
     fn on_shell_event(&mut self, _chat: &mut ChatArea, _event: &ShellEvent, _ctx: &AreaCtx<'_>) {}
 
@@ -110,6 +116,13 @@ impl ChatArea {
         if std::mem::take(&mut self.reset_pending) {
             self.thread_reset();
         }
+    }
+
+    /// Offers a pressed Stop to the parts; true when one of them took it.
+    pub(super) fn stop_part(&mut self, ctx: &AreaCtx<'_>) -> bool {
+        let mut taken = false;
+        self.each_part(|p, chat| taken = taken || p.on_stop(chat, ctx));
+        taken
     }
 
     /// Tells every part the thread started over ([`ChatPart::on_reset`]). From inside a hook
