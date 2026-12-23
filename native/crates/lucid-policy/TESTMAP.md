@@ -157,7 +157,11 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## egress_policy
 
-28 TS tests, 28 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 6 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the store file and the kept gaps. Differential cases: `diff/cases_egress_policy.ts`.
+33 TS tests, 33 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 5 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the allow-all lock and the store file. Differential cases: `diff/cases_egress_policy.ts`.
+
+## network_cases and network_store
+
+`tests/network_cases.rs` runs every case of `native/fixtures/policy_cases/network.json` (`desktop/network_cases.test.ts`). `tests/network_store.rs` ports the store tests of that file and `desktop/network_store.test.ts`; the `recordEgress` tests are one unit test in `src/egress_policy.rs`.
 
 ## exec_policy
 

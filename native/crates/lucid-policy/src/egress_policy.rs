@@ -1,23 +1,29 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of `desktop/egress_policy.ts` (ADR-0062, ADR-0094, ADR-0106, ADR-0108): whether a URL an agent wants to
-//! reach is auto-allowed or must go to the user. A malformed managed host list, or a store that cannot be read,
-//! prompts.
+//! Port of `desktop/egress_policy.ts` (ADR-0062, ADR-0094, ADR-0106, ADR-0108, ADR-0843): whether a URL an agent
+//! wants to reach is auto-allowed or must go to the user. A target without a host, and a store file or managed list
+//! that cannot be read, prompt.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::fsread::{FileRead, read_bounded};
+use crate::fsread::read_bounded;
 use crate::json::Value;
-use crate::jsutil::{Json, WS_CLASS, js_trim, os_home_dir, utf16_len};
-use crate::lockdown_route::url_scheme_host;
-use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config, truthy};
+use crate::jsutil::{Json, js_trim, os_home_dir, utf16_len};
+use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
+pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
-    EgressPosture, WhitelistContext, WhitelistEntry, WhitelistStore, default_whitelist_path,
-    empty_store, is_ipv4, load_whitelist, match_ip, whitelist_match,
+    EgressPosture, HostEntry, ManagedLists, PartialEgressPosture, StoreFile, WhitelistContext,
+    WhitelistEntry, WhitelistStore, default_whitelist_path, empty_store, entry_allows,
+    entry_covers, ipv4_of, ipv6_groups, is_metadata_host, load_whitelist, managed_host_problem,
+    managed_lists_unreadable, match_ip, parse_host_entry, read_store_file, set_posture,
+    try_save_whitelist, whitelist_match, write_store_file,
 };
 
 /// The answer the user gave the approval dialog.
@@ -96,23 +102,10 @@ pub struct EgressStore {
     pub danger_mode: bool,
     /// Hosts auto-allowed.
     pub allow_hosts: Vec<String>,
-    /// Hosts that always prompt, even in danger mode.
+    /// Hosts that always prompt, subdomains included, even in danger mode.
     pub always_ask_hosts: Vec<String>,
-}
-
-/// Lowercase host of a URL (the per-site key), or a bare or scheme-less host; `None` when nothing names a host.
-pub fn extract_host(url: &str) -> Option<String> {
-    static BARE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!("^(?:[A-Za-z]+://)?([^/:{WS_CLASS}]+)")).expect("constant pattern")
-    });
-    if url.is_empty() {
-        return None;
-    }
-    if let Some((_, host)) = url_scheme_host(url) {
-        let host = host.to_lowercase();
-        return (!host.is_empty()).then_some(host);
-    }
-    BARE.captures(js_trim(url)).map(|c| c[1].to_lowercase())
+    /// The file or the managed lists could not be read: every host prompts (never written to the file).
+    pub unreadable: bool,
 }
 
 /// Whether a browser target is a local file (`file://` or a clearly absolute path) rather than a website.
@@ -135,25 +128,37 @@ pub fn is_local_file_target(target: &str) -> bool {
     }
 }
 
+/// The readable entries of one of the user's own lists; an entry that cannot be read is ignored.
+fn user_list(list: &[String]) -> impl Iterator<Item = HostEntry> + '_ {
+    list.iter().filter_map(|raw| parse_host_entry(raw))
+}
+
+fn always_asks(store: &EgressStore, host: &str) -> bool {
+    user_list(&store.always_ask_hosts).any(|e| entry_covers(&e, host, true))
+}
+
 /// The store's answer for `url`; an ask pin beats danger mode, and a URL without a host prompts.
 pub fn egress_verdict(store: &EgressStore, url: &str) -> EgressVerdict {
     let Some(host) = extract_host(url) else {
         return EgressVerdict::Prompt;
     };
-    if store.always_ask_hosts.contains(&host) {
+    if store.unreadable || always_asks(store, &host) {
         return EgressVerdict::Prompt;
     }
-    if store.allow_hosts.contains(&host) || store.danger_mode {
+    if user_list(&store.allow_hosts).any(|e| entry_allows(&e, &host))
+        || (store.danger_mode && !is_metadata_host(&host))
+    {
         return EgressVerdict::Allow;
     }
     EgressVerdict::Prompt
 }
 
 /// Keeps the first of each value, in order (a JS `Set`).
-fn unique(list: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
+fn unique<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut seen = HashSet::new();
     list.into_iter()
-        .filter(|x| seen.insert(x.clone()))
+        .filter(|x| seen.insert(x.as_str()))
+        .cloned()
         .collect()
 }
 
@@ -161,22 +166,27 @@ fn unique(list: impl IntoIterator<Item = String>) -> Vec<String> {
 pub fn apply_egress_choice(store: &EgressStore, url: &str, choice: EgressChoice) -> EgressStore {
     let mut next = EgressStore {
         danger_mode: store.danger_mode,
-        allow_hosts: unique(store.allow_hosts.iter().cloned()),
-        always_ask_hosts: unique(store.always_ask_hosts.iter().cloned()),
+        allow_hosts: unique(&store.allow_hosts),
+        always_ask_hosts: unique(&store.always_ask_hosts),
+        unreadable: store.unreadable,
     };
     let add = |list: &mut Vec<String>, host: &str| {
         if !list.iter().any(|h| h == host) {
             list.push(host.to_owned());
         }
     };
+    // Drop every spelling of this host from the other list ("Example.com:443" is example.com).
+    let drop = |list: &mut Vec<String>, host: &str| {
+        list.retain(|raw| !parse_host_entry(raw).is_some_and(|e| !e.sub && e.host == host));
+    };
     match (choice, extract_host(url)) {
         (EgressChoice::AllowSite, Some(host)) => {
             add(&mut next.allow_hosts, &host);
-            next.always_ask_hosts.retain(|h| *h != host);
+            drop(&mut next.always_ask_hosts, &host);
         }
         (EgressChoice::AskSite, Some(host)) => {
             add(&mut next.always_ask_hosts, &host);
-            next.allow_hosts.retain(|h| *h != host);
+            drop(&mut next.allow_hosts, &host);
         }
         (EgressChoice::Danger, _) => next.danger_mode = true,
         _ => {}
@@ -184,79 +194,68 @@ pub fn apply_egress_choice(store: &EgressStore, url: &str, choice: EgressChoice)
     next
 }
 
-fn norm(host: &str) -> String {
-    js_trim(host).to_lowercase()
-}
-
-/// The managed host lists, normalized; `None` when either is malformed.
-struct Ceiling {
-    denied: Vec<String>,
-    allowed: Vec<String>,
-}
-
-fn ceiling(managed: &ManagedEgressPolicy) -> Option<Ceiling> {
-    let list = |l: &PolicyList| match l {
-        PolicyList::Unset => Some(Vec::new()),
-        PolicyList::Strings(v) => Some(
-            v.iter()
-                .map(|h| norm(h))
-                .filter(|h| !h.is_empty())
-                .collect(),
-        ),
-        PolicyList::Malformed => None,
+/// The entries of a managed list that are not blank.
+fn listed(list: &PolicyList) -> impl Iterator<Item = &String> {
+    let entries: &[String] = match list {
+        PolicyList::Strings(v) => v,
+        _ => &[],
     };
-    Some(Ceiling {
-        denied: list(&managed.denied_hosts)?,
-        allowed: list(&managed.allowed_hosts)?,
-    })
+    entries.iter().filter(|h| !js_trim(h).is_empty())
 }
 
-/// A copy of the store tightened by the managed ceiling: denied hosts leave the allow list and are pinned to
-/// always ask; a non-empty allow list intersects the user's and, like `disableDangerMode`, ends danger mode.
-/// Malformed lists leave nothing auto-allowed.
+/// A copy of the store tightened by the managed ceiling: a host the managed lists stop leaves the allow list, denied
+/// entries are pinned to always ask, and a non-empty allow list, like `disableDangerMode`, ends danger mode. A
+/// managed list that cannot be read makes every host prompt.
 pub fn clamp_egress(store: &EgressStore, managed: Option<&ManagedEgressPolicy>) -> EgressStore {
     let Some(managed) = managed else {
         return store.clone();
     };
-    let ask = store.always_ask_hosts.iter().map(|h| norm(h));
-    let Some(c) = ceiling(managed) else {
+    let Some(lists) = ManagedLists::read(managed) else {
         return EgressStore {
-            danger_mode: false,
-            allow_hosts: Vec::new(),
-            always_ask_hosts: unique(ask),
+            unreadable: true,
+            ..EgressStore::default()
         };
     };
+    let allow_hosts = store
+        .allow_hosts
+        .iter()
+        .filter(|raw| {
+            parse_host_entry(raw).is_some_and(|e| {
+                let target = e
+                    .cidr
+                    .as_deref()
+                    .map_or(e.host.as_str(), |c| c.split('/').next().unwrap_or(c));
+                lists.problem(target).is_none()
+            })
+        })
+        .cloned()
+        .collect();
     EgressStore {
-        danger_mode: !managed.disable_danger_mode && c.allowed.is_empty() && store.danger_mode,
-        allow_hosts: unique(
+        danger_mode: store.danger_mode
+            && !managed.disable_danger_mode
+            && listed(&managed.allowed_hosts).next().is_none(),
+        allow_hosts,
+        always_ask_hosts: unique(
             store
-                .allow_hosts
+                .always_ask_hosts
                 .iter()
-                .map(|h| norm(h))
-                .filter(|h| c.allowed.is_empty() || c.allowed.contains(h))
-                .filter(|h| !c.denied.contains(h)),
+                .chain(listed(&managed.denied_hosts)),
         ),
-        always_ask_hosts: unique(ask.chain(c.denied.iter().cloned())),
+        unreadable: store.unreadable,
     }
 }
 
-/// The whitelist entry that grants `url`, honoring its scope; a managed-denied host, or one outside a managed allow
-/// list, is never granted.
+/// The whitelist entry that grants `url`, honoring its scope; a host the managed lists stop is never granted.
 pub fn egress_whitelist_entry<'a>(
     store: Option<&'a WhitelistStore>,
     url: &str,
     managed: Option<&ManagedEgressPolicy>,
     ctx: &WhitelistContext,
 ) -> Option<&'a WhitelistEntry> {
-    let entry = whitelist_match(store, url, ctx)?;
-    let host = extract_host(url)?;
-    if let Some(managed) = managed {
-        let c = ceiling(managed)?;
-        if c.denied.contains(&host) || (!c.allowed.is_empty() && !c.allowed.contains(&host)) {
-            return None;
-        }
+    if managed_host_problem(managed, url).is_some() {
+        return None;
     }
-    Some(entry)
+    whitelist_match(store, url, ctx)
 }
 
 /// Whether [`egress_whitelist_entry`] grants `url`.
@@ -282,38 +281,54 @@ const GENERIC_CCTLD: [&str; 12] = [
     "io", "ai", "co", "me", "tv", "cc", "ly", "gg", "fm", "to", "ws", "sh",
 ];
 
-/// Whether the host is loopback, private, link local or an intranet name.
+/// Whether the (normalized) host is loopback, private, link local or an intranet name.
 pub fn is_private_or_lan_host(host: &str) -> bool {
-    if is_ipv4(host) {
+    if ipv4_of(host).is_some() {
         return PRIVATE_CIDRS.iter().any(|c| match_ip(c, host));
     }
     let h = host.to_lowercase();
+    if let Some(groups) = ipv6_groups(&h) {
+        // ::1, fc00::/7 and fe80::/10.
+        return h == "::1"
+            || groups
+                .first()
+                .is_some_and(|g| g & 0xfe00 == 0xfc00 || g & 0xffc0 == 0xfe80);
+    }
     h == "localhost"
-        || [".local", ".lan", ".internal", ".home"]
+        || [".localhost", ".local", ".lan", ".internal", ".home"]
             .iter()
             .any(|s| h.ends_with(s))
+        // A bare single-label name is an intranet name.
         || !h.contains('.')
 }
 
-/// Whether the host ends in a foreign country-code TLD.
+fn is_ip_literal(host: &str) -> bool {
+    host.contains(':') || ipv4_of(host).is_some()
+}
+
+/// Whether the host ends in a foreign country-code TLD or an internationalized one.
 pub fn is_foreign_tld(host: &str) -> bool {
-    if host.is_empty() || is_ipv4(host) {
+    if host.is_empty() || is_ip_literal(host) {
         return false;
     }
     let h = host.to_lowercase();
     let tld = h.rsplit('.').next().unwrap_or_default();
-    utf16_len(tld) == 2 && tld != "us" && !GENERIC_CCTLD.contains(&tld)
+    tld.starts_with("xn--") || (utf16_len(tld) == 2 && tld != "us" && !GENERIC_CCTLD.contains(&tld))
 }
 
-/// Under allow-all: LAN and ordinary domains pass; a public IP literal, a foreign ccTLD or no host prompts.
+/// Under allow-all: LAN and ordinary domains pass; a cloud metadata host, a public IP literal, a foreign TLD or no
+/// host prompts.
 pub fn egress_allow_all_verdict(url: &str) -> EgressVerdict {
     let Some(host) = extract_host(url) else {
         return EgressVerdict::Prompt;
     };
+    if is_metadata_host(&host) {
+        return EgressVerdict::Prompt;
+    }
     if is_private_or_lan_host(&host) {
         return EgressVerdict::Allow;
     }
-    if is_ipv4(&host) || is_foreign_tld(&host) {
+    if is_ip_literal(&host) || is_foreign_tld(&host) {
         return EgressVerdict::Prompt;
     }
     EgressVerdict::Allow
@@ -325,7 +340,7 @@ pub fn egress_allow_all_managed(managed: Option<&ManagedEgressPolicy>) -> bool {
     managed.is_some_and(|m| {
         m.disable_danger_mode
             || matches!(&m.allowed_hosts, PolicyList::Strings(hosts) if !hosts.is_empty())
-            || ceiling(m).is_none()
+            || managed_lists_unreadable(Some(m))
     })
 }
 
@@ -375,8 +390,9 @@ pub struct EgressDecision {
     pub entry: Option<WhitelistEntry>,
 }
 
-/// Decides `url`: (1) a whitelist match allows; (2) else under allow-all the classifier may allow; (3) else the
-/// standing store, clamped by the policy. A malformed managed list prompts.
+/// Decides `url` (`egressDecide`): (0) a target without a host, a store or managed list that cannot be read, or a
+/// host the managed lists stop: prompt; (1) a whitelist match allows; (2) else under allow-all a host on the
+/// always-ask list prompts and the classifier may allow; (3) else the standing store, clamped by the policy.
 pub fn decide_egress(
     url: &str,
     ctx: &WhitelistContext,
@@ -389,8 +405,16 @@ pub fn decide_egress(
         via,
         entry: None,
     };
-    if managed.is_some_and(|m| ceiling(m).is_none()) {
-        return by(EgressVerdict::Prompt, EgressVia::Host);
+    let prompt = by(EgressVerdict::Prompt, EgressVia::Host);
+    let Some(host) = extract_host(url) else {
+        return prompt;
+    };
+    let egress = match managed {
+        Some(_) => Cow::Owned(clamp_egress(store, managed)),
+        None => Cow::Borrowed(store),
+    };
+    if egress.unreadable || whitelist.unreadable || managed_host_problem(managed, &host).is_some() {
+        return prompt;
     }
     if let Some(entry) = egress_whitelist_entry(Some(whitelist), url, managed, ctx) {
         return EgressDecision {
@@ -398,13 +422,15 @@ pub fn decide_egress(
             ..by(EgressVerdict::Allow, EgressVia::Whitelist)
         };
     }
-    if clamp_posture(whitelist.posture, managed).allow_all
-        && egress_allow_all_verdict(url) == EgressVerdict::Allow
-    {
-        return by(EgressVerdict::Allow, EgressVia::AllowAll);
+    if clamp_posture(whitelist.posture, managed).allow_all {
+        if always_asks(&egress, &host) {
+            return prompt;
+        }
+        if egress_allow_all_verdict(url) == EgressVerdict::Allow {
+            return by(EgressVerdict::Allow, EgressVia::AllowAll);
+        }
     }
-    let verdict = egress_verdict(&clamp_egress(store, managed), url);
-    by(verdict, EgressVia::Host)
+    by(egress_verdict(&egress, url), EgressVia::Host)
 }
 
 /// `~/.omp/lucid-egress.json`.
@@ -412,42 +438,49 @@ pub fn default_egress_path() -> Option<PathBuf> {
     Some(os_home_dir()?.join(".omp").join("lucid-egress.json"))
 }
 
-/// Reads the store. A missing, unreadable or mistyped file is the empty store, so everything prompts.
+/// Reads the store. A missing file is the empty store; a file that cannot be read, or whose lists are not lists of
+/// strings, is marked, so every host prompts.
 pub fn load_egress(path: &Path) -> EgressStore {
-    let FileRead::Text { text, .. } = read_bounded(path) else {
-        return EgressStore::default();
+    let unreadable = || EgressStore {
+        unreadable: true,
+        ..EgressStore::default()
     };
-    Value::parse(&text)
-        .ok()
-        .and_then(|v| store_from(&v))
-        .unwrap_or_default()
+    match read_store_file(path, read_bounded) {
+        StoreFile::Missing => EgressStore::default(),
+        StoreFile::Unreadable => unreadable(),
+        StoreFile::Object(v) => store_from(&v).unwrap_or_else(unreadable),
+    }
 }
 
 fn store_from(v: &Value) -> Option<EgressStore> {
-    if !v.is_object() {
-        return None;
-    }
     let list = |key: &str| match PolicyList::from_value(v.get(key)) {
         PolicyList::Unset => Some(Vec::new()),
         PolicyList::Strings(hosts) => Some(hosts),
         PolicyList::Malformed => None,
     };
     Some(EgressStore {
-        danger_mode: truthy(v.get("dangerMode")),
+        danger_mode: v.get("dangerMode") == Some(&Value::Bool(true)),
         allow_hosts: list("allowHosts")?,
         always_ask_hosts: list("alwaysAskHosts")?,
+        unreadable: false,
     })
 }
 
-/// Writes the store by temp file and rename. Best effort: a failed write never breaks a turn.
-pub fn save_egress(path: &Path, store: &EgressStore) {
+fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<()> {
     let list = |v: &[String]| Json::Arr(v.iter().map(|x| Json::Str(x.clone())).collect());
     let json = Json::Obj(vec![
         ("dangerMode", Json::Bool(store.danger_mode)),
         ("allowHosts", list(&store.allow_hosts)),
         ("alwaysAskHosts", list(&store.always_ask_hosts)),
     ]);
-    let _ = lucid_base::atomic_file::write_atomic(path, json.pretty().as_bytes());
+    let unreadable = store.unreadable || load_egress(path).unreadable;
+    write_store_file(path, json.pretty().as_bytes(), unreadable, note)
+}
+
+/// Replaces the store file whole, keeping a copy of one that could not be read. Best effort: a failed write never
+/// breaks a turn.
+pub fn save_egress(path: &Path, store: &EgressStore) {
+    let _ = try_save_egress(path, store, "");
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
@@ -474,12 +507,96 @@ pub fn egress_decision(url: &str, ctx: &WhitelistContext) -> EgressVerdict {
     egress_decision_detailed(url, ctx).verdict
 }
 
+/// The store files that are present but could not be read. While there is one, every host asks.
+pub fn unreadable_network_files() -> Vec<PathBuf> {
+    let whitelist = default_whitelist_path().filter(|p| load_whitelist(p).unreadable);
+    let egress = default_egress_path().filter(|p| load_egress(p).unreadable);
+    whitelist.into_iter().chain(egress).collect()
+}
+
 /// Persists the user's choice (`recordEgress`).
 pub fn record_egress(url: &str, choice: EgressChoice) {
-    if let Some(path) = default_egress_path() {
-        save_egress(
-            &path,
-            &apply_egress_choice(&load_egress(&path), url, choice),
+    if let (Some(egress), Some(whitelist)) = (default_egress_path(), default_whitelist_path()) {
+        record_choice(&egress, &whitelist, url, choice);
+    }
+}
+
+/// [`record_egress`] on the given files. When the egress file cannot be read its always-ask pins are not known:
+/// allow-all is turned off first and "danger" is saved for this one site.
+fn record_choice(egress: &Path, whitelist: &Path, url: &str, choice: EgressChoice) {
+    if matches!(choice, EgressChoice::AllowOnce | EgressChoice::Deny) {
+        return;
+    }
+    let store = load_egress(egress);
+    let mut choice = choice;
+    if store.unreadable {
+        let current = load_whitelist(whitelist);
+        let off = PartialEgressPosture {
+            allow_all: Some(false),
+            allow_web_search: None,
+        };
+        if current.posture.allow_all
+            && try_save_whitelist(whitelist, &set_posture(&current, &off)).is_err()
+        {
+            return;
+        }
+        if choice == EgressChoice::Danger {
+            choice = EgressChoice::AllowSite;
+        }
+    }
+    // Best effort: a failed write never breaks a turn.
+    let _ = try_save_egress(
+        egress,
+        &apply_egress_choice(&store, url, choice),
+        "; every other site asks until Allow all websites is turned on again in Settings",
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_choice_over_an_unreadable_file_is_saved_for_one_site_with_allow_all_off() {
+        let dir = std::env::temp_dir().join(format!("lucid-record-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (egress, whitelist) = (dir.join("egress.json"), dir.join("netwl.json"));
+        let before = r#"{"alwaysAskHosts":["example.org""#;
+        std::fs::write(&egress, before).expect("write");
+
+        for choice in [EgressChoice::AllowOnce, EgressChoice::Deny] {
+            record_choice(&egress, &whitelist, "https://example.com/", choice);
+        }
+        assert_eq!(std::fs::read_to_string(&egress).expect("kept"), before);
+        assert!(!whitelist.exists());
+
+        record_choice(
+            &egress,
+            &whitelist,
+            "https://example.com/",
+            EgressChoice::Danger,
         );
+        let saved = load_egress(&egress);
+        assert!(!saved.danger_mode && !saved.unreadable);
+        assert_eq!(saved.allow_hosts, ["example.com"]);
+        assert!(!load_whitelist(&whitelist).posture.allow_all);
+        let copies: Vec<String> = std::fs::read_dir(&dir)
+            .expect("list")
+            .filter_map(|e| {
+                let path = e.expect("entry").path();
+                (path.extension()? == "bad").then(|| std::fs::read_to_string(&path).expect("copy"))
+            })
+            .collect();
+        assert_eq!(copies, [before]);
+
+        // A readable file takes "danger" as chosen.
+        record_choice(
+            &egress,
+            &whitelist,
+            "https://example.com/",
+            EgressChoice::Danger,
+        );
+        assert!(load_egress(&egress).danger_mode);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

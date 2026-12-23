@@ -132,12 +132,20 @@ fn whitelist_file_is_0600_even_over_a_loose_existing_file() {
 }
 
 #[test]
-fn whitelist_unreadable_inputs_load_as_the_empty_store() {
+fn whitelist_unreadable_inputs_are_marked_and_a_missing_file_is_the_default() {
     let t = Tmp::new("wlbad");
     let empty = empty_store();
+    let closed = WhitelistStore {
+        posture: EgressPosture {
+            allow_all: false,
+            allow_web_search: false,
+        },
+        unreadable: true,
+        ..empty_store()
+    };
     // missing file, a directory, BOM (JSON.parse rejects it), garbage, empty file, invalid UTF-8
     assert_eq!(load_whitelist(&t.0.join("nope.json")), empty);
-    assert_eq!(load_whitelist(&t.0), empty);
+    assert_eq!(load_whitelist(&t.0), closed);
     for (i, bytes) in [
         b"\xEF\xBB\xBF{\"entries\":[{\"id\":\"a\",\"pattern\":\"x.com\"}]}".to_vec(),
         b"{".to_vec(),
@@ -150,7 +158,7 @@ fn whitelist_unreadable_inputs_load_as_the_empty_store() {
     {
         let p = t.0.join(format!("b{i}.json"));
         fs::write(&p, bytes).unwrap();
-        assert_eq!(load_whitelist(&p), empty, "case {i}");
+        assert_eq!(load_whitelist(&p), closed, "case {i}");
     }
     // the same JSON without the BOM loads
     let p = t.0.join("ok.json");

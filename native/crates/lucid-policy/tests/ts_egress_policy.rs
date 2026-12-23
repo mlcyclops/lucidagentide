@@ -7,7 +7,7 @@ use lucid_policy::egress_policy::*;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::{
     EgressPosture, EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry,
-    WhitelistStore, empty_store, load_whitelist, upsert_entry,
+    WhitelistStore, empty_store, upsert_entry,
 };
 
 use EgressVerdict::{Allow, Prompt};
@@ -467,50 +467,82 @@ fn char_egress_policy_allow_all_is_managed_by_a_disable_or_an_allow_list() {
     assert!(egress_allow_all_managed(Some(&denies_danger())));
 }
 
-/// Kept as in the original.
-#[test]
-fn char_egress_policy_kept_as_in_the_original() {
-    let wl = whitelist("unused.test", TrustScope::Always, OPEN);
-    let none = EgressStore::default();
-    let deny = denying(&["bank.example"]);
-    let pinned = EgressStore {
-        always_ask_hosts: hosts(&["pinned.example"]),
+// ---- host lists apply in every posture ---------------------------------------------------------
+
+fn open_with(patterns: &[&str]) -> WhitelistStore {
+    let mut s = empty_store();
+    for pattern in patterns {
+        let entry = WhitelistEntry::new(
+            &format!("e-{pattern}"),
+            EntryKind::Domain,
+            pattern,
+            NetZone::External,
+            TrustScope::Always,
+        );
+        s = upsert_entry(&s, &entry);
+    }
+    s
+}
+
+fn pinned(list: &[&str]) -> EgressStore {
+    EgressStore {
+        always_ask_hosts: hosts(list),
         ..EgressStore::default()
-    };
-    // Allow-all never consults the managed deny list or the user's ask pins.
-    let via_all = (Allow, EgressVia::AllowAll);
-    assert_eq!(
-        decide("https://bank.example", Some(&deny), &wl, &none),
-        via_all
-    );
-    assert_eq!(
-        decide("https://pinned.example", None, &wl, &pinned),
-        via_all
-    );
-    // A public IPv6 literal has no dot, so it counts as an intranet name; a trailing dot hides a ccTLD.
-    assert_eq!(all_url("http://[2606:4700::1111]/"), Allow);
-    assert_eq!(all_url("https://evil.ru./"), Allow);
-    // The rest of items 3 and 4.
-    let closed = whitelist("unused.test", TrustScope::Always, CLOSED);
-    let via_store = (Allow, EgressVia::Host);
-    assert_eq!(
-        decide("https://bank.example./", Some(&deny), &closed, &danger()),
-        via_store
-    );
-    let open_store = EgressStore {
-        danger_mode: true,
-        ..pinned
-    };
-    assert_eq!(
-        decide("https://pinned.example./", None, &closed, &open_store),
-        via_store
-    );
-    let dir = std::env::temp_dir().join(format!("lucid-egress-wl-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join("lucid-netwl.json");
-    std::fs::write(&path, r#"{"posture":{"allowAll":false"#).expect("write");
-    assert!(load_whitelist(&path).posture.allow_all);
-    std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}
+
+#[test]
+fn ts_egress_policy_g1_a_managed_denied_host_prompts_in_allow_all_posture() {
+    let none = EgressStore::default();
+    let url = "https://github.com/x";
+    for denied in ["github.com", "  GitHub.COM ", "\tGITHUB.com"] {
+        let d = decide(url, Some(&denying(&[denied])), &open_with(&[]), &none);
+        assert_eq!(d.0, Prompt, "{denied:?}");
+    }
+    let deny = denying(&["github.com"]);
+    let listed = open_with(&["github.com"]);
+    assert_eq!(decide(url, Some(&deny), &listed, &none).0, Prompt);
+}
+
+#[test]
+fn ts_egress_policy_g2_a_host_on_the_always_ask_list_prompts_in_allow_all_posture() {
+    let store = pinned(&["github.com"]);
+    let d = decide("https://github.com/x", None, &open_with(&[]), &store);
+    assert_eq!(d.0, Prompt);
+}
+
+#[test]
+fn ts_egress_policy_g3_a_host_on_neither_list_still_allows_via_allow_all() {
+    let deny = denying(&["example.org"]);
+    let store = pinned(&["example.com"]);
+    let d = decide("https://github.com/x", Some(&deny), &open_with(&[]), &store);
+    assert_eq!(d, (Allow, EgressVia::AllowAll));
+}
+
+#[test]
+fn ts_egress_policy_g4_a_whitelist_entry_still_allows_and_is_returned() {
+    let wl = open_with(&["github.com"]);
+    let deny = denying(&["example.org"]);
+    let ctx = WhitelistContext::default();
+    for store in [EgressStore::default(), pinned(&["github.com"])] {
+        let d = decide_egress("https://github.com/x", &ctx, Some(&deny), &wl, &store);
+        assert_eq!((d.verdict, d.via), (Allow, EgressVia::Whitelist));
+        assert_eq!(d.entry.map(|e| e.id).as_deref(), Some("e-github.com"));
+    }
+}
+
+#[test]
+fn ts_egress_policy_g5_a_private_or_lan_host_that_is_managed_denied_prompts() {
+    for (url, host) in [
+        ("http://10.1.2.3/", "10.1.2.3"),
+        ("http://localhost:3000", "localhost"),
+        ("http://printer.local", "printer.local"),
+        ("http://192.168.0.5:8080", "192.168.0.5"),
+    ] {
+        let deny = denying(&[host]);
+        let d = decide(url, Some(&deny), &open_with(&[]), &EgressStore::default());
+        assert_eq!(d.0, Prompt, "{url}");
+    }
 }
 
 #[test]
@@ -537,9 +569,13 @@ fn char_egress_policy_the_store_file_round_trips_and_an_unusable_one_prompts() {
         r#"{"dangerMode":true,"allowHosts":["a.com",7]}"#,
     ] {
         std::fs::write(&path, bad).expect("write");
-        assert_eq!(load_egress(&path), EgressStore::default(), "{bad}");
+        let unreadable = EgressStore {
+            unreadable: true,
+            ..EgressStore::default()
+        };
+        assert_eq!(load_egress(&path), unreadable, "{bad}");
     }
     std::fs::write(&path, r#"{"dangerMode":"yes"}"#).expect("write");
-    assert!(load_egress(&path).danger_mode, "truthiness, as the TS");
+    assert!(!load_egress(&path).danger_mode, "only `true` turns it on");
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
