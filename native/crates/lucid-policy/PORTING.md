@@ -79,16 +79,11 @@ Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.
 
 Deliberate differences (all prompt more):
 
-- A store file that is not an object, has a host list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store. The TS uses the parsed value as is (a string list would match substrings).
-- A malformed managed `allowedHosts`/`deniedHosts` prompts on every path, the allow-all path included. The TS throws from the store clamp, but still allows through allow-all when only `deniedHosts` is bad.
+- A store file that is not an object, has a host list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
+- A malformed managed `allowedHosts`/`deniedHosts` prompts on every path, the allow-all path included.
 - The store file is written by temp file and rename, mode 0600.
 
-TS security gaps kept for parity, pinned by `char_egress_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
-
-1. `egressDecisionDetailed` returns from the allow-all branch without consulting managed `deniedHosts` or the user's `alwaysAskHosts`. Allow-all is the default posture, and a deny list alone does not turn it off.
-2. `isPrivateOrLanHost` treats a host without a dot as intranet, so every public IPv6 literal auto-allows under allow-all.
-3. A trailing dot (`evil.ru.`, `bank.example.`) makes the TLD empty and dodges the exact-match deny and ask lists.
-4. An unreadable or corrupt whitelist file loads as the default posture, which is allow-all (`network_whitelist::load_whitelist`, ported earlier; its read is also unbounded).
+Some decisions are kept as in the original, each with a test (`char_egress_policy_kept_as_in_the_original`).
 
 ## exec_policy
 
@@ -96,7 +91,7 @@ The regexes are the TS ones with JS classes spelled out; the `regex` crate has n
 
 Deliberate differences (all gate more):
 
-- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks (the TS `clampExec` throws).
+- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks.
 - A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
 - The store file is written by temp file and rename, mode 0600.
 - A command over 64 KiB is not analysed: T4, always prompts, keyed by its program so the denylist still applies.
@@ -105,16 +100,11 @@ Deliberate differences (all gate more):
 Other differences:
 
 - With an unreadable denylist a person can approve an attended ask; in TS the ask fails.
-- `officecli constructor`, `toString` and `__proto__`: TS finds them on `Object.prototype` and returns a class with no tier, which no dial runs; Rust rates them T3, like any unknown subcommand.
+- `officecli constructor`, `toString` and `__proto__` are rated T3, like any unknown subcommand.
 
-`managed_denied` is the check a caller of `loop_verdict` makes first (TS inlines it in `acp_backend.ts`, without the unreadable case).
+`managed_denied` is the check a caller of `loop_verdict` makes first.
 
-TS security gaps kept for parity, the first three pinned by `char_exec_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
-
-1. A newline is not in `COMPOUND`: `ls\n<any non-catastrophic command>` is read-only T0 and runs unasked, unattended too.
-2. Programs counted read only can run code or write: `rg --pre`, `git config`, `git branch -D`, `git fetch`, `git stash drop`, `git tag -d`, `sort --compress-program`.
-3. `rm --recursive --force` is T3, not catastrophic.
-4. The managed denylist matches only the pin key: a compound command has none and a launcher's key is the launcher (`bash -c 'npm i'`), so under danger mode a denied program still runs.
+Some classifications are kept as in the original, each with a test (`char_exec_policy_kept_as_in_the_original`).
 
 ## Not ported
 

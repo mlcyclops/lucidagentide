@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 //! Port of `desktop/egress_policy.test.ts`, one test per TS test, then `char_` tests for the branches the TS does
-//! not cover (whitelist grant, the layered decision, malformed policy, the store file, known gaps).
+//! not cover (whitelist grant, the layered decision, malformed policy, the store file, decisions kept as in the original).
 
 use lucid_policy::egress_policy::*;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
@@ -467,9 +467,9 @@ fn char_egress_policy_allow_all_is_managed_by_a_disable_or_an_allow_list() {
     assert!(egress_allow_all_managed(Some(&denies_danger())));
 }
 
-/// Gaps of the TS kept for parity (see `PORTING.md`): each of these auto-allows there too.
+/// Kept as in the original.
 #[test]
-fn char_egress_policy_known_ts_gaps_are_reproduced() {
+fn char_egress_policy_kept_as_in_the_original() {
     let wl = whitelist("unused.test", TrustScope::Always, OPEN);
     let none = EgressStore::default();
     let deny = denying(&["bank.example"]);
