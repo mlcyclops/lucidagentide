@@ -116,3 +116,13 @@ Line numbers point at the key constant unless a get/set line is given.
 | `lucid.worlds.receipts.v1` (legacy), `lucid.worlds.options.v1` | viz_worlds.ts:40-41 |
 | SWR caches `lucid.sessions`, `lucid.transcripts`, `lucid.skills`, `lucid.shareDock.snapshot`, `lucid.workspace` | swr_cache.ts:33, 40, 71, 76, 87 |
 | Arcade games (`chimneyrush_meta`, `silentFathom.best`, `silentFathom.muted`, `dgh.t`, per-game keys) | desktop/renderer/games/*.html |
+
+## New agent form: Find repos
+
+- Stricter than the original: a token belongs to the host it was typed for. A changed host, an
+  ssh remote or a picked repo drops it (`tests/fleet_spawn.rs`
+  `spawn_token_belongs_to_the_host_it_was_typed_for`, `tests/fleet_repo_picker.rs`
+  `a_local_pick_drops_the_typed_token`).
+- A GitHub pick reads `/api/workspace` again, so it clones into the folder Main has now.
+- A form reopened while its spawn is on the way keeps the old one until that spawn has answered.
+- Row icons, the arrow glyph and the refresh icon are not ported; the inventory rows are `partial`.
