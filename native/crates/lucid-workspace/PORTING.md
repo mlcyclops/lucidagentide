@@ -203,7 +203,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - `acquire` blocks the calling thread (the TS returns a promise). Callers run it off the UI thread.
 - `normalize_checkout_path` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the function there.
 - Stricter than the original: a caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
-- Kept: a file is known by its path as written, so one reached through a link is another file.
+- Kept as in the original: a file is known by its path as written.
 - Differences, all from real threads where the TS has one:
   - `on_wait` and the running probe are called outside the lock, so either may call back into the claims.
   - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
@@ -230,7 +230,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
 - **Whoever implements `FolderHost`**: `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither. The TS writes one after the other and puts the settings back when the second write fails.
 - The module doc of `agent_folder` lists every step, what is on disk after it and what the next start does there. `steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at` stops a change before and after each call it makes, then also stops the recovery.
-- The journal has two fields and one phase the TS does not know: `id`, and `landing`. The TS reads a journal in `landing` as none.
+- The journal has a field (`id`) and a phase (`landing`) the TS does not know. The TS reads a journal in `landing` as none.
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 

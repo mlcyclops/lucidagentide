@@ -11,7 +11,7 @@
 //! Stricter than the original: nothing is fetched into the user's repository, and nothing in it is
 //! written. The remote's URL is read from it once; LUCID fetches that URL into a bare repository of
 //! its own (`OwnRepo`), with its own settings and no hooks, and reads the remote's branches there. It
-//! lives in a private folder under [`ReportHost::fetch_dir`] for as long as one repo of one report is
+//! lives in a private folder under `ReportHost::fetch_dir` for as long as one repo of one report is
 //! read, and is then removed; one that a killed engine left is removed by a later report. A fetch takes
 //! commits only where the server can leave out the files, at most as many per branch as a report reads,
 //! and is bounded in time and size.

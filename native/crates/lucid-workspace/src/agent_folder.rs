@@ -13,7 +13,7 @@
 //!
 //! # Steps
 //!
-//! The journal names the step under way; [`recover_folder_change`] reads it at the next start. LUCID's
+//! The journal names the step under way; `recover_folder_change` reads it at the next start. LUCID's
 //! state is one update of the host, all or nothing. `stage` is `<new>.lucid-copying`: a private folder
 //! with LUCID's marker (the change's id, also in the journal) and the copy in it.
 //!
