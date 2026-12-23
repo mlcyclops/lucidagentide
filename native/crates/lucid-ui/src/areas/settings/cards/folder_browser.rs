@@ -103,8 +103,8 @@ fn folder_row(ui: &mut Ui, kind: Folder, name: &str) -> Response {
     if repo {
         let area = rect.with_min_x(left).with_max_x(right);
         let layout = Layout::right_to_left(Align::Center);
-        let mut side = ui.new_child(UiBuilder::new().max_rect(area).layout(layout));
-        right = badge(&mut side, "git", Tone::Green).rect.left() - 9.0;
+        let mut trail = ui.new_child(UiBuilder::new().max_rect(area).layout(layout));
+        right = badge(&mut trail, "git", Tone::Green).rect.left() - 9.0;
     }
     let ink = if lit { l.txt } else { l.txt_2 };
     let g = ROW_LARGE.one_line(ui.ctx(), name, ink, (right - left).max(10.0));

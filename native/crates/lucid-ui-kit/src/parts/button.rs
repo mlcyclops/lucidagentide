@@ -70,6 +70,7 @@ pub struct Button<'a> {
     width: Option<f32>,
     pad_x: Option<f32>,
     ring: bool,
+    glyph: Option<egui::Vec2>,
 }
 
 impl<'a> Button<'a> {
@@ -84,6 +85,7 @@ impl<'a> Button<'a> {
             width: None,
             pad_x: None,
             ring: false,
+            glyph: None,
         }
     }
 
@@ -153,10 +155,40 @@ impl<'a> Button<'a> {
     }
 }
 
+impl Button<'_> {
+    /// The button as its icon alone (`.acct-ico`), `pad` around it. The label is its name.
+    pub fn glyph(mut self, pad: egui::Vec2) -> Self {
+        self.glyph = Some(pad);
+        self
+    }
+
+    fn glyph_ui(&self, ui: &mut Ui, part: &Part, pad: egui::Vec2) -> Response {
+        let size = egui::Vec2::splat(self.icon_size + 2.0 * part.rest.border.width) + 2.0 * pad;
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
+        if ui.is_rect_visible(rect) {
+            let painted = paint_part(ui, rect, &resp, part, Chosen::No);
+            let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(self.icon_size));
+            if let Some(name) = self.icon {
+                paint_icon(&painted.painter, at, name, painted.text);
+            }
+        }
+        let tip = if self.tip.is_empty() {
+            self.label
+        } else {
+            self.tip
+        };
+        tooltip(resp.on_hover_cursor(egui::CursorIcon::PointingHand), tip)
+    }
+}
+
 impl Widget for Button<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let l = look(ui.ctx());
         let part = self.kind.part(l);
+        if let Some(pad) = self.glyph {
+            return self.glyph_ui(ui, part, pad);
+        }
         // `.btn-link` inherits the font of the text around it: the 13px row.
         let text = if self.kind == ButtonKind::Link {
             &ROW

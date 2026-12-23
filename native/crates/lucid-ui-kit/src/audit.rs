@@ -539,6 +539,7 @@ mod tests {
                             }),
                         },
                     },
+                    tight: None,
                     parent: b["parent"]
                         .as_str()
                         .map(|p| names.iter().position(|n| *n == p).unwrap()),

@@ -11,12 +11,10 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Color32, Key, RichText, ScrollArea, Ui};
+use egui::{Color32, Key, RichText, ScrollArea, Ui, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Chip, Span, check, note_rich, select, skeleton};
-use lucid_ui_kit::parts::{
-    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone as KitTone, tag,
-};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone as KitTone, tag};
 use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
@@ -33,7 +31,7 @@ use super::local_presets::{
 };
 use crate::areas::settings::form::{
     ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height, note_lead,
-    pick, plain_row, rule, saved_row, split_row, trail_width,
+    pick, plain_row, rule, saved_row, select_width, split_row, trail_width,
 };
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
@@ -1109,14 +1107,21 @@ impl LocalScreen {
         } else {
             KitTone::Green
         };
+        // The box and the buttons stand in the middle of all the lines (`.lp-row`).
+        let height = if pr.external {
+            name_lines_height(1).max(27.0)
+        } else {
+            name_lines_height(1) + ENCLAVE_H
+        };
         saved_row(ui, |ui| {
             let mut flipped = None;
+            let mut enclave = None;
             split_row(
                 ui,
-                name_lines_height(1).max(27.0),
+                height,
                 |ui| {
-                    let gone = IconButton::new("close", "Remove this provider");
-                    let gone = gone.kind(IconButtonKind::Boxed).glyph_size(12.0);
+                    let gone = Button::new("Remove this provider").icon("close");
+                    let gone = gone.kind(ButtonKind::Danger).glyph(vec2(8.0, 4.0));
                     if ui.add(gone).clicked() {
                         *act = Some(Action::Remove(pr.id.clone()));
                     }
@@ -1140,22 +1145,36 @@ impl LocalScreen {
                     if tooltip(r, "Enable / disable").changed() {
                         flipped = Some(on);
                     }
-                    let sub = provider_subline(pr);
-                    name_lines(ui, &pr.name, (label, tone, label), &[&sub]);
+                    ui.add_space(LP_BOX_GAP);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space((ui.available_height() - height).max(0.0) / 2.0);
+                        let line = vec2(ui.available_width(), name_lines_height(1));
+                        ui.allocate_ui_with_layout(
+                            line,
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let sub = provider_subline(pr);
+                                name_lines(ui, &pr.name, (label, tone, label), &[&sub]);
+                            },
+                        );
+                        if pr.external {
+                            return;
+                        }
+                        ui.add_space(ENCLAVE_H - 18.0);
+                        let mut on = pr.enclave == Some(true);
+                        let r = check(ui, &mut on, ENCLAVE_LABEL, ENCLAVE_LABEL);
+                        if tooltip(r, &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}")).changed() {
+                            enclave = Some(on);
+                        }
+                    });
                 },
             );
             if let Some(on) = flipped {
                 *act = Some(Action::Enable(pr.id.clone(), on));
             }
-            if !pr.external {
-                let mut on = pr.enclave == Some(true);
-                ui.horizontal(|ui| {
-                    ui.add_space(24.0);
-                    let r = check(ui, &mut on, ENCLAVE_LABEL, ENCLAVE_LABEL);
-                    if tooltip(r, &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}")).changed() {
-                        *act = Some(Action::Enclave(pr.id.clone(), on));
-                    }
-                });
+            if let Some(on) = enclave {
+                *act = Some(Action::Enclave(pr.id.clone(), on));
             }
             if authed && self.rekey.as_deref() == Some(pr.id.as_str()) {
                 rule(ui);
@@ -1281,7 +1300,8 @@ impl LocalScreen {
             );
             ui.horizontal(|ui| {
                 let auths = AuthKind::FORM.map(|k| (k.as_str(), k.label()));
-                let auth_w = (full * 0.4).min(190.0);
+                // `.lp-auth-sel`: as wide as its longest choice, at most 52%.
+                let auth_w = select_width(ui, AuthKind::FORM.map(AuthKind::label)).min(full * 0.52);
                 let now = AuthKind::parse(&f.auth).as_str();
                 if let Some(k) = pick(ui, "Auth", now, auth_w, &auths).1 {
                     k.clone_into(&mut f.auth);
@@ -1316,6 +1336,11 @@ impl LocalScreen {
         }
     }
 }
+
+/// The enclave line under a provider's address, with the space above it.
+const ENCLAVE_H: f32 = 20.0;
+/// The empty text and the padding of the row's `.set-toggle`.
+const LP_BOX_GAP: f32 = 10.0;
 
 /// `.lp-list`: boxes 7px apart.
 fn rows(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {

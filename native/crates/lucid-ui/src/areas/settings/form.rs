@@ -12,7 +12,7 @@ use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{
     Button, ButtonKind, NoteTone, Tone, badge, badge_icon, card, card_dashed, dashed, surface, tag,
 };
-use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, ROW, ROW_LARGE, SMALL, TypeStyle};
+use lucid_ui_kit::type_scale::{CAPTION, INPUT, LABEL, NOTE, ROW, ROW_LARGE, SMALL, TypeStyle};
 
 pub(crate) use super::card::ROW_GAP;
 
@@ -428,6 +428,17 @@ pub(crate) fn pick<'a>(
         n.set_value(shown);
     });
     (out.response, picked)
+}
+
+/// The width a browser gives a select that is not stretched: its longest choice.
+pub(crate) fn select_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    let part = &look(ui.ctx()).input;
+    let text = labels.into_iter().fold(0.0_f32, |w, t| {
+        let g = INPUT.one_line(ui.ctx(), t, egui::Color32::PLACEHOLDER, f32::INFINITY);
+        w.max(g.size().x)
+    });
+    // The arrow and its gap.
+    (text + part.margin().sum().x + 24.0).ceil()
 }
 
 /// `.prov`: a card inside the card, with rows 10px apart.

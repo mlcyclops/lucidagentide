@@ -281,6 +281,10 @@ fn kept(before: &str, asked: &str, now: &str) -> bool {
     !before.is_empty() && now == before && !same
 }
 
+/// The buttons after the path and after the token; the fields share the room that is left.
+const OPEN: &[(&str, &str)] = &[("folder", "Browse"), ("", "Open")];
+const TOKEN: &[(&str, &str)] = &[("shield", "Save"), ("", "Remove")];
+
 impl Card for Workspace {
     /// Replies and the dialog's answer land even while the card is closed, so a switch always
     /// reaches the other areas.
@@ -321,6 +325,7 @@ impl Card for Workspace {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one card, top to bottom")]
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         let saved = self.pat_saved(ctx);
         let busy = self.call.busy() || self.vault_call.busy() || self.dialog.is_some();
@@ -343,8 +348,6 @@ impl Card for Workspace {
             skeleton(ui, "switching\u{2026}");
         }
 
-        const OPEN: &[(&str, &str)] = &[("folder", "Browse"), ("", "Open")];
-        const TOKEN: &[(&str, &str)] = &[("shield", "Save"), ("", "Remove")];
         let rows: &[&[(&str, &str)]] = if saved { &[OPEN, TOKEN] } else { &[OPEN] };
         let w = field_width(ui, trail_width(ui, rows));
         ui.add_enabled_ui(!busy, |ui| {

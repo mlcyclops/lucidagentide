@@ -676,10 +676,12 @@ fn scope_row(ui: &mut Ui, v: &View<'_>, todo: &mut Option<Todo>) -> &'static str
     let (cur_id, _, tone, cur_note) = scope_info(s(v.st, "scope"));
     let confirm = &v.confirm;
     let l = look(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        group_label(ui, "Compartment");
+    let line = vec2(ui.available_width(), 18.0);
+    ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         info_dot(ui, "Data compartments|Keep Work, Personal, and CUI knowledge separate. CUI lives in its OWN encrypted store with its own passphrase (ADR-0014) and auto-locks when not selected. The active compartment scopes what is learned and recalled; Combined is a union view (never CUI).");
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            group_label(ui, "Compartment");
+        });
     });
     surface(ui, &l.scope, &l.scope.rest, |ui| {
         const GAP: f32 = 4.0;
@@ -974,7 +976,9 @@ fn cui_block(
     todo: &mut Option<Todo>,
 ) {
     let (st, confirm) = (v.st, &v.confirm);
+    ui.add_space(3.0);
     dashed_rule(ui);
+    ui.add_space(6.0);
     let configured = b(st, "cuiConfigured");
     if !configured {
         note_icon(

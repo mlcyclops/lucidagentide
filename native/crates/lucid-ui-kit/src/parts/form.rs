@@ -185,7 +185,7 @@ fn note_end<R>(
         ui.painter().galley(rect.min, text, part.rest.text);
         let line = part.text.line_px();
         let at = if end + gap + size.x <= width {
-            let top = rect.bottom() - (line + size.y) / 2.0;
+            let top = rect.bottom() - line.midpoint(size.y);
             pos2(rect.left() + end + gap, top)
         } else {
             let row = vec2(width, size.y.max(line));
@@ -371,10 +371,10 @@ fn toggle_row(ui: &mut Ui, on: Tick, title: &str, desc: &[Span<'_>], line: TickL
     let text_at = pos2(at.right() + line.gap, row.top() + pad_y);
     if !desc.is_empty() {
         // A screen reader reads the description after the switch.
-        let rest: String = desc.iter().map(|s| s.text()).collect();
-        let r = Rect::from_min_size(text_at, text.size());
-        let d = ui.interact(r, resp.id.with("description"), Sense::hover());
-        d.widget_info(|| WidgetInfo::labeled(Role::Label, true, &rest));
+        let spoken: String = desc.iter().map(|s| s.text()).collect();
+        let words = Rect::from_min_size(text_at, text.size());
+        let node = ui.interact(words, resp.id.with("description"), Sense::hover());
+        node.widget_info(|| WidgetInfo::labeled(Role::Label, true, &spoken));
     }
     if ui.is_rect_visible(outer) {
         let hover = resp.hovered() || super::forced(ui.ctx()) == Some(State::Hover);
@@ -707,9 +707,11 @@ impl egui::Widget for Chip<'_> {
             egui::text::TextWrapping::truncate_at_width((room - m.sum().x - icon_w).max(0.0));
         let g = ui.painter().layout_job(job);
         let content = icon_w + g.size().x;
-        let w = self.width.unwrap_or((content + m.sum().x).ceil());
-        let h = part.outer_height(g.size().y.max(self.icon.map_or(0.0, |(_, px)| px)));
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+        let size = vec2(
+            self.width.unwrap_or((content + m.sum().x).ceil()),
+            part.outer_height(g.size().y.max(self.icon.map_or(0.0, |(_, px)| px))),
+        );
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         resp.widget_info(|| {
             let name = if self.rest.is_empty() {
                 self.label.to_owned()
@@ -718,7 +720,10 @@ impl egui::Widget for Chip<'_> {
             };
             let on = ui.is_enabled();
             match self.chosen {
-                Some(c) => WidgetInfo::selected(Role::Button, on, c == super::Chosen::Yes, name),
+                Some(chosen) => {
+                    let chosen = chosen == super::Chosen::Yes;
+                    WidgetInfo::selected(Role::Button, on, chosen, name)
+                }
                 None => WidgetInfo::labeled(Role::Button, on, name),
             }
         });
