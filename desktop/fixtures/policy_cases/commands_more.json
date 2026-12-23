@@ -209,7 +209,7 @@
     {"id":"escape-11","command":"\\ls","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
     {"id":"escape-12","command":"echo a\\\nb","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
     {"id":"escape-13","command":"find . \\( -name a \\) -delete","shell":"posix","risk":"risky","tier":"T3","key":"find","alwaysPrompt":false},
-    {"id":"escape-14","command":"\\! ls","risk":"risky","tier":"T3","key":"!","alwaysPrompt":false},
+    {"id":"escape-14","command":"\\! ls","shell":"posix","risk":"risky","tier":"T3","key":"!","alwaysPrompt":false},
     {"id":"escape-15","command":"ls a\\;b; touch out","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
     {"id":"git-value-01","command":"git config core.hooksPath '--value='","risk":"risky","tier":"T1","key":"git","alwaysPrompt":false},
     {"id":"git-value-02","command":"git config user.name --get-all","risk":"risky","tier":"T1","key":"git","alwaysPrompt":false},
