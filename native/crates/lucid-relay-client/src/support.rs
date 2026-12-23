@@ -4,6 +4,24 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::fanout_host::RelayControlMessage;
+use crate::frames::Frame;
+
+/// A transport's open handler.
+pub type OpenHandler = Box<dyn Fn()>;
+
+/// A transport's inbound frame handler: the frame and the sender's peer id.
+pub type FrameHandler = Box<dyn Fn(Frame, u32)>;
+
+/// A transport's close handler: the reason and whether a retry is coming.
+pub type CloseHandler = Box<dyn Fn(&str, bool)>;
+
+/// A transport's relay control handler.
+pub type ControlHandler = Box<dyn Fn(RelayControlMessage)>;
+
+/// A debug sink.
+pub type LogSink = Box<dyn Fn(&str)>;
+
 /// Epoch milliseconds.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -275,6 +293,55 @@ pub(crate) fn js_number_from_str(s: &str) -> f64 {
         return f64::NAN;
     }
     s.parse().unwrap_or(f64::NAN)
+}
+
+/// A rate limit: `capacity` tokens, refilled at `per_second`.
+pub(crate) struct Bucket {
+    tokens: f64,
+    capacity: f64,
+    per_second: f64,
+    last_ms: i64,
+    refused: bool,
+}
+
+/// What [`Bucket::take`] decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Take {
+    Granted,
+    /// Refused; `first` since the last grant.
+    Refused {
+        first: bool,
+    },
+}
+
+impl Bucket {
+    pub(crate) fn new(capacity: f64, per_second: f64, now_ms: i64) -> Self {
+        Self {
+            tokens: capacity,
+            capacity,
+            per_second,
+            last_ms: now_ms,
+            refused: false,
+        }
+    }
+
+    pub(crate) fn take(&mut self, cost: f64, now_ms: i64) -> Take {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "an elapsed time loses nothing that matters to a rate limit"
+        )]
+        let elapsed = now_ms.saturating_sub(self.last_ms).max(0) as f64;
+        self.last_ms = now_ms;
+        self.tokens = (self.tokens + elapsed / 1000.0 * self.per_second).min(self.capacity);
+        if self.tokens >= cost {
+            self.tokens -= cost;
+            self.refused = false;
+            return Take::Granted;
+        }
+        let first = !std::mem::replace(&mut self.refused, true);
+        Take::Refused { first }
+    }
 }
 
 /// Stands for a secret, body or free text in a hand-written `Debug`: the byte length only.
