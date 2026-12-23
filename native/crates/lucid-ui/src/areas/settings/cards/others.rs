@@ -56,31 +56,52 @@ struct Others {
     acked: Option<bool>,
 }
 
-impl Card for Others {
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(r) = self.set.poll() {
-            let now = r.as_ref().ok().and_then(data).map(|d| b(d, "acknowledged"));
-            match now {
-                Some(true) => ctx.toast(
-                    ToastOpts::new(
-                        "More providers revealed",
-                        "Third-party / non-U.S. providers are now listed. You accepted the data risk.",
-                    )
-                    .timeout(3600.0),
-                ),
-                Some(false) => ctx.toast(
-                    ToastOpts::new(
-                        "Re-locked",
-                        "Third-party providers are hidden again behind the acknowledgment.",
-                    )
-                    .timeout(2600.0),
-                ),
-                None => {}
-            }
-            // `!!(await bridge.setThirdPartyAck(..))?.acknowledged`: no answer reads as locked.
-            self.acked = Some(now.unwrap_or(false));
-            self.typed.clear();
+impl Others {
+    fn land_set(&mut self, ctx: &AreaCtx<'_>) {
+        let Some(r) = self.set.poll() else {
+            return;
+        };
+        let now = r.as_ref().ok().and_then(data).map(|d| b(d, "acknowledged"));
+        match now {
+            Some(true) => ctx.toast(
+                ToastOpts::new(
+                    "More providers revealed",
+                    "Third-party / non-U.S. providers are now listed. You accepted the data risk.",
+                )
+                .timeout(3600.0),
+            ),
+            Some(false) => ctx.toast(
+                ToastOpts::new(
+                    "Re-locked",
+                    "Third-party providers are hidden again behind the acknowledgment.",
+                )
+                .timeout(2600.0),
+            ),
+            None => {}
         }
+        // `!!(await bridge.setThirdPartyAck(..))?.acknowledged`: no answer reads as locked.
+        self.acked = Some(now.unwrap_or(false));
+        self.typed.clear();
+    }
+}
+
+impl Card for Others {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land_set(ctx);
+        self.hub.background(ctx);
+    }
+
+    // Kept while something is under way, so its answer is still reported. The flag is read
+    // again either way: the Provider Hub can change it.
+    fn reopen(&mut self) -> bool {
+        self.ack = Fetch::new(PATH);
+        self.acked = None;
+        self.typed.clear();
+        self.hub.forget_typed();
+        self.set.busy() || self.hub.pending()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         let pal = ctx.palette();
         let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let load = self.ack.poll(ctx).clone();
@@ -116,6 +137,10 @@ impl Card for Others {
             }
         });
         ui.add_space(6.0);
-        self.hub.embed(ui, ctx, HubSectionKey::Open);
+        self.hub.embed(ui, ctx, HubSectionKey::Open, |ui, auth| {
+            if auth.others.is_empty() {
+                one_line_label(ui, "none");
+            }
+        });
     }
 }

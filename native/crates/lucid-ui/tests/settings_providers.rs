@@ -59,11 +59,15 @@ fn providers_lists_majors_with_status_and_custody() {
     h.run();
     for t in [
         "OpenAI \u{b7} ChatGPT",
+        "key \u{2022}\u{2022}9xQz",
+        "OAuth active",
+        "configured",
+        "not set",
         "Keys are encrypted by the OS vault (Linux Secret Service).",
     ] {
         assert!(has(&h, t), "{t}");
     }
-    // The card is the hub's collapsible provider card: its boxes are inside.
+    // Each provider is a collapsible row: its boxes are inside.
     assert!(!has(&h, "OPENAI_API_KEY"), "collapsed by default");
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
@@ -367,8 +371,7 @@ fn every_provider_card_opens_in_settings_with_its_controls() {
         h.ctx
             .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
         h.run();
-        h.get_by_label(name).click();
-        h.run();
+        press(&mut h, name);
         for c in controls {
             assert!(h.query_all_by_label(c).next().is_some(), "{name}: {c}");
         }
@@ -409,4 +412,202 @@ fn evidence_provider_card_open() {
 #[test]
 fn evidence_other_card_open() {
     open_shots("others", "OpenRouter", "SETTINGS-028-openrouter-card");
+}
+
+type H = egui_kittest::Harness<'static, support::St>;
+
+fn close(h: &mut H) {
+    h.state_mut().closed = true;
+    h.run();
+}
+
+fn reopen(h: &mut H) {
+    h.state_mut().closed = false;
+    h.run();
+}
+
+fn titles(h: &H) -> Vec<String> {
+    h.state()
+        .requests
+        .take_toasts()
+        .into_iter()
+        .map(|t| t.title)
+        .collect()
+}
+
+/// `/api/auth` of the full table with the provider signing in as `oauth_id` connected.
+fn connected(oauth_id: &str) -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&fixture("providers/auth-status-full.json")).unwrap_or_default();
+    for list in ["majors", "others"] {
+        for p in v["data"][list].as_array_mut().into_iter().flatten() {
+            if p["oauthId"] == oauth_id {
+                p["oauthActive"] = true.into();
+            }
+        }
+    }
+    v.to_string()
+}
+
+fn card_of(card: &'static str, row: &str, e: FakeEngine) -> H {
+    let mut h = harness(lucid_dark(), WIDE, e, |a| show_card(a, "models", card));
+    h.run();
+    h.get_by_label(row).click();
+    h.run();
+    h
+}
+
+/// A key the engine refuses after Settings was closed is still reported.
+#[test]
+fn a_refused_save_is_reported_after_settings_closed() {
+    use lucid_ui::areas::Method;
+    for (card, row, env) in [
+        ("providers", "Google \u{b7} Gemini", "GEMINI_API_KEY"),
+        ("others", "DeepSeek", "DEEPSEEK_API_KEY"),
+    ] {
+        let e = full()
+            .post("/api/auth/key", r#"{"ok":false,"error":"vault"}"#)
+            .hold(Method::Post, "/api/auth/key");
+        let mut h = card_of(card, row, e);
+        paste(&mut h, env, "sk-test");
+        h.run();
+        h.get_by_label("Save").click();
+        h.run();
+        close(&mut h);
+        h.state().engine.release();
+        h.run();
+        assert_eq!(titles(&h), [format!("{env} not saved")], "{card}");
+    }
+}
+
+/// The reply is not lost when Settings is opened again before it lands.
+#[test]
+fn a_save_pending_across_a_reopen_is_reported() {
+    use lucid_ui::areas::Method;
+    let e = full()
+        .post("/api/auth/key", r#"{"ok":false,"error":"vault"}"#)
+        .hold(Method::Post, "/api/auth/key");
+    let mut h = card_of("providers", "Google \u{b7} Gemini", e);
+    paste(&mut h, "GEMINI_API_KEY", "sk-test");
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    close(&mut h);
+    reopen(&mut h);
+    h.state().engine.release();
+    h.run();
+    assert_eq!(titles(&h), ["GEMINI_API_KEY not saved"]);
+}
+
+/// The sign-in poll runs on, and reports, with Settings closed.
+#[test]
+fn a_login_that_lands_after_settings_closed_is_reported() {
+    for (card, row, oauth) in [
+        ("providers", "OpenAI \u{b7} ChatGPT", "openai-codex"),
+        ("others", "OpenRouter", "openrouter"),
+    ] {
+        let e = full().post("/api/auth/oauth", r#"{"ok":true,"data":{"started":true}}"#);
+        let mut h = card_of(card, row, e);
+        h.get_by_label("Connect via OAuth").click();
+        h.run();
+        close(&mut h);
+        let landed = connected(oauth);
+        h.state_mut().engine = std::mem::take(&mut h.state_mut().engine).get("/api/auth", &landed);
+        titles(&h);
+        for _ in 0..40 {
+            h.step();
+        }
+        let t = titles(&h);
+        assert!(
+            t.iter().any(|t| t == "Connected - models updated"),
+            "{card}: {t:?}"
+        );
+    }
+}
+
+#[test]
+fn sign_out_and_relock_replies_land_after_settings_closed() {
+    use lucid_ui::areas::Method;
+    let e = full()
+        .post("/api/auth/logout-all", r#"{"ok":true,"data":{}}"#)
+        .post("/api/thirdparty-ack", &fixture("providers/ack-locked.json"))
+        .hold(Method::Post, "/api/auth/logout-all")
+        .hold(Method::Post, "/api/thirdparty-ack");
+    let mut h = harness(lucid_dark(), WIDE, e, |a| {
+        show_card(a, "models", "providers");
+        show_card(a, "models", "others");
+    });
+    h.run();
+    press(&mut h, "Re-lock");
+    press(&mut h, "Sign out of all providers");
+    press(&mut h, "Sign out of all");
+    close(&mut h);
+    h.state().engine.release();
+    h.run();
+    let mut t = titles(&h);
+    t.sort();
+    assert_eq!(t, ["Re-locked", "Signed out of all providers"]);
+}
+
+/// The custody note follows the status the hub reloads after a save.
+#[test]
+fn the_custody_note_updates_after_a_save() {
+    let vault = |state: &str| {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&fixture("providers/auth-status-full.json")).unwrap_or_default();
+        v["data"]["vault"] = serde_json::json!({ "state": state, "custody": "libsecret" });
+        v.to_string()
+    };
+    let e = full()
+        .get("/api/auth", &vault("unreadable"))
+        .post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
+    let mut h = card_of("providers", "Google \u{b7} Gemini", e);
+    assert!(has(&h, "could not be decrypted"));
+    h.state_mut().engine = std::mem::take(&mut h.state_mut().engine).get("/api/auth", &vault("ok"));
+    paste(&mut h, "GEMINI_API_KEY", "sk-test");
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    h.run();
+    assert!(!has(&h, "could not be decrypted"));
+    assert!(has(&h, "Linux Secret Service"));
+}
+
+/// Several provider rows stay open, each keeping its own typed values.
+#[test]
+fn several_provider_rows_stay_open() {
+    let mut h = card_of("providers", "Google \u{b7} Gemini", full());
+    paste(&mut h, "GEMINI_API_KEY", "g-key");
+    h.run();
+    press(&mut h, "Anthropic \u{b7} Claude");
+    assert!(h.query_all_by_label("GEMINI_API_KEY").next().is_some());
+    assert!(h.query_all_by_label("ANTHROPIC_API_KEY").next().is_some());
+    assert_eq!(h.query_all_by_label("Save").count(), 2, "one per open card");
+}
+
+/// Types into the card's key field named `env` (the last one: the account row above it has a
+/// field of the same name).
+fn paste(h: &mut H, env: &str, text: &str) {
+    let key = |h: &H| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::PasswordInput, env)
+            .count()
+    };
+    assert!(key(h) > 0, "{env}");
+    h.query_all_by_role_and_label(egui::accesskit::Role::PasswordInput, env)
+        .last()
+        .into_iter()
+        .for_each(|n| n.focus());
+    h.run();
+    h.query_all_by_role_and_label(egui::accesskit::Role::PasswordInput, env)
+        .last()
+        .into_iter()
+        .for_each(|n| n.type_text(text));
+}
+
+/// Scrolls the control named `label` into view, then clicks it.
+fn press(h: &mut H, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    h.get_by_label(label).click();
+    h.run();
 }

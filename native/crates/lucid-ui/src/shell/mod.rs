@@ -304,7 +304,8 @@ impl Shell {
         let covered = nav.main_covered()
             || self.floating.is_some()
             || self.prompt.is_some()
-            || self.mounts.about.is_open();
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
         self.overlay_ui(ui, palette, rect);
