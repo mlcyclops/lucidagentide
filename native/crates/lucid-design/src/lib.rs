@@ -10,6 +10,7 @@ pub mod anim;
 pub mod blend;
 pub mod color;
 pub mod doc;
+pub mod export;
 pub mod geom;
 mod jsnum;
 pub mod limits;

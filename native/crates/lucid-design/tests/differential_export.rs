@@ -1,0 +1,221 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+//! The export modules equal the TypeScript output captured in `fixtures/export.json`
+//! (regenerate with `bun native/crates/lucid-design/diff/gen_export.ts`).
+#![expect(clippy::as_conversions, reason = "test sizes are small")]
+
+#[expect(
+    dead_code,
+    reason = "shared reader; only chunks and inflate are used here"
+)]
+mod export_common;
+
+use std::sync::LazyLock;
+
+use export_common::{chunks, inflate};
+use lucid_design::export::{
+    Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, ResizeRequest, box_blur3,
+    encode_animated_gif, encode_apng, encode_png_tiled, plan_resize, quantize_rgba,
+    resample_lanczos3, unsharp,
+};
+use lucid_design::types::RasterData;
+use serde_json::Value;
+
+static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("fixtures/export.json")).expect("fixture parses")
+});
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    let l = v[key].as_array().expect("fixture list");
+    assert!(!l.is_empty(), "no cases under {key}");
+    l
+}
+
+fn num(v: &Value) -> f64 {
+    v.as_f64().expect("fixture number")
+}
+
+fn size(v: &Value) -> u32 {
+    u32::try_from(v.as_u64().expect("fixture integer")).expect("fixture size")
+}
+
+fn unhex(v: &Value) -> Vec<u8> {
+    let s = v.as_str().expect("fixture hex").as_bytes();
+    s.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| {
+            let pair = std::str::from_utf8(p).expect("ascii");
+            u8::from_str_radix(pair, 16).expect("hex pair")
+        })
+        .collect()
+}
+
+fn raster(v: &Value) -> RasterData {
+    RasterData {
+        width: size(&v["width"]),
+        height: size(&v["height"]),
+        rgba: unhex(&v["rgba"]),
+    }
+}
+
+#[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the fixture floats are f32 values written as JSON numbers"
+)]
+fn resample() {
+    let f = &FIXTURE["resample"];
+    for (i, c) in list(f, "resize").iter().enumerate() {
+        let out = resample_lanczos3(&raster(&c["src"]), size(&c["w"]), size(&c["h"]));
+        assert_eq!(out.expect("resize").rgba, unhex(&c["out"]), "resize {i}");
+    }
+    for (i, c) in list(f, "sharpen").iter().enumerate() {
+        let out = unsharp(&raster(&c["src"]), num(&c["amount"]), num(&c["radius"]));
+        assert_eq!(out.expect("unsharp").rgba, unhex(&c["out"]), "unsharp {i}");
+    }
+    for (i, c) in list(f, "blur").iter().enumerate() {
+        let floats = |key| {
+            list(c, key)
+                .iter()
+                .map(|v| num(v) as f32)
+                .collect::<Vec<_>>()
+        };
+        let mut plane = floats("input");
+        box_blur3(
+            &mut plane,
+            size(&c["w"]) as usize,
+            size(&c["h"]) as usize,
+            num(&c["radius"]),
+        );
+        assert_eq!(plane, floats("out"), "blur {i}");
+    }
+    for c in list(f, "plan") {
+        let req = ResizeRequest {
+            width: c[2].as_f64(),
+            height: c[3].as_f64(),
+            scale: c[4].as_f64(),
+            keep_aspect: c[5].as_bool().expect("flag"),
+        };
+        let got = plan_resize(size(&c[0]), size(&c[1]), req);
+        match c[6].as_str() {
+            Some(error) => assert_eq!(got.map_err(|e| e.to_string()), Err(error.to_owned()), "{c}"),
+            None => assert_eq!(got, Ok((size(&c[6][0]), size(&c[6][1]))), "{c}"),
+        }
+    }
+}
+
+/// Chunk types and data as `cases_png.ts` writes them.
+fn parts(png: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut idat = Vec::new();
+    for c in chunks(png) {
+        if c.kind == "IDAT" {
+            idat.extend(c.data);
+            continue;
+        }
+        if !idat.is_empty() {
+            out.push(("IDAT".to_owned(), inflate(&idat)));
+            idat.clear();
+        }
+        let data = if c.kind == "fdAT" {
+            [&c.data[..4], &inflate(&c.data[4..])].concat()
+        } else {
+            c.data
+        };
+        out.push((c.kind, data));
+    }
+    out
+}
+
+fn expected_parts(v: &Value) -> Vec<(String, Vec<u8>)> {
+    list(v, "parts")
+        .iter()
+        .map(|p| (p[0].as_str().expect("type").to_owned(), unhex(&p[1])))
+        .collect()
+}
+
+#[test]
+fn png_and_apng() {
+    let f = &FIXTURE["png"];
+    for (i, c) in list(f, "png").iter().enumerate() {
+        let src = raster(&c["src"]);
+        let rb = src.width as usize * 4;
+        let png = encode_png_tiled(
+            src.width,
+            src.height,
+            |y0, rows| &src.rgba[y0 as usize * rb..(y0 + rows) as usize * rb],
+            PngOptions {
+                rows_per_strip: Some(size(&c["rowsPerStrip"])),
+                ..PngOptions::default()
+            },
+        );
+        assert_eq!(parts(&png.expect("png")), expected_parts(c), "png {i}");
+    }
+    for (i, c) in list(f, "apng").iter().enumerate() {
+        let frames: Vec<RasterData> = list(c, "frames").iter().map(raster).collect();
+        let delays: Vec<f64> = list(c, "delays").iter().map(num).collect();
+        let png = encode_apng(&frames, Delays::PerFrame(&delays), num(&c["loop"]));
+        assert_eq!(parts(&png.expect("apng")), expected_parts(c), "apng {i}");
+    }
+}
+
+#[test]
+fn gif() {
+    let f = &FIXTURE["gif"];
+    let frames = |name: &Value| -> Vec<RasterData> {
+        list(&f["frames"], name.as_str().expect("set name"))
+            .iter()
+            .map(raster)
+            .collect()
+    };
+    for c in list(f, "encodes") {
+        let delays: Vec<f64> = list(c, "delays").iter().map(num).collect();
+        let dither = match c["dither"].as_str() {
+            Some("none") => GifDither::None,
+            Some("bayer4") => GifDither::Bayer4,
+            _ => GifDither::FloydSteinberg,
+        };
+        let palette = match c["palette"].as_str() {
+            Some("global") => GifPaletteMode::Global,
+            _ => GifPaletteMode::PerFrame,
+        };
+        let options = GifOptions {
+            delays: Delays::PerFrame(&delays),
+            loop_count: 2.0,
+            dither,
+            palette,
+            transparent_below: None,
+        };
+        let gif = encode_animated_gif(&frames(&c["name"]), options).expect("gif");
+        assert!(
+            gif == unhex(&c["gif"]),
+            "{} {dither:?} {palette:?}: bytes differ",
+            c["name"]
+        );
+    }
+    for c in list(f, "quantize") {
+        let set = frames(&c["name"]);
+        let pixels: Vec<&[u8]> = set.iter().map(|r| r.rgba.as_slice()).collect();
+        let max = c["maxColors"].as_u64().expect("max");
+        let q = quantize_rgba(
+            &pixels,
+            usize::try_from(max).expect("small"),
+            num(&c["below"]),
+        )
+        .expect("quantize");
+        let what = format!("{} {max}", c["name"]);
+        assert_eq!(q.palette, unhex(&c["palette"]), "{what}");
+        assert_eq!(
+            u64::try_from(q.colors).expect("small"),
+            c["colors"].as_u64().expect("colors"),
+            "{what}"
+        );
+        assert_eq!(
+            q.transparent_index.map(u64::from),
+            c["transparent"].as_u64(),
+            "{what}"
+        );
+        assert_eq!(Some(q.exact), c["exact"].as_bool(), "{what}");
+    }
+}
