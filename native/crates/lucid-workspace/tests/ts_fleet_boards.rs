@@ -516,3 +516,20 @@ fn char_fleet_boards_an_unchanged_update_does_not_write() {
     ok(BoardsStore::open(dir.path()).update(|s| Ok(prune_boards(s, none))));
     assert!(!dir.exists(BOARDS_FILE));
 }
+
+#[test]
+fn char_fleet_boards_two_stores_on_one_folder_lose_no_update() {
+    let dir = Tmp::new("boards");
+    std::thread::scope(|scope| {
+        for side in ["a", "b"] {
+            let store = BoardsStore::open(dir.path());
+            scope.spawn(move || {
+                for i in 0..10 {
+                    ok(store.update(|s| create_board(s, &format!("{side}{i}"))));
+                }
+            });
+        }
+    });
+    let boards = BoardsStore::open(dir.path()).read().expect("read").boards;
+    assert_eq!(boards.len(), 20);
+}

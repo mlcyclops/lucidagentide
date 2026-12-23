@@ -384,6 +384,19 @@ fn ts_lane_runtime_a_new_build_gets_its_own_copy_cleanup_keeps_the_current_one_a
     assert_eq!(names(&i.data.join("lane-runtime")), [second.key()]);
 }
 
+#[test]
+fn char_lane_runtime_a_copy_without_its_complete_marker_is_made_again() {
+    let i = install();
+    let rt = runtime(&i);
+    let dir = rt.prepare().expect("copied");
+    std::fs::remove_file(dir.join(".complete")).expect("marker");
+    std::fs::remove_file(dir.join("runtimes/bun.exe")).expect("bun");
+    std::fs::write(dir.join("left-over"), "x").expect("write");
+    assert_eq!(runtime(&i).prepare(), Some(dir.clone()));
+    assert!(dir.join("runtimes/bun.exe").exists(), "not copied again");
+    assert!(!dir.join("left-over").exists(), "the old copy was kept");
+}
+
 // ---- characterization ----
 
 #[test]

@@ -162,7 +162,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### repo_fs (desktop/repo_fs.ts)
 
-- 23 of 23 TS tests. `char_` tests: 5.
+- 23 of 23 TS tests. `char_` tests: 6.
 - Added dependency: `libc` on unix, for `O_NONBLOCK` only. std cannot open a FIFO without blocking, and a FIFO at `.git/HEAD` would hang the chip and every fleet poll.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
 - Differences: every file is opened non-blocking, must be a regular file by fstat and at most 64 MiB, else it counts as unreadable (TS reads any size and blocks on a FIFO). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
@@ -171,35 +171,28 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 
-- 13 of 13 TS tests. `char_` tests: 7, two of which stop real children of the test process.
-- **Second port**: `lucid-shell/src/engine/reaper.rs` already ports this module for the native shell. This crate may not depend on the shell crate, so it has its own. The two should become one (in `lucid-base`, or the shell depending on this crate).
-- API: `plan_leftovers`, `strict_descendants`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `taskkill_args`, `stop_processes` over the `ProcessOps` trait (`SystemProcesses` is the real one). The engine record is `lucid_base::run_ledger::EngineRecord`. All calls block.
-- Every TS guard is kept. Added at the OS boundary: `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`; `kill(2)` directly instead of Node's `process.kill`.
-- Differences, all toward "do not claim a stop or a match": a full listing that succeeds but names no process, or output that does not parse, is an error (TS returns an empty table, which reads as "everything stopped"). A lone surrogate in the win32 JSON becomes U+FFFD instead of failing the whole table. Rows whose pid is not an integer in `u32` are dropped. Child output is capped at 16 MiB and 15s, stderr discarded.
-- POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database; the TS reads local time).
-- `Debug` of `ProcRow` redacts the command line.
-- Untested: every `cfg(windows)` path (PowerShell query, `taskkill`, window flags) and macOS `ps`.
+Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTING.md`.
 
 ### fleet_resources (desktop/fleet_resources.ts)
 
 - 13 of 13 TS tests; differential cases for `push_sample` + `lane_admission` and `mem_pct_of`.
 - API: `mem_pct_of`, `pressure_of`, `push_sample(&mut Vec, sample)`, `hot_ms(history, metric)`, `lane_admission(history)`. Snapshots are `lucid_base::system_profile::SystemSnapshot`.
-- Differences: the optional window, line and sustain parameters are not exposed (every TS caller passes the constants). `push_sample` trims the caller's buffer instead of returning a copy. Times are `i64` ms.
+- Differences: the optional window, line and sustain parameters are not exposed (every TS caller passes the constants). `push_sample` trims the caller's buffer instead of returning a copy. Times are `i64` ms. Free memory above the total reads as 0% used, where TS gives a negative percent; both admit the lane.
 
 ### fleet_boards (desktop/fleet_boards.ts)
 
-- 19 of 19 TS tests. `char_` tests: 4. Differential cases: 50 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
-- API: pure `create_board`, `rename_board`, `remove_board`, `move_board`, `add_agents`, `drop_agents`, `set_layout`, `prune_boards` returning `Result<Boards, BoardsError>` (`Display` is the TS refusal text); `parse_agents_body`, `parse_prune_body`, `parse_boards`, `is_agent_key`; `BoardsStore::{open, read, update}`. `BoardLayout::from_name` stands in for `isBoardLayout`, `Boards::default()` for `emptyBoards()`.
+- 19 of 19 TS tests. `char_` tests: 5. Differential cases: 50 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
+- API: pure `create_board`, `rename_board`, `remove_board`, `move_board`, `add_agents`, `drop_agents`, `set_layout`, `prune_boards` returning `Result<Boards, BoardsError>` (`Display` is the TS refusal text); `parse_agents_body`, `parse_prune_body`, `parse_boards`, `is_agent_key`; `BoardsStore::{open, read, update}`. `Boards::default()` stands in for `emptyBoards()`. `isBoardLayout` has no public counterpart: no TS caller outside the module uses it, and `parse_boards` checks layouts itself.
 - Writes use `lucid_base::atomic_file` (temp file, fsync, rename, 0600).
 - The wire types of the same data for clients are in `lucid-api/src/fleet.rs`; the renderer rules in `lucid-ui/src/areas/fleet/model/boards.rs`. Neither is the engine store.
-- Differences: `update` holds a mutex (TS relies on its single thread). Read and write failures are `BoardsError::Io` where TS throws. The file is read non-blocking, regular files only, at most 16 MiB. A lone surrogate in the file becomes U+FFFD (TS keeps it).
+- Differences: one update runs at a time in the process, across all stores (TS relies on its single thread), so `change` must not call `update`. Read and write failures are `BoardsError::Io` where TS throws. The file is read non-blocking, regular files only, at most 16 MiB. A lone surrogate in the file becomes U+FFFD (TS keeps it).
 
 ### lane_runtime (desktop/lane_runtime.ts)
 
-- 9 of 11 TS tests (one is Windows only and was not run). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 5.
+- 9 of 11 TS tests (one is Windows only and was not run). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
 - Added dependency: `sha2` (already in the workspace through `lucid-relay-client`), for the build key.
 - API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
 - The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
-- Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes.
+- Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
 - Untested: every `cfg(windows)` path (the `icacls` grant, `win32` path joining, rename retry on a locked file).

@@ -609,13 +609,14 @@ fn serialize(boards: &Boards) -> Result<String, BoardsError> {
     serde_json::to_string_pretty(boards).map_err(|e| BoardsError::Io(e.into()))
 }
 
+/// Held across read, change and write, so two updates in this process never interleave, whichever
+/// store they go through. Two processes on one data root: the last writer wins.
+static UPDATES: Mutex<()> = Mutex::new(());
+
 /// `fleet-boards.json` under the data root. All calls block.
 #[derive(Debug)]
 pub struct BoardsStore {
     dir: PathBuf,
-    /// Held across read, change and write, so two updates in this engine never interleave. Two
-    /// engines on one data root: the last writer wins.
-    updates: Mutex<()>,
 }
 
 impl BoardsStore {
@@ -623,7 +624,6 @@ impl BoardsStore {
     pub fn open(dir: &Path) -> Self {
         Self {
             dir: dir.to_path_buf(),
-            updates: Mutex::new(()),
         }
     }
 
@@ -652,7 +652,8 @@ impl BoardsStore {
         self.load().map(Option::unwrap_or_default)
     }
 
-    /// Reads, applies `change`, and saves when it succeeds and changed something.
+    /// Reads, applies `change`, and saves when it succeeds and changed something. One update runs at
+    /// a time in this process, so `change` must not call `update` itself.
     ///
     /// # Errors
     ///
@@ -661,12 +662,12 @@ impl BoardsStore {
     ///
     /// # Panics
     ///
-    /// When an earlier `change` panicked while holding the store's lock.
+    /// When an earlier `change` panicked.
     pub fn update(
         &self,
         change: impl FnOnce(&Boards) -> Result<Boards, BoardsError>,
     ) -> Result<Boards, BoardsError> {
-        let _held = self.updates.lock().expect("boards lock poisoned");
+        let _held = UPDATES.lock().expect("boards lock poisoned");
         let before = self.load()?.ok_or(BoardsError::Unreadable)?;
         let after = change(&before)?;
         let body = serialize(&after)?;

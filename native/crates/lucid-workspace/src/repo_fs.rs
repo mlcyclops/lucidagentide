@@ -33,10 +33,14 @@ fn read(p: &Path) -> Option<String> {
     read_text(p, MAX_GIT_FILE).ok()
 }
 
-/// `path.resolve(base, p)`: absolute and lexically normalized (`.` and `..` removed).
+/// `path.resolve(base, p)`: absolute and lexically normalized (`.` and `..` removed). An empty path is
+/// the current folder.
 fn resolve(base: &Path, p: impl AsRef<Path>) -> PathBuf {
     let joined = base.join(p);
-    let joined = std::path::absolute(&joined).unwrap_or(joined);
+    // `absolute` refuses only an empty path.
+    let joined = std::path::absolute(&joined)
+        .or_else(|_| std::env::current_dir())
+        .unwrap_or(joined);
     let mut out = PathBuf::new();
     for part in joined.components() {
         match part {

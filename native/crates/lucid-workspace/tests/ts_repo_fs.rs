@@ -87,6 +87,16 @@ fn ts_repo_fs_a_folder_in_no_repo_is_null_and_has_no_view() {
 }
 
 #[test]
+fn char_repo_fs_an_empty_folder_name_is_the_current_folder() {
+    let here = std::env::current_dir().expect("cwd");
+    assert!(find_repo_root(&here).is_some(), "the crate sits in a repo");
+    assert_eq!(
+        find_repo_root(std::path::Path::new("")),
+        find_repo_root(&here)
+    );
+}
+
+#[test]
 fn ts_repo_fs_normal_repo_with_a_loose_ref() {
     let t = Tmp::new("fs");
     let config = format!(
