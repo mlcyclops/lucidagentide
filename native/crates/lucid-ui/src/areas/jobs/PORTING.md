@@ -85,7 +85,6 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
   401/500 gap above costs a probe burst, not a restart. The native restart writes no incident.
 - `Resync` answers "failed": the Rust conversation cannot reload a session's thread yet. A send refused while
   another turn runs cannot adopt that turn either, so `Reattach` fails there too.
-- `startupRecovery` (unclean exit: restore the session, show unseen incidents at launch) is not ported.
 - Electron-only steps are `RecoveryRequest`s the shell acts on: `RestartEngine` (answer with `engine_restart_result`, `None` = main could not be asked, reason `unavailable`), `ReloadWindow` (1200 ms after "The engine was restarted."), `ShowInFolder` (answer with `report_reveal`).
 - `hooks.onDone` may add a sentence to the success notice; the port emits `RecoveryRequest::Done` and adds none. The held manual Reconnect banner (`active.deferred`) stays the chat area's: it holds it while `is_active()`.
 - "Copy failed / Clipboard unavailable in this view." is not reachable: `egui::Context::copy_text` cannot report a failure.
@@ -95,3 +94,32 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Each switch's bold label and its note sit on two lines (checkbox, then an indented note), not one wrapped `<label>`.
 - No localStorage mirror: the card reads `/api/ui/prefs` on first draw and shows a loading line until it answers.
 - Choosing an item switches to the Fleet area; reattaching the main composer to the lane (`promoteLane`'s UI half) is the chat area's.
+
+### Startup recovery and incident reports (SEC-14: SECURITY-212 to 217, 226 to 236)
+
+`recovery/startup.rs` is `startupRecovery` and `settleStartupIncident`, driven from `RecoverySupervisor::tick`
+as soon as the engine runs, whatever area is open. Differences from Electron:
+
+- The native app records no incident itself. In Electron the main process (`desktop/main.ts`, not the engine)
+  writes `unclean-shutdown`, `leftover-processes` and `engine-unreachable` and the engine.log lines of
+  SECURITY-236. `lucid-app/src/boot.rs` reaps the leftovers and restarts the engine but writes neither, so these
+  notices appear only for incidents already in the store until it does. The kinds the engine records
+  (`session-unrecoverable`, `agent-child-failed`, `recovery-exhausted`) work.
+- `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
+  (`STARTUP_GRACE_MS`), then a notice says "LUCID could not check how its last run ended." A malformed incident
+  adds "Some incident reports could not be read." The TypeScript shows nothing in both cases.
+- An answer counts only when its envelope says `ok: true`; the TypeScript reads `data` whatever `ok` says.
+- A `previous` that cannot be read is settled as not recovered, with a notice that says so. The TypeScript takes
+  it for "no previous session" and settles the incident as recovered.
+- "A live turn was open" is the engine's `/api/chat/status`, since the supervisor does not see the conversation's
+  view. When that read gives no valid answer the restore is skipped and the notice says so.
+- Send waits while the previous session loads (`SessionSwitching`, then `SessionOpened` or `SessionKept`). In the
+  TypeScript it waits only for the transcript that follows.
+- After an engine restart the state is read again, as the reloaded page does.
+- The spin-up walker over the composer during the restore (FLEET-471, APPA-541) is not drawn: the walker of
+  `fleet/activate/spinup.rs` is tied to lane cards.
+- The sessions list does not mark the restored session as open: `repo_git` ignores `SessionOpened` from others.
+- SECURITY-226 to 229: the store, the report text, redaction and pruning run in the engine (and
+  `lucid-policy`, which no crate in the app build uses, ADR-R001). `tests/jobs_recovery.rs` shows the engine's own
+  output (`fixtures/lucid-ui/jobs/recovery/incidents.json`, from `export_incidents.ts`) in the dialog and copies it.
+- Up to four notices stack above the composer, one line each, ellipsized with the whole text on hover.

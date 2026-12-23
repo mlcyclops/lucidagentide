@@ -16,7 +16,9 @@ use lucid_ui::areas::jobs::recovery::machine::{IncidentView, Trigger};
 use lucid_ui::areas::jobs::recovery::{
     EngineRestart, Outcome, RecoveryRequest, RecoverySupervisor, RunId, RunOpts, Turn,
 };
-use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
+use lucid_ui::areas::{
+    AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, ShellEvent,
+};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
@@ -55,6 +57,8 @@ struct FakeEngine {
     calls: Arc<Mutex<Vec<Call>>>,
     /// Replies to routes answered with [`HANG`], never called.
     held: Arc<Mutex<Vec<EngineReply>>>,
+    /// No engine is running yet.
+    stopped: Arc<Mutex<bool>>,
 }
 
 /// A route body that never answers.
@@ -94,7 +98,7 @@ impl Engine for FakeEngine {
     }
 
     fn is_running(&self) -> bool {
-        true
+        !*self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -108,6 +112,7 @@ struct State {
     out: Vec<RecoveryRequest>,
     toasts: Vec<ToastOpts>,
     external: Vec<String>,
+    events: Vec<ShellEvent>,
 }
 
 impl State {
@@ -132,16 +137,21 @@ impl State {
 }
 
 fn harness_sized(theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    harness_on(FakeEngine::default(), theme_id, size)
+}
+
+fn harness_on(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, State> {
     let state = State {
         sup: RecoverySupervisor::desktop(),
         requests: Requests::default(),
-        engine: FakeEngine::default(),
+        engine,
         palette: theme::palette(theme_id).expect("theme"),
         now: T0,
         turn: Turn::Current,
         out: Vec::new(),
         toasts: Vec::new(),
         external: Vec::new(),
+        events: Vec::new(),
     };
     Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -151,6 +161,7 @@ fn harness_sized(theme_id: &str, size: Vec2) -> Harness<'static, State> {
             s.out.extend(out);
             s.toasts.extend(s.requests.take_toasts());
             s.external.extend(s.requests.take_external());
+            s.events.extend(s.requests.take_events());
         },
         state,
     )
@@ -1004,4 +1015,479 @@ fn security_220_valid_link_the_shell_refuses_still_marks_seen() {
         )]
     );
     assert_eq!(h.state().calls("/api/incidents/seen").len(), 1);
+}
+
+/// What the engine answers for each kind of incident, written by `export_incidents.ts` from the
+/// engine's own store.
+const INCIDENTS: &str = include_str!("../../../fixtures/lucid-ui/jobs/recovery/incidents.json");
+
+fn golden() -> serde_json::Value {
+    serde_json::from_str(INCIDENTS).expect("incidents.json parses")
+}
+
+fn view_of(kind: &str) -> serde_json::Value {
+    golden()["kinds"][kind]["view"].clone()
+}
+
+fn id_of(view: &serde_json::Value) -> String {
+    view["id"].as_str().expect("id").to_owned()
+}
+
+fn ok(data: &serde_json::Value) -> String {
+    serde_json::json!({ "ok": true, "data": data }).to_string()
+}
+
+const STATE: &str = "/api/recovery/state";
+const RESUME: &str = "/api/recovery/resume";
+const UPDATE: &str = "/api/incidents/update";
+const SEEN: &str = "/api/incidents/seen";
+
+/// A window opened on an engine that answers `routes` from its first frame.
+fn launch(routes: &[(&str, String)]) -> Harness<'static, State> {
+    let engine = FakeEngine::default();
+    engine
+        .routes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .extend(routes.iter().map(|(p, b)| ((*p).to_owned(), b.clone())));
+    let mut h = harness_on(engine, "lucid-dark", WIDE);
+    h.run_steps(2);
+    h
+}
+
+fn state(previous: &serde_json::Value, incidents: &[serde_json::Value]) -> String {
+    ok(&serde_json::json!({
+        "previous": previous, "currentSessionId": null, "incidents": incidents,
+    }))
+}
+
+fn previous() -> serde_json::Value {
+    serde_json::json!({ "sessionId": "s-old", "cwd": "/work", "at": T0 })
+}
+
+/// An unclean exit with a previous session, no turn running, and `resume` as the engine's answer.
+fn unclean(resume: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (STATE, state(&previous(), &[view_of("unclean-shutdown")])),
+        ("/api/chat/status", ok(&serde_json::Value::Null)),
+        (RESUME, resume.to_owned()),
+        (UPDATE, ok(&golden()["settled"]["recovered"])),
+    ]
+}
+
+fn body(h: &Harness<'static, State>, path: &str) -> serde_json::Value {
+    let calls = h.state().calls(path);
+    assert_eq!(calls.len(), 1, "one {path}");
+    serde_json::from_str(calls[0].2.as_deref().expect("a body")).expect("json body")
+}
+
+/// The ids marked seen, in order.
+fn seen(h: &Harness<'static, State>) -> Vec<String> {
+    h.state()
+        .calls(SEEN)
+        .iter()
+        .map(|c| {
+            let v: serde_json::Value =
+                serde_json::from_str(c.2.as_deref().expect("body")).expect("json");
+            id_of(&v)
+        })
+        .collect()
+}
+
+fn release(h: &mut Harness<'static, State>, body: &str) {
+    let held = std::mem::take(
+        &mut *h
+            .state()
+            .engine
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    assert!(!held.is_empty(), "a call is out");
+    for reply in held {
+        reply(Ok(body.to_owned()));
+    }
+    h.run_steps(2);
+}
+
+const FAILED: &str = "Your previous session could not be recovered. A new session was started. An incident report was saved.";
+
+#[test]
+fn security_213_214_an_unclean_exit_is_named_then_restored() {
+    for (kind, headline) in [
+        ("unclean-shutdown", "LUCID did not close cleanly last time."),
+        (
+            "leftover-processes",
+            "LUCID stopped processes left over from the last run.",
+        ),
+    ] {
+        let mut settled = golden()["settled"]["recovered"].clone();
+        settled["id"] = view_of(kind)["id"].clone();
+        let mut routes = unclean(HANG);
+        routes[0].1 = state(&previous(), &[view_of(kind)]);
+        routes[3].1 = ok(&settled);
+        let mut h = launch(&routes);
+        assert!(has(
+            &h,
+            &format!("{headline} Restoring your previous session\u{2026}")
+        ));
+        assert_eq!(
+            body(&h, RESUME),
+            serde_json::json!({ "sessionId": "s-old" })
+        );
+        assert_eq!(h.state().events, [ShellEvent::SessionSwitching]);
+        assert!(h.state().calls(UPDATE).is_empty(), "nothing settled yet");
+        assert!(!has(&h, "restored"), "no outcome before the answer");
+
+        release(
+            &mut h,
+            r#"{"ok":true,"data":{"ok":true,"sessionId":"s-new"}}"#,
+        );
+        assert_eq!(
+            h.state().events[1..],
+            [ShellEvent::SessionOpened { id: "s-new".into() }],
+            "the conversation shows it"
+        );
+        let id = id_of(&view_of(kind));
+        assert_eq!(
+            body(&h, UPDATE),
+            serde_json::json!({ "id": id, "outcome": "recovered",
+                "note": "The previous chat session was restored after launch." })
+        );
+        assert!(has(
+            &h,
+            &format!(
+                "{headline} Your previous session was restored. An incident report was saved."
+            )
+        ));
+        assert!(!has(&h, "Restoring"));
+        assert_eq!(seen(&h), [id]);
+        h.get_by_role_and_label(Role::Button, "Submit report")
+            .click();
+        h.run_steps(3);
+        assert!(has(&h, "- Outcome: Recovered automatically"));
+    }
+}
+
+#[test]
+fn security_215_no_valid_yes_from_the_engine_is_a_failed_restore() {
+    let other = id_of(&view_of("session-unrecoverable"));
+    let refused = ok(&serde_json::json!({ "ok": false, "error": "no", "incidentId": other }));
+    for answer in [
+        refused.as_str(),
+        r#"{"ok":false,"error":"bad"}"#,
+        r#"{"ok":false,"data":{"ok":true,"sessionId":"s-old"}}"#,
+        r#"{"ok":true,"data":null}"#,
+        r#"{"ok":true,"data":{"ok":"true"}}"#,
+        r#"{"ok":true}"#,
+        "<html>",
+    ] {
+        let mut routes = unclean(answer);
+        routes[3].1 = ok(&golden()["settled"]["not-recovered"]);
+        let h = launch(&routes);
+        assert!(has(&h, FAILED), "{answer}");
+        assert!(!has(&h, "restored"), "{answer}");
+        assert_eq!(body(&h, UPDATE)["outcome"], "not-recovered", "{answer}");
+        assert_eq!(
+            h.state().events,
+            [ShellEvent::SessionSwitching, ShellEvent::SessionKept],
+            "{answer}: Send is free again"
+        );
+        let own = id_of(&view_of("unclean-shutdown"));
+        if answer == refused {
+            assert_eq!(seen(&h), [other.clone(), own], "one notice covers both");
+        } else {
+            assert_eq!(seen(&h), [own], "{answer}");
+        }
+    }
+}
+
+#[test]
+fn security_215_an_unanswered_restore_fails_after_60s_and_a_late_yes_changes_nothing() {
+    let mut h = launch(&unclean(HANG));
+    step(&mut h, 59_999);
+    assert!(has(&h, "Restoring your previous session\u{2026}"));
+    step(&mut h, 1);
+    assert!(has(&h, FAILED));
+    release(
+        &mut h,
+        r#"{"ok":true,"data":{"ok":true,"sessionId":"s-old"}}"#,
+    );
+    assert!(has(&h, FAILED));
+    assert_eq!(h.state().events.last(), Some(&ShellEvent::SessionKept));
+    assert_eq!(body(&h, UPDATE)["outcome"], "not-recovered");
+}
+
+#[test]
+fn security_214_a_refused_settle_keeps_the_pending_report() {
+    for update in [
+        r#"{"ok":false,"error":"no"}"#.to_owned(),
+        ok(&serde_json::Value::Null),
+        ok(&golden()["kinds"]["agent-child-failed"]["view"]),
+        HANG.to_owned(),
+    ] {
+        let mut routes = unclean(r#"{"ok":true,"data":{"ok":true}}"#);
+        routes[3].1 = update;
+        let mut h = launch(&routes);
+        step(&mut h, 10_000);
+        assert!(has(&h, "Your previous session was restored."));
+        assert_eq!(
+            h.state().events[1..],
+            [ShellEvent::SessionOpened { id: "s-old".into() }]
+        );
+        h.get_by_role_and_label(Role::Button, "Submit report")
+            .click();
+        h.run_steps(3);
+        assert!(has(&h, "- Outcome: Recovery in progress"));
+        assert!(!has(&h, "Recovered automatically"));
+    }
+}
+
+#[test]
+fn security_216_the_restore_is_skipped() {
+    let null = serde_json::Value::Null;
+    let running = serde_json::json!({ "running": true });
+    let headline = "LUCID did not close cleanly last time.";
+    let unknown_turn = format!(
+        "{headline} LUCID could not check for a running turn, so your previous session was not restored."
+    );
+    let unknown_session = format!(
+        "{headline} Your previous session could not be identified, so it was not restored."
+    );
+    let cases = [
+        (null.clone(), ok(&null), "recovered", headline),
+        (previous(), ok(&running), "not-recovered", headline),
+        // Not in the TypeScript: what could not be read is said, never taken for "none".
+        (
+            previous(),
+            r#"{"ok":false}"#.to_owned(),
+            "not-recovered",
+            &unknown_turn,
+        ),
+        (
+            previous(),
+            ok(&serde_json::json!({ "running": "no" })),
+            "not-recovered",
+            &unknown_turn,
+        ),
+        (
+            serde_json::json!({ "cwd": "/work" }),
+            ok(&null),
+            "not-recovered",
+            &unknown_session,
+        ),
+    ];
+    for (previous, status, outcome, lead) in cases {
+        let mut routes = unclean(HANG);
+        routes[0].1 = state(&previous, &[view_of("unclean-shutdown")]);
+        routes[1].1 = status;
+        let h = launch(&routes);
+        assert!(h.state().calls(RESUME).is_empty(), "{lead}");
+        assert!(h.state().events.is_empty(), "the thread is left alone");
+        assert_eq!(body(&h, UPDATE)["outcome"], outcome, "{lead}");
+        let text = format!("{lead} An incident report was saved.");
+        assert_eq!(h.query_all_by_label(&text).count(), 1, "{text}");
+        assert_eq!(seen(&h).len(), 1);
+    }
+}
+
+#[test]
+fn security_217_up_to_three_other_incidents_after_the_startup_one() {
+    let mut old = view_of("recovery-exhausted");
+    old["seen"] = true.into();
+    let mut fourth = view_of("agent-child-failed");
+    fourth["id"] = "20261221T101500Z-zzzz".into();
+    let list = [
+        old,
+        view_of("session-unrecoverable"),
+        view_of("engine-unreachable"),
+        view_of("unclean-shutdown"),
+        view_of("agent-child-failed"),
+        fourth,
+    ];
+    let mut routes = unclean(HANG);
+    routes[0].1 = state(&previous(), &list);
+    let mut h = launch(&routes);
+    assert!(
+        h.query_by_label("Submit report").is_none(),
+        "the others wait for the restore"
+    );
+    release(&mut h, r#"{"ok":true,"data":{"ok":true}}"#);
+    for text in [
+        "LUCID did not close cleanly last time. Your previous session was restored.",
+        "A previous chat session could not be restored.",
+        "The engine stopped answering and was restarted.",
+        "The agent process failed and could not be restarted.",
+    ] {
+        let text = format!("{text} An incident report was saved.");
+        assert_eq!(h.query_all_by_label(&text).count(), 1, "{text}");
+    }
+    assert_eq!(h.query_all_by_label("Submit report").count(), 4);
+    let want = [
+        "unclean-shutdown",
+        "session-unrecoverable",
+        "engine-unreachable",
+        "agent-child-failed",
+    ]
+    .map(|k| id_of(&view_of(k)));
+    assert_eq!(
+        seen(&h),
+        want,
+        "the fourth stays unseen for the next launch"
+    );
+}
+
+#[test]
+fn security_217_nothing_unseen_shows_nothing() {
+    let mut old = view_of("unclean-shutdown");
+    old["seen"] = true.into();
+    let mut h = launch(&[(STATE, state(&previous(), &[old]))]);
+    step(&mut h, 60_000);
+    assert!(!h.state().sup.has_ui() && !h.state().sup.is_busy());
+    assert_eq!(h.state().calls(STATE).len(), 1, "asked once a launch");
+    assert!(h.state().calls(RESUME).is_empty(), "no restore");
+}
+
+/// Fail closed: no valid answer is not "nothing happened".
+#[test]
+fn security_213_an_unreadable_state_is_said_after_the_startup_minute() {
+    let text = "LUCID could not check how its last run ended.";
+    for answer in [
+        r#"{"ok":false,"error":"x"}"#.to_owned(),
+        ok(&serde_json::json!({ "previous": null })),
+        ok(&serde_json::json!({ "previous": null, "incidents": "none" })),
+    ] {
+        let mut h = launch(&[(STATE, answer)]);
+        for tries in 1..=20 {
+            assert_eq!(h.state().calls(STATE).len(), tries, "every 3 s");
+            assert!(!has(&h, text), "the engine may still be coming up");
+            step(&mut h, 3000);
+        }
+        assert!(has(&h, text));
+        h.get_by_role_and_label(Role::Button, "Dismiss").click();
+        h.run_steps(2);
+        assert!(!h.state().sup.has_ui());
+    }
+    // An engine that is only slow to answer well is not reported.
+    let mut h = launch(&[]);
+    h.state().route(STATE, &state(&previous(), &[]));
+    step(&mut h, 3000);
+    step(&mut h, 60_000);
+    assert!(!h.state().sup.has_ui());
+}
+
+#[test]
+fn security_217_a_malformed_incident_is_said_and_the_others_still_show() {
+    let mut bad = view_of("unclean-shutdown");
+    bad["outcome"] = "fine".into();
+    let h = launch(&[(
+        STATE,
+        state(&previous(), &[bad, view_of("engine-unreachable")]),
+    )]);
+    assert!(has(&h, "The engine stopped answering and was restarted."));
+    assert!(has(&h, "Some incident reports could not be read."));
+    assert!(h.state().calls(RESUME).is_empty(), "nothing named the exit");
+}
+
+#[test]
+fn security_213_waits_for_the_engine_and_asks_again_after_a_reload() {
+    let engine = FakeEngine::default();
+    *engine.stopped.lock().expect("lock") = true;
+    engine.routes.lock().expect("lock").insert(
+        STATE.into(),
+        state(&serde_json::Value::Null, &[view_of("engine-unreachable")]),
+    );
+    let mut h = harness_on(engine, "lucid-dark", WIDE);
+    step(&mut h, 60_000);
+    assert!(h.state().calls(STATE).is_empty(), "no engine to ask");
+    *h.state().engine.stopped.lock().expect("lock") = false;
+    h.run_steps(2);
+    assert_eq!(h.state().calls(STATE).len(), 1);
+    assert!(has(&h, "The engine stopped answering and was restarted."));
+    h.state_mut().sup.reloaded();
+    h.run_steps(2);
+    assert_eq!(h.state().calls(STATE).len(), 2, "the new page asks again");
+}
+
+/// The engine writes, titles, redacts and prunes the reports; the window shows its words as they
+/// come and copies the full report unchanged.
+#[test]
+fn security_227_235_each_kind_opens_the_engines_redacted_report() {
+    let key = ["sk", "abcdefgh12345678"].join("-");
+    for (kind, headline, title, outcome) in [
+        (
+            "unclean-shutdown",
+            "LUCID did not close cleanly last time.",
+            "LUCID did not shut down cleanly last time",
+            "Recovery in progress",
+        ),
+        (
+            "leftover-processes",
+            "LUCID stopped processes left over from the last run.",
+            "Processes from a previous LUCID run were still running",
+            "Recovery in progress",
+        ),
+        (
+            "session-unrecoverable",
+            "A previous chat session could not be restored.",
+            "The previous chat session could not be recovered",
+            "Could not recover automatically",
+        ),
+        (
+            "engine-unreachable",
+            "The engine stopped answering and was restarted.",
+            "The LUCID engine stopped answering and was restarted",
+            "Recovered automatically",
+        ),
+        (
+            "agent-child-failed",
+            "The agent process failed and could not be restarted.",
+            "The agent process for the chat session failed",
+            "Could not recover automatically",
+        ),
+        (
+            "recovery-exhausted",
+            "Automatic recovery ran out of attempts.",
+            "LUCID stopped retrying automatic recovery",
+            "Could not recover automatically",
+        ),
+    ] {
+        let view = view_of(kind);
+        let report = golden()["kinds"][kind]["report"].clone();
+        let path = format!("/api/incidents/report?id={}", id_of(&view));
+        let mut h = launch(&[(&path, ok(&serde_json::json!({ "markdown": report })))]);
+        let inc = IncidentView::from_json(&view).expect("the engine's shape");
+        h.state_mut().sup.show_incident_notice(inc, None);
+        h.run_steps(2);
+        assert!(has(&h, headline), "{kind}");
+        h.get_by_role_and_label(Role::Button, "Submit report")
+            .click();
+        h.run_steps(3);
+        assert!(has(&h, &format!("**What happened:** {title}.")), "{kind}");
+        assert!(has(&h, &format!("- Outcome: {outcome}")), "{kind}");
+        assert!(has(&h, "~/project for <redacted-email>"), "{kind}");
+        assert!(!has(&h, "engine.log"), "{kind}: no log in the public issue");
+        if kind == "leftover-processes" {
+            assert!(has(&h, "| 4242 | bun | engine |"));
+        }
+
+        h.get_by_role_and_label(Role::Button, "Copy full report")
+            .click();
+        let mut copied = None;
+        for _ in 0..3 {
+            h.run_steps(1);
+            for c in &h.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(t) = c {
+                    copied = Some(t.clone());
+                }
+            }
+        }
+        let copied = copied.expect("copied");
+        assert_eq!(Some(copied.as_str()), report.as_str(), "{kind}: unchanged");
+        assert!(copied.starts_with(&format!("# {title}\n")));
+        assert!(copied.contains("Bearer <redacted>") && copied.contains("ready in ~"));
+        for secret in [key.as_str(), "ada", "ASKSAGE_DIAG", "model text"] {
+            assert!(!copied.contains(secret), "{kind}: {secret}");
+        }
+    }
 }

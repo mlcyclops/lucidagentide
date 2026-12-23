@@ -15,8 +15,8 @@
 //! relaunch), `ReloadWindow` and `ShowInFolder` itself, and draws the notices above the status
 //! line.
 //!
-//! The startup recovery (`startupRecovery`) shows an unseen incident through
-//! [`RecoverySupervisor::show_incident_notice`].
+//! The startup recovery (`startupRecovery`, in `startup.rs`) runs from the same tick, once the engine
+//! is running.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -28,6 +28,7 @@ use serde_json::Value as Json;
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 pub mod machine;
+mod startup;
 #[cfg(test)]
 mod tests;
 
@@ -244,6 +245,7 @@ pub struct RecoverySupervisor {
     /// Focus to give back once the closed dialog no longer holds the modal layer.
     refocus: Option<egui::Id>,
     out: Vec<RecoveryRequest>,
+    startup: startup::Startup,
 }
 
 impl RecoverySupervisor {
@@ -392,6 +394,7 @@ impl RecoverySupervisor {
     /// Advances the run without drawing and returns what the host must do. `turn` says whether
     /// the run's turn view is still on screen. A host calls it every frame, whatever it shows.
     pub fn tick(&mut self, ctx: &AreaCtx<'_>, now_ms: i64, turn: Turn) -> Vec<RecoveryRequest> {
+        self.advance_startup(ctx, now_ms);
         self.advance(ctx, now_ms, turn);
         self.notices
             .retain(|n| n.hide_at.is_none_or(|t| now_ms < t));
@@ -440,14 +443,22 @@ impl RecoverySupervisor {
         self.active.is_some()
             || self.finishing.is_some()
             || self.reload_at.is_some()
+            || !matches!(
+                self.startup,
+                // A retry is seconds away: the bell's poll draws frames until then.
+                startup::Startup::Idle | startup::Startup::Retry { .. } | startup::Startup::Done
+            )
             || self.submit.as_ref().is_some_and(|s| s.report.is_some())
             || self.notices.iter().any(|n| n.hide_at.is_some())
     }
 
     /// The host reloaded after [`RecoveryRequest::ReloadWindow`]: the run's notice goes, as it
-    /// does with the old page.
+    /// does with the old page, and the new page looks for unseen incidents again.
     pub fn reloaded(&mut self) {
         self.clear(RUN_NOTICE);
+        if matches!(self.startup, startup::Startup::Done) {
+            self.startup = startup::Startup::Idle;
+        }
     }
 }
 
@@ -665,7 +676,11 @@ impl RecoverySupervisor {
 
     fn draw_notices(&mut self, ui: &mut Ui) {
         let mut pressed = Vec::new();
-        for n in &self.notices {
+        for (i, n) in self.notices.iter().enumerate() {
+            if i > 0 {
+                // Stacked notices keep their buttons apart.
+                ui.add_space(4.0);
+            }
             // A polite status region, as `incident_notice.ts:33` marks it.
             let region = UiBuilder::new()
                 .id_salt(&n.id)
