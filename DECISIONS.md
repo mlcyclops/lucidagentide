@@ -30164,3 +30164,22 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `bun test desktop/exec_policy.test.ts desktop/egress_policy.test.ts desktop/network_whitelist.test.ts`, `make demo-P-EXEC.1`, `make demo-P-NETWL.5`.
 
 **Consequences.** A multi-line command is rated like any other compound command. Host lists apply in every posture.
+
+## ADR-0843: P-POLICY.4, one reading of network targets, host lists and the stored posture (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** The egress decision (`desktop/egress_policy.ts`), the curated whitelist (`desktop/network_whitelist.ts`), plugin downloads, image edits and the subprocess proxy all turn a target into a host and compare it with lists. They need one answer to "which host is this", "does this entry cover it" and "what does a file that cannot be read mean".
+
+**Decision.**
+1. One host function, `normalizeHost` (exported as `extractHost` from `egress_policy.ts`). The URL parser reads the target as given, or with `https://` in front when it has no scheme. Port, user info, brackets and trailing dots are not part of the host, and IPv4 numbers become dotted quads. Only http, https, ws and wss targets have a host. A target without a host asks; the local-file dialog is unchanged. `localhost:3000` and `example.com:8443` are a host and a port; any other `name:` is a scheme.
+2. Allow-all allows private addresses without asking: the private IPv4 blocks, `::1`, `fc00::/7`, `fe80::/10`, `*.localhost`, single-label names, `.local`, `.lan`, `.internal` and `.home`. An IPv6 address that carries an IPv4 address (`::ffff:0:0/96`, `64:ff9b::/96`) follows the IPv4 rule. Every other IPv6 address asks, as a public IPv4 address does. An `xn--` top-level domain counts as foreign.
+3. Cloud metadata hosts ask in every posture. Only an exact whitelist entry or an exact allowed host of the user allows one; a CIDR block, a `*.` entry, danger mode and allow-all do not.
+4. List entries are read by the same host function; a leading `*.` or `.`, a port and a scheme are accepted. A denied or always-ask entry covers its subdomains; an allowed entry is exact unless written `*.name`. IPv4 CIDR blocks work on managed lists too. An IPv6 block cannot be read.
+5. `managedHostProblem` is the one check against the managed lists, for websites, plugin downloads and image edits. An entry that cannot be read on a managed list makes every host ask (a download or an image edit is refused). In the user's own lists such an entry is ignored. Blank entries are ignored.
+6. A missing store file is the default. A file that is present but cannot be read or parsed has no entries, both toggles off and no danger mode, and every host asks. Saving goes through `writeAtomic` (temp file, fsync, rename, 0600) and first copies an unreadable file to `<name>.<time>.bad`. `allow-once` and `deny` write nothing.
+7. The proxy (`harness/runs/egress_proxy.ts`) refuses a name that is not its own parsed host, case and one trailing dot aside, and dials the parsed host. A DNS question with a colon in it is refused.
+
+**Proof.** `bun test desktop/network_cases.test.ts` reads `desktop/fixtures/policy_cases/network.json` (decisions, hosts, store files and 60 everyday targets that do not ask; another implementation can read the same file), the tests of the callers, and `make demo-P-NETWL.5`.
+
+**Consequences.** A pin on `example.com` also covers `api.example.com`, so allowing the subdomain needs a whitelist entry or the pin removed. DNS answers are not checked: the decision is on the name. A posture value of the wrong type in a readable file still takes the default.
