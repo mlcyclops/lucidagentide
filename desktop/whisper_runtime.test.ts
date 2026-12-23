@@ -156,12 +156,26 @@ describe("startWhisper", () => {
   it("a listener the reaper leaves running fails the start: no spawn, no adoption", async () => {
     let spawned = false;
     let sttUrl = "";
-    const d = deps({ listModels: () => ["ggml-base.en.bin"], reapPort: async () => 1, spawn: () => { spawned = true; return { pid: 4, kill: () => {} }; }, setSttUrl: (u) => { sttUrl = u; } });
+    const d = deps({ listModels: () => ["ggml-base.en.bin"], reapPort: async () => [{ pid: 4242, name: "python3" }], spawn: () => { spawned = true; return { pid: 4, kill: () => {} }; }, setSttUrl: (u) => { sttUrl = u; } });
     const r = await startWhisper(d, { tier: "base", port: 9123 });
     expect(r.ok).toBe(false);
-    expect(r.reason).toMatch(/Port 9123 is in use/);
+    expect(r.reason).toMatch(/Port 9123 is in use by python3 \(pid 4242\)/);
     expect(spawned).toBe(false);
     expect(sttUrl).toBe("");
+  });
+
+  it("a listener reported left running that no longer answers: the start goes ahead", async () => {
+    let answering = true;
+    let spawned = false;
+    const d = deps({
+      listModels: () => ["ggml-base.en.bin"],
+      reapPort: async () => { answering = false; return [{ pid: null, name: "an unidentified program" }]; },
+      spawn: () => { spawned = true; return { pid: 5, kill: () => {} }; },
+      health: async () => answering || spawned,
+    });
+    const r = await startWhisper(d, { tier: "base", port: 9123 });
+    expect(r.ok).toBe(true);
+    expect(spawned).toBe(true);
   });
 
   it("adopts an unkillable squatter instead of double-spawning (no reaper available)", async () => {

@@ -451,12 +451,13 @@ async function ensureWhisperBinary(): Promise<string | null> {
 }
 function whisperDeps(): WhisperRuntimeDeps {
   const dir = whisperModelDir();
+  const resolveBin = () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform });
   try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
   return {
     specs: () => ({ arch: process.arch, platform: process.platform, totalRamGB: totalmem() / 1e9, cpuCores: cpus().length, accel: process.platform === "darwin" ? "metal" : "cpu" }),
     modelDir: dir,
     listModels: () => { try { return readdirSync(dir); } catch { return []; } },
-    resolveBin: () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform }),
+    resolveBin,
     download: (model, dest, onProgress) => downloadWhisperModel(model, dest, {
       fetch: globalThis.fetch,
       writeStream: async (path, body, onBytes) => { const w = Bun.file(path).writer(); const rd = body.getReader(); let tot = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if (value) { w.write(value); tot += value.length; onBytes(value.length); } } await w.end(); return tot; },
@@ -478,12 +479,13 @@ function whisperDeps(): WhisperRuntimeDeps {
     modelSizeMB: (f) => { try { return statSync(join(dir, f)).size / (1024 * 1024); } catch { return null; } },
     // P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the managed port only when its real image path
     // is the managed whisper-server (whisperListenerAction). whisper.cpp binds SO_REUSEPORT, so a duplicate
-    // would otherwise co-bind and split requests across two model loads. Returns how many listeners were
-    // left running because they are not the managed binary; the caller then reports the port as in use.
+    // would otherwise co-bind and split requests across two model loads. Returns the listeners left
+    // running because they are not the managed binary; the caller reports them if the port still answers.
+    // A binary under a mount that changes per launch (Linux AppImage) is not the same file and is left.
     reapPort: async (port) => {
       const real = (p: string | null): string | null => { try { return p ? realpathSync(p) : null; } catch { return null; } };
+      const unknown = [{ pid: null, name: "a program that the process list did not name" }];
       const pids = new Set<number>();
-      let left = 1; // nonzero until every listener is identified as the managed binary
       try {
         if (process.platform === "win32") {
           const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
@@ -497,8 +499,8 @@ function whisperDeps(): WhisperRuntimeDeps {
         }
         pids.delete(process.pid);
         // Health answered, so something listens: an empty listing identifies nothing.
-        if (!pids.size) return 1;
-        const managed = real(whisperDeps().resolveBin()?.path ?? null);
+        if (!pids.size) return unknown;
+        const managed = real(resolveBin()?.path ?? null);
         const rows = (await listProcesses(process.platform)).filter((r) => pids.has(r.pid));
         const stop: ProcRow[] = [];
         for (const r of rows) {
@@ -509,10 +511,12 @@ function whisperDeps(): WhisperRuntimeDeps {
             : Bun.spawnSync(["ps", "-o", "comm=", "-p", String(r.pid)]).stdout.toString().trim() || null;
           if (whisperListenerAction(real(image), managed, process.platform) === "stop") stop.push(r);
         }
-        left = pids.size - stop.length;
         await stopProcesses(stop);
-      } catch { /* a failed listing identifies nothing: left stays nonzero */ }
-      return left;
+        const stopped = new Set(stop.map((r) => r.pid));
+        return [...pids].filter((p) => !stopped.has(p)).map((p) => ({ pid: p, name: rows.find((r) => r.pid === p)?.name || "an unnamed program" }));
+      } catch {
+        return unknown; // a failed listing identifies nothing
+      }
     },
   };
 }

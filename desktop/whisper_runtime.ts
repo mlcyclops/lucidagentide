@@ -31,10 +31,10 @@ export interface WhisperRuntimeDeps {
   setSttUrl: (url: string) => void;
   sleep: (ms: number) => Promise<void>;
   /** P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the port only when it is the managed
-   *  whisper-server. Resolves to how many listeners were left running because they are not; then
-   *  startWhisper reports the port as in use. Optional: when absent, startWhisper adopts a survivor
-   *  instead of double-spawning. */
-  reapPort?: (port: number) => Promise<number | void>;
+   *  whisper-server. Resolves to the listeners left running because they are not (pid null when the
+   *  listing failed or named none); if the port still answers, startWhisper reports it as in use, naming
+   *  them. Optional: when absent, startWhisper adopts a survivor instead of double-spawning. */
+  reapPort?: (port: number) => Promise<Array<{ pid: number | null; name: string }> | void>;
   /** P-STT.6: delete a model file from `modelDir` (basename only). true = gone. Optional: without it,
    *  removeWhisperModel reports removal as unavailable rather than pretending. */
   removeModel?: (fileName: string) => boolean;
@@ -181,12 +181,13 @@ export async function startWhisper(deps: WhisperRuntimeDeps, opts: { tier?: Whis
   // squatter survives (no reaper / no permission), adopt it rather than double-spawn.
   if (await deps.health(port)) {
     const leftRunning = await deps.reapPort?.(port);
-    if (leftRunning) {
-      const reason = `Port ${port} is in use by a program that could not be identified as LUCID's whisper-server, so it was left running. Close it or choose another port.`;
+    await deps.sleep(300);
+    if (leftRunning?.length && await deps.health(port)) {
+      const who = leftRunning.map((l) => (l.pid === null ? l.name : `${l.name} (pid ${l.pid})`)).join(", ");
+      const reason = `Port ${port} is in use by ${who}, which could not be identified as LUCID's whisper-server, so it was left running. End that program and start voice again.`;
       setInstall({ active: false, phase: "error", reason });
       return { ok: false, reason };
     }
-    await deps.sleep(300);
     if (await deps.health(port)) {
       adopted = true;
       running = { port, tier: null }; // the squatter's loaded model is unknowable - never claim a tier
