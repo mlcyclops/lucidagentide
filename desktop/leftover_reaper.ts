@@ -24,8 +24,15 @@
 //      reports them. Excluded from that list: ones created before the recorded engine, and, when another
 //      program holds the pid, ones created after that program started (they are its own).
 //   4. A process with an unknown creation time is never stopped and never counts as the same process.
+//      A descendant whose creation time lies after the listing (beyond the 5s tolerance) is not proven
+//      either: it is listed in `unproven` with its subtree. Known limit: a clock set back AND a reused
+//      pid can still make an older program look created after our engine; a Windows job object around
+//      the engine would make membership come from the kernel instead.
 //   5. Never the current main process or any of its descendants, never pids 0-4, and nothing else. Names
 //      are never evidence: an unrelated `bun.exe` or `lucid-engine.exe` is left alone.
+//
+// Listing policy: a full listing counts only when it holds this process's own pid and every non-empty
+// line (POSIX) or item (win32) was understood; anything else is an error and nothing is stopped.
 //
 // Kill policy: every selected pid is named explicitly. win32 runs ONE `taskkill /F /PID a /PID b ...`
 // WITHOUT /T, because /T walks ParentProcessId with no creation-order check and could reach a process
@@ -142,10 +149,11 @@ export function strictDescendants(rows: ProcRow[], root: ProcRow, platform: stri
 export function planLeftovers(
   rows: ProcRow[],
   prev: EngineRecord | null,
-  o: { selfPid: number; platform: string; toleranceMs?: number },
+  o: { selfPid: number; platform: string; toleranceMs?: number; listedAt?: number },
 ): LeftoverPlan {
   if (!prev) return { engineVerdict: "no-record", targets: [] };
   const tol = o.toleranceMs ?? START_TOLERANCE_MS;
+  const listedAt = o.listedAt ?? Date.now();
   const excluded = looseSubtree(rows, o.selfPid);
   const holder = rows.find((r) => r.pid === prev.pid) ?? null;
   const engineOurs = holder !== null && holder.startedAt !== null
@@ -160,7 +168,14 @@ export function planLeftovers(
   };
   const addTree = (root: ProcRow, why: string, isEngine: boolean): void => {
     add(root, why, isEngine);
-    for (const d of strictDescendants(rows, root, o.platform)) add(d, `descendant of pid ${root.pid}`);
+    const late = new Set<number>();
+    for (const d of strictDescendants(rows, root, o.platform)) {
+      // Walk order is parent before child, so a late parent marks its subtree late too.
+      if (late.has(d.ppid) || startedAfterListing(d, listedAt)) {
+        late.add(d.pid);
+        if (d.pid > 4 && !excluded.has(d.pid)) unproven.push({ ...d, role: roleOf(d.name), why: `descendant of pid ${root.pid} whose start time lies after the process listing, so ownership is not proven` });
+      } else add(d, `descendant of pid ${root.pid}`);
+    }
   };
 
   if (engineOurs) {
@@ -175,6 +190,12 @@ export function planLeftovers(
     }
   }
   return { engineVerdict, targets: [...picked.values()], unproven };
+}
+
+/** A creation time after the listing was taken (beyond the start tolerance) cannot be a real creation
+ *  order: the clock moved. Such a process is never proven ours. */
+export function startedAfterListing(row: ProcRow, listedAt: number): boolean {
+  return row.startedAt !== null && row.startedAt > listedAt + START_TOLERANCE_MS;
 }
 
 /** The engine record a run writes to its ledger once the spawned engine is visible in the process table.
@@ -198,7 +219,7 @@ export function processListSpec(platform: string, pid?: number): { cmd: string; 
   if (platform === "win32") {
     const filter = pid !== undefined ? ` -Filter 'ProcessId=${pid}'` : "";
     const script =
-      `$ErrorActionPreference = 'SilentlyContinue'; ` +
+      `$ErrorActionPreference = 'Stop'; ` +
       `Get-CimInstance Win32_Process${filter} | ForEach-Object { [pscustomobject]@{ ` +
       `p = $_.ProcessId; pp = $_.ParentProcessId; n = $_.Name; x = $_.ExecutablePath; ` +
       `t = [long](($_.KernelModeTime + $_.UserModeTime) / 10000); b = [long]($_.ReadTransferCount + $_.WriteTransferCount + $_.OtherTransferCount); ` +
@@ -258,6 +279,26 @@ export function parseProcessList(platform: string, stdout: string): ProcRow[] {
   return rows;
 }
 
+/** `parseProcessList` that refuses what it cannot fully read: every non-empty POSIX line must parse with a
+ *  known start time, every win32 item must carry a pid and parent pid, and a full listing (`selfPid` set)
+ *  must hold that pid. Throws otherwise, so a caller never acts on a partial table. */
+export function checkProcessList(platform: string, stdout: string, selfPid: number | null): ProcRow[] {
+  const rows = parseProcessList(platform, stdout);
+  const text = stdout.trim();
+  let units = 0;
+  if (platform === "win32") {
+    if (text) {
+      try { const parsed: unknown = JSON.parse(text); units = Array.isArray(parsed) ? parsed.length : 1; } catch { throw new Error("the process list is not valid JSON"); }
+    }
+  } else {
+    units = text ? text.split("\n").filter((l) => l.trim()).length : 0;
+    if (rows.some((r) => r.startedAt === null)) throw new Error("the process list has an unreadable start time");
+  }
+  if (rows.length !== units) throw new Error(`the process list has ${units - rows.length} unreadable entries`);
+  if (selfPid !== null && !rows.some((r) => r.pid === selfPid)) throw new Error("the process list does not contain this process");
+  return rows;
+}
+
 function run(cmd: string, args: string[], env: Record<string, string> | undefined, timeout: number): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: env ? { ...process.env, ...env } : process.env }, (err, out) => {
@@ -266,12 +307,12 @@ function run(cmd: string, args: string[], env: Record<string, string> | undefine
   return promise;
 }
 
-/** Enumerate the process table (or one pid). Throws when the query itself fails, so a caller can tell
- *  "nothing is running" from "could not look". */
+/** Enumerate the process table (or one pid). Throws when the query fails or its output is not complete
+ *  (checkProcessList), so a caller can tell "nothing is running" from "could not look". */
 export async function listProcesses(platform: string = process.platform, pid?: number): Promise<ProcRow[]> {
   const spec = processListSpec(platform, pid);
   try {
-    return parseProcessList(platform, await run(spec.cmd, spec.args, spec.env, 15_000));
+    return checkProcessList(platform, await run(spec.cmd, spec.args, spec.env, 15_000), pid === undefined ? process.pid : null);
   } catch (e) {
     // `ps -p <pid>` exits 1 when the pid is gone: that is an answer (no rows), not a failure.
     if (pid !== undefined && platform !== "win32" && e && typeof e === "object" && "code" in e && e.code === 1) return [];

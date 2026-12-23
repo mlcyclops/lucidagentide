@@ -36,7 +36,7 @@ import { decideReloadRetry, decideRendererAction, engineAppUrl, freshRendererWat
 import { formatPortIncident, formatSquatter, healthVerdict, ownerProbeSpec, parseOwnerProbe, type HealthVerdict, type SquatterInfo } from "./port_guard.ts"; // P-PORTGUARD.1 (ADR-0305): the engine port handshake
 import { classifyPortHolder, orphanDialog, reapSpec } from "./orphan_engine.ts"; // P-PORTGUARD.3 (ADR-0382): reap our own orphan, after a warning
 import { assessPreviousRun, freshLedger, markClean, readLedgerText, runLedgerPath, withEngine, writeLedger, type PreviousRun, type RunLedger } from "./run_ledger.ts"; // P-RECOVER.1 (ADR-0385)
-import { engineRecordFromProbe, listProcesses, planLeftovers, roleOf, stopProcesses, strictDescendants, type EngineVerdict, type ProcRow } from "./leftover_reaper.ts"; // P-RECOVER.1 (ADR-0385)
+import { engineRecordFromProbe, listProcesses, planLeftovers, roleOf, startedAfterListing, stopProcesses, strictDescendants, type EngineVerdict, type ProcRow } from "./leftover_reaper.ts"; // P-RECOVER.1 (ADR-0385)
 import { incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385): one line-aligned tail reader
 import type { IncidentEvent, IncidentInput, IncidentProcess } from "./incident_report.ts";
@@ -398,7 +398,15 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
     if (wasRunning) {
       const root = rows.find((r) => r.pid === child.pid);
       if (root?.startedAt != null) {
-        targets = [{ ...root, role: "engine" }, ...strictDescendants(rows, root, process.platform).map((d) => ({ ...d, role: roleOf(d.name) }))];
+        // A descendant created after the listing (the clock moved) is not proven: left running, reported.
+        const listedAt = Date.now();
+        const late = new Set<number>();
+        const proven: Array<ProcRow & { role: string }> = [];
+        for (const d of strictDescendants(rows, root, process.platform)) {
+          if (late.has(d.ppid) || startedAfterListing(d, listedAt)) { late.add(d.pid); unproven.push({ ...d, role: roleOf(d.name) }); }
+          else proven.push({ ...d, role: roleOf(d.name) });
+        }
+        targets = [{ ...root, role: "engine" }, ...proven];
         walked = true;
       }
     } else {
