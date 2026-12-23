@@ -13,10 +13,12 @@ mod export_common;
 use std::sync::LazyLock;
 
 use export_common::{chunks, inflate};
+use lucid_design::doc::validate_doc;
 use lucid_design::export::{
-    Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, ResizeRequest, box_blur3,
-    encode_animated_gif, encode_apng, encode_png_tiled, plan_resize, quantize_rgba,
-    resample_lanczos3, unsharp,
+    Delays, GifDither, GifOptions, GifPaletteMode, PngOptions, PsdOptions, ResizeRequest, SvgNode,
+    SvgOptions, box_blur3, encode_animated_gif, encode_apng, encode_png_tiled, export_svg,
+    parse_transform, plan_resize, quantize_rgba, resample_lanczos3, svg_nodes_to_shapes, unsharp,
+    write_psd,
 };
 use lucid_design::types::RasterData;
 use serde_json::Value;
@@ -217,5 +219,110 @@ fn gif() {
             "{what}"
         );
         assert_eq!(Some(q.exact), c["exact"].as_bool(), "{what}");
+    }
+}
+
+#[test]
+fn psd() {
+    let f = &FIXTURE["psd"];
+    let doc = validate_doc(&f["doc"]).expect("doc");
+    let composite = raster(&f["composite"]);
+    let rasters: std::collections::BTreeMap<&str, RasterData> = f["rasters"]
+        .as_object()
+        .expect("rasters")
+        .iter()
+        .map(|(id, r)| (id.as_str(), raster(r)))
+        .collect();
+    for (psb, key) in [(false, "psd"), (true, "psb")] {
+        let opts = PsdOptions {
+            psb,
+            composite: &composite,
+        };
+        let bytes = write_psd(&doc, |id| rasters.get(id), opts).expect("psd");
+        assert!(bytes == unhex(&f[key]), "{key}: bytes differ");
+    }
+}
+
+#[test]
+fn svg_export() {
+    let f = &FIXTURE["svg_export"];
+    let doc = validate_doc(&f["doc"]).expect("doc");
+    let href = f["href"].as_str().expect("href");
+    for c in list(f, "out") {
+        let opts = SvgOptions {
+            animate: c["animate"].as_bool().expect("flag"),
+            precision: c["precision"]
+                .as_u64()
+                .map(|p| u32::try_from(p).expect("small")),
+            id_prefix: c["prefix"].as_str(),
+        };
+        let svg = export_svg(&doc, |_| Some(href.to_owned()), opts).expect("svg");
+        assert_eq!(svg, c["svg"].as_str().expect("svg"));
+    }
+}
+
+fn node(v: &Value) -> SvgNode {
+    let text = |v: &Value| v.as_str().expect("text").to_owned();
+    let mut n = SvgNode::default();
+    n.tag = text(&v["tag"]);
+    n.attrs = v["attrs"]
+        .as_object()
+        .expect("attrs")
+        .iter()
+        .map(|(k, v)| (k.clone(), text(v)))
+        .collect();
+    n.children = v["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(node)
+        .collect();
+    n.text = v["text"].as_str().map(str::to_owned);
+    n
+}
+
+/// Equal JSON, numbers to 1e-9 relative: trigonometry differs in the last place between V8 and libm.
+fn assert_close(got: &Value, want: &Value, path: &str) {
+    match (got, want) {
+        (Value::Number(a), Value::Number(b)) => {
+            let (a, b) = (a.as_f64().expect("number"), b.as_f64().expect("number"));
+            assert!(
+                (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                "{path}: {a} != {b}"
+            );
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}: length");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                assert_close(a, b, &format!("{path}[{i}]"));
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            let keys = |m: &serde_json::Map<String, Value>| {
+                let mut k: Vec<String> = m.keys().cloned().collect();
+                k.sort();
+                k
+            };
+            assert_eq!(keys(a), keys(b), "{path}: keys");
+            for (k, a) in a {
+                assert_close(a, &b[k], &format!("{path}.{k}"));
+            }
+        }
+        _ => assert_eq!(got, want, "{path}"),
+    }
+}
+
+#[test]
+fn svg_import() {
+    let f = &FIXTURE["svg_import"];
+    for (i, c) in list(f, "imports").iter().enumerate() {
+        let result = svg_nodes_to_shapes(&node(&c["tree"]));
+        let got = serde_json::json!({ "shapes": result.shapes, "warnings": result.warnings });
+        assert_close(&got, &c["result"], &format!("tree {i}"));
+    }
+    for c in list(f, "transforms") {
+        let s = c[0].as_str().expect("transform");
+        let got = serde_json::to_value(parse_transform(s)).expect("matrix");
+        assert_close(&got, &c[1], s);
     }
 }
