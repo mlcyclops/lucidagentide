@@ -74,11 +74,15 @@ fn dq_escapable(c: char) -> bool {
 }
 
 /// Splits a command line into simple-command segments on unquoted `&&`, `||`, `|`, `;`, `&`,
-/// newlines, parentheses and backticks, so a `;` inside a commit message does not split.
+/// newlines, parentheses and backticks, so a `;` inside a commit message does not split. Stricter than
+/// the original: a comment is dropped, and the `&` or `|` of a redirection (`2>&1`, `&>f`, `>|f`) does
+/// not split.
 fn split_segments(command: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote = None;
+    // Whether the last character belongs to a word, and whether it was a redirection sign.
+    let (mut in_word, mut redirects) = (false, false);
     let mut chars = command.chars().peekable();
     while let Some(ch) = chars.next() {
         if let Some(q) = quote {
@@ -95,22 +99,38 @@ fn split_segments(command: &str) -> Vec<String> {
             }
             continue;
         }
+        let after_redirect = std::mem::take(&mut redirects);
         match ch {
             '\\' => {
                 cur.push(ch);
-                cur.extend(chars.next());
+                let next = chars.next();
+                cur.extend(next);
+                // A continued line adds nothing to a word.
+                in_word |= next != Some('\n');
             }
             '\'' | '"' => {
                 quote = Some(ch);
                 cur.push(ch);
+                in_word = true;
             }
+            '#' if !in_word => while chars.next_if(|&c| c != '\n').is_some() {},
+            '<' | '>' => {
+                cur.push(ch);
+                (in_word, redirects) = (false, true);
+            }
+            '&' | '|' if after_redirect => cur.push(ch),
+            '&' if chars.peek() == Some(&'>') => cur.push(ch),
             '&' | '|' | ';' | '\n' | '(' | ')' | '`' => {
                 out.push(std::mem::take(&mut cur));
+                in_word = false;
                 if ch == '&' || ch == '|' {
                     chars.next_if_eq(&ch);
                 }
             }
-            _ => cur.push(ch),
+            _ => {
+                cur.push(ch);
+                in_word = !matches!(ch, ' ' | '\t' | '\r');
+            }
         }
     }
     out.push(cur);
@@ -121,11 +141,56 @@ fn split_segments(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whitespace tokenizer that strips quotes and resolves backslash escapes.
+/// The words a segment is split into.
+#[derive(Default)]
+struct Words {
+    out: Vec<String>,
+    cur: String,
+    /// A word has started, if only with an empty quote.
+    has: bool,
+    /// Every character of it was written plainly: `2` before `>` is a file descriptor, `'2'` is not.
+    plain: bool,
+    /// The next word is where a redirection goes.
+    target: bool,
+}
+
+impl Words {
+    /// A character that was escaped or quoted.
+    fn push(&mut self, c: char) {
+        self.quote();
+        self.cur.push(c);
+    }
+    fn push_plain(&mut self, c: char) {
+        self.plain |= !self.has;
+        self.has = true;
+        self.cur.push(c);
+    }
+    fn quote(&mut self) {
+        (self.has, self.plain) = (true, false);
+    }
+    fn end(&mut self) {
+        let word = std::mem::take(&mut self.cur);
+        if std::mem::take(&mut self.has) && !std::mem::take(&mut self.target) {
+            self.out.push(word);
+        }
+    }
+    /// A redirection sign: the descriptor written against it is part of it.
+    fn redirect(&mut self) {
+        let is_fd = self.plain && self.cur.bytes().all(|b| b.is_ascii_digit());
+        if self.has && is_fd {
+            self.cur.clear();
+            self.has = false;
+        } else {
+            self.end();
+        }
+        self.target = true;
+    }
+}
+
+/// Whitespace tokenizer that strips quotes and resolves backslash escapes. Stricter than the original:
+/// redirections are no words, and a backslash before a line's end joins the two lines.
 fn tokenize(segment: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut has = false;
+    let mut words = Words::default();
     let mut quote = None;
     let mut chars = segment.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -136,37 +201,38 @@ fn tokenize(segment: &str) -> Vec<String> {
                 && q == '"'
                 && let Some(next) = chars.next_if(|&c| dq_escapable(c))
             {
-                cur.push(next);
+                if next != '\n' {
+                    words.push(next);
+                }
             } else {
-                cur.push(ch);
+                words.push(ch);
             }
             continue;
         }
         match ch {
             '\\' if chars.peek().is_some() => {
-                cur.extend(chars.next());
-                has = true;
+                if let Some(next) = chars.next_if(|&c| c != '\n') {
+                    words.push(next);
+                } else {
+                    chars.next();
+                }
             }
             '\'' | '"' => {
                 quote = Some(ch);
-                has = true;
+                words.quote();
             }
-            ' ' | '\t' | '\r' => {
-                if has {
-                    out.push(std::mem::take(&mut cur));
-                    has = false;
-                }
+            ' ' | '\t' | '\r' => words.end(),
+            // Left in a segment only as part of a redirection.
+            '&' if chars.peek() == Some(&'>') => words.end(),
+            '<' | '>' => {
+                words.redirect();
+                chars.next_if(|&c| c == '&' || c == '|');
             }
-            _ => {
-                cur.push(ch);
-                has = true;
-            }
+            _ => words.push_plain(ch),
         }
     }
-    if has {
-        out.push(cur);
-    }
-    out
+    words.end();
+    words.out
 }
 
 fn takes_value(global: &str) -> bool {

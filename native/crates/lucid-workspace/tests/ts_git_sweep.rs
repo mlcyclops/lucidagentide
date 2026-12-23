@@ -314,3 +314,64 @@ fn char_git_sweep_the_refusal_quotes_only_plain_commands() {
 fn kinds_of(sweeps: &[GitSweep]) -> Vec<SweepKind> {
     sweeps.iter().map(|s| s.kind).collect()
 }
+
+// ── stricter than the original: redirections, comments and continued lines ─
+
+#[test]
+fn char_git_sweep_a_redirection_is_no_path_and_no_argument() {
+    for cmd in [
+        "git add -A 2>&1 | tail",
+        "git add -A >/dev/null",
+        "git add -A > /dev/null 2>&1",
+        "git add >out -A",
+        "git add &>/dev/null -A",
+        "git add -A 2>> log >&-",
+        "git add -A >| log",
+        "git add -A <<< x",
+        "git add -A > >(tee log)",
+    ] {
+        let sweeps = git_sweeps(cmd);
+        assert_eq!(kinds_of(&sweeps), [AddAll], "{cmd}");
+        assert_eq!(sweeps[0].paths, None, "{cmd}");
+    }
+    assert_eq!(kinds("git stash 2>&1"), [StashAll]);
+    assert_eq!(kinds("git stash >/dev/null && git status"), [StashAll]);
+    assert_eq!(kinds("git add a.ts 2>&1"), []);
+    // A digit that is a word of its own, or a quoted sign, is a path.
+    for (cmd, path) in [
+        ("git add -A 2 >x", "2"),
+        ("git add -A '2'>x", "2"),
+        ("git add -A 'a>b'", "a>b"),
+        (r"git add -A a\>b", "a>b"),
+    ] {
+        assert_eq!(
+            git_sweeps(cmd)[0].paths.as_deref(),
+            Some(&[path.to_owned()][..]),
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn char_git_sweep_a_comment_is_not_read() {
+    let sweeps = git_sweeps("git add -A # all; it's fine\ngit stash");
+    assert_eq!(kinds_of(&sweeps), [AddAll, StashAll]);
+    assert_eq!(sweeps[0].paths, None);
+    assert_eq!(kinds("# git add -A"), []);
+    assert_eq!(kinds("git status;# git add -A"), []);
+    let named = git_sweeps("git add -A a#b '#c' \\#d");
+    assert_eq!(named[0].paths.as_ref().map(Vec::len), Some(3));
+}
+
+#[test]
+fn char_git_sweep_a_continued_line_is_one_line() {
+    for cmd in [
+        "git add \\\n -A",
+        "git add -\\\nA",
+        "git \\\nadd \"-\\\nA\"",
+    ] {
+        let sweeps = git_sweeps(cmd);
+        assert_eq!(kinds_of(&sweeps), [AddAll], "{cmd:?}");
+        assert_eq!(sweeps[0].paths, None, "{cmd:?}");
+    }
+}

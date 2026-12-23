@@ -30,6 +30,7 @@ const prefixes = ["", "git ", "git add ", "git commit ", "git stash ", "git stas
 while (commands.size < 4000) {
   let c = pick(prefixes);
   for (let k = next(7); k >= 0; k--) c += pick(words) + pick(seps);
+  if (c.includes("\\\n")) continue; // a continued line is read by the shell's rules in the Rust port
   commands.add(c);
 }
 for (const c of commands) parses.push(rec(c, gs.gitSweeps(c)));
