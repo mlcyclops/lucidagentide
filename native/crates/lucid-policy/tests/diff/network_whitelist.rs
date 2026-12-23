@@ -4,6 +4,7 @@
 //! `sanitize_store`, the module's own JSON reader (fixture stores are already sanitized shape).
 use super::common::*;
 use lucid_policy::json::Value;
+use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy};
 use lucid_policy::network_whitelist::*;
 
 const M: &str = "network_whitelist";
@@ -36,6 +37,43 @@ fn posture_v(p: EgressPosture) -> Value {
     vobj(vec![
         ("allowAll", vb(p.allow_all)),
         ("allowWebSearch", vb(p.allow_web_search)),
+    ])
+}
+
+/// `managed` as the policy file would spell it.
+fn managed_of(v: &Value) -> Option<ManagedEgressPolicy> {
+    let list = |k: &str| match get(v, k) {
+        Value::Null => None,
+        l => Some(format!("\"{k}\":{}", text_of(l))),
+    };
+    if matches!(v, Value::Null) {
+        return None;
+    }
+    let body: Vec<String> = ["allowedHosts", "deniedHosts"]
+        .into_iter()
+        .filter_map(list)
+        .collect();
+    let policy = format!(r#"{{"security":{{"egress":{{{}}}}}}}"#, body.join(","));
+    ManagedConfig::parse(&policy)
+        .expect("policy parses")
+        .egress_policy()
+}
+
+/// The JSON of a list value of the cases.
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::String(x) => serde_json::Value::from(x.as_str()).to_string(),
+        Value::Number(x) => x.to_string(),
+        Value::Array(a) => format!("[{}]", a.iter().map(text_of).collect::<Vec<_>>().join(",")),
+        other => panic!("not a list value: {other:?}"),
+    }
+}
+
+fn host_entry_v(e: &HostEntry) -> Value {
+    vobj(vec![
+        ("host", vs(&e.host)),
+        ("sub", vb(e.sub)),
+        ("cidr", vopt(e.cidr.as_deref())),
     ])
 }
 
@@ -116,6 +154,18 @@ pub(crate) fn run(m: &Value) {
             let a = arr(i);
             let got = match func.as_str() {
                 "normalizeHost" => vopt(normalize_host(str_of(i)).as_deref()),
+                "parseHostEntry" => {
+                    parse_host_entry(str_of(i)).map_or(Value::Null, |e| host_entry_v(&e))
+                }
+                "ipv4Of" => vopt(ipv4_of(str_of(i)).as_deref()),
+                "ipv6Groups" => ipv6_groups(str_of(i)).map_or(Value::Null, |g| {
+                    varr(g.into_iter().map(|x| vn(f64::from(x))).collect())
+                }),
+                "isMetadataHost" => vb(is_metadata_host(str_of(i))),
+                "managedHostProblem" => vopt(
+                    managed_host_problem(managed_of(&a[0]).as_ref(), str_of(&a[1]))
+                        .map(ManagedHostProblem::as_str),
+                ),
                 "isIpv4" => vb(is_ipv4(str_of(i))),
                 "ipv4ToInt" => ipv4_to_int(str_of(i)).map_or(Value::Null, |x| vn(f64::from(x))),
                 "matchDomain" => vb(match_domain(str_of(&a[0]), str_of(&a[1]))),

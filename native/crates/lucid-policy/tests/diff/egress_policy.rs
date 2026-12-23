@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Differential checks for `egress_policy`.
 
-use crate::common::{arr, check, get, s, strs, varr, vb, vobj, vopt, vs};
+use crate::common::{arr, b, check, get, s, strs, varr, vb, vobj, vopt, vs};
 use lucid_policy::egress_policy::*;
 use lucid_policy::json::Value;
 use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy};
@@ -19,37 +19,23 @@ fn store_value(x: &EgressStore) -> Value {
         ("dangerMode", vb(x.danger_mode)),
         ("allowHosts", list(&x.allow_hosts)),
         ("alwaysAskHosts", list(&x.always_ask_hosts)),
+        ("unreadable", vb(x.unreadable)),
     ])
 }
 
-fn owned(v: &[&str]) -> Vec<String> {
-    v.iter().map(|x| (*x).to_owned()).collect()
-}
-
-/// The `STORES` of the case file.
-fn stores() -> Vec<EgressStore> {
-    vec![
-        EgressStore::default(),
-        EgressStore {
-            danger_mode: true,
-            ..EgressStore::default()
-        },
-        EgressStore {
-            allow_hosts: owned(&["in.test", "out.test", "bank.example", "IN.TEST ", "in.test"]),
-            ..EgressStore::default()
-        },
-        EgressStore {
-            danger_mode: true,
-            always_ask_hosts: owned(&["bank.example", "Good.test"]),
-            allow_hosts: owned(&["bank.example"]),
-        },
-    ]
+/// A `STORES` entry of the case file.
+fn store_of(v: &Value) -> EgressStore {
+    EgressStore {
+        danger_mode: b(get(v, "dangerMode")),
+        allow_hosts: strs(get(v, "allowHosts")),
+        always_ask_hosts: strs(get(v, "alwaysAskHosts")),
+        unreadable: b(get(v, "unreadable")),
+    }
 }
 
 const CHOICES: [&str; 5] = ["allow-once", "allow-site", "ask-site", "danger", "deny"];
 
-fn url_view(url: &str) -> Value {
-    let stores = stores();
+fn url_view(url: &str, stores: &[EgressStore]) -> Value {
     vobj(vec![
         ("host", vopt(extract_host(url).as_deref())),
         ("local", vb(is_local_file_target(url))),
@@ -68,16 +54,46 @@ fn url_view(url: &str) -> Value {
         (
             "applied",
             varr(
-                CHOICES
+                stores[3..5]
                     .iter()
-                    .map(|c| {
-                        let c = c.parse().expect("choice");
-                        store_value(&apply_egress_choice(&stores[3], url, c))
+                    .flat_map(|st| {
+                        CHOICES.iter().map(|c| {
+                            let c = c.parse().expect("choice");
+                            store_value(&apply_egress_choice(st, url, c))
+                        })
                     })
                     .collect(),
             ),
         ),
     ])
+}
+
+/// One letter per URL: the layer that allowed it, or "." for a prompt.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the `allowAll` flag of the case"
+)]
+fn decisions(
+    urls: &[String],
+    wl: &WhitelistStore,
+    managed: Option<&ManagedEgressPolicy>,
+    store: &EgressStore,
+    allow_all: bool,
+) -> String {
+    let mut wl = wl.clone();
+    wl.posture.allow_all = allow_all;
+    let ctx = WhitelistContext::default();
+    urls.iter()
+        .map(|url| {
+            let d = decide_egress(url, &ctx, managed, &wl, store);
+            match (d.verdict, d.via) {
+                (EgressVerdict::Prompt, _) => '.',
+                (_, EgressVia::Whitelist) => 'W',
+                (_, EgressVia::AllowAll) => 'A',
+                (_, EgressVia::Host) => 'H',
+            }
+        })
+        .collect()
 }
 
 fn managed_policy(v: &Value) -> Option<ManagedEgressPolicy> {
@@ -112,34 +128,27 @@ fn entries(
 }
 
 pub(crate) fn run(m: &Value) {
+    let fixed = get(&arr(get(m, "fixed"))[0], "input");
+    let urls = strs(get(fixed, "urls"));
+    let wl = sanitize_store(get(fixed, "whitelist"));
+    let stores: Vec<EgressStore> = arr(get(fixed, "stores")).iter().map(store_of).collect();
     for (i, c) in arr(get(m, "url")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let got = url_view(s(get(input, "url")).expect("url"));
+        let got = url_view(s(get(input, "url")).expect("url"), &stores);
         check("egress_policy", "url", i, input, &got, want);
     }
-    let fixed = get(&arr(get(m, "fixed"))[0], "input").clone();
-    let urls = strs(get(&fixed, "urls"));
-    let wl = sanitize_store(get(&fixed, "whitelist"));
     for (i, c) in arr(get(m, "managed")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
         let managed = managed_policy(get(input, "managed"));
         let managed = managed.as_ref();
-        let clamped: Vec<Value> = stores()
+        let clamped = stores
             .iter()
             .map(|st| store_value(&clamp_egress(st, managed)))
             .collect();
-        // Stricter than the original: nothing may auto-allow.
-        let want_clamped: Vec<Value> = arr(get(want, "clamped"))
+        let decided = stores
             .iter()
-            .zip(&clamped)
-            .map(|(w, g)| {
-                if matches!(get(w, "throws"), Value::Bool(true)) {
-                    assert_eq!(get(g, "dangerMode"), &vb(false), "throwing clamp");
-                    assert_eq!(get(g, "allowHosts"), &varr(Vec::new()), "throwing clamp");
-                    g.clone()
-                } else {
-                    w.clone()
-                }
+            .flat_map(|st| {
+                [true, false].map(|allow_all| vs(&decisions(&urls, &wl, managed, st, allow_all)))
             })
             .collect();
         let posture = |allow_all| {
@@ -157,24 +166,11 @@ pub(crate) fn run(m: &Value) {
         };
         let got = vobj(vec![
             ("clamped", varr(clamped)),
+            ("decisions", varr(decided)),
             ("posture", varr(vec![posture(true), posture(false)])),
             ("entries", entries(&urls, &wl, managed, false)),
             ("loopEntries", entries(&urls, &wl, managed, true)),
         ]);
-        // Stricter than the original: a malformed deny list ends allow-all.
-        let malformed =
-            s(get(input, "managed")).is_some_and(|t| t.contains(r#""deniedHosts":"bank.example""#));
-        let want_posture = if malformed {
-            get(&got, "posture")
-        } else {
-            get(want, "posture")
-        };
-        let want = vobj(vec![
-            ("clamped", varr(want_clamped)),
-            ("posture", want_posture.clone()),
-            ("entries", get(want, "entries").clone()),
-            ("loopEntries", get(want, "loopEntries").clone()),
-        ]);
-        check("egress_policy", "managed", i, input, &got, &want);
+        check("egress_policy", "managed", i, input, &got, want);
     }
 }
