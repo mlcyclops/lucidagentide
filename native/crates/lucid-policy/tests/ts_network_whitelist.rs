@@ -16,6 +16,9 @@ fn entry(id: &str, pattern: &str) -> WhitelistEntry {
         call_budget: None,
         auth: None,
         added_at: None,
+        local_address: None,
+        loopback_address: None,
+        no_lookup: None,
     }
 }
 
@@ -25,6 +28,7 @@ fn store(es: Vec<WhitelistEntry>) -> WhitelistStore {
         entries: es,
         posture: DEFAULT_POSTURE,
         unreadable: false,
+        dropped: Vec::new(),
     }
 }
 
@@ -322,10 +326,14 @@ fn ts_network_whitelist_normproject_trims_trailing_separators_lowercases() {
 #[test]
 fn ts_network_whitelist_sanitize_drops_entries_missing_id_or_pattern_and_normalizes_enums() {
     let s = sanitize_store(&v(
-        r#"{"entries":[{"id":"a","pattern":"example.com","kind":"weird","zone":"nope","scope":"bogus"},{"pattern":"no-id.com"},{"id":"b"},"junk"]}"#,
+        r#"{"entries":[{"id":"a","pattern":"example.com","kind":"weird","zone":"nope"},{"id":"c","pattern":"example.org","scope":"bogus"},{"pattern":"no-id.com"},{"id":"b"},"junk"]}"#,
     ));
     assert_eq!(s.version, 1);
     assert_eq!(s.entries.len(), 1);
+    assert_eq!(
+        s.dropped,
+        ["example.org", "no-id.com", "(no name)", "(no name)"]
+    );
     let e = &s.entries[0];
     assert_eq!(e.id, "a");
     assert_eq!(e.kind, EntryKind::Domain);

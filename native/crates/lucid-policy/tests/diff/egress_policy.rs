@@ -30,6 +30,7 @@ fn store_of(v: &Value) -> EgressStore {
         allow_hosts: strs(get(v, "allowHosts")),
         always_ask_hosts: strs(get(v, "alwaysAskHosts")),
         unreadable: b(get(v, "unreadable")),
+        bad_pins: Vec::new(),
     }
 }
 

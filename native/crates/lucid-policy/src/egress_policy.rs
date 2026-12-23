@@ -10,21 +10,23 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
-use crate::fsread::read_bounded;
 use crate::json::Value;
-use crate::jsutil::{Json, js_trim, os_home_dir, utf16_len};
+use crate::jsutil::{Json, js_trim, os_home_dir, stringify, utf16_head, utf16_len};
 use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
-    EgressPosture, HostEntry, ManagedLists, StoreFile, WhitelistContext, WhitelistEntry,
-    WhitelistStore, default_whitelist_path, entry_allows, entry_covers, ipv4_of, ipv6_groups,
-    is_metadata_host, load_whitelist, managed_host_problem, managed_lists_unreadable, match_ip,
-    parse_host_entry, read_store_file, turn_allow_all_off, unreadable_store, whitelist_match,
-    write_store_file,
+    EgressPosture, EntryKind, HostEntry, Keep, ManagedLists, NetZone, PartialEgressPosture,
+    StoreFile, TrustScope, WhitelistContext, WhitelistEntry, WhitelistStore,
+    default_whitelist_path, entry_allows, entry_covers, ipv4_of, ipv6_groups, is_metadata_host,
+    load_whitelist, managed_host_problem, managed_lists_unreadable, match_ip, one_writer,
+    parse_host_entry, read_store_file, remove_entry, set_posture, unreadable_store, upsert_entry,
+    whitelist_match, write_store_file, write_whitelist,
 };
+use crate::store_lock;
 
 /// The answer the user gave the approval dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +108,8 @@ pub struct EgressStore {
     pub always_ask_hosts: Vec<String>,
     /// The file or the managed lists could not be read: every host prompts (never written to the file).
     pub unreadable: bool,
+    /// Always-ask entries that cannot be read; they make the file unreadable (never written to the file).
+    pub bad_pins: Vec<String>,
 }
 
 /// Whether a browser target is a local file (`file://` or a clearly absolute path) rather than a website.
@@ -129,11 +133,11 @@ pub fn is_local_file_target(target: &str) -> bool {
 }
 
 /// One of the user's own lists, parsed.
-fn user_list(list: &[String]) -> impl Iterator<Item = HostEntry> + '_ {
+pub(crate) fn user_list(list: &[String]) -> impl Iterator<Item = HostEntry> + '_ {
     list.iter().filter_map(|raw| parse_host_entry(raw))
 }
 
-fn always_asks(store: &EgressStore, host: &str) -> bool {
+pub(crate) fn always_asks(store: &EgressStore, host: &str) -> bool {
     user_list(&store.always_ask_hosts).any(|e| entry_covers(&e, host, true))
 }
 
@@ -169,6 +173,7 @@ pub fn apply_egress_choice(store: &EgressStore, url: &str, choice: EgressChoice)
         allow_hosts: unique(&store.allow_hosts),
         always_ask_hosts: unique(&store.always_ask_hosts),
         unreadable: store.unreadable,
+        bad_pins: Vec::new(),
     };
     let add = |list: &mut Vec<String>, host: &str| {
         if !list.iter().any(|h| h == host) {
@@ -248,6 +253,7 @@ fn clamp_with(
                 .chain(listed(&managed.denied_hosts)),
         ),
         unreadable: store.unreadable,
+        bad_pins: store.bad_pins.clone(),
     }
 }
 
@@ -308,7 +314,7 @@ pub fn is_private_or_lan_host(host: &str) -> bool {
         || !h.contains('.')
 }
 
-fn is_ip_literal(host: &str) -> bool {
+pub(crate) fn is_ip_literal(host: &str) -> bool {
     host.contains(':') || ipv4_of(host).is_some()
 }
 
@@ -386,6 +392,47 @@ impl EgressVia {
     }
 }
 
+/// What "allow this site" keeps on the user's entry for a name that asked about its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
+pub enum RememberKind {
+    /// An address on the local network.
+    Local,
+    /// This machine's own address.
+    Loopback,
+    /// A name LUCID could not look up.
+    NoLookup,
+}
+
+impl RememberKind {
+    /// The TS string literal.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Loopback => "loopback",
+            Self::NoLookup => "noLookup",
+        }
+    }
+
+    /// The answer of `entry` this kind stands for.
+    pub(crate) fn of(self, entry: &WhitelistEntry) -> Option<bool> {
+        match self {
+            Self::Local => entry.local_address,
+            Self::Loopback => entry.loopback_address,
+            Self::NoLookup => entry.no_lookup,
+        }
+    }
+
+    fn keep_on(self, entry: &mut WhitelistEntry) {
+        let answer = match self {
+            Self::Local => &mut entry.local_address,
+            Self::Loopback => &mut entry.loopback_address,
+            Self::NoLookup => &mut entry.no_lookup,
+        };
+        *answer = Some(true);
+    }
+}
+
 /// A verdict, the layer that gave it, and the granting entry (for its per-loop call budget).
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "the TS `EgressDecision` object")]
@@ -396,6 +443,25 @@ pub struct EgressDecision {
     pub via: EgressVia,
     /// Set when `via` is the whitelist.
     pub entry: Option<WhitelistEntry>,
+    /// The sentence for the user when the name is allowed but an address it stands for asks.
+    pub question: Option<String>,
+    /// What "allow this site" keeps for that sentence.
+    pub remember: Option<RememberKind>,
+    /// The reason a request is refused without a question.
+    pub refused: Option<String>,
+}
+
+impl EgressDecision {
+    pub(crate) fn new(verdict: EgressVerdict, via: EgressVia) -> Self {
+        Self {
+            verdict,
+            via,
+            entry: None,
+            question: None,
+            remember: None,
+            refused: None,
+        }
+    }
 }
 
 /// Decides `url` (`egressDecide`): (0) a target without a host, a store or managed list that cannot be read, or a
@@ -408,11 +474,7 @@ pub fn decide_egress(
     whitelist: &WhitelistStore,
     store: &EgressStore,
 ) -> EgressDecision {
-    let by = |verdict, via| EgressDecision {
-        verdict,
-        via,
-        entry: None,
-    };
+    let by = EgressDecision::new;
     let prompt = by(EgressVerdict::Prompt, EgressVia::Host);
     let Some(host) = extract_host(url) else {
         return prompt;
@@ -458,13 +520,13 @@ pub fn default_egress_path() -> Option<PathBuf> {
     Some(os_home_dir()?.join(".omp").join("lucid-egress.json"))
 }
 
-/// Reads the store. A missing file is the empty store; a file that cannot be read, or whose lists are not lists of
-/// strings, is marked, so every host prompts.
+/// Reads the store. A missing file is the empty store; a file that cannot be read, whose lists are not lists of
+/// strings, or with an always-ask entry that cannot be read, is marked, so every host prompts.
 pub fn load_egress(path: &Path) -> EgressStore {
-    match read_store_file(path, read_bounded) {
+    match read_store_file(path) {
         StoreFile::Missing => EgressStore::default(),
         StoreFile::Unreadable => unreadable_egress(),
-        StoreFile::Object(v) => store_from(&v).unwrap_or_else(unreadable_egress),
+        StoreFile::Object(v) => store_from(&v),
     }
 }
 
@@ -475,18 +537,41 @@ fn unreadable_egress() -> EgressStore {
     }
 }
 
-fn store_from(v: &Value) -> Option<EgressStore> {
+fn store_from(v: &Value) -> EgressStore {
     let list = |key: &str| match PolicyList::from_value(v.get(key)) {
         PolicyList::Unset => Some(Vec::new()),
         PolicyList::Strings(hosts) => Some(hosts),
         PolicyList::Malformed => None,
     };
-    Some(EgressStore {
-        danger_mode: v.get("dangerMode") == Some(&Value::Bool(true)),
-        allow_hosts: list("allowHosts")?,
-        always_ask_hosts: list("alwaysAskHosts")?,
-        unreadable: false,
-    })
+    // An always-ask entry that cannot be read would ask for nothing: the file counts as unreadable, and Settings
+    // names it.
+    let pins = v.get("alwaysAskHosts");
+    let bad_pins: Vec<String> = pins
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.as_str().and_then(parse_host_entry).is_none())
+        .map(|e| utf16_head(&e.as_str().map_or_else(|| stringify(e), str::to_owned), 200))
+        .collect();
+    let allow_hosts = list("allowHosts");
+    let always_ask_hosts = list("alwaysAskHosts");
+    let arrays = pins != Some(&Value::Null)
+        && !matches!(PolicyList::from_value(v.get("allowHosts")), PolicyList::Malformed);
+    match (allow_hosts, always_ask_hosts) {
+        (Some(allow_hosts), Some(always_ask_hosts)) if arrays && bad_pins.is_empty() => {
+            EgressStore {
+                danger_mode: v.get("dangerMode") == Some(&Value::Bool(true)),
+                allow_hosts,
+                always_ask_hosts,
+                unreadable: false,
+                bad_pins: Vec::new(),
+            }
+        }
+        _ => EgressStore {
+            bad_pins: if arrays { bad_pins } else { Vec::new() },
+            ..unreadable_egress()
+        },
+    }
 }
 
 /// Replaces the store file whole, keeping a copy of one that could not be read.
@@ -497,8 +582,12 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
         ("allowHosts", list(&store.allow_hosts)),
         ("alwaysAskHosts", list(&store.always_ask_hosts)),
     ]);
-    let unreadable = store.unreadable || load_egress(path).unreadable;
-    write_store_file(path, json.pretty().as_bytes(), unreadable, note)
+    let keep = if store.unreadable || load_egress(path).unreadable {
+        Keep::Unreadable
+    } else {
+        Keep::Nothing
+    };
+    write_store_file(path, json.pretty().as_bytes(), keep, note)
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
@@ -542,41 +631,149 @@ pub fn unreadable_network_files() -> Vec<PathBuf> {
     whitelist.into_iter().chain(egress).collect()
 }
 
-/// Persists the user's choice (`recordEgress`).
-pub fn record_egress(url: &str, choice: EgressChoice) {
-    if let (Some(egress), Some(whitelist)) = (default_egress_path(), default_whitelist_path()) {
-        record_egress_at(&egress, &whitelist, url, choice);
+/// The list entries LUCID cannot read, in words for Settings: always-ask entries (every site asks until the file is
+/// saved again) and whitelist entries that are left out (`networkListProblems`).
+pub fn network_list_problems() -> Vec<String> {
+    let pins = egress_at(default_egress_path().as_deref()).bad_pins;
+    let dropped = live_whitelist().dropped;
+    pins.iter()
+        .map(|p| format!("The always-ask entry \"{p}\" cannot be read."))
+        .chain(dropped.iter().map(|p| {
+            format!("The whitelist entry \"{p}\" cannot be read, so it is not used.")
+        }))
+        .collect()
+}
+
+/// Persists the user's choice (`recordEgress`). See [`record_egress_at`].
+///
+/// # Errors
+/// The choice was not saved; it then holds for this one request.
+pub fn record_egress(
+    url: &str,
+    choice: EgressChoice,
+    remember: Option<RememberKind>,
+) -> io::Result<()> {
+    match (default_egress_path(), default_whitelist_path()) {
+        (Some(egress), Some(whitelist)) => {
+            record_egress_at(&egress, &whitelist, url, choice, remember)
+        }
+        _ => Err(io::Error::new(io::ErrorKind::NotFound, "no home folder")),
     }
 }
 
-/// [`record_egress`] on the given files. When the egress file cannot be read its always-ask pins are not known:
-/// allow-all is turned off first and "danger" is saved for this one site.
+/// [`record_egress`] on the given files. `remember` is what "allow this site" keeps for a name that asked about its
+/// address ([`EgressDecision::remember`]); "always ask" takes every such answer back. When the egress file cannot be
+/// read its always-ask pins are not known: allow-all is turned off first and "danger" is saved for this one site.
+/// Both files are locked before anything is written, so a choice is saved whole or not at all.
+///
+/// # Errors
+/// The choice was not saved: a lock could not be had or was taken over, or a write failed.
 ///
 /// The egress file has no other public writer: a choice is folded into the store as it is loaded here.
 ///
 /// ```compile_fail
 /// use lucid_policy::egress_policy::save_egress;
 /// ```
-pub fn record_egress_at(egress: &Path, whitelist: &Path, url: &str, choice: EgressChoice) {
+pub fn record_egress_at(
+    egress: &Path,
+    whitelist: &Path,
+    url: &str,
+    choice: EgressChoice,
+    remember: Option<RememberKind>,
+) -> io::Result<()> {
     if matches!(choice, EgressChoice::AllowOnce | EgressChoice::Deny) {
-        return;
+        return Ok(());
     }
+    let _one = one_writer();
+    let egress_lock = store_lock::lock(egress)?;
+    let whitelist_lock = store_lock::lock(whitelist)?;
     let store = load_egress(egress);
-    let mut choice = choice;
-    if store.unreadable {
-        if turn_allow_all_off(whitelist).is_err() {
-            return;
-        }
-        if choice == EgressChoice::Danger {
-            choice = EgressChoice::AllowSite;
-        }
+    let loaded = load_whitelist(whitelist);
+    let mut next = None;
+    // Allow-all must be off before the unreadable file is replaced.
+    if store.unreadable && loaded.posture.allow_all {
+        let off = PartialEgressPosture {
+            allow_all: Some(false),
+            allow_web_search: None,
+        };
+        next = Some(set_posture(&loaded, &off));
     }
-    // Best effort: a failed write never breaks a turn.
-    let _ = try_save_egress(
+    match (choice, remember) {
+        (EgressChoice::AllowSite, Some(kind)) => {
+            next = Some(remember_in(next.as_ref().unwrap_or(&loaded), url, kind));
+        }
+        (EgressChoice::AskSite, _) => {
+            next = forget_in(next.as_ref().unwrap_or(&loaded), url).or(next);
+        }
+        _ => {}
+    }
+    let saved = if store.unreadable && choice == EgressChoice::Danger {
+        EgressChoice::AllowSite
+    } else {
+        choice
+    };
+    egress_lock.check()?;
+    whitelist_lock.check()?;
+    if let Some(next) = next {
+        write_whitelist(whitelist, &next)?;
+    }
+    try_save_egress(
         egress,
-        &apply_egress_choice(&store, url, choice),
+        &apply_egress_choice(&store, url, saved),
         "; every other site asks until Allow all websites is turned on again in Settings",
-    );
+    )
+}
+
+/// The user's entry for a name, whatever its spelling.
+fn names(e: &WhitelistEntry, host: &str) -> bool {
+    e.kind == EntryKind::Domain && extract_host(&e.pattern).as_deref() == Some(host)
+}
+
+/// "Allow this site" for a name that asked about its address, kept on the user's exact entry for the name or on a new
+/// one.
+fn remember_in(store: &WhitelistStore, url: &str, kind: RememberKind) -> WhitelistStore {
+    let Some(host) = extract_host(url) else {
+        return store.clone();
+    };
+    let mut entry = store
+        .entries
+        .iter()
+        .find(|e| e.scope == TrustScope::Always && names(e, &host))
+        .cloned()
+        .unwrap_or_else(|| {
+            let mut new = WhitelistEntry::new(
+                &format!("local_{host}"),
+                EntryKind::Domain,
+                &host,
+                NetZone::Internal,
+                TrustScope::Always,
+            );
+            new.added_at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|d| (d.as_secs_f64() * 1000.0).floor());
+            new
+        });
+    kind.keep_on(&mut entry);
+    upsert_entry(store, &entry)
+}
+
+/// "Always ask" for a name takes back what "allow this site" kept for it; `None` when there is nothing to take back.
+fn forget_in(store: &WhitelistStore, url: &str) -> Option<WhitelistStore> {
+    let host = extract_host(url)?;
+    let kept = |e: &WhitelistEntry| {
+        [e.local_address, e.loopback_address, e.no_lookup].contains(&Some(true))
+    };
+    if !store.entries.iter().any(|e| names(e, &host) && kept(e)) {
+        return None;
+    }
+    let mut next = remove_entry(store, &format!("local_{host}"));
+    for e in next.entries.iter_mut().filter(|e| names(e, &host)) {
+        e.local_address = None;
+        e.loopback_address = None;
+        e.no_lookup = None;
+    }
+    Some(next)
 }
 
 #[cfg(test)]
@@ -603,18 +800,17 @@ mod tests {
         let before = r#"{"alwaysAskHosts":["example.org""#;
         std::fs::write(&egress, before).expect("write");
 
+        let record = |choice| {
+            record_egress_at(&egress, &whitelist, "https://example.com/", choice, None)
+                .expect("saved");
+        };
         for choice in [EgressChoice::AllowOnce, EgressChoice::Deny] {
-            record_egress_at(&egress, &whitelist, "https://example.com/", choice);
+            record(choice);
         }
         assert_eq!(std::fs::read_to_string(&egress).expect("kept"), before);
         assert!(!whitelist.exists());
 
-        record_egress_at(
-            &egress,
-            &whitelist,
-            "https://example.com/",
-            EgressChoice::Danger,
-        );
+        record(EgressChoice::Danger);
         let saved = load_egress(&egress);
         assert!(!saved.danger_mode && !saved.unreadable);
         assert_eq!(saved.allow_hosts, ["example.com"]);
@@ -629,12 +825,7 @@ mod tests {
         assert_eq!(copies, [before]);
 
         // A readable file takes "danger" as chosen.
-        record_egress_at(
-            &egress,
-            &whitelist,
-            "https://example.com/",
-            EgressChoice::Danger,
-        );
+        record(EgressChoice::Danger);
         assert!(load_egress(&egress).danger_mode);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }

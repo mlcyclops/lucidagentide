@@ -557,7 +557,7 @@ fn char_egress_policy_the_store_file_round_trips_and_an_unusable_one_prompts() {
     };
     let whitelist = dir.join("lucid-whitelist.json");
     for choice in [EgressChoice::AllowSite, EgressChoice::Danger] {
-        record_egress_at(&path, &whitelist, "https://a.com/", choice);
+        record_egress_at(&path, &whitelist, "https://a.com/", choice, None).expect("saved");
     }
     assert_eq!(
         std::fs::read_to_string(&path).expect("saved"),

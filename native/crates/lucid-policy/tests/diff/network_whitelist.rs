@@ -30,6 +30,9 @@ fn entry_v(e: &WhitelistEntry) -> Value {
         ("callBudget", e.call_budget.map_or(Value::Null, vn)),
         ("auth", e.auth.as_ref().map_or(Value::Null, auth_v)),
         ("addedAt", e.added_at.map_or(Value::Null, vn)),
+        ("localAddress", e.local_address.map_or(Value::Null, vb)),
+        ("loopbackAddress", e.loopback_address.map_or(Value::Null, vb)),
+        ("noLookup", e.no_lookup.map_or(Value::Null, vb)),
     ])
 }
 
@@ -63,6 +66,14 @@ fn store_v(st: &WhitelistStore) -> Value {
         ("version", vn(f64::from(st.version))),
         ("entries", varr(st.entries.iter().map(entry_v).collect())),
         ("posture", posture_v(st.posture)),
+        (
+            "dropped",
+            if st.dropped.is_empty() {
+                Value::Null
+            } else {
+                varr(st.dropped.iter().map(|p| vs(p)).collect())
+            },
+        ),
     ])
 }
 
@@ -95,6 +106,9 @@ fn entry_of(v: &Value) -> WhitelistEntry {
         call_budget: get(v, "callBudget").as_f64(),
         auth,
         added_at: get(v, "addedAt").as_f64(),
+        local_address: get(v, "localAddress").as_bool(),
+        loopback_address: get(v, "loopbackAddress").as_bool(),
+        no_lookup: get(v, "noLookup").as_bool(),
     }
 }
 

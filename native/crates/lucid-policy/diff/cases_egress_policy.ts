@@ -4,6 +4,7 @@
 // Differential cases for desktop/egress_policy.ts (the pure functions).
 
 import * as e from "../../../../desktop/egress_policy.ts";
+import { isLocalFileTarget } from "../../../../desktop/local_file_target.ts";
 
 type Case = { input: unknown; output: unknown };
 
@@ -70,7 +71,7 @@ export default function cases(): Record<string, Case[]> {
   out.url = URLS.map((url) => ({
     input: { url },
     output: {
-      host: e.extractHost(url), local: e.isLocalFileTarget(url), allowAll: e.egressAllowAllVerdict(url),
+      host: e.extractHost(url), local: isLocalFileTarget(url), allowAll: e.egressAllowAllVerdict(url),
       lan: e.isPrivateOrLanHost(url), foreign: e.isForeignTld(url),
       verdicts: STORES.map((s) => e.egressVerdict(s, url)),
       applied: [STORES[3]!, STORES[4]!].flatMap((s) => CHOICES.map((c) => norm(e.applyEgressChoice(s, url, c)))),

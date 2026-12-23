@@ -19,4 +19,6 @@ pub mod judgment_policy;
 pub mod lockdown_route;
 pub mod managed_config;
 pub mod network_whitelist;
+pub mod resolved;
 pub mod sandbox_control;
+mod store_lock;

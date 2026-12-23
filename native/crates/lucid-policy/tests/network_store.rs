@@ -5,16 +5,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_policy::egress_policy::{
-    EgressChoice, EgressStore, EgressVerdict, apply_egress_choice, decide_egress,
+    EgressChoice, EgressStore, EgressVerdict, RememberKind, apply_egress_choice, decide_egress,
     is_private_or_lan_host, load_egress, record_egress_at,
 };
 use lucid_policy::network_whitelist::{
     EntryKind, NetZone, PartialEgressPosture, TrustScope, WhitelistContext, WhitelistEntry,
     empty_store, load_whitelist, normalize_host, parse_host_entry, remove_entry, save_whitelist,
-    set_posture, upsert_entry,
+    set_posture, upsert_entry, edit_whitelist, update_whitelist,
 };
 
 #[test]
@@ -159,11 +159,17 @@ impl Kind {
     /// Loads the store, adds example.com and saves it.
     fn save(self, path: &Path) {
         match self {
-            Kind::Whitelist => save_whitelist(path, &upsert_entry(&load_whitelist(path), &entry())),
+            Kind::Whitelist => {
+                let _ = save_whitelist(path, &upsert_entry(&load_whitelist(path), &entry()));
+            }
             Kind::Egress => {
-                // A folder as the whitelist has allow-all off already, so only the egress file is written.
+                // A whitelist of its own, outside the folder a test lists.
+                let other = std::env::temp_dir()
+                    .join(format!("lucid-netstore-wl-{}", std::process::id()))
+                    .join("netwl.json");
                 let url = "https://example.com/";
-                record_egress_at(path, &std::env::temp_dir(), url, EgressChoice::AllowSite);
+                let choice = EgressChoice::AllowSite;
+                let _ = record_egress_at(path, &other, url, choice, None);
             }
         }
     }
@@ -258,7 +264,7 @@ fn a_store_loaded_as_unreadable_is_still_copied_after_edits() {
     let w = upsert_entry(&remove_entry(&set_posture(&w, &off), "x"), &entry());
     let before = r#"{"alwaysAskHosts":["example.org"],"entries":[]}"#;
     fs::write(&netwl, before).expect("write");
-    save_whitelist(&netwl, &w);
+    save_whitelist(&netwl, &w).expect("saved");
     assert_eq!(copies(&t.0, "netwl.json"), [before]);
 }
 
@@ -268,7 +274,7 @@ fn a_store_not_loaded_from_a_file_that_cannot_be_read_is_saved_with_both_toggles
     let path = t.0.join("netwl.json");
     let before = r#"{"posture":{"allowAll":false"#;
     fs::write(&path, before).expect("write");
-    save_whitelist(&path, &upsert_entry(&empty_store(), &entry()));
+    save_whitelist(&path, &upsert_entry(&empty_store(), &entry())).expect("saved");
     let saved = load_whitelist(&path);
     assert!(!saved.posture.allow_all && !saved.posture.allow_web_search);
     assert_eq!(saved.entries, [entry()]);
@@ -280,7 +286,7 @@ fn a_store_not_loaded_from_a_file_that_cannot_be_read_is_saved_with_both_toggles
         allow_all: Some(true),
         allow_web_search: None,
     };
-    save_whitelist(&path, &set_posture(&load_whitelist(&path), &on));
+    save_whitelist(&path, &set_posture(&load_whitelist(&path), &on)).expect("saved");
     let saved = load_whitelist(&path);
     assert!(saved.posture.allow_all && !saved.posture.allow_web_search);
 }
@@ -290,7 +296,7 @@ fn store_files_over_the_size_or_depth_limit_are_marked_and_a_group_must_be_hex()
     let t = Tmp::new("limits");
     let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
     let deep = format!(r#"{{"x":{}{}}}"#, "[".repeat(600), "]".repeat(600));
-    let long = format!(r#"{{"x":"{}"}}"#, "a".repeat(1 << 20));
+    let long = format!(r#"{{"x":"{}"}}"#, "a".repeat(4 << 20));
     for text in [&deep, &long] {
         fs::write(&egress, text).expect("write");
         assert!(load_egress(&egress).unreadable);
@@ -429,4 +435,148 @@ mod unix {
             }
         }
     }
+}
+
+const DROPPED: &str = r#"{"version":1,"posture":{"allowAll":true,"allowWebSearch":true},"entries":[{"id":"w1","kind":"domain","pattern":"example.org","zone":"external","scope":"projct","project":"/a"}]}"#;
+
+#[test]
+fn work_nobody_asked_for_leaves_a_whitelist_with_an_entry_it_cannot_use() {
+    let t = Tmp::new("dropped");
+    let path = t.0.join("netwl.json");
+    fs::write(&path, DROPPED).expect("write");
+    assert_eq!(load_whitelist(&path).dropped, ["example.org"]);
+    assert!(!update_whitelist(&path, |s| upsert_entry(&s, &entry())));
+    assert_eq!(read(&path), DROPPED);
+}
+
+#[test]
+fn a_change_the_user_makes_keeps_the_old_text_when_an_entry_was_left_out() {
+    let t = Tmp::new("dropped-edit");
+    let path = t.0.join("netwl.json");
+    fs::write(&path, DROPPED).expect("write");
+    let saved = edit_whitelist(&path, |s| upsert_entry(&s, &entry())).expect("saved");
+    assert_eq!(saved.entries.len(), 1);
+    assert_eq!(copies(&t.0, "netwl.json"), [DROPPED]);
+}
+
+#[test]
+fn a_site_choice_over_an_unreadable_egress_file_keeps_the_old_whitelist_text() {
+    let t = Tmp::new("dropped-choice");
+    let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
+    fs::write(&netwl, DROPPED).expect("write");
+    fs::write(&egress, "{").expect("write");
+    let url = "https://example.com/";
+    record_egress_at(&egress, &netwl, url, EgressChoice::AllowSite, None).expect("saved");
+    assert_eq!(copies(&t.0, "netwl.json"), [DROPPED]);
+}
+
+#[test]
+fn an_always_ask_entry_that_cannot_be_read_marks_the_egress_file_and_is_named() {
+    let t = Tmp::new("pins");
+    let path = t.0.join("egress.json");
+    for (text, named) in [
+        (
+            r#"{"allowHosts":["example.org"],"alwaysAskHosts":["example.com","https://*.example.org",7]}"#,
+            &["https://*.example.org", "7"][..],
+        ),
+        (r#"{"alwaysAskHosts":null}"#, &[]),
+    ] {
+        fs::write(&path, text).expect("write");
+        let store = load_egress(&path);
+        assert!(store.unreadable && store.allow_hosts.is_empty(), "{text}");
+        assert_eq!(store.bad_pins, named, "{text}");
+    }
+}
+
+#[test]
+fn a_posture_of_the_wrong_type_makes_the_whitelist_unreadable() {
+    let t = Tmp::new("posture");
+    let path = t.0.join("netwl.json");
+    for posture in ["null", "false", "[]", r#"{"allowAll":"false"}"#, r#"{"allowWebSearch":0}"#] {
+        fs::write(&path, format!(r#"{{"entries":[],"posture":{posture}}}"#)).expect("write");
+        assert!(load_whitelist(&path).unreadable, "{posture}");
+    }
+    fs::write(&path, r#"{"entries":[],"posture":{"allowAll":false}}"#).expect("write");
+    let one_key = load_whitelist(&path);
+    assert!(!one_key.unreadable && !one_key.posture.allow_all && one_key.posture.allow_web_search);
+}
+
+fn lock_of(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".lock");
+    PathBuf::from(p)
+}
+
+fn ms_from_now(offset: i64) -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after 1970");
+    i64::try_from(now.as_millis()).expect("fits") + offset
+}
+
+fn hold(path: &Path, ts: i64) {
+    let body = format!(r#"{{"pid":{},"token":"x","ts":{ts}}}"#, std::process::id());
+    fs::write(lock_of(path), body).expect("lock");
+}
+
+#[test]
+fn a_lock_older_than_five_seconds_or_dated_ahead_is_taken_over() {
+    let t = Tmp::new("stale");
+    for (name, ts) in [("old", ms_from_now(-6000)), ("ahead", ms_from_now(3_600_000))] {
+        let path = t.0.join(format!("{name}.json"));
+        hold(&path, ts);
+        assert!(update_whitelist(&path, |s| upsert_entry(&s, &entry())), "{name}");
+        assert!(!lock_of(&path).exists(), "{name}: released");
+    }
+}
+
+#[test]
+fn a_held_lock_is_waited_for_a_short_time_and_then_the_change_is_not_made() {
+    let t = Tmp::new("held");
+    let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
+    hold(&netwl, ms_from_now(0));
+    let start = Instant::now();
+    assert!(edit_whitelist(&netwl, |s| s).is_err());
+    let waited = start.elapsed();
+    assert!(
+        waited >= Duration::from_millis(1400) && waited < Duration::from_secs(4),
+        "{waited:?}"
+    );
+    // A choice is saved whole or not at all: the egress file is not written either.
+    let url = "https://example.com/";
+    let kind = Some(RememberKind::Local);
+    assert!(record_egress_at(&egress, &netwl, url, EgressChoice::AllowSite, kind).is_err());
+    assert!(!egress.exists() && !netwl.exists());
+}
+
+#[test]
+fn a_change_whose_lock_was_taken_over_meanwhile_is_not_written() {
+    let t = Tmp::new("taken");
+    let path = t.0.join("netwl.json");
+    let theirs = r#"{"pid":1,"token":"someone-else","ts":0}"#;
+    let got = edit_whitelist(&path, |s| {
+        fs::write(lock_of(&path), theirs).expect("take");
+        upsert_entry(&s, &entry())
+    });
+    assert!(got.is_err());
+    assert!(!path.exists());
+    assert_eq!(read(&lock_of(&path)), theirs, "their lock stays");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_refuses_the_lock_fails_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Tmp::new("refused");
+    let folder = t.0.join("ro");
+    fs::create_dir(&folder).expect("folder");
+    let mode = |m| fs::set_permissions(&folder, fs::Permissions::from_mode(m)).expect("chmod");
+    mode(0o500);
+    // Root writes there all the same.
+    if fs::write(folder.join("probe"), "").is_err() {
+        // Waiting for a holder would end in `WouldBlock`.
+        let refused = edit_whitelist(&folder.join("netwl.json"), |s| s).expect_err("refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+    mode(0o700);
 }

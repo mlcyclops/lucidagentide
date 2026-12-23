@@ -163,7 +163,13 @@
     {"id":"wl-11-project","url":"https://example.com/","whitelist":{"version":1,"entries":[{"id":"w1","kind":"domain","pattern":"example.com","zone":"external","scope":"project","project":"/work/app"}],"posture":{"allowAll":false,"allowWebSearch":true}},"egress":{},"managed":null,"ctx":{"project":"/work/app"},"verdict":"allow","via":"whitelist"},
     {"id":"wl-12-other-project","url":"https://example.com/","whitelist":{"version":1,"entries":[{"id":"w1","kind":"domain","pattern":"example.com","zone":"external","scope":"project","project":"/work/app"}],"posture":{"allowAll":false,"allowWebSearch":true}},"egress":{},"managed":null,"ctx":{"project":"/work/other"},"verdict":"prompt","via":"host"},
     {"id":"wl-13-unreadable-entry-ignored","url":"https://www.example.com/","whitelist":{"version":1,"entries":[{"id":"w1","kind":"domain","pattern":"*example.com","zone":"external","scope":"always"}],"posture":{"allowAll":false,"allowWebSearch":true}},"egress":{},"managed":null,"verdict":"prompt","via":"host"},
-    {"id":"wl-14-over-always-ask","url":"https://example.com/","whitelist":{"version":1,"entries":[{"id":"w1","kind":"domain","pattern":"example.com","zone":"external","scope":"always"}],"posture":{"allowAll":true,"allowWebSearch":true}},"egress":{"alwaysAskHosts":["example.com"]},"managed":null,"verdict":"allow","via":"whitelist"}
+    {"id":"wl-14-over-always-ask","url":"https://example.com/","whitelist":{"version":1,"entries":[{"id":"w1","kind":"domain","pattern":"example.com","zone":"external","scope":"always"}],"posture":{"allowAll":true,"allowWebSearch":true}},"egress":{"alwaysAskHosts":["example.com"]},"managed":null,"verdict":"allow","via":"whitelist"},
+    {"id":"meta-07-scaleway-v6","url":"https://[fd00:42::42]/","whitelist":null,"egress":{},"managed":null,"verdict":"prompt","via":"host"},
+    {"id":"meta-08-scaleway-v4","url":"http://169.254.42.42/","whitelist":null,"egress":{},"managed":null,"verdict":"prompt","via":"host"},
+    {"id":"meta-09-google-short-name","url":"http://metadata/computeMetadata/v1/","whitelist":null,"egress":{},"managed":null,"verdict":"prompt","via":"host"},
+    {"id":"unread-20-denied-scheme-one-slash","url":"https://example.com/","whitelist":null,"egress":{},"managed":{"deniedHosts":["https:/exa mple.org"]},"verdict":"prompt","via":"host"},
+    {"id":"unread-21-denied-name-port-path","url":"https://example.com/","whitelist":null,"egress":{},"managed":{"deniedHosts":["build01:443x"]},"verdict":"prompt","via":"host"},
+    {"id":"allow-20-name-port-entry","url":"https://build01/","whitelist":{"version":1,"entries":[],"posture":{"allowAll":false,"allowWebSearch":true}},"egress":{"allowHosts":["build01:443"]},"managed":null,"verdict":"allow","via":"host"}
   ],
   "hosts": {
     "3405803785": "203.0.113.9",
@@ -228,7 +234,23 @@
     {"id":"eg-empty-text","file":"egress","text":"","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
     {"id":"eg-cut-short","file":"egress","text":"{\"dangerMode\":true,\"allowHosts\":[\"example.com\"],\"alwaysAsk","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
     {"id":"eg-null","file":"egress","text":"null","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
-    {"id":"eg-array","file":"egress","text":"[]","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true}
+    {"id":"eg-array","file":"egress","text":"[]","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"wl-posture-text","file":"whitelist","text":"{\"version\":1,\"entries\":[],\"posture\":{\"allowAll\":\"false\",\"allowWebSearch\":true}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":false,"entries":0},"asks":true},
+    {"id":"wl-posture-number","file":"whitelist","text":"{\"version\":1,\"entries\":[],\"posture\":{\"allowAll\":0,\"allowWebSearch\":true}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":false,"entries":0},"asks":true},
+    {"id":"wl-posture-null","file":"whitelist","text":"{\"version\":1,\"entries\":[],\"posture\":null}","other":null,"loaded":{"allowAll":false,"allowWebSearch":false,"entries":0},"asks":true},
+    {"id":"wl-posture-false","file":"whitelist","text":"{\"version\":1,\"entries\":[],\"posture\":false}","other":null,"loaded":{"allowAll":false,"allowWebSearch":false,"entries":0},"asks":true},
+    {"id":"wl-posture-one-key","file":"whitelist","text":"{\"version\":1,\"entries\":[],\"posture\":{\"allowAll\":false}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":true,"entries":0},"asks":true},
+    {"id":"wl-scope-unknown","file":"whitelist","text":"{\"version\":1,\"entries\":[{\"id\":\"w1\",\"kind\":\"domain\",\"pattern\":\"example.org\",\"zone\":\"external\",\"scope\":\"projct\",\"project\":\"/a\"}],\"posture\":{\"allowAll\":false,\"allowWebSearch\":true}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":true,"entries":0},"asks":true},
+    {"id":"wl-budget-text","file":"whitelist","text":"{\"version\":1,\"entries\":[{\"id\":\"w1\",\"kind\":\"domain\",\"pattern\":\"example.org\",\"zone\":\"external\",\"scope\":\"always\",\"callBudget\":\"5\"}],\"posture\":{\"allowAll\":false,\"allowWebSearch\":true}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":true,"entries":0},"asks":true},
+    {"id":"wl-budget-none","file":"whitelist","text":"{\"version\":1,\"entries\":[{\"id\":\"w1\",\"kind\":\"domain\",\"pattern\":\"example.org\",\"zone\":\"external\",\"scope\":\"always\",\"callBudget\":null}],\"posture\":{\"allowAll\":false,\"allowWebSearch\":true}}","other":null,"loaded":{"allowAll":false,"allowWebSearch":true,"entries":1},"asks":false},
+    {"id":"eg-pin-scheme-star","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"https://*.example.org\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-two-stars","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"*.*.example.org\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-v6-block","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"fd00::/8\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-address-path","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"10.0.0.5/admin\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-star","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"*\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-scheme-one-slash","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"https:/exa mple.org\"]}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true},
+    {"id":"eg-pin-readable","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":[\"example.com\"]}","other":"{\"version\":1,\"entries\":[],\"posture\":{\"allowAll\":false,\"allowWebSearch\":true}}","loaded":{"dangerMode":false,"allowHosts":1},"asks":false},
+    {"id":"eg-pin-list-null","file":"egress","text":"{\"allowHosts\":[\"example.org\"],\"alwaysAskHosts\":null}","other":null,"loaded":{"dangerMode":false,"allowHosts":0},"asks":true}
   ],
   "quiet": [
     "https://github.com/oven-sh/bun",

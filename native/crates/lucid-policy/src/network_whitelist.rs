@@ -4,15 +4,16 @@
 //! Port of `desktop/network_whitelist.ts` (ADR-0106, ADR-0843): the host of a target, host lists, the user-authored
 //! network whitelist and the store files.
 
-use crate::fsread::{FileRead, read_policy};
+use crate::fsread::{FileRead, read_store};
 use crate::json::Value;
-use crate::jsutil::{Json, js_trim, utf16_len};
+use crate::jsutil::{Json, js_trim, utf16_head, utf16_len};
 use crate::lockdown_route::{strip_brackets, url_scheme_host};
 use crate::managed_config::{ManagedEgressPolicy, PolicyList};
+use crate::store_lock;
 use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// On-disk schema version written by `save_whitelist`.
@@ -120,6 +121,14 @@ pub struct WhitelistEntry {
     pub auth: Option<AuthRef>,
     /// Epoch millis when added.
     pub added_at: Option<f64>,
+    /// The user allowed this exact name at an address on the local network. On an entry handed to
+    /// [`upsert_entry`], `Some(false)` takes the answer back and `None` leaves what the entry had; a stored entry
+    /// holds `Some(true)` or `None`.
+    pub local_address: Option<bool>,
+    /// The same for this machine's own address.
+    pub loopback_address: Option<bool>,
+    /// The same for a name LUCID could not look up.
+    pub no_lookup: Option<bool>,
 }
 
 impl WhitelistEntry {
@@ -135,6 +144,9 @@ impl WhitelistEntry {
             call_budget: None,
             auth: None,
             added_at: None,
+            local_address: None,
+            loopback_address: None,
+            no_lookup: None,
         }
     }
 }
@@ -175,6 +187,9 @@ pub struct WhitelistStore {
     /// The file is present but could not be read: every host asks. Set on load and kept by the store edits, so
     /// the next save keeps a copy of the old text; never written to the file.
     pub unreadable: bool,
+    /// The patterns of entries left out on load (no id, or a scope or call budget that cannot be read), for
+    /// Settings to name; a save keeps a copy of the old text. Never written to the file.
+    pub dropped: Vec<String>,
 }
 
 /// Caller context used to filter scoped entries.
@@ -193,6 +208,7 @@ pub fn empty_store() -> WhitelistStore {
         entries: Vec::new(),
         posture: DEFAULT_POSTURE,
         unreadable: false,
+        dropped: Vec::new(),
     }
 }
 
@@ -296,6 +312,36 @@ pub fn ipv4_of(host: &str) -> Option<Cow<'_, str>> {
     })
 }
 
+/// The IPv4 address inside any IPv6 form that carries one: those of [`ipv4_of`], translated `::ffff:0:0:0/96`, the
+/// local-use prefix `64:ff9b:1::/48` (last 32 bits), 6to4 `2002::/16` and compatible `::a.b.c.d`. For the checks that
+/// hold an address back (metadata, denied ranges, always-ask, this machine); allowing goes by [`ipv4_of`].
+pub fn embedded_ipv4(host: &str) -> Option<Cow<'_, str>> {
+    if let Some(plain) = ipv4_of(host) {
+        return Some(plain);
+    }
+    let groups: [u32; 8] = ipv6_groups(host)?.try_into().ok()?;
+    if groups.iter().any(|&g| g > 0xffff) {
+        return None;
+    }
+    let [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    let dotted = |high: u32, low: u32| {
+        Cow::Owned(format!(
+            "{}.{}.{}.{}",
+            high >> 8,
+            high & 255,
+            low >> 8,
+            low & 255
+        ))
+    };
+    if g0 == 0x2002 {
+        return Some(dotted(g1, g2));
+    }
+    let translated = [g0, g1, g2, g3, g4, g5] == [0, 0, 0, 0, 0xffff, 0];
+    let local_nat64 = g0 == 0x64 && g1 == 0xff9b && g2 == 1;
+    let compatible = [g0, g1, g2, g3, g4, g5] == [0; 6] && g6 != 0;
+    (translated || local_nat64 || compatible).then(|| dotted(g6, g7))
+}
+
 /// The groups of an IPv6 host as [`normalize_host`] spells it; `None` for a host without a `:`. A group that is not
 /// hex reads as `u32::MAX`, which is in no range.
 pub fn ipv6_groups(host: &str) -> Option<Vec<u32>> {
@@ -321,7 +367,7 @@ pub fn ipv6_groups(host: &str) -> Option<Vec<u32>> {
 }
 
 /// Addresses and names that serve a cloud machine's own credentials, as the vendors document them.
-const METADATA_HOSTS: [&str; 10] = [
+const METADATA_HOSTS: [&str; 13] = [
     "169.254.169.254", // AWS EC2; also Google, Azure and Oracle
     "fd00:ec2::254",   // AWS EC2
     "169.254.170.2",   // AWS ECS tasks
@@ -332,6 +378,9 @@ const METADATA_HOSTS: [&str; 10] = [
     "fd20:ce::254",       // Google
     "fd00:c1::a9fe:a9fe", // Oracle
     "100.100.100.200",    // Alibaba
+    "169.254.42.42",      // Scaleway
+    "fd00:42::42",        // Scaleway
+    "metadata",           // Google (the short name in its identity token guide)
 ];
 
 /// A cloud metadata service: only an exact entry of the user allows it.
@@ -438,8 +487,9 @@ pub fn parse_host_entry(raw: &str) -> Option<HostEntry> {
         });
     }
     let host = normalize_host(t).or_else(|| {
-        // `build01:443`
-        (!has_scheme)
+        // `build01:443`, only a port after the colon
+        let (name, port) = t.split_once(':')?;
+        (!name.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
             .then(|| normalize_host(&format!("https://{t}")))
             .flatten()
     })?;
@@ -516,6 +566,19 @@ impl ManagedHostProblem {
     }
 }
 
+/// A managed host list, read whole. Blank entries are skipped; `None` when the list or any entry cannot be read.
+pub(crate) fn managed_entries(list: &PolicyList) -> Option<Vec<HostEntry>> {
+    match list {
+        PolicyList::Unset => Some(Vec::new()),
+        PolicyList::Strings(v) => v
+            .iter()
+            .filter(|h| !js_trim(h).is_empty())
+            .map(|h| parse_host_entry(h))
+            .collect(),
+        PolicyList::Malformed => None,
+    }
+}
+
 /// Both managed host lists, read whole.
 pub(crate) struct ManagedLists {
     denied: Vec<HostEntry>,
@@ -523,20 +586,11 @@ pub(crate) struct ManagedLists {
 }
 
 impl ManagedLists {
-    /// Blank entries are skipped; `None` when a list or any entry cannot be read.
+    /// `None` when a list or any entry cannot be read.
     pub(crate) fn read(managed: &ManagedEgressPolicy) -> Option<Self> {
-        let list = |l: &PolicyList| match l {
-            PolicyList::Unset => Some(Vec::new()),
-            PolicyList::Strings(v) => v
-                .iter()
-                .filter(|h| !js_trim(h).is_empty())
-                .map(|h| parse_host_entry(h))
-                .collect(),
-            PolicyList::Malformed => None,
-        };
         Some(Self {
-            denied: list(&managed.denied_hosts)?,
-            allowed: list(&managed.allowed_hosts)?,
+            denied: managed_entries(&managed.denied_hosts)?,
+            allowed: managed_entries(&managed.allowed_hosts)?,
         })
     }
 
@@ -594,34 +648,35 @@ pub fn whitelist_match<'a>(
         .filter(|p| !p.is_empty())
         .map(norm_project)
         .filter(|p| !p.is_empty());
-    for e in entries {
-        match e.scope {
-            TrustScope::Project => {
-                let ok = match (&proj, e.project.as_deref().filter(|p| !p.is_empty())) {
-                    (Some(p), Some(ep)) => norm_project(ep) == *p,
-                    _ => false,
-                };
-                if !ok {
-                    continue;
-                }
-            }
-            TrustScope::Loop => {
-                if ctx.r#loop != Some(true) {
-                    continue;
-                }
-            }
-            TrustScope::Always => {}
-        }
-        let ok = if e.kind == EntryKind::Ip {
-            match_ip(&e.pattern, &host) && !(is_metadata_host(&host) && e.pattern.contains('/'))
-        } else {
-            match_domain(&e.pattern, &host)
-        };
-        if ok {
-            return Some(e);
-        }
+    entries
+        .iter()
+        .find(|e| in_scope(e, proj.as_deref(), ctx) && entry_matches(e, &host))
+}
+
+/// Whether the entry, alone, grants the normalized `host` in this context.
+pub(crate) fn entry_applies(e: &WhitelistEntry, host: &str, ctx: &WhitelistContext) -> bool {
+    let project = ctx.project.as_deref().map(norm_project).filter(|p| !p.is_empty());
+    in_scope(e, project.as_deref(), ctx) && entry_matches(e, host)
+}
+
+/// Whether the entry counts in this context; `project` is the normalized project of `ctx`.
+fn in_scope(e: &WhitelistEntry, project: Option<&str>, ctx: &WhitelistContext) -> bool {
+    match e.scope {
+        TrustScope::Project => match (project, e.project.as_deref().filter(|p| !p.is_empty())) {
+            (Some(p), Some(of_entry)) => norm_project(of_entry) == p,
+            _ => false,
+        },
+        TrustScope::Loop => ctx.r#loop == Some(true),
+        TrustScope::Always => true,
     }
-    None
+}
+
+fn entry_matches(e: &WhitelistEntry, host: &str) -> bool {
+    if e.kind == EntryKind::Ip {
+        match_ip(&e.pattern, host) && !(is_metadata_host(host) && e.pattern.contains('/'))
+    } else {
+        match_domain(&e.pattern, host)
+    }
 }
 
 /// Outcome of a whitelist check.
@@ -670,13 +725,17 @@ pub fn within_call_budget(used: f64, budget: Option<f64>) -> bool {
 /// Typed-entry cleaning shared by the JSON and struct paths (TS sanitizeEntry).
 fn clean_entry(mut e: WhitelistEntry) -> Option<WhitelistEntry> {
     e.pattern = js_trim(&e.pattern).to_string();
-    if e.id.is_empty() || e.pattern.is_empty() {
+    // A call budget that cannot be read leaves the entry out: it never grants more than was written.
+    if e.id.is_empty()
+        || e.pattern.is_empty()
+        || e.call_budget.is_some_and(|b| !(b.is_finite() && b >= 0.0))
+    {
         return None;
     }
-    e.call_budget = e
-        .call_budget
-        .filter(|b| b.is_finite() && *b >= 0.0)
-        .map(f64::floor);
+    e.call_budget = e.call_budget.map(f64::floor);
+    e.local_address = e.local_address.filter(|&yes| yes);
+    e.loopback_address = e.loopback_address.filter(|&yes| yes);
+    e.no_lookup = e.no_lookup.filter(|&yes| yes);
     e.auth = e.auth.filter(|a| !a.vault_ref.is_empty());
     Some(e)
 }
@@ -700,9 +759,16 @@ fn sanitize_entry(v: &Value) -> Option<WhitelistEntry> {
     } else {
         NetZone::External
     };
-    let scope = pick("scope")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(TrustScope::Always);
+    // A scope or call budget that cannot be read leaves the entry out: it never grants more than was written.
+    let scope = match v.get("scope") {
+        None => TrustScope::Always,
+        Some(s) => s.as_str()?.parse().ok()?,
+    };
+    let call_budget = match v.get("callBudget") {
+        None | Some(Value::Null) => None,
+        Some(b) => Some(b.as_f64()?),
+    };
+    let yes = |k: &str| (v.get(k) == Some(&Value::Bool(true))).then_some(true);
     let auth = v.get("auth").filter(|a| a.is_object()).and_then(|a| {
         let kind: AuthKind = str_of(a, "kind")?.parse().ok()?;
         let vault_ref = str_of(a, "vaultRef").filter(|r| !r.is_empty())?;
@@ -721,9 +787,12 @@ fn sanitize_entry(v: &Value) -> Option<WhitelistEntry> {
         zone,
         scope,
         project: pick("project"),
-        call_budget: v.get("callBudget").and_then(Value::as_f64),
+        call_budget,
         auth,
         added_at: v.get("addedAt").and_then(Value::as_f64),
+        local_address: yes("localAddress"),
+        loopback_address: yes("loopbackAddress"),
+        no_lookup: yes("noLookup"),
     })
 }
 
@@ -738,16 +807,29 @@ pub fn sanitize_posture(raw: &Value) -> EgressPosture {
 
 /// Coerce arbitrary parsed JSON into a valid store, dropping entries that cannot be validated.
 pub fn sanitize_store(raw: &Value) -> WhitelistStore {
-    let entries = raw
+    let mut entries = Vec::new();
+    let mut dropped = Vec::new();
+    for e in raw
         .get("entries")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(sanitize_entry).collect())
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+    {
+        match sanitize_entry(e) {
+            Some(entry) => entries.push(entry),
+            None => dropped.push(
+                str_of(e, "pattern")
+                    .filter(|p| !js_trim(p).is_empty())
+                    .map_or_else(|| "(no name)".to_owned(), |p| utf16_head(&p, 200)),
+            ),
+        }
+    }
     WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
         entries,
         posture: sanitize_posture(raw.get("posture").unwrap_or(&Value::Null)),
         unreadable: false,
+        dropped,
     }
 }
 
@@ -763,24 +845,42 @@ pub fn set_posture(store: &WhitelistStore, patch: &PartialEgressPosture) -> Whit
                 .unwrap_or(store.posture.allow_web_search),
         },
         unreadable: store.unreadable,
+        dropped: store.dropped.clone(),
     }
 }
 
-/// The store after an entry edit; the posture and the `unreadable` mark stay.
+/// The store after an entry edit; the posture, the `unreadable` mark and the names of what was left out stay.
 fn edited(store: &WhitelistStore, entries: Vec<WhitelistEntry>) -> WhitelistStore {
     WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
         entries,
         posture: store.posture,
         unreadable: store.unreadable,
+        dropped: store.dropped.clone(),
     }
 }
 
-/// Copy of `store` with `entry` cleaned and appended, replacing any entry with the same id; invalid entries are ignored.
+/// Copy of `store` with `entry` cleaned and appended, replacing any entry with the same id; invalid entries are
+/// ignored. The user's answers about the name's address stay for the same name, unless the new entry names them.
 pub fn upsert_entry(store: &WhitelistStore, entry: &WhitelistEntry) -> WhitelistStore {
     match clean_entry(entry.clone()) {
         None => edited(store, store.entries.clone()),
-        Some(clean) => {
+        Some(mut clean) => {
+            let same_name = |old: &&WhitelistEntry| {
+                old.id == clean.id
+                    && js_trim(&old.pattern).to_lowercase() == clean.pattern.to_lowercase()
+            };
+            if let Some(old) = store.entries.iter().find(same_name) {
+                if entry.local_address.is_none() {
+                    clean.local_address = old.local_address;
+                }
+                if entry.loopback_address.is_none() {
+                    clean.loopback_address = old.loopback_address;
+                }
+                if entry.no_lookup.is_none() {
+                    clean.no_lookup = old.no_lookup;
+                }
+            }
             let mut entries: Vec<WhitelistEntry> = store
                 .entries
                 .iter()
@@ -828,9 +928,9 @@ pub(crate) enum StoreFile {
     Object(Value),
 }
 
-/// Reads a store file with `read`, which sets the size cap. A link to nowhere is present.
-pub(crate) fn read_store_file(path: &Path, read: fn(&Path) -> FileRead) -> StoreFile {
-    match read(path) {
+/// Reads a store file: a regular file within the size limit, else it cannot be read. A link to nowhere is present.
+pub(crate) fn read_store_file(path: &Path) -> StoreFile {
+    match read_store(path) {
         FileRead::Text(text) => match Value::parse(&text) {
             Ok(v) if v.is_object() => StoreFile::Object(v),
             _ => StoreFile::Unreadable,
@@ -901,13 +1001,19 @@ fn keep_copy(path: &Path, target: &Path) -> io::Result<String> {
     Ok(format!("its old text is kept in {}", copy.display()))
 }
 
-/// Replaces a store file whole (atomic, user-only). With `unreadable` (the store was loaded so, or the file cannot
-/// be read now) its old text is first copied beside it; when that copy fails, the file stays as it is. `note` ends
-/// the log line of such a write.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the `unreadable` mark of the store being written"
-)]
+/// Why a save keeps the old text of the file beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keep {
+    /// The new content is all of the old, changed.
+    Nothing,
+    /// The store was loaded as unreadable, or the file cannot be read now.
+    Unreadable,
+    /// Entries were left out on load.
+    Dropped,
+}
+
+/// Replaces a store file whole (atomic, user-only). Unless `keep` is [`Keep::Nothing`] the old text is first copied
+/// beside it; when that copy fails, the file stays as it is. `note` ends the log line of such a write.
 #[expect(
     clippy::print_stderr,
     reason = "the TS console.error: the engine's log is its stderr"
@@ -915,28 +1021,42 @@ fn keep_copy(path: &Path, target: &Path) -> io::Result<String> {
 pub(crate) fn write_store_file(
     path: &Path,
     bytes: &[u8],
-    unreadable: bool,
+    keep: Keep,
     note: &str,
 ) -> io::Result<()> {
     let target = store_target(path)?;
-    let kept = unreadable.then(|| keep_copy(path, &target)).transpose()?;
+    let kept = (keep != Keep::Nothing)
+        .then(|| keep_copy(path, &target))
+        .transpose()?;
     lucid_base::atomic_file::write_atomic(&target, bytes)?;
     if let Some(kept) = kept {
-        eprintln!(
-            "[egress] {} could not be read and was written new; {kept}{note}",
-            path.display()
-        );
+        let why = if keep == Keep::Unreadable {
+            "could not be read and was written new"
+        } else {
+            "had entries LUCID could not read and was written without them"
+        };
+        eprintln!("[egress] {} {why}; {kept}{note}", path.display());
     }
     Ok(())
 }
 
-/// Loads the store at `path`. A missing file is the default store; an unreadable one has no entries, both toggles
-/// off, and is marked.
+/// A posture that is there but is not an object of booleans: the file it is in cannot be read.
+fn posture_unreadable(posture: Option<&Value>) -> bool {
+    posture.is_some_and(|p| {
+        !p.is_object()
+            || ["allowAll", "allowWebSearch"]
+                .iter()
+                .any(|k| p.get(k).is_some_and(|v| v.as_bool().is_none()))
+    })
+}
+
+/// Loads the store at `path`. A missing file is the default store; an unreadable one (also one with a posture value
+/// of the wrong type) has no entries, both toggles off, and is marked.
 pub fn load_whitelist(path: &Path) -> WhitelistStore {
-    match read_store_file(path, read_policy) {
+    match read_store_file(path) {
         StoreFile::Missing => empty_store(),
-        StoreFile::Object(v) => sanitize_store(&v),
-        StoreFile::Unreadable => unreadable_store(),
+        StoreFile::Object(v) if !posture_unreadable(v.get("posture")) => sanitize_store(&v),
+        StoreFile::Object(_) | StoreFile::Unreadable => unreadable_store(),
     }
 }
 
@@ -977,6 +1097,15 @@ fn store_json(store: &WhitelistStore) -> Json {
             if let Some(a) = e.added_at {
                 o.push(("addedAt", Json::Num(a)));
             }
+            for (key, yes) in [
+                ("localAddress", e.local_address),
+                ("loopbackAddress", e.loopback_address),
+                ("noLookup", e.no_lookup),
+            ] {
+                if yes == Some(true) {
+                    o.push((key, Json::Bool(true)));
+                }
+            }
             if let Some(a) = &e.auth {
                 let mut ao: Vec<(&'static str, Json)> = vec![
                     ("kind", Json::Str(a.kind.as_str().into())),
@@ -1003,38 +1132,56 @@ fn store_json(store: &WhitelistStore) -> Json {
     ])
 }
 
-/// Held across every write, and by [`update_whitelist`] from its load on, or two updates at once each drop the other's
-/// entries. Another process is not kept out, as in TS.
+/// Held across every change within this process, so that its threads wait for one another without using up the wait
+/// of the file lock, which keeps the other processes out.
 static ONE_WRITER: Mutex<()> = Mutex::new(());
 
-/// Loads the store at `path`, changes it and saves it as one step within this process, and says whether it did. For
-/// work the user did not ask for: a file that cannot be read stays as it is. `change` must not write a whitelist
-/// itself: that would wait for this call for ever.
+/// The right to change the network lists from this process, held while a file lock is taken.
+pub(crate) fn one_writer() -> MutexGuard<'static, ()> {
+    ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Loads the store at `path`, changes it and saves it under the lock of the file, and says whether it did. For work
+/// the user did not ask for: a file that cannot be read whole (unreadable, or with entries left out) stays as it is.
+/// `change` must not write a whitelist itself: that would wait for this call for ever.
 pub fn update_whitelist(
     path: &Path,
     change: impl FnOnce(WhitelistStore) -> WhitelistStore,
 ) -> bool {
-    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
-    let store = load_whitelist(path);
-    !store.unreadable && write_whitelist(path, &change(store)).is_ok()
-}
-
-/// Turns allow-all off in the store at `path`, when it is on, in one step as [`update_whitelist`].
-pub(crate) fn turn_allow_all_off(path: &Path) -> io::Result<()> {
-    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
-    let store = load_whitelist(path);
-    if !store.posture.allow_all {
-        return Ok(());
-    }
-    let off = PartialEgressPosture {
-        allow_all: Some(false),
-        allow_web_search: None,
+    let _one = one_writer();
+    let save = || -> io::Result<bool> {
+        let held = store_lock::lock(path)?;
+        let store = load_whitelist(path);
+        if store.unreadable || !store.dropped.is_empty() {
+            return Ok(false);
+        }
+        let next = change(store);
+        held.check()?;
+        write_whitelist(path, &next).map(|()| true)
     };
-    write_whitelist(path, &set_posture(&store, &off))
+    save().unwrap_or(false)
 }
 
-/// Writes the store. The caller holds [`ONE_WRITER`].
-fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
+/// Loads the store at `path`, applies a change the user made and saves it under the lock of the file; returns what
+/// was saved. Over a file that could not be read, or with entries left out, the old text is kept beside it. `change`
+/// must not write a whitelist itself.
+///
+/// # Errors
+/// The change was not saved: the lock could not be had or was taken over, or the write failed.
+pub fn edit_whitelist(
+    path: &Path,
+    change: impl FnOnce(WhitelistStore) -> WhitelistStore,
+) -> io::Result<WhitelistStore> {
+    let _one = one_writer();
+    let held = store_lock::lock(path)?;
+    let next = change(load_whitelist(path));
+    held.check()?;
+    write_whitelist(path, &next)?;
+    Ok(next)
+}
+
+/// Writes the store. The caller holds [`one_writer`] and the lock of `path`.
+pub(crate) fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
     let clean = WhitelistStore {
         entries: store
             .entries
@@ -1044,10 +1191,22 @@ fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
         version: WHITELIST_SCHEMA_VERSION,
         posture: store.posture,
         unreadable: store.unreadable,
+        dropped: store.dropped.clone(),
     };
     // A store that was not loaded from the file knows nothing of what an unreadable one says: no toggle comes on.
-    let found_unreadable =
-        !store.unreadable && matches!(read_store_file(path, read_policy), StoreFile::Unreadable);
+    let found_unreadable = !store.unreadable
+        && match read_store_file(path) {
+            StoreFile::Unreadable => true,
+            StoreFile::Object(v) => posture_unreadable(v.get("posture")),
+            StoreFile::Missing => false,
+        };
+    let keep = if store.unreadable || found_unreadable {
+        Keep::Unreadable
+    } else if store.dropped.is_empty() {
+        Keep::Nothing
+    } else {
+        Keep::Dropped
+    };
     let clean = if found_unreadable {
         WhitelistStore {
             posture: unreadable_store().posture,
@@ -1059,16 +1218,18 @@ fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
     write_store_file(
         path,
         store_json(&clean).pretty().as_bytes(),
-        store.unreadable || found_unreadable,
+        keep,
         "",
     )
 }
 
-/// Saves a change the user made (JSON, 2-space indent, atomic, 0600); errors are swallowed. Work nobody asked for
-/// must not save a store marked `unreadable`. Over a file that cannot be read, a store that was not loaded from it is
-/// written with both toggles off. To change what is there, use [`update_whitelist`].
-pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
-    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
-    // Best effort: a failed write never breaks a turn.
-    let _ = write_whitelist(path, store);
+/// Saves a whole store the user made (JSON, 2-space indent, atomic, 0600) under the lock of the file. Work nobody
+/// asked for must not save a store marked `unreadable`. Over a file that cannot be read, a store that was not loaded
+/// from it is written with both toggles off. To change what is there, use [`edit_whitelist`], which loads under the
+/// same lock.
+///
+/// # Errors
+/// The store was not saved.
+pub fn save_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
+    edit_whitelist(path, |_| store.clone()).map(drop)
 }
