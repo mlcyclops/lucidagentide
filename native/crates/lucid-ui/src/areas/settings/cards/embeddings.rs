@@ -131,6 +131,8 @@ pub(super) fn pill(ui: &mut Ui, p: &Palette, text: &str, tone: &str) {
 fn fields(ui: &mut Ui, form: &mut Form) {
     let w = (ui.available_width() - 260.0).clamp(140.0, 320.0);
     ui.spacing_mut().text_edit_width = w;
+    // A row starts at this height and centers in it: lower than its input, it would run into the next row.
+    ui.spacing_mut().interact_size.y = lucid_ui_kit::look::look(ui.ctx()).input.height();
     egui::Grid::new("embGrid")
         .num_columns(2)
         .min_col_width(120.0)
@@ -171,7 +173,7 @@ fn fields(ui: &mut Ui, form: &mut Form) {
                     "Stored in the OS vault"
                 };
                 ui.painter().text(
-                    r.rect.left_center() + vec2(6.0, 0.0),
+                    r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
                     egui::Align2::LEFT_CENTER,
                     hint,
                     egui::TextStyle::Body.resolve(ui.style()),

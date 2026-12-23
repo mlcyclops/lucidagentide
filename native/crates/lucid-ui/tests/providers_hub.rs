@@ -976,7 +976,20 @@ fn gated_auth() -> String {
 }
 
 fn open_ultra(h: &mut Harness<'static, Rig>) {
+    h.get_by_label("Google \u{b7} AI Ultra").scroll_to_me();
+    h.run();
     h.get_by_label("Google \u{b7} AI Ultra").click();
+    h.run();
+    // The opened card can end below the window; a row out of sight has no node.
+    let at = h.get_by_label("Google \u{b7} AI Ultra").rect().center();
+    h.hover_at(at);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -300.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
     h.run();
     h.get_by_label("Sign in with Google (AI Ultra)").click();
     h.run();

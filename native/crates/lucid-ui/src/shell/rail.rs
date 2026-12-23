@@ -115,7 +115,7 @@ const ITEMS: &[Item] = &[
     item(
         "shareLive",
         "Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only",
-        Press::Later,
+        Press::Open(AreaId::Remote),
     ),
 ];
 
