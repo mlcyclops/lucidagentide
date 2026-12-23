@@ -7,8 +7,11 @@
 pub mod acp_client_caps;
 /// Claude releases LUCID has reviewed: price and context window (port of `desktop/claude_releases.ts`).
 pub mod claude_releases;
+/// Engine discovery files and the nonce handshake (port of `desktop/engine_discovery.ts`).
+pub mod engine_discovery;
 /// Engine executable naming and spawn resolution (port of `desktop/engine_launch.ts`).
 pub mod engine_launch;
+mod fsio;
 mod js;
 /// Lane review model: unified diff parsing and review rows (port of `desktop/lane_review_model.ts`).
 pub mod lane_review_model;
@@ -22,3 +25,4 @@ pub mod model_pricing;
 pub mod model_roles;
 /// Which omp binary to run (port of `desktop/omp_bin.ts`).
 pub mod omp_bin;
+mod proc;

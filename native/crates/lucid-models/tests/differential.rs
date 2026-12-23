@@ -10,6 +10,9 @@ mod acp_client_caps;
 #[path = "differential/claude_releases.rs"]
 mod claude_releases;
 #[cfg(not(windows))]
+#[path = "differential/engine_discovery.rs"]
+mod engine_discovery;
+#[cfg(not(windows))]
 #[path = "differential/engine_launch.rs"]
 mod engine_launch;
 #[path = "differential/lane_review_model.rs"]
@@ -84,4 +87,10 @@ fn diff_model_roles() {
 #[test]
 fn diff_omp_bin() {
     omp_bin::run(&fixture()["omp_bin"]);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn diff_engine_discovery() {
+    engine_discovery::run(&fixture()["engine_discovery"]);
 }

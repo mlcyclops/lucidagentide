@@ -1102,6 +1102,3590 @@
    }
   ]
  },
+ "engine_discovery": {
+  "parse_discovery": [
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "not json",
+    "out": null
+   },
+   {
+    "in": "[]",
+    "out": null
+   },
+   {
+    "in": "null",
+    "out": null
+   },
+   {
+    "in": "1",
+    "out": null
+   },
+   {
+    "in": "\"s\"",
+    "out": null
+   },
+   {
+    "in": "{}",
+    "out": null
+   },
+   {
+    "in": "﻿{}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\",\"extra\":1}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"extra\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.0,\"pid\":4242.0,\"port\":5.319e3,\"nonce\":\"n\",\"version\":\"1\",\"flavor\":\"a\",\"startedAt\":\"s\",\"token\":\"t\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "n",
+     "version": "1",
+     "flavor": "a",
+     "startedAt": "s",
+     "token": "t"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"pid\":2,\"port\":3,\"nonce\":\"n\",\"version\":\"1\",\"flavor\":\"a\",\"startedAt\":\"s\",\"token\":\"t\"}",
+    "out": {
+     "v": 1,
+     "pid": 2,
+     "port": 3,
+     "nonce": "n",
+     "version": "1",
+     "flavor": "a",
+     "startedAt": "s",
+     "token": "t"
+    }
+   },
+   {
+    "in": "{\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":null,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":null,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":true,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":true,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":0,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":0,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":-1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":-1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":5319.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":5319.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65535,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65535,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65536,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65536,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":4294967295,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":4294967295,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"﻿\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"﻿\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"x\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"x\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" x \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" x \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"é🦀\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"é🦀\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":[],\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":[],\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":{},\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":{},\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":null,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":null,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":true,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":true,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":0,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":0,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 1,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":-1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":-1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":5319.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":5319.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65535,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65535,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 65535,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65536,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65536,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 65536,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4294967295,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4294967295,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4294967295,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"﻿\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"﻿\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"x\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"x\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" x \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" x \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"é🦀\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"é🦀\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":[],\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":[],\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":{},\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":{},\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":null,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":null,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":true,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":true,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":0,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":0,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 1,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":-1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":-1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65535,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65535,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 65535,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65536,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65536,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":4294967295,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":4294967295,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"﻿\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"﻿\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"x\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"x\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" x \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" x \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"é🦀\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"é🦀\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":[],\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":[],\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":{},\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":{},\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":null,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":null,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":true,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":true,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":0,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":0,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":-1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":-1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":5319.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":5319.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65535,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65535,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65536,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65536,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":4294967295,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":4294967295,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"﻿\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"﻿\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"x\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"x\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "x",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" x \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" x \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": " x ",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"é🦀\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"é🦀\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "é🦀",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":[],\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":[],\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":{},\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":{},\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":null,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":null,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":true,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":true,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":0,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":0,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":-1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":-1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":5319.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":5319.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65535,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65535,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65536,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65536,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":4294967295,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":4294967295,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"﻿\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"﻿\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"x\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"x\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "x",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" x \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" x \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": " x ",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"é🦀\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"é🦀\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "é🦀",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":[],\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":[],\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":{},\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":{},\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":null,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":null,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":true,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":true,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":0,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":0,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":-1,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":-1,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":5319.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":5319.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65535,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65535,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65536,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65536,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":4294967295,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":4294967295,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"﻿\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"﻿\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"x\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"x\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "x",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" x \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" x \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": " x ",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"é🦀\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"é🦀\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "é🦀",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":[],\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":[],\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":{},\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":{},\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":null,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":true,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":0,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":-1,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1.5,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":5319.5,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65535,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65536,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":4294967295,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"﻿\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"x\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"x\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "x",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" x \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" x \",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": " x ",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"é🦀\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"é🦀\",\"token\":\"tok-a\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "é🦀",
+     "token": "tok-a"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":[],\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":{}}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":{},\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": ""
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": ""
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"x\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "x"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"x\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "x"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" x \"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": " x "
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" x \"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": " x "
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"é🦀\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "é🦀"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"é🦀\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "é🦀"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":{}}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":{}}",
+    "out": null
+   }
+  ],
+  "parse_nonce_record": [
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "not json",
+    "out": null
+   },
+   {
+    "in": "[]",
+    "out": null
+   },
+   {
+    "in": "null",
+    "out": null
+   },
+   {
+    "in": "1",
+    "out": null
+   },
+   {
+    "in": "\"s\"",
+    "out": null
+   },
+   {
+    "in": "{}",
+    "out": null
+   },
+   {
+    "in": "﻿{}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\",\"extra\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"extra\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.0,\"pid\":4242.0,\"port\":5.319e3,\"nonce\":\"n\",\"version\":\"1\",\"flavor\":\"a\",\"startedAt\":\"s\",\"token\":\"t\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"pid\":2,\"port\":3,\"nonce\":\"n\",\"version\":\"1\",\"flavor\":\"a\",\"startedAt\":\"s\",\"token\":\"t\"}",
+    "out": null
+   },
+   {
+    "in": "{\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":null,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":null,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":true,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":true,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":0,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":0,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":-1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":-1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":5319.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":5319.5,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65535,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65535,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65536,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":65536,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":4294967295,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":4294967295,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"﻿\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"﻿\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"x\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"x\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" x \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\" x \",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"é🦀\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":\"é🦀\",\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":[],\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":[],\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":{},\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":{},\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":null,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":null,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":true,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":true,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":0,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":0,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 1,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":-1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":-1,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":1.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":5319.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":5319.5,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65535,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 65535,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65535,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65536,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 65536,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":65536,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4294967295,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4294967295,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4294967295,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"﻿\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"﻿\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"x\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"x\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" x \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\" x \",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"é🦀\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":\"é🦀\",\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":[],\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":[],\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":{},\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":{},\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":null,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":null,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":true,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":true,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":0,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":0,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 1,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":-1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":-1,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":1.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319.5,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65535,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 65535,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65535,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65536,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":65536,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":4294967295,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":4294967295,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"﻿\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"﻿\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"x\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"x\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" x \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\" x \",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"é🦀\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":\"é🦀\",\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":[],\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":[],\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":{},\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":{},\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":null,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":null,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":true,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":true,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":0,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":0,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":-1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":-1,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":1.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":5319.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":5319.5,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65535,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65535,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65536,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":65536,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":4294967295,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":4294967295,\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"﻿\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"﻿\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"x\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "x",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"x\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" x \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": " x ",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\" x \",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"é🦀\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "é🦀",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"é🦀\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":[],\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":[],\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":{},\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":{},\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":null,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":null,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":true,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":true,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":0,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":0,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":-1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":-1,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":1.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":5319.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":5319.5,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65535,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65535,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65536,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":65536,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":4294967295,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":4294967295,\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"﻿\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"﻿\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"x\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "x",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"x\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" x \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": " x ",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\" x \",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"é🦀\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "é🦀",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"é🦀\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":[],\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":[],\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":{},\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":{},\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":null,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":null,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":true,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":true,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":0,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":0,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":-1,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":-1,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":1.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":5319.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":5319.5,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65535,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65535,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65536,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":65536,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":4294967295,\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":4294967295,\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"﻿\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"﻿\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"x\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "x",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"x\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" x \",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": " x ",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\" x \",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"é🦀\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "é🦀",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"é🦀\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":[],\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":[],\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":{},\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":{},\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":null,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":true,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":0,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":-1,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":1.5,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":5319.5,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65535,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":65536,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":4294967295,\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" \",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"﻿\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": ""
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"x\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "x"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"x\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" x \"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": " x "
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\" x \",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"é🦀\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "é🦀"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"é🦀\",\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":[],\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":{}}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":{},\"token\":\"tok-a\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\"}",
+    "out": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z"
+    }
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":null}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":true}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":0}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":-1}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":1.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":5319.5}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65535}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":65536}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":4294967295}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"﻿\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"x\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"x\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" x \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\" x \"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"é🦀\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":\"é🦀\"}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":[]}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":{}}",
+    "out": null
+   },
+   {
+    "in": "{\"v\":1,\"pid\":4242,\"port\":5319,\"nonce\":\"nonce-a\",\"version\":\"2.3.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-09-28T10:00:00.000Z\",\"token\":{}}",
+    "out": null
+   }
+  ],
+  "resolve_nonce_group": [
+   {
+    "in": {
+     "spec": null,
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": null
+    }
+   },
+   {
+    "in": {
+     "spec": "",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": null
+    }
+   },
+   {
+    "in": {
+     "spec": "  ",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": null
+    }
+   },
+   {
+    "in": {
+     "spec": "0",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 0
+    }
+   },
+   {
+    "in": {
+     "spec": "1234",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 1234
+    }
+   },
+   {
+    "in": {
+     "spec": " 42 ",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 42
+    }
+   },
+   {
+    "in": {
+     "spec": "4294967295",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 4294967295
+    }
+   },
+   {
+    "in": {
+     "spec": "root",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 0
+    }
+   },
+   {
+    "in": {
+     "spec": "lucid-discovery",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 998
+    }
+   },
+   {
+    "in": {
+     "spec": "  lucid-discovery\t",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 998
+    }
+   },
+   {
+    "in": {
+     "spec": "bad",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"bad\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "short",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"short\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "empty",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"empty\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "crlf",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"crlf\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "last",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "gid": 4000
+    }
+   },
+   {
+    "in": {
+     "spec": "nope",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"nope\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "-1",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"-1\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "1.5",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"1.5\" is not in <groupFile>"
+    }
+   },
+   {
+    "in": {
+     "spec": "#comment",
+     "groups": "root:x:0:\n#comment\nlucid-discovery:x:998:a,b\nbad:x:12a:\nshort:x\nempty:x::\nlucid-discovery:x:7:\ncrlf:x:5\r\nlast:x:4000"
+    },
+    "out": {
+     "error": "group \"#comment\" is not in <groupFile>"
+    }
+   }
+  ],
+  "dirs": [
+   {
+    "in": {
+     "LUCID_DATA_ROOT": "/tmp/ud"
+    },
+    "out": {
+     "discoveryDir": "/tmp/ud",
+     "nonceDir": "/tmp/ud",
+     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
+     "noncePath": "/tmp/ud/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "LUCID_DATA_ROOT": "/tmp/ud",
+     "LUCID_DISCOVERY_NONCE_DIR": "/run/n"
+    },
+    "out": {
+     "discoveryDir": "/tmp/ud",
+     "nonceDir": "/run/n",
+     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
+     "noncePath": "/run/n/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "LUCID_DATA_ROOT": "/tmp/ud",
+     "LUCID_DISCOVERY_NONCE_DIR": ""
+    },
+    "out": {
+     "discoveryDir": "/tmp/ud",
+     "nonceDir": "/tmp/ud",
+     "discoveryPath": "/tmp/ud/engine-discovery-5319.json",
+     "noncePath": "/tmp/ud/engine-nonce-5320.json"
+    }
+   },
+   {
+    "in": {
+     "LUCID_DATA_ROOT": " "
+    },
+    "out": {
+     "discoveryDir": " ",
+     "nonceDir": " ",
+     "discoveryPath": " /engine-discovery-5319.json",
+     "noncePath": " /engine-nonce-5320.json"
+    }
+   }
+  ],
+  "written": [
+   {
+    "in": {
+     "v": 1,
+     "pid": 4242,
+     "port": 5319,
+     "nonce": "nonce-a",
+     "version": "2.3.0",
+     "flavor": "agent",
+     "startedAt": "2026-09-28T10:00:00.000Z",
+     "token": "tok-a"
+    },
+    "out": {
+     "token": "{\n  \"v\": 1,\n  \"pid\": 4242,\n  \"port\": 5319,\n  \"nonce\": \"nonce-a\",\n  \"version\": \"2.3.0\",\n  \"flavor\": \"agent\",\n  \"startedAt\": \"2026-09-28T10:00:00.000Z\",\n  \"token\": \"tok-a\"\n}\n",
+     "nonce": "{\n  \"v\": 1,\n  \"pid\": 4242,\n  \"port\": 5319,\n  \"nonce\": \"nonce-a\",\n  \"version\": \"2.3.0\",\n  \"flavor\": \"agent\",\n  \"startedAt\": \"2026-09-28T10:00:00.000Z\"\n}\n"
+    }
+   },
+   {
+    "in": {
+     "v": 1,
+     "pid": 1,
+     "port": 65535,
+     "nonce": "q\"\\/\b\f\n\r\t\u0001 é🦀",
+     "version": "v",
+     "flavor": "f",
+     "startedAt": "s",
+     "token": "</script>"
+    },
+    "out": {
+     "token": "{\n  \"v\": 1,\n  \"pid\": 1,\n  \"port\": 65535,\n  \"nonce\": \"q\\\"\\\\/\\b\\f\\n\\r\\t\\u0001 é🦀\",\n  \"version\": \"v\",\n  \"flavor\": \"f\",\n  \"startedAt\": \"s\",\n  \"token\": \"</script>\"\n}\n",
+     "nonce": "{\n  \"v\": 1,\n  \"pid\": 1,\n  \"port\": 65535,\n  \"nonce\": \"q\\\"\\\\/\\b\\f\\n\\r\\t\\u0001 é🦀\",\n  \"version\": \"v\",\n  \"flavor\": \"f\",\n  \"startedAt\": \"s\"\n}\n"
+    }
+   }
+  ]
+ },
  "engine_launch": {
   "engine_exe_name": [
    {
