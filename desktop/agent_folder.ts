@@ -726,7 +726,9 @@ async function moveInsideWorktrees(from: string, to: string): Promise<string[]> 
       const gitFile = gitPath(rec, (await readFile(join(rec, "gitdir"), "utf8")).trim());
       if (!within(gitFile, from)) continue;
       const moved = rebase(gitFile, from, to);
-      if (!entry(moved, true)?.isFile()) continue;
+      // Only a worktree's own `.git` file at the new place, reached without a link, that still names this record.
+      if (!entry(moved, true)?.isFile() || samePathKey(real(moved) ?? "") !== samePathKey(moved) || !within(moved, to)) continue;
+      if (samePathKey(await gitdirOf(moved)) !== samePathKey(join(from, ".git", "worktrees", name))) continue;
       await writeFile(moved, `gitdir: ${rec}\n`);
       await writeFile(join(rec, "gitdir"), `${moved}\n`);
       const rel = (p: string): string => fold(p).slice(fold(to).length + 1);

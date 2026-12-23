@@ -1008,3 +1008,34 @@ describe("a journal with a start time", () => {
     expect((await recoverFolderChange(m.deps))?.done).toContain("left that change alone");
   });
 });
+
+describe.skipIf(WIN)("a worktree record that names a place inside the moved folder", () => {
+  const repoWithRecord = (r: string, recordGitFile: string) => {
+    const from = join(r, "repo");
+    mkdirSync(from);
+    execFileSync("git", ["init", "-q", from]);
+    mkdirSync(join(from, ".git", "worktrees", "x"), { recursive: true });
+    writeFileSync(join(from, ".git", "worktrees", "x", "gitdir"), `${recordGitFile}\n`);
+    return from;
+  };
+  test("through a link that leads outside, the outside .git is not written (same-volume move)", async () => {
+    const r = tmp();
+    const outside = join(r, "outside");
+    mkdirSync(join(outside, "x"), { recursive: true });
+    const from = repoWithRecord(r, join(r, "repo", "link", "x", ".git"));
+    writeFileSync(join(outside, "x", ".git"), `gitdir: ${join(from, ".git", "worktrees", "x")}\n`);
+    symlinkSync(outside, join(from, "link"), "dir");
+    const res = await new FolderChanges().run({ from, to: join(r, "moved"), mode: "move", rewrite: false }, memDeps().deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(readFileSync(join(outside, "x", ".git"), "utf8")).toBe(`gitdir: ${join(from, ".git", "worktrees", "x")}\n`);
+  });
+  test("a stale record never writes a submodule's .git (same-volume move)", async () => {
+    const r = tmp();
+    const from = repoWithRecord(r, join(r, "repo", "sub", ".git"));
+    mkdirSync(join(from, "sub"));
+    writeFileSync(join(from, "sub", ".git"), "gitdir: ../.git/modules/sub\n");
+    const res = await new FolderChanges().run({ from, to: join(r, "moved"), mode: "move", rewrite: false }, memDeps().deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(readFileSync(join(r, "moved", "sub", ".git"), "utf8")).toBe("gitdir: ../.git/modules/sub\n");
+  });
+});
