@@ -90332,5 +90332,1406 @@
         ]
       }
     }
+  ],
+  "netdiag": [
+    {
+      "fn": "addr",
+      "input": "",
+      "output": {
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": ":",
+      "output": {
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "127.0.0.1:1455",
+      "output": {
+        "port": 1455,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "[::1]:1455",
+      "output": {
+        "port": 1455,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "0.0.0.0:5173",
+      "output": {
+        "port": 5173,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "*:*",
+      "output": {
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "[::]:80",
+      "output": {
+        "port": 80,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "[FE80::1]:9",
+      "output": {
+        "port": 9,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "x:12abc",
+      "output": {
+        "port": 12,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "x: 7",
+      "output": {
+        "port": 7,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "x: +8",
+      "output": {
+        "port": 8,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "x:-5",
+      "output": {
+        "port": -5,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "x:0x10",
+      "output": {
+        "port": 0,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "host",
+      "output": {
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "10.127.0.0.1:1",
+      "output": {
+        "port": 1,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "::ffff:127.0.0.1:5",
+      "output": {
+        "port": 5,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "addr",
+      "input": "127x:1",
+      "output": {
+        "port": 1,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "",
+      "output": null
+    },
+    {
+      "fn": "netstat",
+      "input": "   ",
+      "output": null
+    },
+    {
+      "fn": "netstat",
+      "input": "Active Connections",
+      "output": null
+    },
+    {
+      "fn": "netstat",
+      "input": "  Proto  Local Address          Foreign Address        State           PID",
+      "output": null
+    },
+    {
+      "fn": "netstat",
+      "input": "  TCP    127.0.0.1:1455         0.0.0.0:0              LISTENING       1234",
+      "output": {
+        "proto": "TCP",
+        "local": "127.0.0.1:1455",
+        "foreign": "0.0.0.0:0",
+        "state": "LISTENING",
+        "pid": "1234",
+        "proc": "pid 1234",
+        "port": 1455,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "  TCP    10.0.0.2:5000   93.1.1.1:443   ESTABLISHED   7",
+      "output": {
+        "proto": "TCP",
+        "local": "10.0.0.2:5000",
+        "foreign": "93.1.1.1:443",
+        "state": "ESTABLISHED",
+        "pid": "7",
+        "proc": "pid 7",
+        "port": 5000,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "  UDP    127.0.0.1:1900         *:*                                   4567",
+      "output": {
+        "proto": "UDP",
+        "local": "127.0.0.1:1900",
+        "foreign": "*:*",
+        "state": "",
+        "pid": "4567",
+        "proc": "pid 4567",
+        "port": 1900,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "  UDP    0.0.0.0:53  *:*",
+      "output": {
+        "proto": "UDP",
+        "local": "0.0.0.0:53",
+        "foreign": "*:*",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": 53,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "TCP",
+      "output": {
+        "proto": "TCP",
+        "local": "",
+        "foreign": "",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "TCP a",
+      "output": {
+        "proto": "TCP",
+        "local": "a",
+        "foreign": "",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "netstat",
+      "input": "tcp 1.1.1.1:1 2.2.2.2:2 X 3",
+      "output": null
+    },
+    {
+      "fn": "netstat",
+      "input": "\tTCP [::1]:8\t[::]:0\tLISTENING\t0",
+      "output": {
+        "proto": "TCP",
+        "local": "[::1]:8",
+        "foreign": "[::]:0",
+        "state": "LISTENING",
+        "pid": "0",
+        "proc": "pid 0",
+        "port": 8,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "",
+      "output": null
+    },
+    {
+      "fn": "lsof",
+      "input": "COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME",
+      "output": null
+    },
+    {
+      "fn": "lsof",
+      "input": "omp     1234 operator   7u  IPv4 0x1  0t0  TCP 127.0.0.1:1455 (LISTEN)",
+      "output": {
+        "proto": "TCP",
+        "local": "127.0.0.1:1455",
+        "foreign": "",
+        "state": "LISTENING",
+        "pid": "1234",
+        "proc": "omp",
+        "port": 1455,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "firefox 9999 operator  30u  IPv4 0x2  0t0  TCP 127.0.0.1:53998->127.0.0.1:1455 (ESTABLISHED)",
+      "output": {
+        "proto": "TCP",
+        "local": "127.0.0.1:53998",
+        "foreign": "127.0.0.1:1455",
+        "state": "ESTABLISHED",
+        "pid": "9999",
+        "proc": "firefox",
+        "port": 53998,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv6 0x3 0t0 TCP [::1]:3->[::1]:4 (CLOSE_WAIT)",
+      "output": {
+        "proto": "TCP",
+        "local": "[::1]:3",
+        "foreign": "[::1]:4",
+        "state": "CLOSE_WAIT",
+        "pid": "1",
+        "proc": "a",
+        "port": 3,
+        "loopback": true
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv4 0x3 0t0 TCP *:22",
+      "output": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv4 0x3 0t0 TCP *:22 (listen)",
+      "output": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv4 0x3 0t0 TCP *:22 () (A1) (LISTEN) (B)",
+      "output": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "LISTENING",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "(x) 1 u 2u IPv4 0x3 0t0 TCP a->b->c:9 ((LISTEN)",
+      "output": {
+        "proto": "TCP",
+        "local": "a",
+        "foreign": "b",
+        "state": "LISTENING",
+        "pid": "1",
+        "proc": "(x)",
+        "port": null,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv4 0x3 0t0 TCP",
+      "output": null
+    },
+    {
+      "fn": "lsof",
+      "input": "a 1 u 2u IPv4 0x3 0t0 TCP 1.2.3.4:5->6.7.8.9:10 (SYN_SENT) extra",
+      "output": {
+        "proto": "TCP",
+        "local": "1.2.3.4:5",
+        "foreign": "6.7.8.9:10",
+        "state": "SYN_SENT",
+        "pid": "1",
+        "proc": "a",
+        "port": 5,
+        "loopback": false
+      }
+    },
+    {
+      "fn": "tasklist",
+      "input": "",
+      "output": []
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"omp.exe\",\"1234\",\"Console\"\r\n\"chrome.exe\",\"42\"",
+      "output": [
+        [
+          "1234",
+          "omp.exe"
+        ],
+        [
+          "42",
+          "chrome.exe"
+        ]
+      ]
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"a\",\"1\"\n\"b\",\"1\"",
+      "output": [
+        [
+          "1",
+          "b"
+        ]
+      ]
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"only\"",
+      "output": []
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"name\",\"\"",
+      "output": []
+    },
+    {
+      "fn": "tasklist",
+      "input": "junk \"a\" x \"2\" y \"3",
+      "output": [
+        [
+          "2",
+          "a"
+        ]
+      ]
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"a\"\"3\"",
+      "output": [
+        [
+          "3",
+          "a"
+        ]
+      ]
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"odd\",\"4\",\"x",
+      "output": [
+        [
+          "4",
+          "odd"
+        ]
+      ]
+    },
+    {
+      "fn": "tasklist",
+      "input": "\"\",\"5\"",
+      "output": [
+        [
+          "5",
+          ""
+        ]
+      ]
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "127.0.0.1:1455",
+        "foreign": "0.0.0.0:0",
+        "state": "LISTENING",
+        "pid": "1234",
+        "proc": "pid 1234",
+        "port": 1455,
+        "loopback": true
+      },
+      "output": {
+        "key": "TCP|127.0.0.1:1455|0.0.0.0:0|LISTENING|1234",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "10.0.0.2:5000",
+        "foreign": "93.1.1.1:443",
+        "state": "ESTABLISHED",
+        "pid": "7",
+        "proc": "pid 7",
+        "port": 5000,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|10.0.0.2:5000|93.1.1.1:443|ESTABLISHED|7",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "UDP",
+        "local": "127.0.0.1:1900",
+        "foreign": "*:*",
+        "state": "",
+        "pid": "4567",
+        "proc": "pid 4567",
+        "port": 1900,
+        "loopback": true
+      },
+      "output": {
+        "key": "UDP|127.0.0.1:1900|*:*||4567",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "UDP",
+        "local": "0.0.0.0:53",
+        "foreign": "*:*",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": 53,
+        "loopback": false
+      },
+      "output": {
+        "key": "UDP|0.0.0.0:53|*:*||",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "",
+        "foreign": "",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": null,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP||||",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "a",
+        "foreign": "",
+        "state": "",
+        "pid": "",
+        "proc": "pid ",
+        "port": null,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|a|||",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "[::1]:8",
+        "foreign": "[::]:0",
+        "state": "LISTENING",
+        "pid": "0",
+        "proc": "pid 0",
+        "port": 8,
+        "loopback": true
+      },
+      "output": {
+        "key": "TCP|[::1]:8|[::]:0|LISTENING|0",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "127.0.0.1:1455",
+        "foreign": "",
+        "state": "LISTENING",
+        "pid": "1234",
+        "proc": "omp",
+        "port": 1455,
+        "loopback": true
+      },
+      "output": {
+        "key": "TCP|127.0.0.1:1455||LISTENING|1234",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "127.0.0.1:53998",
+        "foreign": "127.0.0.1:1455",
+        "state": "ESTABLISHED",
+        "pid": "9999",
+        "proc": "firefox",
+        "port": 53998,
+        "loopback": true
+      },
+      "output": {
+        "key": "TCP|127.0.0.1:53998|127.0.0.1:1455|ESTABLISHED|9999",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "[::1]:3",
+        "foreign": "[::1]:4",
+        "state": "CLOSE_WAIT",
+        "pid": "1",
+        "proc": "a",
+        "port": 3,
+        "loopback": true
+      },
+      "output": {
+        "key": "TCP|[::1]:3|[::1]:4|CLOSE_WAIT|1",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|*:22|||1",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|*:22|||1",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "*:22",
+        "foreign": "",
+        "state": "LISTENING",
+        "pid": "1",
+        "proc": "a",
+        "port": 22,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|*:22||LISTENING|1",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "a",
+        "foreign": "b",
+        "state": "LISTENING",
+        "pid": "1",
+        "proc": "(x)",
+        "port": null,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|a|b|LISTENING|1",
+        "relevant": true
+      }
+    },
+    {
+      "fn": "socket",
+      "input": {
+        "proto": "TCP",
+        "local": "1.2.3.4:5",
+        "foreign": "6.7.8.9:10",
+        "state": "SYN_SENT",
+        "pid": "1",
+        "proc": "a",
+        "port": 5,
+        "loopback": false
+      },
+      "output": {
+        "key": "TCP|1.2.3.4:5|6.7.8.9:10|SYN_SENT|1",
+        "relevant": false
+      }
+    },
+    {
+      "fn": "diff",
+      "input": {
+        "prev": [],
+        "cur": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "[::1]:8",
+            "foreign": "[::]:0",
+            "state": "LISTENING",
+            "pid": "0",
+            "proc": "pid 0",
+            "port": 8,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:53998",
+            "foreign": "127.0.0.1:1455",
+            "state": "ESTABLISHED",
+            "pid": "9999",
+            "proc": "firefox",
+            "port": 53998,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "*:22",
+            "foreign": "",
+            "state": "",
+            "pid": "1",
+            "proc": "a",
+            "port": 22,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "*:22",
+            "foreign": "",
+            "state": "LISTENING",
+            "pid": "1",
+            "proc": "a",
+            "port": 22,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "1.2.3.4:5",
+            "foreign": "6.7.8.9:10",
+            "state": "SYN_SENT",
+            "pid": "1",
+            "proc": "a",
+            "port": 5,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          }
+        ],
+        "ports": [
+          1455
+        ]
+      },
+      "output": [
+        {
+          "at": 1000,
+          "kind": "listener",
+          "text": "TCP 127.0.0.1:1455 0.0.0.0:0 LISTENING",
+          "port": 1455,
+          "proc": "pid 1234",
+          "candidate": true
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "UDP 127.0.0.1:1900 *:*",
+          "port": 1900,
+          "proc": "pid 4567",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP",
+          "port": null,
+          "proc": "pid ",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "listener",
+          "text": "TCP [::1]:8 [::]:0 LISTENING",
+          "port": 8,
+          "proc": "pid 0",
+          "candidate": true
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP 127.0.0.1:53998 127.0.0.1:1455 ESTABLISHED",
+          "port": 53998,
+          "proc": "firefox",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP *:22",
+          "port": 22,
+          "proc": "a",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "listener",
+          "text": "TCP *:22  LISTENING",
+          "port": 22,
+          "proc": "a",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP 1.2.3.4:5 6.7.8.9:10 SYN_SENT",
+          "port": 5,
+          "proc": "a",
+          "candidate": false
+        }
+      ]
+    },
+    {
+      "fn": "diff",
+      "input": {
+        "prev": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "10.0.0.2:5000",
+            "foreign": "93.1.1.1:443",
+            "state": "ESTABLISHED",
+            "pid": "7",
+            "proc": "pid 7",
+            "port": 5000,
+            "loopback": false
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          }
+        ],
+        "cur": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "[::1]:8",
+            "foreign": "[::]:0",
+            "state": "LISTENING",
+            "pid": "0",
+            "proc": "pid 0",
+            "port": 8,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:53998",
+            "foreign": "127.0.0.1:1455",
+            "state": "ESTABLISHED",
+            "pid": "9999",
+            "proc": "firefox",
+            "port": 53998,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          }
+        ],
+        "ports": []
+      },
+      "output": [
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP",
+          "port": null,
+          "proc": "pid ",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "listener",
+          "text": "TCP [::1]:8 [::]:0 LISTENING",
+          "port": 8,
+          "proc": "pid 0",
+          "candidate": true
+        },
+        {
+          "at": 1000,
+          "kind": "open",
+          "text": "TCP 127.0.0.1:53998 127.0.0.1:1455 ESTABLISHED",
+          "port": 53998,
+          "proc": "firefox",
+          "candidate": false
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 10.0.0.2:5000 93.1.1.1:443 ESTABLISHED",
+          "port": 5000,
+          "proc": "pid 7"
+        }
+      ]
+    },
+    {
+      "fn": "diff",
+      "input": {
+        "prev": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "10.0.0.2:5000",
+            "foreign": "93.1.1.1:443",
+            "state": "ESTABLISHED",
+            "pid": "7",
+            "proc": "pid 7",
+            "port": 5000,
+            "loopback": false
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          },
+          {
+            "proto": "UDP",
+            "local": "0.0.0.0:53",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": 53,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          }
+        ],
+        "cur": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          }
+        ],
+        "ports": [
+          22
+        ]
+      },
+      "output": [
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 10.0.0.2:5000 93.1.1.1:443 ESTABLISHED",
+          "port": 5000,
+          "proc": "pid 7"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "UDP 0.0.0.0:53 *:*",
+          "port": 53,
+          "proc": "pid "
+        }
+      ]
+    },
+    {
+      "fn": "diff",
+      "input": {
+        "prev": [
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "0.0.0.0:0",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "pid 1234",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "10.0.0.2:5000",
+            "foreign": "93.1.1.1:443",
+            "state": "ESTABLISHED",
+            "pid": "7",
+            "proc": "pid 7",
+            "port": 5000,
+            "loopback": false
+          },
+          {
+            "proto": "UDP",
+            "local": "127.0.0.1:1900",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "4567",
+            "proc": "pid 4567",
+            "port": 1900,
+            "loopback": true
+          },
+          {
+            "proto": "UDP",
+            "local": "0.0.0.0:53",
+            "foreign": "*:*",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": 53,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "a",
+            "foreign": "",
+            "state": "",
+            "pid": "",
+            "proc": "pid ",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "[::1]:8",
+            "foreign": "[::]:0",
+            "state": "LISTENING",
+            "pid": "0",
+            "proc": "pid 0",
+            "port": 8,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:1455",
+            "foreign": "",
+            "state": "LISTENING",
+            "pid": "1234",
+            "proc": "omp",
+            "port": 1455,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "127.0.0.1:53998",
+            "foreign": "127.0.0.1:1455",
+            "state": "ESTABLISHED",
+            "pid": "9999",
+            "proc": "firefox",
+            "port": 53998,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "[::1]:3",
+            "foreign": "[::1]:4",
+            "state": "CLOSE_WAIT",
+            "pid": "1",
+            "proc": "a",
+            "port": 3,
+            "loopback": true
+          },
+          {
+            "proto": "TCP",
+            "local": "*:22",
+            "foreign": "",
+            "state": "",
+            "pid": "1",
+            "proc": "a",
+            "port": 22,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "*:22",
+            "foreign": "",
+            "state": "",
+            "pid": "1",
+            "proc": "a",
+            "port": 22,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "*:22",
+            "foreign": "",
+            "state": "LISTENING",
+            "pid": "1",
+            "proc": "a",
+            "port": 22,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "a",
+            "foreign": "b",
+            "state": "LISTENING",
+            "pid": "1",
+            "proc": "(x)",
+            "port": null,
+            "loopback": false
+          },
+          {
+            "proto": "TCP",
+            "local": "1.2.3.4:5",
+            "foreign": "6.7.8.9:10",
+            "state": "SYN_SENT",
+            "pid": "1",
+            "proc": "a",
+            "port": 5,
+            "loopback": false
+          }
+        ],
+        "cur": [],
+        "ports": [
+          3
+        ]
+      },
+      "output": [
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 127.0.0.1:1455 0.0.0.0:0 LISTENING",
+          "port": 1455,
+          "proc": "pid 1234"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 10.0.0.2:5000 93.1.1.1:443 ESTABLISHED",
+          "port": 5000,
+          "proc": "pid 7"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "UDP 127.0.0.1:1900 *:*",
+          "port": 1900,
+          "proc": "pid 4567"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "UDP 0.0.0.0:53 *:*",
+          "port": 53,
+          "proc": "pid "
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP",
+          "port": null,
+          "proc": "pid "
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP a",
+          "port": null,
+          "proc": "pid "
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP [::1]:8 [::]:0 LISTENING",
+          "port": 8,
+          "proc": "pid 0"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 127.0.0.1:1455  LISTENING",
+          "port": 1455,
+          "proc": "omp"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 127.0.0.1:53998 127.0.0.1:1455 ESTABLISHED",
+          "port": 53998,
+          "proc": "firefox"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP [::1]:3 [::1]:4 CLOSE_WAIT",
+          "port": 3,
+          "proc": "a"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP *:22",
+          "port": 22,
+          "proc": "a"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP *:22  LISTENING",
+          "port": 22,
+          "proc": "a"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP a b LISTENING",
+          "port": null,
+          "proc": "(x)"
+        },
+        {
+          "at": 1000,
+          "kind": "close",
+          "text": "TCP 1.2.3.4:5 6.7.8.9:10 SYN_SENT",
+          "port": 5,
+          "proc": "a"
+        }
+      ]
+    }
   ]
 }

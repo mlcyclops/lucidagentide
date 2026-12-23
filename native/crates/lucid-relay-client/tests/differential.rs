@@ -23,6 +23,8 @@ mod linediff;
 mod link;
 #[path = "differential/net_addrs.rs"]
 mod net_addrs;
+#[path = "differential/netdiag.rs"]
+mod netdiag;
 #[path = "differential/preview_snapshot.rs"]
 mod preview_snapshot;
 #[path = "differential/qr.rs"]
@@ -279,4 +281,15 @@ fn differential_lane_transcript() {
         c.len()
     );
     lane_transcript::run(&c);
+}
+
+#[test]
+fn differential_netdiag() {
+    let c = cases("netdiag");
+    assert!(
+        c.len() >= 10,
+        "netdiag needs at least 10 cases, has {}",
+        c.len()
+    );
+    netdiag::run(&c);
 }

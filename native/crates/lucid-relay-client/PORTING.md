@@ -28,6 +28,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `src/answer_chips.rs` |
 | `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `src/tool_describe.rs` |
 | `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
+| `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -43,6 +44,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 | `aes-gcm`, `pbkdf2`, `hmac` | The PIN-encrypted Drive envelope: PBKDF2-HMAC-SHA256 (210000 iterations) then AES-256-GCM. |
 | `base64` | Standard and URL-safe base64 for the envelope and share links. |
 | `argon2` | Pairing token hashes; PHC strings interoperate with `Bun.password` (Argon2id, m=65536, t=2, p=1). |
+| `lucid-base` | `exe_path`: the absolute paths `netdiag` starts tools by (ADR-0833). |
 | `lucid-policy` | `json::Value`, the `JSON.parse` reader, for tool arguments (half emoji and huge numbers parse as in JS). |
 | `getrandom` | OS randomness for room ids, salts, ivs, tokens. |
 
@@ -557,3 +559,23 @@ turns, each turn, each reply) 40, settle 6.
 
 Duplicate (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/fleet/lane/transcript.rs`, the lane
 card's model, is an older port of this file together with `answer_chips.ts` and `tool_describe.ts`.
+
+# netdiag mapping
+
+Source: desktop/netdiag.test.ts (13 tests) -> tests/ts_netdiag.rs (13 tests plus the tick, cap, view, probe and
+watcher start/stop branches) and three unit tests of the bounded tool run.
+
+The module state of the TS is `NetDiagWatcher` (start, stop, ensure, view) over `WatchLog`. Differences:
+
+- `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833); the TS passes the bare name.
+- Each tool run is bounded to 15 s and 4 MiB (the TS has no bound). A run that overruns keeps the last socket
+  snapshot instead of reading as "every socket closed".
+- Ticks run one after another, 2 s apart. The TS fires every 2 s and skips a tick while one runs.
+- A port-less socket (`NaN` in the TS, `null` in JSON) sorts last among listeners.
+- `parse_int` saturates at `i64` where JS keeps a float.
+
+Windows: the `netstat`, `tasklist` and `Get-DnsClientCache` sampler is behind `cfg(windows)`. It was type-checked
+once on Linux by swapping the gates; it has not been built for or run on Windows. Only its parsers are tested.
+The macOS path shares the Linux code and was not run on macOS.
+
+Differential (diff/netdiag.ts): addr 17, netstat 12, lsof 11, tasklist 9, socket 15, diff 4. The watcher is not replayed.

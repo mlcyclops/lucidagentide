@@ -2444,6 +2444,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
  "hmac",
+ "lucid-base",
  "lucid-policy",
  "pbkdf2",
  "ring",

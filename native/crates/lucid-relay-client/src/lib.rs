@@ -15,6 +15,7 @@ pub mod lane_transcript;
 pub mod linediff;
 pub mod link;
 pub mod net_addrs;
+pub mod netdiag;
 pub mod preview_snapshot;
 pub mod qr;
 pub mod relay_auth;
