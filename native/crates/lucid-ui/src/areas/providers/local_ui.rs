@@ -977,8 +977,24 @@ impl LocalScreen {
         self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Add(def.clone()));
     }
 
-    /// Draws the card.
+    /// Draws the card as its own screen: title, then the body in a scroll area.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let col = |t: &str| ctx.palette().color(t).unwrap_or(Color32::GRAY);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(TITLE.0).size(15.0).strong().color(col("txt")));
+            ui.add(
+                egui::Label::new(RichText::new(TITLE.1).size(11.5).color(col("txt-3"))).truncate(),
+            );
+        });
+        ui.separator();
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.card_body(ui, ctx));
+    }
+
+    /// The card without title or scroll area, for a host that draws both (the Settings "Local
+    /// Providers" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         if self.list == Load::Idle {
             self.load(ctx);
         }
@@ -989,54 +1005,40 @@ impl LocalScreen {
             self.confirms.clear();
             self.reset_add();
         }
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(TITLE.0).size(15.0).strong().color(col("txt")));
-            ui.add(
-                egui::Label::new(RichText::new(TITLE.1).size(11.5).color(col("txt-3"))).truncate(),
-            );
-        });
-        ui.separator();
         let mut act = None;
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                match &self.list {
-                    Load::Idle | Load::Loading => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            one_line_label(ui, "Loading local providers");
-                        });
-                        return;
-                    }
-                    Load::NotRunning => {
-                        one_line_label(
-                            ui,
-                            "The engine is not running, so local providers cannot load.",
-                        );
-                        if button(ui, "Retry").clicked() {
-                            act = Some(Action::Retry);
-                        }
-                        return;
-                    }
-                    Load::Failed(why) => {
-                        ui.label(
-                            RichText::new(format!("Couldn't load local providers: {why}"))
-                                .color(col("red")),
-                        );
-                        if button(ui, "Retry").clicked() {
-                            act = Some(Action::Retry);
-                        }
-                        return;
-                    }
-                    Load::Ready(_) => {}
+        match &self.list {
+            Load::Idle | Load::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    one_line_label(ui, "Loading local providers");
+                });
+            }
+            Load::NotRunning => {
+                one_line_label(
+                    ui,
+                    "The engine is not running, so local providers cannot load.",
+                );
+                if button(ui, "Retry").clicked() {
+                    act = Some(Action::Retry);
                 }
-                self.body(ui, ctx, &mut act);
-            });
+            }
+            Load::Failed(why) => {
+                let red = ctx.palette().color("red").unwrap_or(Color32::GRAY);
+                ui.label(RichText::new(format!("Couldn't load local providers: {why}")).color(red));
+                if button(ui, "Retry").clicked() {
+                    act = Some(Action::Retry);
+                }
+            }
+            Load::Ready(_) => self.body(ui, ctx, &mut act),
+        }
         if let Some(a) = act {
             self.act(ctx, a);
         }
+    }
+
+    /// Reads the engine again on the next frame, keeping the form and any call under way.
+    pub(crate) fn reload(&mut self) {
+        self.list = Load::Idle;
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {

@@ -376,15 +376,6 @@ fn subagents_select_and_clamp() {
 }
 
 #[test]
-fn local_providers_mount_opens_providers() {
-    let mut h = open("localProviders", engine(), WIDE);
-    h.get_by_role_and_label(Role::Button, "Open Providers")
-        .click();
-    h.run();
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
-}
-
-#[test]
 fn lockdown_toggle_refuses_without_a_route() {
     let e = engine().get("/api/asksage", &f("asksage-off"));
     let mut h = open("asksage", e, WIDE);

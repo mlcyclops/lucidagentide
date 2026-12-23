@@ -1,0 +1,172 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The cards that other areas draw, mounted in Settings: Local Providers (Models & providers),
+//! Credential vault, Vault destinations and Import from .env (Security & secrets). Their behavior
+//! is covered by `providers_local.rs` and `vault_*.rs`; here each is driven through Settings and
+//! stilled in both themes and layouts.
+
+#[path = "settings_support.rs"]
+mod support;
+
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotResults};
+use lucid_ui::areas::{FileDialog, Method};
+use lucid_ui_kit::theme::{lucid_dark, lucid_light};
+use serde_json::{Value, json};
+use support::{FakeEngine, NARROW, St, WIDE, audit, evidence, harness, panel, show_card};
+
+const LOCAL: &str = include_str!("../../../fixtures/lucid-ui/providers/local/local.json");
+
+const VAULT_LIST: &str = r#"{"ok":true,"data":{"status":{"state":"ok","custody":"keychain","entries":2,"crypto":{"module":"FAKE-CRYPTO-MODULE","fips":true}},"entries":[
+{"ref":"key:fake-client","label":"Fake client secret","kind":"password","source":"typed","addedAt":1795000000000,"updatedAt":1795000000000,"last4":"WXYZ"},
+{"ref":"key:openai","label":"OpenAI API key","kind":"apikey","source":"typed","addedAt":1796000000000,"updatedAt":1797000000000,"last4":"9f3c"}]}}"#;
+
+const DESTINATIONS: &str = r#"{"ok":true,"data":{"addon":{"installed":true,"note":"kms connector installed","version":"0.9.0"},"kinds":["azure-kv"],"destinations":[
+{"id":"dest-1","name":"Fake Team Key Vault","kind":"azure-kv","config":{"vaultName":"fake-team-kv","cloud":"public","auth":"cli"},"addedAt":1795000000000}]}}"#;
+
+const SCAN: &str = r#"{"ok":true,"data":{"workspace":"/home/dev/projects/fake-shop","file":".env","exists":true,"isGit":true,"ignored":false,"committed":false,"tracked":false,"problems":[],
+"rows":[{"name":"FAKE_STRIPE_KEY","line":1,"slot":"workspace","ref":"ws:0123456789abcdef:FAKE_STRIPE_KEY","envName":"FAKE_STRIPE_KEY","kind":"apikey","last4":"0005","status":"new"}]}}"#;
+
+fn local_engine() -> FakeEngine {
+    let f: Value = serde_json::from_str(LOCAL).expect("fixture");
+    let providers: Vec<Value> = f["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .map(|c| c["input"].clone())
+        .collect();
+    let ok = |d: Value| json!({ "ok": true, "data": d }).to_string();
+    FakeEngine::default()
+        .get(
+            "/api/local-providers",
+            &ok(json!({ "providers": providers, "saved": true })),
+        )
+        .get("/api/vault/list", &ok(json!({ "entries": [] })))
+        .get("/api/result-window", &ok(f["windows"][0]["input"].clone()))
+        .get(
+            "/api/model-endpoints",
+            &ok(f["endpoints"]["listing"].clone()),
+        )
+}
+
+fn vault_engine() -> FakeEngine {
+    FakeEngine::default()
+        .get("/api/vault/list", VAULT_LIST)
+        .get("/api/vault/destinations", DESTINATIONS)
+        .post("/api/vault/env/scan", SCAN)
+}
+
+/// The four stills: theme and layout.
+const LOOKS: [(&str, bool); 4] = [
+    ("dark-wide", false),
+    ("dark-narrow", true),
+    ("light-wide", false),
+    ("light-narrow", true),
+];
+
+fn open(
+    look: (&str, bool),
+    cat: &'static str,
+    sec: &'static str,
+    engine: FakeEngine,
+) -> Harness<'static, St> {
+    let (name, narrow) = look;
+    let theme = if name.starts_with("dark") {
+        lucid_dark()
+    } else {
+        lucid_light()
+    };
+    let size = if narrow { NARROW } else { WIDE };
+    let mut h = harness(theme, size, engine, |a| {
+        if narrow {
+            panel(a);
+        }
+        show_card(a, cat, sec);
+    });
+    h.run();
+    h.run();
+    h
+}
+
+fn press(h: &mut Harness<'_, St>, label: &str) {
+    h.get_by_role_and_label(Role::Button, label)
+        .click_accesskit();
+    h.run();
+    h.run();
+}
+
+#[test]
+fn local_providers_card_holds_the_whole_screen() {
+    let mut stills = SnapshotResults::new();
+    for look in LOOKS {
+        let mut h = open(look, "models", "localProviders", local_engine());
+        assert_eq!(h.state().engine.calls_to("/api/local-providers").len(), 1);
+        assert!(h.query_by_label("Open Providers").is_none());
+        evidence(&mut h, &format!("SETTINGS-481-after-{}", look.0));
+        stills.extend(h.take_snapshot_results());
+    }
+}
+
+#[test]
+fn credential_vault_card_lists_and_asks_for_a_backup_file() {
+    let mut stills = SnapshotResults::new();
+    for look in LOOKS {
+        let mut h = open(look, "security", "vault", vault_engine());
+        h.get_by_label("OpenAI API key");
+        evidence(&mut h, &format!("SETTINGS-597-after-{}", look.0));
+        stills.extend(h.take_snapshot_results());
+    }
+    let mut h = open(LOOKS[0], "security", "vault", vault_engine());
+    press(&mut h, "Choose file");
+    let asked = h.state().requests.take_dialogs();
+    assert!(
+        matches!(asked.as_slice(), [(_, FileDialog::PickFile { .. })]),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn vault_destinations_card_shows_saved_destinations() {
+    let mut stills = SnapshotResults::new();
+    for look in LOOKS {
+        let mut h = open(look, "security", "vaultDest", vault_engine());
+        h.get_by_label("Fake Team Key Vault");
+        evidence(&mut h, &format!("SETTINGS-628-after-{}", look.0));
+        stills.extend(h.take_snapshot_results());
+    }
+}
+
+#[test]
+fn env_import_card_scans_from_settings() {
+    let mut stills = SnapshotResults::new();
+    for look in LOOKS {
+        let mut h = open(look, "security", "vaultEnv", vault_engine());
+        press(&mut h, "Scan .env");
+        h.get_by_label("FAKE_STRIPE_KEY");
+        assert_eq!(
+            h.state()
+                .engine
+                .calls_to("/api/vault/env/scan")
+                .iter()
+                .filter(|c| c.method == Method::Post)
+                .count(),
+            1
+        );
+        evidence(&mut h, &format!("SETTINGS-668-after-{}", look.0));
+        stills.extend(h.take_snapshot_results());
+    }
+}
+
+#[test]
+fn security_cards_start_collapsed_and_read_nothing() {
+    let mut h = harness(lucid_dark(), WIDE, vault_engine(), |a| {
+        a.show_category("security");
+    });
+    h.run();
+    for path in ["/api/vault/list", "/api/vault/destinations"] {
+        assert!(h.state().engine.calls_to(path).is_empty(), "{path}");
+    }
+    audit(&h, "security collapsed");
+}
