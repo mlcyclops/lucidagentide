@@ -8,7 +8,8 @@
 //
 // FAKE_ACP_STEPS names a JSON file (`StepScript`). Every process appends one line for its start and one for every
 // message it receives to FAKE_ACP_TRACE. A process started with --append-system-prompt is the chat, any other is the
-// side process; only the side process follows `agent` and `prompts`, the chat answers "from the chat".
+// side process. The side process follows `agent` and `prompts`; the chat follows `prompts` with `chat`, else it
+// answers "from the chat".
 
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -25,17 +26,31 @@ export type Step =
   | { say: string } | { hear: string }     // one prompt waits for another
   | { file: string }                       // until the client's side has made this file in FAKE_ACP_DIR
   | { ask: string }                        // ask permission for this title and wait for the reply
+  | { update: Record<string, unknown> }    // any other session update
+  | { permission: Record<string, unknown>; together?: true; session?: string; offer?: unknown[] } // ask permission for this tool call, with omp's four options
+  | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, as omp does for tools it does not ask permission for
+  | { stop: string }                       // end the turn for this reason
   | { exit: number }
   | { error: string }                      // refuse the prompt
+  | { deaf: true }                         // from here on Stop is not heard: it only fires `until`
   | { hang: true };                        // never reply, unless canceled
 
 export interface StepScript {
   agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "error"; refuse?: string[]; settle_model?: "hang" };
+  /** The chat process follows the steps too, by the end of its prompt. */
+  chat?: boolean;
   /** Steps by the user's part of the prompt (what follows the first blank line). */
   prompts: Record<string, Step[]>;
 }
 
 interface Message { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
+
+const OPTIONS = [
+  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+  { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+  { optionId: "reject_always", name: "Always reject", kind: "reject_always" },
+];
 
 const line = (o: unknown): string => JSON.stringify({ jsonrpc: "2.0", ...(o as object) }) + "\n";
 function put(data: string | Uint8Array): void {
@@ -57,7 +72,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
 
   const waiting: { event: string; go: () => void }[] = [];
   const said = new Set<string>();
-  const running = new Map<string, { id: Message["id"]; canceled: boolean }>();
+  const running = new Map<string, { id: Message["id"]; canceled: boolean; deaf?: true }>();
   let sessions = 0;
   let asks = 0;
   const next = (event: string): Promise<void> => { const { promise, resolve } = Promise.withResolvers<void>(); waiting.push({ event, go: resolve }); return promise; };
@@ -89,7 +104,15 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
       const answered = next(`reply ${id}`);
       put(line({ id, method: "session/request_permission", params: { sessionId: sid, toolCall: { title: s.ask, kind: "execute" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } }));
       await answered;
-    } else if ("exit" in s) process.exit(s.exit);
+    } else if ("permission" in s || "form" in s) {
+      const id = `ask-${++asks}`;
+      const answered = next(`reply ${id}`);
+      if ("form" in s) put(line({ id, method: "elicitation/create", params: { mode: "form", sessionId: s.session ?? sid, message: s.form, requestedSchema: { type: "object", properties: { value: { type: "string", enum: s.options } }, required: ["value"] } } }));
+      else put(line({ id, method: "session/request_permission", params: { sessionId: s.session ?? sid, toolCall: s.permission, options: s.offer ?? OPTIONS } }));
+      if (!("together" in s)) await answered;
+    } else if ("deaf" in s) { const r = running.get(sid); if (r) r.deaf = true; }
+    else if ("update" in s) put(update(sid, s.update));
+    else if ("exit" in s) process.exit(s.exit);
     else if ("error" in s) { const r = running.get(sid); if (r && !r.canceled) put(line({ id: r.id, error: { code: -32603, message: s.error } })); return "end"; }
     else if ("hang" in s) { await next("never"); }
   }
@@ -116,16 +139,23 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         return;
       case "session/cancel": {
         const r = running.get(sid);
-        if (r && !r.canceled) { r.canceled = true; put(line({ id: r.id, result: { stopReason: "cancelled" } })); }
+        if (r && !r.canceled && !r.deaf) { r.canceled = true; put(line({ id: r.id, result: { stopReason: "cancelled" } })); }
         return;
       }
       case "session/prompt": {
         const text = (msg.params?.prompt as { text?: string }[])[0]?.text ?? "";
         const run = { id: msg.id, canceled: false };
         running.set(sid, run);
-        const steps = side ? script.prompts[text.slice(text.indexOf("\n\n") + 2)] ?? [{ error: "no steps for this prompt" }] : [{ chunk: "from the chat" }];
-        for (const s of steps) if ((await step(s, sid)) === "end") return;
-        if (!run.canceled) ok({ stopReason: "end_turn" });
+        const unknown: Step[] = [{ error: "no steps for this prompt" }];
+        const steps = side ? script.prompts[text.slice(text.indexOf("\n\n") + 2)] ?? unknown
+          : script.chat ? Object.entries(script.prompts).find(([end]) => text.endsWith(end))?.[1] ?? unknown : [{ chunk: "from the chat" }];
+        let reason = "end_turn";
+        for (const s of steps) {
+          if (run.canceled) return;
+          if ("stop" in s) reason = s.stop;
+          else if ((await step(s, sid)) === "end") return;
+        }
+        if (!run.canceled) ok({ stopReason: reason });
         return;
       }
       default:

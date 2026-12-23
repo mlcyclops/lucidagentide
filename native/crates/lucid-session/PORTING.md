@@ -210,3 +210,33 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 | roll-up sums counts by model, repo, and identity | `ts_ailoc_log_roll_up_sums_counts_by_model_repo_and_identity` |
 
 Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Response`/`AbortSignal`, wall-clock `at` stamps and Snowflake ids (compared structurally instead).
+
+## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
+
+Rust: `src/agent_turn/` (`mod.rs` the turn, `question.rs` what omp asks and is told, `event.rs`), `tests/agent_turn.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+
+The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt(text, onEvent)` | blocking `Turns::run(&client, Prompt, observer) -> TurnEnd`; events on the calling thread, in wire order |
+| `ChatEvent` | `TurnEvent`, `to_json` gives the same fields |
+| `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
+| `cancel()` | `Turns::stop()` |
+| `exec_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge`, `remember`, `record` |
+
+What holds:
+
+- A tool runs when a person chose an option that allows it, or the `Judge` allowed it, while its turn runs. No answer in time, Stop, the end of the turn, a dead omp, and a question omp takes back refuse.
+- An answer counts once, for its own question, before its time is over, and only if it was offered.
+- State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
+- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same question. A form without an approving option is declined.
+- Allowing a command tells omp to allow this one call.
+- A question omp sends without a kind or title takes them from the call as omp announced it, else it shows the arguments. The `Judge` sees the same.
+- "For the rest of this turn" covers one program, or the commands without a program.
+- Pieces and questions of another session are not part of the turn.
+- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`.
+- An emoji cut between two pieces is held back until it is whole.
+- `TurnEvent::QuestionGone` is new: the window has to close that question.
+
+Left out: starting omp and opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.

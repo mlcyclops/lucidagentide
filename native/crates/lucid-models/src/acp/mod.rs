@@ -35,7 +35,7 @@ use serde_json::{Map, Value};
 use crate::js;
 
 pub use error::{AcpError, RpcError, rpc_error};
-pub use halves::Halves;
+pub use halves::{Halves, PieceJoiner};
 pub use held::{HeldIo, HeldSink, Trim};
 pub use log::acp_log_path;
 
@@ -311,6 +311,11 @@ impl fmt::Debug for Responder {
 }
 
 impl Responder {
+    /// The id omp gave its request, to find it when omp takes it back.
+    pub fn id(&self) -> &Value {
+        &self.id
+    }
+
     /// Answer with a result.
     pub fn respond(mut self, result: Value) {
         self.send("result", result);
