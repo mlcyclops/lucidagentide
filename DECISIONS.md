@@ -30349,3 +30349,69 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
+
+## ADR-R006 -- Each key screen needs a side-by-side sheet of the old and new app, accepted by a named person, before the merge to master (2026-12-23)
+
+**Status:** Proposed. Reviewers emertins and mlcyclops decide.
+
+**Context.** The parity gate (`docs/parity/README.md`) checks function; none of its columns records how a screen looks. Two pairs, compared on 2026-12-23:
+- Provider Hub. Old (`SETTINGS-HUB`): a centered dialog over the dimmed app, two columns of tiles. New (`SETTINGS-550-hub-after-lucid-dark-wide.png`): a full page in egui's default font, tiles in a left-aligned row, no backdrop.
+- Window at rest. Old (`SHELL-APP-RAIL-AGENTS-DEFAULT`): icon rail, pi mark, rounded message box with six tool buttons. New (`APPA-032-mounted-bell-lucid-dark-wide-after.png`): a list of 20 text labels and a flat input.
+
+The existing pictures cannot settle this. The old stills are 1440x900 and dark only, with a red box and a caption band drawn on them. Most new stills are 1320x860 or 940x600, and many show one view without the window around it.
+
+**Decision.**
+1. **The rule.** `staging/rust-integration` (#914) is not marked ready for review until every screen in item 2 has a current acceptance. This is a second gate beside the function gate; neither replaces the other. "Close enough" is not an acceptance: a difference is fixed or listed (item 6).
+2. **The screens.** Included: what a user sees first, every place LUCID asks for a decision or a secret, and one screen for each distinct panel, dialog or dock frame. Ids are never reused.
+
+| Id | Screen and state in the old app |
+| --- | --- |
+| S01 | Window at rest: empty chat with the pi mark, icon rail, sessions, collapsed agents rail |
+| S02 | Chat with a finished answer, tool steps and code |
+| S03 | Message box focused, "+" menu open |
+| S04 | Command approval card above the message box |
+| S05 | Sessions sidebar with states and badges |
+| S06 | Model picker |
+| S07 | Search (command palette) |
+| S08 | Bell menu, "Needs you" |
+| S09 | Fleet panel floating over the chat |
+| S10 | Agents rail on the right, three agents |
+| S11 | New agent form |
+| S12 | Settings on Overview, in its default window layout (`settings_nav.ts:97`) |
+| S13 | Provider Hub dialog |
+| S14 | Plugins drawer, Free tab |
+| S15 | Ask Lucid with an answer |
+| S16 | Inspector, Security tab |
+| S17 | Review changes with a diff |
+| S18 | Preview beside the chat |
+| S19 | Knowledge graph |
+| S20 | "A secret is needed" dialog (`secret_intake.ts`) |
+| S21 | Skills directory, a right-hand panel separate from the Plugins drawer (`app.ts:689`) |
+| S22 | First run: "Welcome - what's your role?" (`app.ts:5559`) |
+| S23 | Agent Builder canvas with a small workflow |
+| S24 | Creator Studio with the Design editor open |
+| S25 | Inspector, Memory tab, with live metrics |
+
+   Two corrections to the first draft of this list: Skills and Plugins are two surfaces, and the old app has no vault unlock dialog (stores unlock inside Settings cards), so S20 is the secret request. Left out: Meetings (same frame as S19), About and What's new (same overlay as S13), the editor (Monaco in both apps, ADR-R003), and the areas ADR-R004 defers. The function gate still covers the ones not deferred. A reviewer can add a screen by comment.
+3. **The sheets.** Four per screen: 1440x900 and 940x600 (the old window's minimum, `main.ts:721`), each in `lucid-dark` and `lucid-light`; 100 in all. Both halves show the whole window with the same sample data, state, size and theme, and no boxes or captions on the app. The old half is retaken from the Electron app at a recorded `master` commit. The new half is a committed snapshot rendered on r630, which CI already renders again. The other 21 themes are not accepted by eye; they share these layouts and keep their own tests.
+4. **The font.** `styles.css:977` asks for Inter first, but the repo ships no Inter file. The capture hosts checked have none, so the old stills most likely show Liberation Sans. The old half is retaken on a host with Inter installed, and the tool refuses to run without it. Text sizes, weights and line heights come from the CSS, never from a picture.
+5. **Tool and person.** The tool reports, for each named region, position, size, gaps, corner radius, font size and weight, and color token, old next to new. It takes the old numbers from the CSS and the live DOM. A difference over 1 px, or a different weight or token, is printed on the sheet until it is fixed or listed. The tool gives no score and no pass. A person judges what numbers miss: visual weight, shadow and depth, icon likeness, text rendering, crowding, and whether it feels like the same product.
+6. **Intended differences** are listed in the screen's file: what differs, why, and since when. Accepting the screen accepts its list. A difference that moves, removes or renames a control changes function, so it also needs an ADR in the R series, as the README already says. Known today: a web view hides while a menu overlaps it (ADR-R002 item 3, S18), and Agent Worlds are not offered for purchase (ADR-R004 item 7, S14). Controls for deferred views look the same as before and open the Electron app (ADR-R004 item 6).
+7. **Who accepts.** emertins or mlcyclops, one of them per screen, and not for a screen whose port they wrote. An agent never accepts. The reviewer comments on the pull request that carries the sheets with the screen id and its hash; that is the acceptance.
+8. **Where it is recorded.** One small file per screen, `docs/parity/visual/<id>.md`: the four sheets, the intended differences, the hash, the reviewer, the date and a link to the comment. Anyone may write the file; the linked comment is the proof.
+9. **When it expires.** The hash covers the eight pictures and the list of intended differences. If any of them changes, the acceptance is void and the reviewer looks again at that screen only. The composed sheet is not hashed, so a new caption style voids nothing. After each merge from `master`, the parity lead retakes the old half of the screens whose renderer files changed. A retake for no reason would void acceptances: two identical runs of the old app differ by 80 to 650 pixels (`docs/parity/captures/README.md`).
+10. **What CI checks**, once built: each screen has a file and eight pictures of the right size; the recorded hash matches; the linked comment exists, was written by the named reviewer and contains that hash. On pull requests into staging it only reports, so porting is never blocked. On #914 it must be green. CI never judges the look.
+
+**Rejected.**
+- An automatic pixel comparison of old and new. Chromium and egui draw text and shadows differently, so a threshold either always fails or hides real faults.
+- A visual column in `inventory.md`. Its 10,000 rows are functions, and one screen covers hundreds of them.
+- One table for all acceptances. Parallel pull requests would conflict in it.
+- A single sign-off on the whole app at the end. It gives no list of what to fix and expires with every change.
+- All 23 themes, or every still already taken. Nobody would look at them properly.
+- Letting the porting agent or a model accept. The port already takes and reads its own after pictures, and the differences above still reached staging.
+
+**Consequences.** The two reviewers have 25 screens to look at, and again when one changes. Shared parts (font, type scale, shadows, icon rail, dialog frame) should be ported first, because a later change to them voids many screens at once. The merge waits for a person, by design. When this is accepted, `docs/parity/README.md` gets a pointer to it and the CI check is built in its own pull request. After the merge the check is removed; a later port of a deferred area brings its own screens.
+
+**Open for the reviewers.** Is one acceptance per screen enough, or do both of you want to sign? Should the Rust app ship Inter? Users without it see their system font in the old app today, so shipping it would change what they see.
+
+Relates to ADR-R001, ADR-R002, ADR-R003 and ADR-R004.
