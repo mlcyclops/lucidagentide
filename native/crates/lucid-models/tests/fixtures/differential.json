@@ -35681,5 +35681,2453 @@
     }
    }
   ]
+ },
+ "result_window": {
+  "threshold_kb_for_context": [
+   {
+    "in": 0,
+    "out": 2
+   },
+   {
+    "in": -1,
+    "out": 2
+   },
+   {
+    "in": 1,
+    "out": 2
+   },
+   {
+    "in": 2048,
+    "out": 2
+   },
+   {
+    "in": 4096,
+    "out": 2
+   },
+   {
+    "in": 8191,
+    "out": 2
+   },
+   {
+    "in": 8192,
+    "out": 2
+   },
+   {
+    "in": 12288,
+    "out": 3
+   },
+   {
+    "in": 16384,
+    "out": 4
+   },
+   {
+    "in": 24576,
+    "out": 6
+   },
+   {
+    "in": 32768,
+    "out": 8
+   },
+   {
+    "in": 65536,
+    "out": 16
+   },
+   {
+    "in": 100000,
+    "out": 24
+   },
+   {
+    "in": 131072,
+    "out": 32
+   },
+   {
+    "in": 200000,
+    "out": 48.5
+   },
+   {
+    "in": 204799,
+    "out": 49.5
+   },
+   {
+    "in": 204800,
+    "out": 50
+   },
+   {
+    "in": 524288,
+    "out": 50
+   },
+   {
+    "in": 1000000000,
+    "out": 50
+   }
+  ],
+  "window_for_threshold": [
+   {
+    "in": 1,
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 1\n  artifactHeadBytes: 0.4\n  artifactTailBytes: 0.4\n  artifactTailLines: 25\n"
+    }
+   },
+   {
+    "in": 1.25,
+    "out": {
+     "thresholdKb": 1.25,
+     "headKb": 0.5,
+     "tailKb": 0.5,
+     "tailLines": 25,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 1.25\n  artifactHeadBytes: 0.5\n  artifactTailBytes: 0.5\n  artifactTailLines: 25\n"
+    }
+   },
+   {
+    "in": 2,
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 2\n  artifactHeadBytes: 0.8\n  artifactTailBytes: 0.8\n  artifactTailLines: 25\n"
+    }
+   },
+   {
+    "in": 2.5,
+    "out": {
+     "thresholdKb": 2.5,
+     "headKb": 1,
+     "tailKb": 1,
+     "tailLines": 25,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 2.5\n  artifactHeadBytes: 1\n  artifactTailBytes: 1\n  artifactTailLines: 25\n"
+    }
+   },
+   {
+    "in": 3,
+    "out": {
+     "thresholdKb": 3,
+     "headKb": 1.2,
+     "tailKb": 1.2,
+     "tailLines": 30,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 3\n  artifactHeadBytes: 1.2\n  artifactTailBytes: 1.2\n  artifactTailLines: 30\n"
+    }
+   },
+   {
+    "in": 4,
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 4\n  artifactHeadBytes: 1.6\n  artifactTailBytes: 1.6\n  artifactTailLines: 40\n"
+    }
+   },
+   {
+    "in": 5,
+    "out": {
+     "thresholdKb": 5,
+     "headKb": 2,
+     "tailKb": 2,
+     "tailLines": 50,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 5\n  artifactHeadBytes: 2\n  artifactTailBytes: 2\n  artifactTailLines: 50\n"
+    }
+   },
+   {
+    "in": 7.3,
+    "out": {
+     "thresholdKb": 7.3,
+     "headKb": 2.9,
+     "tailKb": 2.9,
+     "tailLines": 73,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 7.3\n  artifactHeadBytes: 2.9\n  artifactTailBytes: 2.9\n  artifactTailLines: 73\n"
+    }
+   },
+   {
+    "in": 8,
+    "out": {
+     "thresholdKb": 8,
+     "headKb": 3.2,
+     "tailKb": 3.2,
+     "tailLines": 80,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 8\n  artifactHeadBytes: 3.2\n  artifactTailBytes: 3.2\n  artifactTailLines: 80\n"
+    }
+   },
+   {
+    "in": 10,
+    "out": {
+     "thresholdKb": 10,
+     "headKb": 4,
+     "tailKb": 4,
+     "tailLines": 100,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 10\n  artifactHeadBytes: 4\n  artifactTailBytes: 4\n  artifactTailLines: 100\n"
+    }
+   },
+   {
+    "in": 12,
+    "out": {
+     "thresholdKb": 12,
+     "headKb": 4.8,
+     "tailKb": 4.8,
+     "tailLines": 120,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 12\n  artifactHeadBytes: 4.8\n  artifactTailBytes: 4.8\n  artifactTailLines: 120\n"
+    }
+   },
+   {
+    "in": 12.5,
+    "out": {
+     "thresholdKb": 12.5,
+     "headKb": 5,
+     "tailKb": 5,
+     "tailLines": 125,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 12.5\n  artifactHeadBytes: 5\n  artifactTailBytes: 5\n  artifactTailLines: 125\n"
+    }
+   },
+   {
+    "in": 16,
+    "out": {
+     "thresholdKb": 16,
+     "headKb": 6.4,
+     "tailKb": 6.4,
+     "tailLines": 160,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 16\n  artifactHeadBytes: 6.4\n  artifactTailBytes: 6.4\n  artifactTailLines: 160\n"
+    }
+   },
+   {
+    "in": 31.25,
+    "out": {
+     "thresholdKb": 31.25,
+     "headKb": 12.5,
+     "tailKb": 12.5,
+     "tailLines": 313,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 31.25\n  artifactHeadBytes: 12.5\n  artifactTailBytes: 12.5\n  artifactTailLines: 313\n"
+    }
+   },
+   {
+    "in": 32,
+    "out": {
+     "thresholdKb": 32,
+     "headKb": 12.8,
+     "tailKb": 12.8,
+     "tailLines": 320,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 32\n  artifactHeadBytes: 12.8\n  artifactTailBytes: 12.8\n  artifactTailLines: 320\n"
+    }
+   },
+   {
+    "in": 48.5,
+    "out": {
+     "thresholdKb": 48.5,
+     "headKb": 19.4,
+     "tailKb": 19.4,
+     "tailLines": 485,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 48.5\n  artifactHeadBytes: 19.4\n  artifactTailBytes: 19.4\n  artifactTailLines: 485\n"
+    }
+   },
+   {
+    "in": 49.99,
+    "out": {
+     "thresholdKb": 49.99,
+     "headKb": 20,
+     "tailKb": 20,
+     "tailLines": 500,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 49.99\n  artifactHeadBytes: 20\n  artifactTailBytes: 20\n  artifactTailLines: 500\n"
+    }
+   },
+   {
+    "in": 50,
+    "out": {
+     "thresholdKb": 50,
+     "headKb": 20,
+     "tailKb": 20,
+     "tailLines": 500,
+     "yaml": "# Written by LUCID at every omp spawn (P-CTX.2b). Do not edit: the chat model and Settings decide it.\ntools:\n  artifactSpillThreshold: 50\n  artifactHeadBytes: 20\n  artifactTailBytes: 20\n  artifactTailLines: 500\n"
+    }
+   }
+  ],
+  "resolve_result_window": [
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": null
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 0
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": -1
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 1
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 2048
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 4096
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 8191
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 8192
+    },
+    "out": {
+     "thresholdKb": 2,
+     "headKb": 0.8,
+     "tailKb": 0.8,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 12288
+    },
+    "out": {
+     "thresholdKb": 3,
+     "headKb": 1.2,
+     "tailKb": 1.2,
+     "tailLines": 30
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 16384
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 24576
+    },
+    "out": {
+     "thresholdKb": 6,
+     "headKb": 2.4,
+     "tailKb": 2.4,
+     "tailLines": 60
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 32768
+    },
+    "out": {
+     "thresholdKb": 8,
+     "headKb": 3.2,
+     "tailKb": 3.2,
+     "tailLines": 80
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 65536
+    },
+    "out": {
+     "thresholdKb": 16,
+     "headKb": 6.4,
+     "tailKb": 6.4,
+     "tailLines": 160
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 100000
+    },
+    "out": {
+     "thresholdKb": 24,
+     "headKb": 9.6,
+     "tailKb": 9.6,
+     "tailLines": 240
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 131072
+    },
+    "out": {
+     "thresholdKb": 32,
+     "headKb": 12.8,
+     "tailKb": 12.8,
+     "tailLines": 320
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 200000
+    },
+    "out": {
+     "thresholdKb": 48.5,
+     "headKb": 19.4,
+     "tailKb": 19.4,
+     "tailLines": 485
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 204799
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 204800
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 524288
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "auto",
+     "tokens": 1000000000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": null
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 0
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": -1
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 1
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 2048
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 4096
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 8191
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 8192
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 12288
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 16384
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 24576
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 32768
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 65536
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 100000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 131072
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 200000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 204799
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 204800
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 524288
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": "omp",
+     "tokens": 1000000000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": null
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 0
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": -1
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 1
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 2048
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 4096
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 8191
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 8192
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 12288
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 16384
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 24576
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 32768
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 65536
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 100000
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 131072
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 200000
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 204799
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 204800
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 524288
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 1,
+     "tokens": 1000000000
+    },
+    "out": {
+     "thresholdKb": 1,
+     "headKb": 0.4,
+     "tailKb": 0.4,
+     "tailLines": 25
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": null
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 0
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": -1
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 1
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 2048
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 4096
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 8191
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 8192
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 12288
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 16384
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 24576
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 32768
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 65536
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 100000
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 131072
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 200000
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 204799
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 204800
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 524288
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 4,
+     "tokens": 1000000000
+    },
+    "out": {
+     "thresholdKb": 4,
+     "headKb": 1.6,
+     "tailKb": 1.6,
+     "tailLines": 40
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": null
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 0
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": -1
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 1
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 2048
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 4096
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 8191
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 8192
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 12288
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 16384
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 24576
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 32768
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 65536
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 100000
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 131072
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 200000
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 204799
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 204800
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 524288
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 49.5,
+     "tokens": 1000000000
+    },
+    "out": {
+     "thresholdKb": 49.5,
+     "headKb": 19.8,
+     "tailKb": 19.8,
+     "tailLines": 495
+    }
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": null
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 0
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": -1
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 1
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 2048
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 4096
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 8191
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 8192
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 12288
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 16384
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 24576
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 32768
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 65536
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 100000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 131072
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 200000
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 204799
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 204800
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 524288
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "setting": 50,
+     "tokens": 1000000000
+    },
+    "out": null
+   }
+  ],
+  "parse_result_window_setting": [
+   {
+    "in": null,
+    "out": "auto"
+   },
+   {
+    "in": "omp",
+    "out": "omp"
+   },
+   {
+    "in": "auto",
+    "out": "auto"
+   },
+   {
+    "in": "OMP",
+    "out": "auto"
+   },
+   {
+    "in": "8",
+    "out": "auto"
+   },
+   {
+    "in": 0,
+    "out": "auto"
+   },
+   {
+    "in": 0.99,
+    "out": "auto"
+   },
+   {
+    "in": 1,
+    "out": 1
+   },
+   {
+    "in": 2.5,
+    "out": 2.5
+   },
+   {
+    "in": 8,
+    "out": 8
+   },
+   {
+    "in": 50,
+    "out": 50
+   },
+   {
+    "in": 50.01,
+    "out": "auto"
+   },
+   {
+    "in": -3,
+    "out": "auto"
+   },
+   {
+    "in": true,
+    "out": "auto"
+   },
+   {
+    "in": [],
+    "out": "auto"
+   },
+   {
+    "in": {},
+    "out": "auto"
+   }
+  ],
+  "human_bytes": [
+   {
+    "in": 0,
+    "out": "0 B"
+   },
+   {
+    "in": 0.4,
+    "out": "0 B"
+   },
+   {
+    "in": 0.5,
+    "out": "1 B"
+   },
+   {
+    "in": 1,
+    "out": "1 B"
+   },
+   {
+    "in": 812,
+    "out": "812 B"
+   },
+   {
+    "in": 1023,
+    "out": "1023 B"
+   },
+   {
+    "in": 1023.6,
+    "out": "1024 B"
+   },
+   {
+    "in": 1024,
+    "out": "1.0 KB"
+   },
+   {
+    "in": 1075.2,
+    "out": "1.1 KB"
+   },
+   {
+    "in": 1280,
+    "out": "1.3 KB"
+   },
+   {
+    "in": 1792,
+    "out": "1.8 KB"
+   },
+   {
+    "in": 2304,
+    "out": "2.3 KB"
+   },
+   {
+    "in": 2816,
+    "out": "2.8 KB"
+   },
+   {
+    "in": 3769,
+    "out": "3.7 KB"
+   },
+   {
+    "in": 40000,
+    "out": "39.1 KB"
+   },
+   {
+    "in": 60000,
+    "out": "58.6 KB"
+   },
+   {
+    "in": 1048575,
+    "out": "1024.0 KB"
+   },
+   {
+    "in": 1048576,
+    "out": "1.0 MB"
+   },
+   {
+    "in": 1310720,
+    "out": "1.3 MB"
+   },
+   {
+    "in": 2068889,
+    "out": "2.0 MB"
+   },
+   {
+    "in": 2359296,
+    "out": "2.3 MB"
+   },
+   {
+    "in": 1000000000000,
+    "out": "953674.3 MB"
+   },
+   {
+    "in": -1,
+    "out": "0 B"
+   }
+  ],
+  "chat_model_context_window": [
+   {
+    "in": "a/m",
+    "out": 9000
+   },
+   {
+    "in": "a/none",
+    "out": 8192
+   },
+   {
+    "in": "a/zero",
+    "out": 8192
+   },
+   {
+    "in": "a/x/y:z",
+    "out": 5
+   },
+   {
+    "in": "a/later",
+    "out": 7
+   },
+   {
+    "in": "a/missing",
+    "out": null
+   },
+   {
+    "in": "off/m",
+    "out": null
+   },
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "a",
+    "out": null
+   },
+   {
+    "in": "/m",
+    "out": null
+   },
+   {
+    "in": "a/",
+    "out": null
+   },
+   {
+    "in": "é🦀/m",
+    "out": null
+   }
+  ],
+  "providers": [
+   {
+    "in": null,
+    "out": [
+     {
+      "ompProvider": "a",
+      "enabled": true,
+      "models": [
+       {
+        "id": "m",
+        "contextWindow": 9000
+       },
+       {
+        "id": "none"
+       },
+       {
+        "id": "zero",
+        "contextWindow": 0
+       },
+       {
+        "id": "x/y:z",
+        "contextWindow": 5
+       }
+      ]
+     },
+     {
+      "ompProvider": "off",
+      "enabled": false,
+      "models": [
+       {
+        "id": "m",
+        "contextWindow": 1
+       }
+      ]
+     },
+     {
+      "ompProvider": "a",
+      "enabled": true,
+      "models": [
+       {
+        "id": "later",
+        "contextWindow": 7
+       },
+       {
+        "id": "m",
+        "contextWindow": 1
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "spill_from_raw_output": [
+   {
+    "in": null,
+    "out": null
+   },
+   {
+    "in": 1,
+    "out": null
+   },
+   {
+    "in": "s",
+    "out": null
+   },
+   {
+    "in": [],
+    "out": null
+   },
+   {
+    "in": {},
+    "out": null
+   },
+   {
+    "in": {
+     "details": null
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": []
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": null
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": []
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {}
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 0,
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 1,
+     "shownBytes": 0
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 1,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 1,
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 100,
+     "shownBytes": 0
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 100,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 100,
+     "shownBytes": 100
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 100,
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": "100",
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": null,
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": 0
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": 1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": 100
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": 101
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": "1"
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": -1,
+        "outputBytes": -1
+       }
+      }
+     }
+    },
+    "out": null
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": "0"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1,
+     "artifactId": "0"
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": "007"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1,
+     "artifactId": "007"
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": ""
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": "1a"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": " 1"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": 1
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": null
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": "../1"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   },
+   {
+    "in": {
+     "details": {
+      "meta": {
+       "truncation": {
+        "totalBytes": 10,
+        "outputBytes": 1,
+        "artifactId": "١"
+       }
+      }
+     }
+    },
+    "out": {
+     "storedBytes": 10,
+     "shownBytes": 1
+    }
+   }
+  ]
  }
 }

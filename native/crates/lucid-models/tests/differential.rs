@@ -31,6 +31,8 @@ mod model_roles;
 #[cfg(not(windows))]
 #[path = "differential/omp_bin.rs"]
 mod omp_bin;
+#[path = "differential/result_window.rs"]
+mod result_window;
 
 fn fixture() -> Value {
     let p = concat!(
@@ -100,4 +102,9 @@ fn diff_engine_discovery() {
 #[test]
 fn diff_local_providers_runtime() {
     local_providers_runtime::run(&fixture()["local_providers_runtime"]);
+}
+
+#[test]
+fn diff_result_window() {
+    result_window::run(&fixture()["result_window"]);
 }

@@ -28,3 +28,5 @@ pub mod model_roles;
 /// Which omp binary to run (port of `desktop/omp_bin.ts`).
 pub mod omp_bin;
 mod proc;
+/// Tool-result window sized to the chat model (port of `desktop/result_window.ts` and its overlay writer).
+pub mod result_window;

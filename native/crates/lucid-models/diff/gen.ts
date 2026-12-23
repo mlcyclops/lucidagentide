@@ -18,6 +18,7 @@ import { cases as market_config } from "./cases_market_config.ts";
 import { cases as model_pricing } from "./cases_model_pricing.ts";
 import { cases as model_roles } from "./cases_model_roles.ts";
 import { cases as omp_bin } from "./cases_omp_bin.ts";
+import { cases as result_window } from "./cases_result_window.ts";
 
 const fixture = {
   acp_client_caps: acp_client_caps(),
@@ -31,6 +32,7 @@ const fixture = {
   model_pricing: model_pricing(),
   model_roles: model_roles(),
   omp_bin: omp_bin(),
+  result_window: result_window(),
 };
 const out = join(dirname(import.meta.dir), "tests", "fixtures", "differential.json");
 mkdirSync(dirname(out), { recursive: true });
