@@ -264,21 +264,7 @@ fn look() {
                 let mut hn = Harness::builder()
                     .with_size(egui::vec2(w, h) / scale)
                     .with_pixels_per_point(scale)
-                    // The bundled skills' "→" is in no font the app loads yet.
-                    .allow_missing_glyphs()
-                    .build_ui_state(
-                        move |ui, shell: &mut Shell| {
-                            // The kit's fonts, which the app turns on later (PR B).
-                            if !lucid_ui_kit::look::enabled(ui.ctx()) {
-                                lucid_ui_kit::look::enable(ui.ctx());
-                                ui.ctx().request_repaint();
-                                return;
-                            }
-                            shell.set_theme(theme);
-                            shell.ui(ui);
-                        },
-                        shell,
-                    );
+                    .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
                 hn.run_steps(6);
                 if let Some((_, button)) = [("agents", "Show Agents"), ("ask", "Ask Lucid")]
                     .into_iter()

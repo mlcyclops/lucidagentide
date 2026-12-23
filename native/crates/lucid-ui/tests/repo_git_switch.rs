@@ -713,7 +713,7 @@ fn security_216_a_switch_already_out_keeps_its_hold_and_stops_the_restore() {
     settle(&mut h);
     assert_eq!(fake.calls("/api/chat/status").len(), 0);
     assert_eq!(fake.calls(RESUME).len(), 0);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     let send = h.get_by_label("Send");
     assert!(
@@ -730,7 +730,7 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
         w.down = true;
     });
     let mut h = window(&fake);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     let shot = std::env::temp_dir().join(format!("lucid-fixsec-{}.png", std::process::id()));
     std::fs::write(&shot, b"\x89PNG\r\n\x1a\nabc").expect("temp image");
@@ -758,7 +758,7 @@ fn security_216_a_prompt_typed_during_the_restore_stays_whether_it_succeeds_or_f
             w.hold = &[RESUME];
         });
         let mut h = window(&fake);
-        h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+        h.state_mut().set_nav(Nav::default());
         settle(&mut h);
         type_and_enter(&mut h, "hello");
         assert_eq!(
@@ -781,7 +781,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
         w.hold = &[RESUME];
     });
     let mut h = window(&fake);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
         .focus();
@@ -789,7 +789,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
     h.get_by_role(egui::accesskit::Role::MultilineTextInput)
         .type_text("hello");
     settle(&mut h);
-    h.state_mut().set_nav(Nav::Main(AreaId::Settings));
+    h.state_mut().set_nav(Nav::default().open(AreaId::Settings));
     settle(&mut h);
     h.get_by_label_contains("Workspace & profile").click();
     settle(&mut h);
@@ -817,7 +817,7 @@ fn security_216_the_folder_stays_while_the_previous_session_is_restored() {
     assert_eq!(posts, [], "no folder change");
     answer_held(&fake, r#"{"ok":true,"data":{"ok":true,"sessionId":"c"}}"#);
     settle(&mut h);
-    h.state_mut().set_nav(Nav::Main(AreaId::Chat));
+    h.state_mut().set_nav(Nav::default());
     settle(&mut h);
     assert_eq!(composer(&h), "hello");
 }

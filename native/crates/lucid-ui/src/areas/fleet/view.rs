@@ -55,7 +55,10 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
-        .show(ui, |ui| body(ui, p, f, &live));
+        .show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
+            body(ui, p, f, &live);
+        });
     // The risk modal takes Esc before the dock reads it as minimize.
     actions::risk_modal(ui.ctx(), p, &mut f.acts);
     if menu_was_open {
