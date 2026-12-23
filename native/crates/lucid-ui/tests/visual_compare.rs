@@ -424,6 +424,9 @@ fn capture_one(screen: &Value, theme: &str, size: Vec2, old: &Path, out: &Path) 
     let mut shell = Shell::new(Box::new(engine));
     shell.set_theme(theme);
     let mut h = harness(shell, size);
+    // A character the app's fonts lack is drawn as a box and shows on the sheet, instead of ending the run.
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     // `LUCID_VISUAL_FONT=Inter-Regular.ttf` draws the new side with the old side's font.
     if let Ok(file) = env::var("LUCID_VISUAL_FONT") {
         let mut fonts = egui::FontDefinitions::default();

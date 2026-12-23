@@ -8,7 +8,10 @@
  "new": {
   "steps": [
    {
-    "key": "Ctrl+Shift+L"
+    "click": {
+     "label": "Ask Lucid",
+     "role": "Button"
+    }
    },
    {
     "type": {

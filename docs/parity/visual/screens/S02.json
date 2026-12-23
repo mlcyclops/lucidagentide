@@ -15,12 +15,6 @@
    },
    {
     "key": "Enter"
-   },
-   {
-    "click": {
-     "label": "Allow once",
-     "role": "Button"
-    }
    }
   ]
  },

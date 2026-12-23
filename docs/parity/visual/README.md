@@ -50,4 +50,9 @@ cd native && cargo test -p lucid-ui --test visual_compare   # Rust measurer, the
 ## Gaps
 
 - S10: no capture fixture gives three agents; it shows the one the fixture has.
+- `sheets/` was drawn against `staging/rust-integration` without the visual shell. S06 (no model chip) and S20
+  (no Unlock button) are not reached on the Rust side because the control is not there; S17 is reached on neither.
+- A character the app's fonts lack (first seen: U+2192) is drawn as a box here; the run sets egui's tofu policy.
+- A lane already working has no stream to replay, so Fleet lane output (S09) is not comparable yet.
+- The Rust side draws at scale 1 unless `LUCID_VISUAL_SCALE` is set; the old app draws at 1.08.
 - S20 is the vault unlock form. There is no fixture for the agent's secret request dialog.

@@ -16,7 +16,7 @@
    },
    {
     "click": {
-     "label": "Agent",
+     "label": "+ Agent",
      "role": "Button"
     }
    }
