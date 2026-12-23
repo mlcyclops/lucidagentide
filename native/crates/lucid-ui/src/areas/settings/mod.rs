@@ -15,7 +15,7 @@ use egui::{
 };
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
-use super::{Area, AreaCtx, AreaId};
+use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 mod card;
 pub use card::{DrawnCard, drawn_cards};
@@ -350,6 +350,12 @@ impl SettingsArea {
 impl Area for SettingsArea {
     fn id(&self) -> AreaId {
         AreaId::Settings
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if let ShellEvent::SettingsTarget(target) = event {
+            self.open_to(target);
+        }
     }
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {

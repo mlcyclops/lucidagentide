@@ -1,9 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `repo_git` area (repository, git and sessions). Ported so far: the session list
-//! (`desktop/renderer/app.ts` `renderSessions`). See `PORTING.md`.
+//! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
+//! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`) and the session
+//! list (`desktop/renderer/app.ts` `renderSessions`). See `PORTING.md`.
 
+mod chip;
+mod glyph;
+mod repo;
 mod sessions;
 mod view;
 
@@ -14,6 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use serde_json::Value;
 
+use self::repo::RepoState;
 use self::sessions::{Listing, model_names, reply_data};
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 
@@ -54,6 +59,10 @@ fn lock(inbox: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
 /// The repository and sessions area.
 #[derive(Debug)]
 pub struct RepoGitArea {
+    /// The workspace and the repo Main works in.
+    repo: RepoState,
+    /// The title bar chip and its details card.
+    chip: chip::Chip,
     inbox: Arc<Mutex<Inbox>>,
     /// Frame time of the last load; `None` loads on the next frame.
     polled_at: Option<f64>,
@@ -72,6 +81,8 @@ pub struct RepoGitArea {
 impl Default for RepoGitArea {
     fn default() -> Self {
         Self {
+            repo: RepoState::default(),
+            chip: chip::Chip::default(),
             inbox: Arc::default(),
             polled_at: None,
             list: None,
@@ -232,6 +243,17 @@ impl Area for RepoGitArea {
         self.read_cache(ctx);
         self.poll(ui, ctx);
         self.land(ctx);
+        self.repo.poll_repo(ui, ctx);
+        self.repo.poll_workspace(ui, ctx);
+        let bar = self.repo.bar();
+        if view::workspace_bar(ui, ctx.palette(), &bar) {
+            ctx.open(AreaId::Settings);
+            ctx.raise(ShellEvent::SettingsTarget("workspace"));
+            ui.ctx().request_repaint();
+        }
+        if bar != view::Bar::Hidden {
+            ui.add_space(10.0);
+        }
         let now_ms = self.now_ms.unwrap_or_else(|| {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -250,9 +272,22 @@ impl Area for RepoGitArea {
         view::draw(ui, ctx.palette(), state);
     }
 
+    fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.repo.poll_repo(ui, ctx);
+        self.chip.ui(ui, ctx, self.repo.context());
+    }
+
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         match event {
-            ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => self.refresh(),
+            ShellEvent::WorkspaceOpened(_) => {
+                self.refresh();
+                self.repo.switched();
+            }
+            ShellEvent::TurnEnded => {
+                self.refresh();
+                self.repo.refresh();
+            }
+            ShellEvent::SettingsTarget(_) => {}
         }
     }
 }

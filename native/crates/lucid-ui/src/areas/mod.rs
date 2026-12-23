@@ -284,6 +284,9 @@ pub enum ShellEvent {
     WorkspaceOpened(PathBuf),
     /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
     TurnEnded,
+    /// Settings was asked to show a card or category (`openSettingsTo`, app.ts). Raise it with
+    /// [`AreaCtx::open`] of [`AreaId::Settings`].
+    SettingsTarget(&'static str),
 }
 
 /// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron

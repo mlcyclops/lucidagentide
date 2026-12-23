@@ -67,6 +67,10 @@ impl Engine for FakeEngine {
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
+        // So does the title bar repo chip (tests/repo_git_repo_chip.rs covers it). No repo here.
+        if call.path == "/api/repo/context" {
+            return reply(Ok(r#"{"ok":true,"data":null}"#.to_owned()));
+        }
         self.calls.lock().expect("calls lock").push(call);
         match self.body {
             Some(body) => reply(Ok(body.to_owned())),

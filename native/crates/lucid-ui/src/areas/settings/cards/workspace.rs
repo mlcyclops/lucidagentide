@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, ready, s};
 use super::{Card, CardReq};
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
 /// Width of the field labels (`.prov-field-label`).
 pub(super) const LABEL_W: f32 = 120.0;
@@ -64,6 +64,11 @@ pub(super) fn field_row<R>(
         (r, trail(ui))
     })
     .inner
+}
+
+/// Tells every area the engine now works in another folder.
+fn raise_switched(ctx: &AreaCtx<'_>, workspace: &Value) {
+    ctx.raise(ShellEvent::WorkspaceOpened(s(workspace, "current").into()));
 }
 
 /// Creates this card.
@@ -242,6 +247,7 @@ impl Workspace {
                         .timeout(2600.0),
                 );
                 self.info.reload(ctx);
+                raise_switched(ctx, data(&v));
             }
             (Act::Clone, Ok(v)) if b(data(&v), "cloned") => {
                 // The original rebuilds the form, so a typed token never reaches the next host.
@@ -255,6 +261,7 @@ impl Workspace {
                     .timeout(3000.0),
                 );
                 self.info.reload(ctx);
+                raise_switched(ctx, data(&v));
             }
             (Act::Clone, r) => {
                 let why = r
