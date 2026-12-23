@@ -3,6 +3,8 @@
 
 //! Differential harness: loads tests/fixtures/differential.json (written by diff/gen.ts from the TS originals)
 //! and runs each module checker in tests/differential/<module>.rs.
+#[path = "differential/creator_editor.rs"]
+mod creator_editor;
 #[path = "differential/creator_jobs.rs"]
 mod creator_jobs;
 #[path = "differential/creator_library.rs"]
@@ -97,4 +99,8 @@ fn differential_tts_backend() {
 #[test]
 fn differential_timeline() {
     timeline::run(&load());
+}
+#[test]
+fn differential_creator_editor() {
+    creator_editor::run(&load());
 }

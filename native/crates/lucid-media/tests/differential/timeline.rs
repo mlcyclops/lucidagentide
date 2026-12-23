@@ -32,7 +32,7 @@ fn same(got: &Value, want: &Value) -> bool {
     }
 }
 
-fn unhex(v: &Value) -> Vec<u8> {
+pub(crate) fn unhex(v: &Value) -> Vec<u8> {
     let s = v.as_str().expect("hex");
     (0..s.len())
         .step_by(2)
@@ -41,7 +41,7 @@ fn unhex(v: &Value) -> Vec<u8> {
 }
 
 #[track_caller]
-fn check(got: &Value, want: &Value, what: &Value) {
+pub(crate) fn check(got: &Value, want: &Value, what: &Value) {
     assert!(same(got, want), "got  {got}\nwant {want}\nfor  {what}");
 }
 

@@ -1076,16 +1076,18 @@ pub(crate) fn normalize_word(raw: &str) -> String {
 fn match_tokens(user: &[String], model: &[String]) -> Vec<Option<usize>> {
     let (n, m) = (user.len(), model.len());
     let width = m + 1;
-    let mut dp = vec![0_usize; (n + 1) * width];
+    // u32 like TS: half the table. No sequence here comes near 2^32 words.
+    let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+    let mut dp = vec![0_u32; (n + 1) * width];
     for i in 0..=n {
-        dp[i * width] = i;
+        dp[i * width] = count(i);
     }
     for (j, cell) in dp.iter_mut().take(width).enumerate() {
-        *cell = j;
+        *cell = count(j);
     }
     for i in 1..=n {
         for j in 1..=m {
-            let sub = dp[(i - 1) * width + j - 1] + usize::from(user[i - 1] != model[j - 1]);
+            let sub = dp[(i - 1) * width + j - 1] + u32::from(user[i - 1] != model[j - 1]);
             let del = dp[(i - 1) * width + j] + 1;
             let ins = dp[i * width + j - 1] + 1;
             dp[i * width + j] = sub.min(del).min(ins);
@@ -1096,7 +1098,7 @@ fn match_tokens(user: &[String], model: &[String]) -> Vec<Option<usize>> {
     while i > 0 && j > 0 {
         let here = dp[i * width + j];
         let equal = user[i - 1] == model[j - 1];
-        if here == dp[(i - 1) * width + j - 1] + usize::from(!equal) {
+        if here == dp[(i - 1) * width + j - 1] + u32::from(!equal) {
             if equal {
                 out[i - 1] = Some(j - 1);
             }
@@ -1253,7 +1255,7 @@ pub struct WavDuration<'a> {
 /// # Errors
 /// Not a WAV, or a format with no frame size or sample rate to measure by.
 pub fn duration_of_wav(bytes: &[u8]) -> Result<WavDuration<'_>, WavError> {
-    let Wav { fmt, data } = parse_wav(bytes)?;
+    let Wav { fmt, data, .. } = parse_wav(bytes)?;
     let stride = frame_stride(fmt);
     if stride == 0 || fmt.sample_rate == 0 {
         return Err(WavError::NoFrameSize);
@@ -1278,6 +1280,19 @@ pub struct SourceAudio {
     pub fmt: WavFormat,
     /// Sample bytes.
     pub data: Vec<u8>,
+}
+
+impl SourceAudio {
+    /// The sample bytes of a WAV file, reusing its buffer. A buffer that is not a WAV is left silent.
+    pub(crate) fn from_wav(mut bytes: Vec<u8>) -> Self {
+        let (fmt, start, len) = match parse_wav(&bytes) {
+            Ok(w) => (w.fmt, w.data_offset, w.data.len()),
+            Err(_) => (WavFormat::default(), 0, 0),
+        };
+        bytes.truncate(start + len);
+        bytes.drain(..start);
+        Self { fmt, data: bytes }
+    }
 }
 
 impl fmt::Debug for SourceAudio {

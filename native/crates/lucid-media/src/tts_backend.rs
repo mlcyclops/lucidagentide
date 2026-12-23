@@ -9,7 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// PCM format of a WAV (TS `WavFormat`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WavFormat {
     /// Interleaved channels.
@@ -27,6 +27,8 @@ pub struct Wav<'a> {
     pub fmt: WavFormat,
     /// The `data` chunk, never longer than the buffer it came from.
     pub data: &'a [u8],
+    /// Where `data` starts in that buffer.
+    pub data_offset: usize,
 }
 
 /// Why a buffer is not a usable WAV, or segments cannot be joined.
@@ -92,14 +94,18 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Wav<'_>, WavError> {
                     bits_per_sample: u16::from_le_bytes([fields[14], fields[15]]),
                 });
             }
-            b"data" => data = Some(&body[..size.min(body.len())]),
+            b"data" => data = Some((&body[..size.min(body.len())], bytes.len() - body.len())),
             _ => {}
         }
         // Chunks are word aligned. A size past the end stops the scan.
         rest = body.get(size.saturating_add(size & 1)..).unwrap_or(&[]);
     }
     match (format, data) {
-        (Some(fmt), Some(data)) => Ok(Wav { fmt, data }),
+        (Some(fmt), Some((data, data_offset))) => Ok(Wav {
+            fmt,
+            data,
+            data_offset,
+        }),
         _ => Err(WavError::MissingChunk),
     }
 }

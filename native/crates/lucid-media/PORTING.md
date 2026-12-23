@@ -660,6 +660,29 @@ Differences:
 
 New deps: `regex` (workspace; the `\p{L}\p{N}` classes of `normalizeWord`), `icu_normalizer` without default features (NFKC is not in std; already in `Cargo.lock` through `url`, no new crate).
 
+## creator_editor
+
+TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
+
+| TS | Rust |
+|---|---|
+| `EditorIo` | `trait EditorIo: LibraryIo { write_bytes }` |
+| `openEditor` | `open_editor(&mut impl LibraryIo, base, &OpenEditorInput) -> Result<EditorSession, String>` |
+| `measureEditorAlignment` | `measure_editor_alignment(&mut impl LibraryIo, base, &MeasureEditorInput, &mut impl WhistleTranscriber) -> Result<MeasuredEditorAlignment, String>` |
+| `saveEdit` | `save_edit(&mut impl EditorIo, base, &SaveEditInput) -> Result<SavedEdit, String>` |
+| `decodeTimelineDoc` | `decode_timeline_doc(&serde_json::Value) -> Result<TimelineDoc, String>` |
+| `WhistleTranscriber` (`harness/voice/whistle_client.ts`) | `trait WhistleTranscriber { model_sha256, transcribe(&[f32], &WhistleOptions) }`, synchronous like the crate's other injected deps; word timestamps are part of the contract |
+
+`Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 6 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
+
+Differences:
+- `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`); TS carries it into the document.
+- A WAV with no channels or no sample rate is `not a readable RIFF/WAVE file`; TS opens it with an infinite duration.
+- `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`): the TS table is that size too, and a failed Rust allocation aborts.
+- A rate ratio `resample_linear_pcm` refuses comes back as its message.
+
+New dep: `base64` 0.22 (already used by `lucid-ui` and `lucid-relay-client`).
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

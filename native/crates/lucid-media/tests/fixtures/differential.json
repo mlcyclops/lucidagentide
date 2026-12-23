@@ -1,4 +1,4436 @@
 {
+ "creator_editor": {
+  "seeds": [
+   {
+    "name": "vox.wav",
+    "bytes": "524946463c01000057415645666d7420100000000100010064000000c8000000020010006461746118010000d8dc2923dadc2b23dcdc2d23dedc2f23e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b230000000000000000000000000000000000000000000000000000000000002c23dddc2e23dfdc3023e1dc3223e3dc3423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc000000000000000000000000000000000000000000000000000000000000e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b23ecdc3d23eedc3f23f0dc4123f2dc43230000000000000000000000000000000000000000000000000000000000003423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc4023f1dc4223f3dc4423f5dc4623d8dc000000000000000000000000000000000000000000000000000000000000",
+    "input": {
+     "title": "Vox",
+     "tags": [
+      "a",
+      "B"
+     ],
+     "lyrics": "  one two  three four "
+    }
+   },
+   {
+    "name": "take2.wav",
+    "bytes": "52494646b000000057415645666d7420100000000100010064000000c800000002001000646174618c000000d8dc2923dadc2b23dcdc2d23dedc2f23e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b230000000000000000000000000000000000000000000000000000000000002c23dddc2e23dfdc3023e1dc3223e3dc3423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc000000000000000000000000000000000000000000000000000000000000",
+    "input": {
+     "title": "Take 2",
+     "origin": "suno"
+    }
+   },
+   {
+    "name": "wide.wav",
+    "bytes": "52494646b000000057415645666d74201000000001000200640000009001000004001000646174618c000000d8dc2923dadc2b23dcdc2d23dedc2f23e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b23ecdc3d23eedc3f23f0dc4123f2dc4323f4dc4523f6dc2823d9dc2a23dbdc2c23dddc2e23dfdc0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "input": {
+     "title": "Wide"
+    }
+   },
+   {
+    "name": "song.mp3",
+    "bytes": "494433",
+    "input": {
+     "title": "Song"
+    }
+   },
+   {
+    "name": "deep.wav",
+    "bytes": "524946468d00000057415645666d74201000000001000100640000002c010000030018006461746169000000d8dc00292300dadc002b2300dcdc002d2300dedc002f2300e0dc00312300e2dc00332300e4dc00352300e6dc00372300e8dc00392300eadc003b2300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "input": {
+     "title": "Deep"
+    }
+   },
+   {
+    "name": "junk.wav",
+    "bytes": "6a756e6b",
+    "input": {
+     "title": "Junk"
+    }
+   },
+   {
+    "name": "empty.wav",
+    "bytes": "524946462400000057415645666d7420100000000100010064000000c8000000020010006461746100000000",
+    "input": {
+     "title": "Empty"
+    }
+   }
+  ],
+  "openEditor": [
+   {
+    "in": {
+     "trackId": "trk1"
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk1",
+      "title": "Vox",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 1,
+       "bitsPerSample": 16,
+       "items": [
+        {
+         "id": "item-1",
+         "text": "one",
+         "startMs": 0,
+         "endMs": 168,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-2",
+         "text": "two",
+         "startMs": 168,
+         "endMs": 476,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-3",
+         "text": "three",
+         "startMs": 476,
+         "endMs": 896,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-4",
+         "text": "four",
+         "startMs": 896,
+         "endMs": 1260,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        }
+       ],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 1400,
+         "sourceId": "trk1",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "derived locally: 4 measured speech run(s) across 4 word(s), boundaries proportional within a run",
+      "peaks": [
+       0.2747,
+       0.2747,
+       0.2746,
+       0.2747,
+       0.2745,
+       0.2748,
+       0.2745,
+       0.2749,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2742,
+       0.2752,
+       0.2741,
+       0.2752,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.2748,
+       0.2745,
+       0.2748,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2741,
+       0.2752,
+       0.2741,
+       0.2753,
+       0.274,
+       0.2753,
+       0.274,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2742,
+       0.2752,
+       0.2741,
+       0.2752,
+       0.274,
+       0.2753,
+       0.274,
+       0.2754,
+       0.2739,
+       0.2754,
+       0.2739,
+       0.2755,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2741,
+       0.2752,
+       0.2741,
+       0.2753,
+       0.274,
+       0.2753,
+       0.274,
+       0.2754,
+       0.2739,
+       0.2755,
+       0.2738,
+       0.2755,
+       0.2738,
+       0.2756,
+       0.2747,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "audioB64": "UklGRjwBAABXQVZFZm10IBAAAAABAAEAZAAAAMgAAAACABAAZGF0YRgBAADY3Ckj2twrI9zcLSPe3C8j4NwxI+LcMyPk3DUj5tw3I+jcOSPq3DsjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCPd3C4j39wwI+HcMiPj3DQj5dw2I+fcOCPp3Doj69w8I+3cPiPv3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAODcMSPi3DMj5Nw1I+bcNyPo3Dkj6tw7I+zcPSPu3D8j8NxBI/LcQyMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0I+XcNiPn3Dgj6dw6I+vcPCPt3D4j79xAI/HcQiPz3EQj9dxGI9jcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "mime": "audio/wav",
+      "durationMs": 1400,
+      "sources": [
+       {
+        "id": "trk7",
+        "title": "Empty",
+        "durationMs": null
+       },
+       {
+        "id": "trk2",
+        "title": "Take 2",
+        "durationMs": 700
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": " trk1 ",
+     "text": "ünïcode Ｗords 🎵 here!",
+     "buckets": 41.5
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk1",
+      "title": "Vox",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 1,
+       "bitsPerSample": 16,
+       "items": [
+        {
+         "id": "item-1",
+         "text": "ünïcode",
+         "startMs": 0,
+         "endMs": 449,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-2",
+         "text": "Ｗords",
+         "startMs": 449,
+         "endMs": 811,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-3",
+         "text": "🎵",
+         "startMs": 811,
+         "endMs": 899,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-4",
+         "text": "here!",
+         "startMs": 899,
+         "endMs": 1260,
+         "confidence": 0.7,
+         "source": "derived",
+         "locked": false
+        }
+       ],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 1400,
+         "sourceId": "trk1",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "derived locally: 4 measured speech run(s) across 4 word(s), boundaries proportional within a run",
+      "peaks": [
+       0.2747,
+       0.2748,
+       0.2749,
+       0.275,
+       0.2751,
+       0.2752,
+       0.2752,
+       0,
+       0,
+       0,
+       0,
+       0.2748,
+       0.2748,
+       0.275,
+       0.275,
+       0.2751,
+       0.2752,
+       0.2753,
+       0.274,
+       0,
+       0,
+       0,
+       0,
+       0.2749,
+       0.275,
+       0.2751,
+       0.2752,
+       0.2753,
+       0.2754,
+       0.2755,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.2751,
+       0.2751,
+       0.2753,
+       0.2753,
+       0.2755,
+       0.2755,
+       0.2756
+      ],
+      "audioB64": "UklGRjwBAABXQVZFZm10IBAAAAABAAEAZAAAAMgAAAACABAAZGF0YRgBAADY3Ckj2twrI9zcLSPe3C8j4NwxI+LcMyPk3DUj5tw3I+jcOSPq3DsjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCPd3C4j39wwI+HcMiPj3DQj5dw2I+fcOCPp3Doj69w8I+3cPiPv3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAODcMSPi3DMj5Nw1I+bcNyPo3Dkj6tw7I+zcPSPu3D8j8NxBI/LcQyMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA0I+XcNiPn3Dgj6dw6I+vcPCPt3D4j79xAI/HcQiPz3EQj9dxGI9jcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "mime": "audio/wav",
+      "durationMs": 1400,
+      "sources": [
+       {
+        "id": "trk7",
+        "title": "Empty",
+        "durationMs": null
+       },
+       {
+        "id": "trk2",
+        "title": "Take 2",
+        "durationMs": 700
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk2",
+     "buckets": 0
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk2",
+      "title": "Take 2",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 1,
+       "bitsPerSample": 16,
+       "items": [],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 700,
+         "sourceId": "trk2",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "no text supplied, so there is nothing to follow along; paste the words to align them",
+      "peaks": [
+       0.2747,
+       0.2747,
+       0.2746,
+       0.2747,
+       0.2745,
+       0.2748,
+       0.2745,
+       0.2749,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2742,
+       0.2752,
+       0.2741,
+       0.2752,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.2748,
+       0.2745,
+       0.2748,
+       0.2744,
+       0.2749
+      ],
+      "audioB64": "UklGRrAAAABXQVZFZm10IBAAAAABAAEAZAAAAMgAAAACABAAZGF0YYwAAADY3Ckj2twrI9zcLSPe3C8j4NwxI+LcMyPk3DUj5tw3I+jcOSPq3DsjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCPd3C4j39wwI+HcMiPj3DQj5dw2I+fcOCPp3Doj69w8I+3cPiPv3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "mime": "audio/wav",
+      "durationMs": 700,
+      "sources": [
+       {
+        "id": "trk7",
+        "title": "Empty",
+        "durationMs": null
+       },
+       {
+        "id": "trk1",
+        "title": "Vox",
+        "durationMs": 1400
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk2",
+     "text": "   "
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk2",
+      "title": "Take 2",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 1,
+       "bitsPerSample": 16,
+       "items": [],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 700,
+         "sourceId": "trk2",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "no text supplied, so there is nothing to follow along; paste the words to align them",
+      "peaks": [
+       0.2747,
+       0.2747,
+       0.2746,
+       0.2747,
+       0.2745,
+       0.2748,
+       0.2745,
+       0.2749,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2742,
+       0.2752,
+       0.2741,
+       0.2752,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0.2748,
+       0.2745,
+       0.2748,
+       0.2744,
+       0.2749,
+       0.2744,
+       0.275,
+       0.2743,
+       0.275,
+       0.2743,
+       0.2751,
+       0.2742,
+       0.2751,
+       0.2741,
+       0.2752,
+       0.2741,
+       0.2753,
+       0.274,
+       0.2753,
+       0.274,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "audioB64": "UklGRrAAAABXQVZFZm10IBAAAAABAAEAZAAAAMgAAAACABAAZGF0YYwAAADY3Ckj2twrI9zcLSPe3C8j4NwxI+LcMyPk3DUj5tw3I+jcOSPq3DsjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALCPd3C4j39wwI+HcMiPj3DQj5dw2I+fcOCPp3Doj69w8I+3cPiPv3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "mime": "audio/wav",
+      "durationMs": 700,
+      "sources": [
+       {
+        "id": "trk7",
+        "title": "Empty",
+        "durationMs": null
+       },
+       {
+        "id": "trk1",
+        "title": "Vox",
+        "durationMs": 1400
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk3",
+     "text": "a b"
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk3",
+      "title": "Wide",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 2,
+       "bitsPerSample": 16,
+       "items": [
+        {
+         "id": "item-1",
+         "text": "a",
+         "startMs": 0,
+         "endMs": 100,
+         "confidence": 0.475,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-2",
+         "text": "b",
+         "startMs": 100,
+         "endMs": 200,
+         "confidence": 0.475,
+         "source": "derived",
+         "locked": false
+        }
+       ],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 350,
+         "sourceId": "trk3",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "derived locally: 1 measured speech run(s) across 2 word(s), boundaries proportional within a run",
+      "peaks": [
+       0.2747,
+       0.2746,
+       0.2745,
+       0.2745,
+       0.2744,
+       0.2744,
+       0.2743,
+       0.2742,
+       0.2742,
+       0.2741,
+       0.274,
+       0.274,
+       0.2739,
+       0.2739,
+       0.2738,
+       0.2737,
+       0.2746,
+       0.2746,
+       0.2745,
+       0.2744,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "audioB64": "UklGRrAAAABXQVZFZm10IBAAAAABAAIAZAAAAJABAAAEABAAZGF0YYwAAADY3Ckj2twrI9zcLSPe3C8j4NwxI+LcMyPk3DUj5tw3I+jcOSPq3Dsj7Nw9I+7cPyPw3EEj8txDI/TcRSP23Cgj2dwqI9vcLCPd3C4j39wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "mime": "audio/wav",
+      "durationMs": 350,
+      "sources": []
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk4"
+    },
+    "out": {
+     "ok": false,
+     "error": "the editor works on 16-bit PCM WAV; \"Song\" is audio/mpeg"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk5"
+    },
+    "out": {
+     "ok": false,
+     "error": "the editor works on 16-bit PCM WAV; \"Deep\" is 24-bit"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk6"
+    },
+    "out": {
+     "ok": false,
+     "error": "the editor works on 16-bit PCM WAV; \"Junk\" is not a readable RIFF/WAVE file"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk7",
+     "text": "nothing here"
+    },
+    "out": {
+     "ok": true,
+     "session": {
+      "trackId": "trk7",
+      "title": "Empty",
+      "doc": {
+       "sampleRate": 100,
+       "channels": 1,
+       "bitsPerSample": 16,
+       "items": [
+        {
+         "id": "item-1",
+         "text": "nothing",
+         "startMs": 0,
+         "endMs": 1,
+         "confidence": 0.475,
+         "source": "derived",
+         "locked": false
+        },
+        {
+         "id": "item-2",
+         "text": "here",
+         "startMs": 1,
+         "endMs": 2,
+         "confidence": 0.475,
+         "source": "derived",
+         "locked": false
+        }
+       ],
+       "clips": [
+        {
+         "id": "clip-1",
+         "startMs": 0,
+         "endMs": 1,
+         "sourceId": "trk7",
+         "srcStartMs": 0,
+         "gain": 1
+        }
+       ]
+      },
+      "note": "derived from 0ms of audio with no measurable speech run: word boundaries are proportional only",
+      "peaks": [
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0,
+       0
+      ],
+      "audioB64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAZAAAAMgAAAACABAAZGF0YQAAAAA=",
+      "mime": "audio/wav",
+      "durationMs": 0,
+      "sources": [
+       {
+        "id": "trk2",
+        "title": "Take 2",
+        "durationMs": 700
+       },
+       {
+        "id": "trk1",
+        "title": "Vox",
+        "durationMs": 1400
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "trackId": "nope"
+    },
+    "out": {
+     "ok": false,
+     "error": "no track nope"
+    }
+   },
+   {
+    "in": {
+     "trackId": ""
+    },
+    "out": {
+     "ok": false,
+     "error": "no track id was given"
+    }
+   }
+  ],
+  "measureEditorAlignment": [
+   {
+    "in": {
+     "input": {
+      "trackId": "trk1"
+     },
+     "words": [
+      {
+       "word": "One",
+       "startMs": 0,
+       "endMs": 200,
+       "probability": 0.95
+      },
+      {
+       "word": "free",
+       "startMs": 350,
+       "endMs": 550,
+       "probability": 0.9
+      },
+      {
+       "word": "three,",
+       "startMs": 700,
+       "endMs": 900,
+       "probability": 0.85
+      },
+      {
+       "word": "four.",
+       "startMs": 1050,
+       "endMs": 1250,
+       "probability": 0.8
+      }
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk1",
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 200,
+        "confidence": 0.95,
+        "source": "measured",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 200,
+        "endMs": 700,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 700,
+        "endMs": 900,
+        "confidence": 0.85,
+        "source": "measured",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 1050,
+        "endMs": 1250,
+        "confidence": 0.8,
+        "source": "measured",
+        "locked": false
+       }
+      ],
+      "note": "measured in-process by Whistle: 3 of 4 words matched, 1 interpolated",
+      "alignedBy": {
+       "provider": "whistle",
+       "modelSha256": "abc"
+      },
+      "matched": 3,
+      "interpolated": 1,
+      "transcript": "heard",
+      "language": "en",
+      "windows": 2
+     },
+     "call": {
+      "samples": 22400,
+      "keywords": [
+       "one",
+       "two",
+       "three",
+       "four"
+      ],
+      "language": null
+     }
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "trackId": "trk1",
+      "text": "One ONE \"one\" two... ﬁne ½ İstanbul ΣΟΦΟΣ -- !!",
+      "language": "de"
+     },
+     "words": [
+      {
+       "word": "One",
+       "startMs": 0,
+       "endMs": 200,
+       "probability": 0.95
+      },
+      {
+       "word": "free",
+       "startMs": 350,
+       "endMs": 550,
+       "probability": 0.9
+      },
+      {
+       "word": "three,",
+       "startMs": 700,
+       "endMs": 900,
+       "probability": 0.85
+      },
+      {
+       "word": "four.",
+       "startMs": 1050,
+       "endMs": 1250,
+       "probability": 0.8
+      }
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk1",
+      "items": [
+       {
+        "id": "item-1",
+        "text": "One",
+        "startMs": 0,
+        "endMs": 0,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "ONE",
+        "startMs": 0,
+        "endMs": 0,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "\"one\"",
+        "startMs": 0,
+        "endMs": 200,
+        "confidence": 0.95,
+        "source": "measured",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "two...",
+        "startMs": 200,
+        "endMs": 467,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-5",
+        "text": "ﬁne",
+        "startMs": 467,
+        "endMs": 600,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-6",
+        "text": "½",
+        "startMs": 600,
+        "endMs": 644,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-7",
+        "text": "İstanbul",
+        "startMs": 644,
+        "endMs": 1000,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-8",
+        "text": "ΣΟΦΟΣ",
+        "startMs": 1000,
+        "endMs": 1222,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-9",
+        "text": "--",
+        "startMs": 1222,
+        "endMs": 1311,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-10",
+        "text": "!!",
+        "startMs": 1311,
+        "endMs": 1400,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "note": "measured in-process by Whistle: 1 of 10 words matched, 9 interpolated",
+      "alignedBy": {
+       "provider": "whistle",
+       "modelSha256": "abc"
+      },
+      "matched": 1,
+      "interpolated": 9,
+      "transcript": "heard",
+      "language": "en",
+      "windows": 2
+     },
+     "call": {
+      "samples": 22400,
+      "keywords": [
+       "one",
+       "two",
+       "fine",
+       "1⁄2",
+       "i̇stanbul",
+       "σοφος"
+      ],
+      "language": "de"
+     }
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "trackId": "trk3",
+      "text": "one four",
+      "language": ""
+     },
+     "words": [
+      {
+       "word": "One",
+       "startMs": 0,
+       "endMs": 200,
+       "probability": 0.95
+      },
+      {
+       "word": "free",
+       "startMs": 350,
+       "endMs": 550,
+       "probability": 0.9
+      },
+      {
+       "word": "three,",
+       "startMs": 700,
+       "endMs": 900,
+       "probability": 0.85
+      },
+      {
+       "word": "four.",
+       "startMs": 1050,
+       "endMs": 1250,
+       "probability": 0.8
+      }
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk3",
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 200,
+        "confidence": 0.95,
+        "source": "measured",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "four",
+        "startMs": 350,
+        "endMs": 350,
+        "confidence": 0.8,
+        "source": "measured",
+        "locked": false
+       }
+      ],
+      "note": "measured in-process by Whistle: 2 of 2 words matched, 0 interpolated",
+      "alignedBy": {
+       "provider": "whistle",
+       "modelSha256": "abc"
+      },
+      "matched": 2,
+      "interpolated": 0,
+      "transcript": "heard",
+      "language": "en",
+      "windows": 2
+     },
+     "call": {
+      "samples": 5600,
+      "keywords": [
+       "one",
+       "four"
+      ],
+      "language": null
+     }
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "trackId": "trk2"
+     },
+     "words": [
+      {
+       "word": "One",
+       "startMs": 0,
+       "endMs": 200,
+       "probability": 0.95
+      },
+      {
+       "word": "free",
+       "startMs": 350,
+       "endMs": 550,
+       "probability": 0.9
+      },
+      {
+       "word": "three,",
+       "startMs": 700,
+       "endMs": 900,
+       "probability": 0.85
+      },
+      {
+       "word": "four.",
+       "startMs": 1050,
+       "endMs": 1250,
+       "probability": 0.8
+      }
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "no text supplied, so there is nothing to follow along; paste the words to align them"
+     },
+     "call": null
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "trackId": "trk4",
+      "text": "x"
+     },
+     "words": [
+      {
+       "word": "One",
+       "startMs": 0,
+       "endMs": 200,
+       "probability": 0.95
+      },
+      {
+       "word": "free",
+       "startMs": 350,
+       "endMs": 550,
+       "probability": 0.9
+      },
+      {
+       "word": "three,",
+       "startMs": 700,
+       "endMs": 900,
+       "probability": 0.85
+      },
+      {
+       "word": "four.",
+       "startMs": 1050,
+       "endMs": 1250,
+       "probability": 0.8
+      }
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the editor works on 16-bit PCM WAV; \"Song\" is audio/mpeg"
+     },
+     "call": null
+    }
+   }
+  ],
+  "saveEdit": [
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "  Edit  ",
+     "prompt": "  keep me  "
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk9",
+      "bytes": 324,
+      "durationMs": 1400
+     },
+     "track": {
+      "id": "trk9",
+      "title": "Edit",
+      "origin": "local",
+      "file": "trk9.wav",
+      "mime": "audio/wav",
+      "bytes": 324,
+      "createdAt": 1700000008000,
+      "updatedAt": 1700000008000,
+      "prompt": "  keep me  ",
+      "lyrics": "one two three four",
+      "tags": [
+       "a",
+       "b"
+      ],
+      "rating": null,
+      "review": "",
+      "parentId": "trk1",
+      "kind": "remix"
+     },
+     "file": "524946463c01000057415645666d7420100000000100010064000000c8000000020010006461746118010000d8dc2923dadc2b23dcdc2d23dedc2f23e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b230000000000000000000000000000000000000000000000000000000000002c23dddc2e23dfdc3023e1dc3223e3dc3423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc000000000000000000000000000000000000000000000000000000000000e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b23ecdc3d23eedc3f23f0dc4123f2dc43230000000000000000000000000000000000000000000000000000000000003423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc4023f1dc4223f3dc4423f5dc4623d8dc000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵",
+     "prompt": "   "
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk9",
+      "bytes": 324,
+      "durationMs": 1400
+     },
+     "track": {
+      "id": "trk9",
+      "title": "🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵",
+      "origin": "local",
+      "file": "trk9.wav",
+      "mime": "audio/wav",
+      "bytes": 324,
+      "createdAt": 1700000008000,
+      "updatedAt": 1700000008000,
+      "prompt": "",
+      "lyrics": "one two three four",
+      "tags": [
+       "a",
+       "b"
+      ],
+      "rating": null,
+      "review": "",
+      "parentId": "trk1",
+      "kind": "remix"
+     },
+     "file": "524946463c01000057415645666d7420100000000100010064000000c8000000020010006461746118010000d8dc2923dadc2b23dcdc2d23dedc2f23e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b230000000000000000000000000000000000000000000000000000000000002c23dddc2e23dfdc3023e1dc3223e3dc3423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc000000000000000000000000000000000000000000000000000000000000e0dc3123e2dc3323e4dc3523e6dc3723e8dc3923eadc3b23ecdc3d23eedc3f23f0dc4123f2dc43230000000000000000000000000000000000000000000000000000000000003423e5dc3623e7dc3823e9dc3a23ebdc3c23eddc3e23efdc4023f1dc4223f3dc4423f5dc4623d8dc000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk2",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 300,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1.7
+       },
+       {
+        "id": "c2",
+        "startMs": 300,
+        "endMs": 800,
+        "sourceId": "trk2",
+        "srcStartMs": 90,
+        "gain": 0.33
+       },
+       {
+        "id": "c3",
+        "startMs": 800,
+        "endMs": 900,
+        "sourceId": "silence",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Mixed"
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "trackId": "trk9",
+      "bytes": 224,
+      "durationMs": 900
+     },
+     "track": {
+      "id": "trk9",
+      "title": "Mixed",
+      "origin": "suno",
+      "file": "trk9.wav",
+      "mime": "audio/wav",
+      "bytes": 224,
+      "createdAt": 1700000008000,
+      "updatedAt": 1700000008000,
+      "prompt": "",
+      "lyrics": "one two three four",
+      "tags": [],
+      "rating": null,
+      "review": "",
+      "parentId": "trk2",
+      "kind": "remix"
+     },
+     "file": "52494646d800000057415645666d7420100000000100010064000000c80000000200100064617461b40000003cc4c63b3fc4c93b43c4cd3b46c4d03b4ac4d33b4dc4d73b50c4da3b54c4de3b57c4e13b5bc4e43b00000000000000000000000000000000000000009d0b69f49e0b6af49e0b6bf49f0b6bf4a00b6cf4a00b0000000000000000000000000000000000000000000000000000000000009b0b68f49c0b68f49d0b69f49d0b6af49e0b6af49f0b6bf49f0b6cf4a00b6cf4a10b6df4a10b6ef400000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk3",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Wide"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "source \"trk3\" is 100Hz/2ch/16-bit, the timeline is 100Hz/1ch/16-bit"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk4",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Mp3"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the timeline needs source \"trk4\", which is audio/mpeg, not 16-bit PCM WAV"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk5",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Deep"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the timeline needs source \"trk5\", which is 24-bit"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk6",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Junk"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the timeline needs source \"trk6\", which is not a readable RIFF/WAVE file"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "ghost",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Ghost"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the timeline needs source \"ghost\", which is not in the library"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 5,
+        "endMs": 1400,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "Gap"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "the timeline is not saveable: clip clip-1 starts at 5, expected 0"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "x"
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "no track id was given"
+     },
+     "track": null,
+     "file": null
+    }
+   },
+   {
+    "in": {
+     "trackId": "trk1",
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "one",
+        "startMs": 0,
+        "endMs": 168,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-2",
+        "text": "two",
+        "startMs": 168,
+        "endMs": 476,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-3",
+        "text": "three",
+        "startMs": 476,
+        "endMs": 896,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       },
+       {
+        "id": "item-4",
+        "text": "four",
+        "startMs": 896,
+        "endMs": 1260,
+        "confidence": 0.7,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "startMs": 0,
+        "endMs": 1400,
+        "sourceId": "trk1",
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     },
+     "title": "  "
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "give the edit a title before saving it"
+     },
+     "track": null,
+     "file": null
+    }
+   }
+  ],
+  "decodeTimelineDoc": [
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "a",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": null,
+    "out": {
+     "ok": false,
+     "error": "that request carried no timeline"
+    }
+   },
+   {
+    "in": 7,
+    "out": {
+     "ok": false,
+     "error": "that request carried no timeline"
+    }
+   },
+   {
+    "in": "x",
+    "out": {
+     "ok": false,
+     "error": "that request carried no timeline"
+    }
+   },
+   {
+    "in": [],
+    "out": {
+     "ok": false,
+     "error": "that request carried no timeline"
+    }
+   },
+   {
+    "in": {},
+    "out": {
+     "ok": false,
+     "error": "that timeline does not declare its audio format"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": "100",
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline does not declare its audio format"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": null,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline does not declare its audio format"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": {},
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline has no words or no clips"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline has no words or no clips"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false,
+       "more": 2
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "extra": 1
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "a",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "item 0 in that timeline is not a well-formed word"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxééééééééé",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxé",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+        "text": "a",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": 1
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "item 0 in that timeline is not a well-formed word"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "guess",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "item 0 in that timeline is not a well-formed word"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      },
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": "0",
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "item 1 in that timeline is not a well-formed word"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      null
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "item 0 in that timeline is not a well-formed word"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "",
+       "srcStartMs": 0,
+       "gain": 1
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "clip 0 in that timeline is not a well-formed region"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "",
+       "prompt": 4
+      }
+     ]
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "a",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1
+       }
+      ]
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": null
+      }
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "clip 0 in that timeline is not a well-formed region"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      []
+     ]
+    },
+    "out": {
+     "ok": false,
+     "error": "clip 0 in that timeline is not a well-formed region"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": {
+      "provider": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+      "modelSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "out": {
+     "ok": true,
+     "doc": {
+      "sampleRate": 100,
+      "channels": 1,
+      "bitsPerSample": 16,
+      "items": [
+       {
+        "id": "item-1",
+        "text": "a",
+        "startMs": 0,
+        "endMs": 1.5,
+        "confidence": 0.5,
+        "source": "derived",
+        "locked": false
+       }
+      ],
+      "clips": [
+       {
+        "id": "clip-1",
+        "sourceId": "trk1",
+        "startMs": 0,
+        "endMs": 1400,
+        "srcStartMs": 0,
+        "gain": 1,
+        "parentClipId": "p",
+        "prompt": "why"
+       }
+      ],
+      "alignedBy": {
+       "provider": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+       "modelSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": {
+      "provider": "",
+      "modelSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline's alignedBy is not a provider plus a sha256"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": {
+      "provider": "w",
+      "modelSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline's alignedBy is not a provider plus a sha256"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": {
+      "provider": "w",
+      "modelSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline's alignedBy is not a provider plus a sha256"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": null
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline's alignedBy is not a provider plus a sha256"
+    }
+   },
+   {
+    "in": {
+     "sampleRate": 100,
+     "channels": 1,
+     "bitsPerSample": 16,
+     "items": [
+      {
+       "id": "item-1",
+       "text": "a",
+       "startMs": 0,
+       "endMs": 1.5,
+       "confidence": 0.5,
+       "source": "derived",
+       "locked": false
+      }
+     ],
+     "clips": [
+      {
+       "id": "clip-1",
+       "startMs": 0,
+       "endMs": 1400,
+       "sourceId": "trk1",
+       "srcStartMs": 0,
+       "gain": 1,
+       "parentClipId": "p",
+       "prompt": "why"
+      }
+     ],
+     "alignedBy": []
+    },
+    "out": {
+     "ok": false,
+     "error": "that timeline's alignedBy is not a provider plus a sha256"
+    }
+   }
+  ]
+ },
  "creator_jobs": {
   "jobsDir": [
    {

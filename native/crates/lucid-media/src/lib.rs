@@ -3,6 +3,7 @@
 
 //! `lucid-media`: media files, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
+pub mod creator_editor;
 pub mod creator_jobs;
 pub mod creator_library;
 pub mod creator_preamble;
