@@ -703,6 +703,7 @@ fn allowing_the_turn_for_a_compound_command_covers_its_programs_and_reach_and_no
         "x && y",    // the very same call
         "x && z",    // asked
         "make",      // asked
+        "a | b!",    // the same programs, but it always asks
         "blank",     // a program without a name is asked about every time
         "blank",
     ];
@@ -715,6 +716,7 @@ fn allowing_the_turn_for_a_compound_command_covers_its_programs_and_reach_and_no
         "a | b": { "programs": ["a", "b"], "reach": 1 }, "b | a": { "programs": ["b", "a"], "reach": 1 },
         "a": { "key": "a" }, "a | c": { "programs": ["a", "c"] },
         "a | b > x": { "programs": ["a", "b"], "reach": 2 },
+        "a | b!": { "programs": ["a", "b"], "always_ask": true },
         "make": { "key": "make" }, "blank": { "key": " " },
     });
     let rule = Rule {
@@ -738,6 +740,7 @@ fn allowing_the_turn_for_a_compound_command_covers_its_programs_and_reach_and_no
             "x && y",
             "x && z",
             "make",
+            "a | b!",
             "blank",
             "blank"
         ]
@@ -1466,19 +1469,22 @@ fn omp_is_answered_for_one_call_and_is_given_nothing_to_keep() {
     ];
     let steps: Vec<Value> = calls.iter().map(permission).collect();
     let (bench, _) = with_judge(&json!({ "Q": steps }), Verdict::Ask);
-    let mut asked_about = 0;
+    // Checked after the turn: a failure in the middle would leave omp waiting.
+    let (mut offered, mut kept) = (Vec::new(), Vec::new());
     bench.run("Q", |event| {
         if let Some(question) = asked(event) {
-            asked_about += 1;
             let kinds: Vec<&str> = question.choices.iter().map(|c| c.kind.as_str()).collect();
-            assert_eq!(kinds, ["allow_once", "reject_once"]);
-            for kept in ["allow_always", "reject_always"] {
-                assert!(!bench.turns.answer(&question.id, Some(kept)), "{kept}");
+            offered.push(kinds.join(" "));
+            for option in ["allow_always", "reject_always"] {
+                kept.push(bench.turns.answer(&question.id, Some(option)));
             }
-            assert!(bench.turns.answer(&question.id, Some("allow_once")));
+            let taken = bench.turns.answer(&question.id, Some("allow_once"));
+            // Refused when the answer is not taken, so that the turn ends.
+            assert!(taken || bench.turns.answer(&question.id, None) || kept.contains(&true));
         }
     });
-    assert_eq!(asked_about, 3);
+    assert_eq!(offered, ["allow_once reject_once"; 3]);
+    assert_eq!(kept, [false; 6], "an option omp would keep was taken");
     assert_eq!(
         bench.replies(),
         [

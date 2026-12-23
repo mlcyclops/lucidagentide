@@ -137,6 +137,7 @@ fn a_command_that_can_destroy_asks_every_time_also_when_everything_is_allowed_by
     let asked = command(says(pinned(), "bash", &bash("sudo rm -rf /")));
     assert!(asked.always_ask);
     assert_eq!(asked.reach, 4);
+    assert_eq!(asked.program, None, "nothing to allow by name");
 }
 
 #[test]
@@ -450,7 +451,11 @@ fn a_tool_for_files_that_is_pointed_at_an_address_is_judged_as_that_address() {
         "mr://group/project/3",
         "ssh://docs.example.com.evil.example/x",
         "https://$$HOST$$/a",
+        "https://docs.example.com/$$KEY$$",
         "[\"a.txt\", \"https://other.example.com\"]",
+        // A list written as text counts by its entries, as omp reads it.
+        "[\"https:\\/\\/other.example.com/a\"]",
+        "[\"\\u0068ttps://other.example.com/a\"]",
         "a.txt https://docs.example.com https://other.example.com",
     ] {
         assert_eq!(says(docs(), "read", &read(path)), Verdict::Ask, "{path}");

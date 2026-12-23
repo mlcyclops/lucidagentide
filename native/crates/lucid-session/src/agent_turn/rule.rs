@@ -296,24 +296,17 @@ impl<P: Policy> Rules<P> {
         }
     }
 
-    /// Whether the network rules allow `address` without a person. The organization's host lists
-    /// are read by the same decision.
+    /// Whether the network rules allow `address` without a person. The same decision reads the
+    /// organization's host lists, and asks about an address without a host, as a file has none.
     fn open(network: &Network, address: &Address) -> bool {
         let Address::Site(address) = address else {
             return false;
         };
-        let site = places::site(address);
         let managed = network.managed.as_ref();
-        !is_local_file_target(&site)
-            && decide_egress(
-                &site,
-                &network.context,
-                managed,
-                &network.whitelist,
-                &network.hosts,
-            )
-            .verdict
-                == EgressVerdict::Allow
+        let (whitelist, hosts) = (&network.whitelist, &network.hosts);
+        let site = places::site(address);
+        decide_egress(&site, &network.context, managed, whitelist, hosts).verdict
+            == EgressVerdict::Allow
     }
 
     /// A call that reaches out; None when it does not.
@@ -348,10 +341,8 @@ impl<P: Policy> Rules<P> {
                 }
                 Address::Unreadable(_) => false,
             };
-            // A search is public whatever it carries, and a tool that opens files opens no
-            // address at all then.
-            let never = places_tool || class == Class::Search;
-            if never || addresses.is_empty() || !addresses.iter().all(stays) {
+            // A tool that opens files opens no address at all then, and a search names none.
+            if places_tool || addresses.is_empty() || !addresses.iter().all(stays) {
                 return Some(refuse(
                     "web access is blocked: this session must reach no public site",
                 ));
@@ -425,9 +416,8 @@ impl<P: Policy> Judge for Rules<P> {
     fn remember(&self, command: &Command, meaning: Meaning) {
         match (meaning, &command.program) {
             (Meaning::Everything, _) => self.0.keep_everything(),
-            (Meaning::Program, Some(program)) if !command.always_ask => {
-                self.0.keep_program(program);
-            }
+            // A command that always asks has no program to keep.
+            (Meaning::Program, Some(program)) => self.0.keep_program(program),
             _ => {}
         }
     }
