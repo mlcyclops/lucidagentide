@@ -2375,7 +2375,9 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "url",
 ]
 
@@ -2397,6 +2399,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -2404,6 +2407,7 @@ name = "lucid-jobs"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "lucid-base",
  "serde_json",
 ]
 
@@ -2411,6 +2415,7 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde",
  "serde_json",
  "url",
@@ -2501,10 +2506,12 @@ dependencies = [
  "lucid-api",
  "lucid-audio",
  "lucid-base",
+ "lucid-features",
  "lucid-scene",
  "lucid-skills",
  "lucid-ui-kit",
  "lucid-webview",
+ "png",
  "serde",
  "serde_json",
  "syntect",

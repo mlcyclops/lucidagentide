@@ -1043,7 +1043,7 @@ impl Client {
         let reply = async {
             let res = req?.send().await.map_err(ApiError::from_reqwest)?;
             let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-            crate::json::from_slice::<Value>(&bytes).map_err(ApiError::Decode)
+            lucid_base::json::from_slice::<Value>(&bytes).map_err(ApiError::from)
         };
         let Ok(body) = reply.await else {
             return CreatorCall::refused(unreachable.to_owned());
@@ -1096,7 +1096,7 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        crate::json::from_slice(&bytes).map_err(ApiError::Decode)
+        lucid_base::json::from_slice(&bytes).map_err(ApiError::from)
     }
 
     /// `POST path` read as a [`CreatorAck`].
@@ -1258,7 +1258,7 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let mut body: Value = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let mut body: Value = lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         if body.get("ok") == Some(&Value::Bool(false))
             && let Some(error) = body.get("error").and_then(Value::as_str)
         {
@@ -1686,7 +1686,7 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        crate::json::from_slice(&bytes).map_err(ApiError::Decode)
+        lucid_base::json::from_slice(&bytes).map_err(ApiError::from)
     }
 
     /// `POST /api/creator/image`: generate images, admitted by the job governor. The produced artifacts; `None` when
@@ -1841,8 +1841,8 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let o: Opened =
-            crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
-                .map_err(ApiError::Decode)?;
+            lucid_base::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+                .map_err(ApiError::from)?;
         if o.ok != Some(true) {
             return Err(ApiError::Refused(
                 o.error.unwrap_or_else(|| CREATOR_NO_REASON.to_owned()),
@@ -1901,8 +1901,9 @@ impl Client {
             .send()
             .await
             .map_err(ApiError::from_reqwest)?;
-        let s: Saved = crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
-            .map_err(ApiError::Decode)?;
+        let s: Saved =
+            lucid_base::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+                .map_err(ApiError::from)?;
         if s.ok != Some(true) {
             return Err(ApiError::Refused(
                 s.error.unwrap_or_else(|| CREATOR_NO_REASON.to_owned()),
@@ -2466,8 +2467,8 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let body: Value =
-            crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
-                .map_err(ApiError::Decode)?;
+            lucid_base::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+                .map_err(ApiError::from)?;
         if body.get("ok").and_then(Value::as_bool) != Some(true) {
             let error = body
                 .get("error")
@@ -2501,8 +2502,8 @@ impl Client {
             .await
             .map_err(ApiError::from_reqwest)?;
         let body: RenderBody =
-            crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
-                .map_err(ApiError::Decode)?;
+            lucid_base::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+                .map_err(ApiError::from)?;
         match body.data.and_then(|d| d.run).filter(is_pipeline_run_view) {
             Some(run) => Ok(CreatorRenderResult {
                 ok: body.ok == Some(true),
@@ -3403,7 +3404,7 @@ impl Client {
                 .bytes()
                 .await
                 .ok()
-                .and_then(|b| crate::json::from_slice::<Value>(&b).ok())
+                .and_then(|b| lucid_base::json::from_slice::<Value>(&b).ok())
             else {
                 return refused(CAD_UNREACHABLE.to_owned());
             };

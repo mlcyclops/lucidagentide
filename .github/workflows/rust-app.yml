@@ -28,6 +28,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # No debug info: about 90 test binaries with it are tens of GB per run, and several runs at once
+  # stalled the runner host on disk (load 200, 45-minute timeouts). Panics still name file and line.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 defaults:
   run:
@@ -66,7 +69,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: test
         run: cargo test --workspace --all-features --locked
-      - name: doc
+      - name: doc (-D warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
       - name: lucid-app --version smoke
         shell: bash
