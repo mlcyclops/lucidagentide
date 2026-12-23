@@ -4,12 +4,14 @@
 //! The panel's drawing: header, path row, zoom group and the document.
 
 use egui::{
-    Align, Button, Color32, FontId, Frame, Id, Image, Label, Layout, Margin, Rect, RichText,
-    ScrollArea, TextEdit, TextureHandle, Ui, Visuals,
+    Align, Button, Color32, CornerRadius, FontId, Frame, Id, Image, Label, Layout, Margin, Rect,
+    RichText, ScrollArea, Stroke, TextEdit, TextureHandle, Ui, Visuals,
     scroll_area::{DragScroll, ScrollSource},
     vec2,
 };
 use lucid_ui_kit::markdown;
+use lucid_ui_kit::paint::{alpha, mix};
+use lucid_ui_kit::theme::Palette;
 
 use super::pan::{self, Pan};
 use crate::preview_zoom::ZoomMode;
@@ -121,6 +123,23 @@ pub(super) fn header(
         });
     });
     (press, over)
+}
+
+/// The live "reviewing / testing" pill (`.preview-pill`), centered in its own row.
+pub(super) fn pill(ui: &mut Ui, palette: &Palette, label: &str) {
+    let color = |name| palette.color(name).unwrap_or(Color32::GRAY);
+    let (accent, ground, ink) = (color("accent"), color("bg-1"), color("txt"));
+    ui.vertical_centered(|ui| {
+        Frame::new()
+            .inner_margin(Margin::symmetric(12, 5))
+            .corner_radius(CornerRadius::same(255))
+            .fill(mix(accent, 0.22, ground))
+            .stroke(Stroke::new(1.0, alpha(accent, 0.55)))
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(320.0));
+                ui.add(Label::new(RichText::new(label).size(12.0).strong().color(ink)).truncate());
+            });
+    });
 }
 
 /// How the page is shown.

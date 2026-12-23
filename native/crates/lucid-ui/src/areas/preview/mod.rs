@@ -61,6 +61,13 @@ pub enum Offer {
     },
 }
 
+/// The agent looks at or tests its preview; the text for the pill (`preview-activity`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity(pub String);
+
+/// How long the pill stays (`flashPreviewTesting`).
+const PILL_S: f64 = 4.5;
+
 /// Which tab is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -196,6 +203,8 @@ pub struct PreviewArea {
     pan: Pan,
     /// The drawing over the shown tab.
     markup: Markup,
+    /// The activity pill and the egui time it goes at, set when it is first drawn.
+    pill: Option<(String, Option<f64>)>,
     /// The agent's file behind the curtain; a newer one takes its place.
     gate: Option<Gate>,
 }
@@ -221,6 +230,7 @@ impl Default for PreviewArea {
             browse: None,
             pan: Pan::Off,
             markup: Markup::default(),
+            pill: None,
             gate: None,
         }
     }
@@ -526,6 +536,22 @@ impl PreviewArea {
         }
     }
 
+    /// The activity pill, above the page and not over it: a web view covers what egui draws there.
+    fn pill(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        let Some((label, until)) = &mut self.pill else {
+            return;
+        };
+        let left = *until.get_or_insert(now + PILL_S) - now;
+        if left <= 0.0 {
+            self.pill = None;
+            return;
+        }
+        view::pill(ui, ctx.palette(), label);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+
     /// The tab strip.
     fn strip(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let strip = Strip {
@@ -590,9 +616,19 @@ impl Area for PreviewArea {
         }
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if matches!(event, ShellEvent::SessionReset) {
             self.drop_agent();
+        } else if let Some(offer) = event.get::<Offer>() {
+            self.offer(offer.clone(), ctx);
+        } else if let Some(Activity(label)) = event.get() {
+            // Only an open panel shows it: `opened` clears what arrived while it was closed.
+            let label = if label.is_empty() {
+                "Reviewing the preview"
+            } else {
+                label
+            };
+            self.pill = Some((label.to_owned(), None));
         }
     }
 
@@ -605,6 +641,7 @@ impl Area for PreviewArea {
         // What an offer asked to show matters only to a panel that was closed.
         let wanted = self.reveal.take();
         if opened {
+            self.pill = None;
             self.switch(wanted.unwrap_or_else(|| self.default_tab()));
             if self.tab == Tab::Yours && self.yours.path.is_empty() {
                 ui.memory_mut(|m| m.request_focus(field_id));
@@ -667,6 +704,7 @@ impl Area for PreviewArea {
         }
         self.doc_mut().land(ui);
         ui.separator();
+        self.pill(ui, ctx);
         let mut markup = std::mem::take(&mut self.markup);
         self.body(ui, &mut markup);
         self.markup = markup;
