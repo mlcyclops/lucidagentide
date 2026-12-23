@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{js_max, js_min, js_round};
+use super::{js_max, js_min};
 use crate::export::box_blur3;
+use crate::jsnum::js_round;
 use crate::limits::{MAX_LABEL, MAX_PATH_CMDS, MAX_POINTS_PER_STROKE, MAX_STROKES_PER_HINT};
 use crate::types::{
     BrushStroke, HintIntent, MaskData, MaskHint, RasterData, Rect, StrokeMode, StrokePoint,

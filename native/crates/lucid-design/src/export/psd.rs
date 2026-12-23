@@ -19,7 +19,8 @@ use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use super::imaging::assert_frame;
-use super::{ExportError, dim, invalid, js_round};
+use super::{ExportError, dim, invalid};
+use crate::jsnum::js_round;
 use crate::limits::{MAX_LABEL, MAX_LAYERS, MAX_RASTER_PIXELS};
 use crate::types::{BlendMode, Doc, Layer, LayerData, RasterData};
 use crate::util::{ByteWriter, clean_text};

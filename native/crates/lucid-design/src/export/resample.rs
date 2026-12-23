@@ -8,7 +8,8 @@
 //! downscale factor, which makes it an area (anti-aliasing) filter instead of a point sampler.
 
 use super::imaging::is_frame;
-use super::{ExportError, dim, invalid, js_round, to_u8};
+use super::{ExportError, dim, invalid, to_u8};
+use crate::jsnum::js_round;
 use crate::limits::{MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::RasterData;
 

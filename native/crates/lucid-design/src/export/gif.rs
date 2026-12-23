@@ -29,7 +29,8 @@ use std::rc::Rc;
 
 use super::apng::{Delays, check_animation_frames, frame_delays};
 use super::imaging::lzw_encode;
-use super::{ExportError, dim, invalid, js_round, to_u8};
+use super::{ExportError, dim, invalid, to_u8};
+use crate::jsnum::js_round;
 use crate::limits::MAX_GIF_FRAMES;
 use crate::types::RasterData;
 use crate::util::ByteWriter;

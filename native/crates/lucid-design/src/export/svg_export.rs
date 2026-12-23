@@ -19,11 +19,12 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::{ExportError, invalid, js_round};
+use super::{ExportError, invalid};
 use crate::anim::{LayerState, frame_times, layer_matrix, layer_state_at};
 use crate::color::normalize_color;
 use crate::geom::js_max;
 use crate::geom::path::{format_path_number, serialize_path};
+use crate::jsnum::js_round;
 use crate::limits::{MAX_LAYERS, MAX_SHAPES, MAX_TEXT};
 use crate::svg_check::svg_safety_check;
 use crate::types::{BlendMode, Doc, FontFamily, Layer, LayerData, ShapeKind, VPaint, VShape};

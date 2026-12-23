@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::anim::layer_matrix;
 use crate::doc::{Flat, flatten_layers};
 use crate::geom::path::path_bbox;
-use crate::jsnum;
+use crate::jsnum::{self, js_round};
 use crate::limits::MAX_HINTS;
 use crate::types::{
     BlendMode, Doc, HintIntent, LabelSource, Layer, LayerData, LayerKind, LayerSource, Rect,
@@ -234,12 +234,6 @@ impl Bounds {
             h: r2(self.y1 - self.y0),
         }
     }
-}
-
-/// `Math.round`: halves go up, where [`f64::round`] takes them away from zero.
-fn js_round(v: f64) -> f64 {
-    let down = v.floor();
-    if v - down >= 0.5 { down + 1.0 } else { down }
 }
 
 fn r2(v: f64) -> f64 {

@@ -17,6 +17,9 @@ no async, no I/O. `docs/parity/creator-design.md` sets the crate boundary.
 | `anim` | `anim.ts` |
 | `agent_view` | `agent_view.ts` |
 
+The geometry modules (`geom`) and the resize, encode and import modules (`export`) have their own notes:
+[`src/geom/PORTING.md`](src/geom/PORTING.md) and [`src/export/PORTING.md`](src/export/PORTING.md).
+
 ## Naming
 
 `DesignDoc` is `Doc`. String unions are enums with `ALL` and `as_str`. `Timeline.loop` is `looping`.

@@ -27,6 +27,8 @@ pub use svg_import::{
     svg_nodes_to_shapes,
 };
 
+use crate::jsnum::js_round;
+
 /// Why a resize or an encode was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -41,12 +43,6 @@ pub enum ExportError {
 
 fn invalid(message: impl Into<String>) -> ExportError {
     ExportError::Invalid(message.into())
-}
-
-/// JavaScript `Math.round`: halves go toward positive infinity.
-fn js_round(v: f64) -> f64 {
-    let floor = v.floor();
-    if v - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
 /// `Math.round` then clamp to a byte, as writing into a `Uint8ClampedArray` does. NaN is 0.

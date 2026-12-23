@@ -1,10 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Numbers written as `JSON.stringify` writes them: an integral value has no `.0`, so the JSON this crate
-//! emits is what the TypeScript emits and typed readers of integer fields accept it.
+//! Numbers as JavaScript treats them. `JSON.stringify` writes an integral value without `.0`, so the JSON
+//! this crate emits is what the TypeScript emits and typed readers of integer fields accept it;
+//! `Math.round` takes halves up.
 
 use serde::{Serialize, Serializer};
+
+/// `Math.round`: halves go toward positive infinity, where [`f64::round`] takes them away from zero.
+pub(crate) fn js_round(v: f64) -> f64 {
+    let floor = v.floor();
+    if v - floor >= 0.5 { floor + 1.0 } else { floor }
+}
 
 /// An `f64` in JavaScript's JSON form. NaN and the infinities become `null` through `serialize_f64`.
 pub(crate) struct Js(pub(crate) f64);

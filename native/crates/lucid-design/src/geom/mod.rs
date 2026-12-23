@@ -27,9 +27,3 @@ pub(crate) fn js_min(a: f64, b: f64) -> f64 {
         a.min(b)
     }
 }
-
-/// `Math.round`: halves go toward positive infinity.
-pub(crate) fn js_round(v: f64) -> f64 {
-    let floor = v.floor();
-    if v - floor >= 0.5 { floor + 1.0 } else { floor }
-}

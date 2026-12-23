@@ -15,7 +15,8 @@ use flate2::write::ZlibEncoder;
 
 use super::imaging::{PNG_SIGNATURE, assert_frame, ihdr_rgba8, push_chunk};
 use super::png_stream::{PngOptions, encode_png_tiled, filter_rows};
-use super::{ExportError, dim, invalid, js_round};
+use super::{ExportError, dim, invalid};
+use crate::jsnum::js_round;
 use crate::limits::{MAX_FRAMES, MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::RasterData;
 
