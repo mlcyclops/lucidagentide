@@ -1,5 +1,7 @@
 # APPA triage
 
+**Rule for applying this table:** a `DUP` of a `parity` row is closed only after a named check; a target row that is narrower gets a "carry" note. Carry notes here cover the rows the PR #1092 review compared; the other `DUP` rows were not compared for this.
+
 Scope: the 640 APPA rows of [`../inventory.md`](../inventory.md) marked `missing` (624) or `partial` (16), read at
 `staging/rust-integration` d19c2619. The 5 deferred APPA rows are left alone. No status changes here; the lead applies them.
 
@@ -7,12 +9,12 @@ Scope: the 640 APPA rows of [`../inventory.md`](../inventory.md) marked `missing
 
 | Verdict | Rows |
 |---|---|
-| DUP | 402 |
+| DUP | 401 |
 | IN-RUST | 108 |
-| MISSING | 130 |
+| MISSING | 131 |
 | Total | 640 |
 
-IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today: 1 `deferred (ADR-R004)`, 267 `missing`, 50 `parity`, 84 `partial`.
+IN-RUST proposals: 29 `parity`, 79 `partial`. DUP targets by their status today: 1 `deferred (ADR-R004)`, 267 `missing`, 49 `parity`, 84 `partial`. A `DUP` naming several rows (`A + B`) closes only when all of them are done and counts under the least done.
 
 ## How verdicts were chosen
 
@@ -37,7 +39,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 
 ## Missing slices
 
-24 slices over 130 rows. Sizes are non-test Rust lines, a guess: S under 200, M 200 to 500, L over 500.
+24 slices over 131 rows. Sizes are non-test Rust lines, a guess: S under 200, M 200 to 500, L over 500.
 
 | Slice | Title | Rows (APPA-) | TS sources | Engine routes | Rust area and files | Depends on | Acceptance test | Size |
 |---|---|---|---|---|---|---|---|---|
@@ -57,7 +59,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-S14 | Read replies aloud from the chat composer | 101, 208, 353-354 | `desktop/renderer/app.ts` 627, 1135, 3116-3120 | `/api/tts/speak`, `/api/voice-settings`, `/api/voices` | `lucid-audio`, `areas/chat/` | CHAT-076..081 voice rows | Test with fake engine and player: button picks engine and voice, per-reply Read aloud plays, a new turn stops it | L ~700 |
 | APPA-S15 | Live activity window and tool drilldown | 244, 248, 251, 272, 288, 337 | `desktop/renderer/app.ts` 1660-1738, 1830-1850, 2118-2134, 2195-2212, 2927-2944 | `/api/chat` stream only | `areas/chat/views/steps.rs`, `views/answer.rs`, `hud.rs` | CHAT-111/139 drilldown | chat test: head shows the live step and count, long call shows elapsed, turn end collapses to the summary, a chip click opens its detail | M ~450 |
 | APPA-S16 | Agent process died: restart it from the chat | 304-306, 339 | `desktop/renderer/app.ts` 2485-2509, 2844 | `/api/recovery/recover` | `areas/chat/turn_end.rs`, `hud.rs`, `Engine` contract in `areas/mod.rs` | COLLAB-219 stuck row | chat test: startup failure card and dead-agent line each show Restart agent; success and failure toasts | M ~300 |
-| APPA-S17 | Send guards, startup grace and small dismissals | 309, 316-317, 377, 408, 500 | `desktop/renderer/app.ts` 2535-2542, 2704, 2714, 3286-3299, 3721, 4566 | `/api/chat/cancel`, `/api/goal/cancel`, `/api/settings` | `areas/chat/mod.rs`, `composer/mod.rs` | 408 needs a goal loop; 377 needs a cross-area event | chat tests per row: blocked send toasts, no Reconnect in the first 60 s, outside click closes Check-in | M ~250 |
+| APPA-S17 | Send guards, startup grace and small dismissals | 309, 311, 316-317, 377, 408, 500 | `desktop/renderer/app.ts` 2535-2542, 2566-2582, 2704, 2714, 3286-3299, 3721, 4566 | `/api/chat/status`, `/api/chat/cancel`, `/api/goal/cancel`, `/api/settings` | `areas/chat/mod.rs`, `composer/mod.rs` | 408 needs a goal loop; 377 needs a cross-area event | chat tests per row: blocked send toasts, no Reconnect in the first 60 s, after it a failed probe with an empty thread shows the composer Reconnect button and a click re-probes and hides it, outside click closes Check-in | M ~250 |
 | APPA-S18 | Slash commands in the composer | 322-325, 382 | `desktop/renderer/app.ts` 2728-2755, 3313 | `/api/commands`, `/api/usercommand`, `/api/skill/activated`, `/api/figma/import` | new `areas/chat/slash.rs` | skills registry (PLUGINS) | chat test: /skill activates without a turn, /figma opens the form, inline commands expand | M ~450 |
 | APPA-S19 | Queue chooser when sending during a turn | 486-491 | `desktop/renderer/app.ts` 4512-4523, 4537-4545 | `/api/interject`, `/api/chat` | `areas/chat/views/queue.rs`, `queue.rs` | none (model already ported) | chat test: Enter mid-turn shows the chooser; Queue stages with attachments; Push interjects; X restores the text | S ~200 |
 | APPA-S20 | Drive a Fleet lane from the main composer | 218, 331, 356, 396, 407, 432, 455, 457-458, 462, 464-465, 467, 469-472, 474-478, 481 | `desktop/renderer/app.ts` 1188, 2798-2811, 3138-3147, 3391, 3713-3718, 3840-3854, 4163-4167, 4174-4187, 4203-4206, 4221-4225, 4235-4239, 4283, 4296-4340, 4348-4355, 4367-4371, 4418-4436, 4461-4472 | `/api/fleet/promote`, `/api/fleet/demote`, `/api/fleet/watch`, `/api/fleet/prompt`, `/api/fleet/cancel`, `/api/fleet/transcript` | `areas/chat/` (new `lane.rs`), `areas/fleet/` | FLEET-067, CHAT-041..048; ShellEvent variant | test with fake engine: attach loads the lane transcript and live turn, send goes to the lane, detach restores chips and files | L ~1100, split: attach/detach, live watch, reconnect |
@@ -174,7 +176,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-100 | DUP CHAT-067 | APPA `desktop/renderer/app.ts:624` = CHAT-067 `desktop/renderer/dictation_mic.ts:37-39`; CHAT-067 is missing |
 | APPA-101 | MISSING | APPA-S14: twin APPC-341 |
 | APPA-102 | DUP FLEET-676 | APPA `desktop/renderer/app.ts:630` = FLEET-676 `desktop/renderer/fleet_dock_model.ts:27-32`, `desktop/renderer/app.ts:20145-20151`; FLEET-676 is partial |
-| APPA-103 | DUP CHAT-132 | APPA `desktop/renderer/app.ts:638` = CHAT-132 `desktop/renderer/turn_restore.ts:25-31`; CHAT-132 is missing |
+| APPA-103 | DUP APPA-311 | APPA `desktop/renderer/app.ts:638` = APPA-311 `desktop/renderer/app.ts:2566-2582`; APPA-311 is MISSING here (APPA-S17). The button hiding itself again is CHAT-132 |
 | APPA-104 | DUP CHAT-151 | APPA `desktop/renderer/app.ts:640` = CHAT-151 `desktop/renderer/app.ts:640`; CHAT-151 is missing. In Rust: chat/timeline.rs, chat_timeline.rs::toggle_opens_reads_and_closes |
 | APPA-105 | DUP FLEET-026 | APPA `desktop/renderer/app.ts:642` = FLEET-026 `desktop/renderer/fleet_grid.ts:310-311`; FLEET-026 is missing |
 | APPA-106 | DUP CHAT-078 | APPA `desktop/renderer/app.ts:646` = CHAT-078 `desktop/renderer/speech_queue.ts:62`, `desktop/renderer/app.ts:15861`; CHAT-078 is missing |
@@ -197,7 +199,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-124 | MISSING | APPA-S10: areas/creator/mod.rs:12 NotPorted; CREATOR-207 is the tab strip inside it |
 | APPA-125 | DUP KNOWLEDGE-003 | APPA `desktop/renderer/app.ts:707-710` = KNOWLEDGE-003 `desktop/renderer/app.ts:707-710`, `desktop/renderer/app.ts:13382`; KNOWLEDGE-003 is missing |
 | APPA-126 | DUP KNOWLEDGE-004 | APPA `desktop/renderer/app.ts:708` = KNOWLEDGE-004 `desktop/renderer/app.ts:708`, `desktop/renderer/app.ts:23062`; KNOWLEDGE-004 is missing |
-| APPA-127 | DUP KNOWLEDGE-005 | APPA `desktop/renderer/app.ts:712` = KNOWLEDGE-005 `desktop/renderer/app.ts:712`, `desktop/renderer/app.ts:19375-19380`; KNOWLEDGE-005 is parity |
+| APPA-127 | DUP KNOWLEDGE-005 + KNOWLEDGE-006 + KNOWLEDGE-008 | APPA `desktop/renderer/app.ts:712` = KNOWLEDGE-005 `desktop/renderer/app.ts:19375-19380` (highlight and center, parity); KNOWLEDGE-006 `desktop/renderer/app.ts:19378` (ranked list, missing); KNOWLEDGE-008 `desktop/renderer/app.ts:19381-19391` (arrows, Enter, Esc, missing) |
 | APPA-128 | DUP KNOWLEDGE-011 | APPA `desktop/renderer/app.ts:713-715` = KNOWLEDGE-011 `desktop/renderer/app.ts:713-715`, `desktop/renderer/app.ts:19445-19446`; KNOWLEDGE-011 is missing |
 | APPA-129 | DUP KNOWLEDGE-014 | APPA `desktop/renderer/app.ts:716-718` = KNOWLEDGE-014 `desktop/renderer/app.ts:716-718`, `desktop/renderer/app.ts:10206-10208`; KNOWLEDGE-014 is missing |
 | APPA-130 | DUP KNOWLEDGE-016 | APPA `desktop/renderer/app.ts:719` = KNOWLEDGE-016 `desktop/renderer/app.ts:719`; KNOWLEDGE-016 is missing |
@@ -326,10 +328,10 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-255 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:314`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose partial: no test presses Copy |
 | APPA-256 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:321`; test `native/crates/lucid-ui/tests/chat_turn.rs:401 ::website_radar_opens_through_open_external`; after still: APPA-254-after-*. Propose parity |
 | APPA-257 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:297`; no test (none renders a local-file ask); no after still. Propose partial: no test, no still |
-| APPA-258 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:303`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose parity |
+| APPA-258 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:303`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose partial: the "HIGH-RISK command" heading has no test and the still shows only the normal heading |
 | APPA-259 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:314`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose partial: no test presses Copy |
 | APPA-260 | DUP CHAT-053 | APPA `desktop/renderer/app.ts:1980-2000` = CHAT-053 `desktop/explain_command.ts:80-94`, `desktop/renderer/app.ts:1991`; CHAT-053 is missing |
-| APPA-261 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:262`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose parity |
+| APPA-261 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:262`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose partial: no shield icon (the heading is text only) |
 | APPA-262 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:262`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; after still: APPA-254-after-*. Propose partial: buttons are not tinted green/red by kind |
 | APPA-263 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:200`; test `native/crates/lucid-ui/tests/chat_turn.rs:311 ::permission_cards_answer_dock_and_deny_at_turn_end`; no after still. Propose partial: no still of the result line |
 | APPA-264 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/approvals.rs:202`; test `native/crates/lucid-ui/tests/chat_turn.rs:380 ::inline_ask_left_open_reads_denied_turn_ended`; no after still. Propose partial: no still |
@@ -379,7 +381,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-308 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/mod.rs:576`; test `native/crates/lucid-ui/tests/chat_turn.rs:450 ::refused_send_pauses_then_gives_the_prompt_back`; no after still. Propose partial: pauses up to 60 status checks, not 20 s |
 | APPA-309 | MISSING | APPA-S17 |
 | APPA-310 | DUP APPA-394 | APPA `desktop/renderer/app.ts:2555-2564` = APPA-394 `desktop/renderer/app.ts:3381-3385`; APPA-394 is missing |
-| APPA-311 | DUP CHAT-132 | APPA `desktop/renderer/app.ts:2566-2582` = CHAT-132 `desktop/renderer/turn_restore.ts:25-31`; CHAT-132 is missing |
+| APPA-311 | MISSING | APPA-S17: showing the quiet button and its click (`showQuietReconnect`, `desktop/renderer/app.ts:2566-2582`); CHAT-132 covers only the button hiding itself. APPA-103 and APPC-193 point here |
 | APPA-312 | DUP WORKSPACE-628 | APPA `desktop/renderer/app.ts:2584-2679` = WORKSPACE-628 `desktop/renderer/recovery_supervisor.ts:137-154`, `desktop/renderer/recovery_supervisor.ts:217-223`; WORKSPACE-628 is parity |
 | APPA-313 | DUP WORKSPACE-631 | APPA `desktop/renderer/app.ts:2652-2657` = WORKSPACE-631 `desktop/renderer/recovery_supervisor.ts:229-235`, `desktop/renderer/recovery_supervisor.ts:272-275`; WORKSPACE-631 is partial |
 | APPA-314 | DUP WORKSPACE-633 | APPA `desktop/renderer/app.ts:2665-2671` = WORKSPACE-633 `desktop/renderer/recovery_supervisor.ts:320-328`, `desktop/renderer/app.ts:2667-2672`; WORKSPACE-633 is parity |
@@ -401,7 +403,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-330 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/transcript.rs:588`; no test (none asserts the scroll offset); no after still. Propose partial: sticks to bottom; untested |
 | APPA-331 | MISSING | APPA-S20 |
 | APPA-332 | DUP COLLAB-123 | APPA `desktop/renderer/app.ts:2796-2797` = COLLAB-123 `desktop/renderer/collab_p2p.ts:79`, `desktop/renderer/app.ts:3197`; COLLAB-123 is missing |
-| APPA-333 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:866`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose parity |
+| APPA-333 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:866`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose partial: an accent dot stands where the bolt icon is, and no ADR accepts the difference |
 | APPA-334 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:80`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose parity |
 | APPA-335 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:805`; test `native/crates/lucid-ui/tests/chat_turn.rs:642 ::details_toggles_the_progress_strip`; after still: APPA-333-after-*. Propose parity |
 | APPA-336 | DUP SHELL-379 | APPA `desktop/renderer/app.ts:2879-2891` = SHELL-379 `desktop/renderer/status_prefs.ts:77-100`, `desktop/renderer/app.ts:2884-2886`; SHELL-379 is partial |
@@ -411,7 +413,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-340 | DUP COLLAB-217 | APPA `desktop/renderer/app.ts:2847` = COLLAB-217 `desktop/renderer/app.ts:2847`, `desktop/renderer/app.ts:2904`; COLLAB-217 is missing |
 | APPA-341 | DUP COLLAB-218 | APPA `desktop/renderer/app.ts:2950-2959` = COLLAB-218 `desktop/renderer/app.ts:20011`, `desktop/renderer/app.ts:2847`; COLLAB-218 is partial |
 | APPA-342 | DUP COLLAB-219 | APPA `desktop/renderer/app.ts:2960-2969` = COLLAB-219 `desktop/renderer/app.ts:2847`; COLLAB-219 is missing |
-| APPA-343 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/transcript.rs:657`; test `native/crates/lucid-ui/tests/chat_turn.rs:246 ::reasoning_streams_live_then_collapses_after_reattach`; after still: APPA-394-after-* (live cursor). Propose parity |
+| APPA-343 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/transcript.rs:657`; test `native/crates/lucid-ui/tests/chat_turn.rs:246 ::reasoning_streams_live_then_collapses_after_reattach`; after still: APPA-394-after-* (live cursor). Propose partial: the test checks text only, the blinking cursor is untested |
 | APPA-344 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:323`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose parity |
 | APPA-345 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:561`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose parity |
 | APPA-346 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/hud.rs:672`; test `native/crates/lucid-ui/tests/chat_turn.rs:219 ::hud_clock_ticks_then_settles_with_figures`; after still: APPA-333-after-*. Propose parity |
@@ -429,7 +431,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-358 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/turn_end.rs:26`; test `native/crates/lucid-ui/tests/chat_turn.rs:450 ::refused_send_pauses_then_gives_the_prompt_back`; no after still. Propose partial: no still |
 | APPA-359 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/mod.rs (turn-snapshot)`; test `native/crates/lucid-ui/tests/chat_turn.rs:246 ::reasoning_streams_live_then_collapses_after_reattach`; no after still. Propose partial: no still of a reattached turn |
 | APPA-360 | DUP SETTINGS-157 | APPA `desktop/renderer/app.ts:3190` = SETTINGS-157 `desktop/renderer/secret_intake.ts:53-75`, `desktop/renderer/secret_intake.ts:89-92`; SETTINGS-157 is partial |
-| APPA-361 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/transcript.rs:657`; test `native/crates/lucid-ui/tests/chat_turn.rs:246 ::reasoning_streams_live_then_collapses_after_reattach`; after still: APPA-394-after-* (live cursor). Propose parity |
+| APPA-361 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/transcript.rs:657`; test `native/crates/lucid-ui/tests/chat_turn.rs:246 ::reasoning_streams_live_then_collapses_after_reattach`; after still: APPA-394-after-* (live cursor). Propose partial: the test checks text only, the cursor and auto-scroll are untested |
 | APPA-362 | DUP SETTINGS-354 | APPA `desktop/renderer/app.ts:3198` = SETTINGS-354 `desktop/renderer/app.ts:6553-6555`, `desktop/renderer/app.ts:20422-20429`; SETTINGS-354 is partial |
 | APPA-363 | DUP APPA-252 | APPA `desktop/renderer/app.ts:3199-3206` = APPA-252 `desktop/renderer/app.ts:1866-1888`; APPA-252 is missing |
 | APPA-364 | IN-RUST | `native/crates/lucid-ui/src/areas/chat/views/steps.rs:99`; test `native/crates/lucid-ui/tests/chat_views.rs:560 ::step_window_folds_short_calls`; no after still. Propose partial: no still of the step window |
@@ -487,7 +489,7 @@ IN-RUST proposals: 34 `parity`, 74 `partial`. DUP targets by their status today:
 | APPA-416 | DUP CHAT-119 | APPA `desktop/renderer/app.ts:3573` = CHAT-119 `desktop/renderer/app.ts:3524`; CHAT-119 is missing. In Rust: chat_views.rs::stop_guard_stop_holds_and_send_now |
 | APPA-417 | DUP CHAT-120 | APPA `desktop/renderer/app.ts:3525` = CHAT-120 `desktop/renderer/app.ts:3522-3525`, `desktop/renderer/queue_model.ts:96-110`; CHAT-120 is missing |
 | APPA-418 | DUP CHAT-120 | APPA `desktop/renderer/app.ts:3523` = CHAT-120 `desktop/renderer/app.ts:3522-3525`, `desktop/renderer/queue_model.ts:96-110`; CHAT-120 is missing |
-| APPA-419 | DUP CHAT-120 | APPA `desktop/renderer/app.ts:3602-3612` = CHAT-120 `desktop/renderer/app.ts:3522-3525`, `desktop/renderer/queue_model.ts:96-110`; CHAT-120 is missing. copy model only (chat/queue.rs notices) |
+| APPA-419 | DUP CHAT-120 | APPA `desktop/renderer/app.ts:3602-3612` = CHAT-120 `desktop/renderer/app.ts:3522-3525`, `desktop/renderer/queue_model.ts:96-110`; CHAT-120 is missing. copy model only (chat/queue.rs notices). carry: the starting and running toasts and the transcript note "Running in parallel in <lane> (branch <b>): <text>" (`app.ts:3602-3612`); CHAT-263 has only the not-mid-turn wording |
 | APPA-420 | DUP CHAT-259 | APPA `desktop/renderer/app.ts:3567` = CHAT-259 `desktop/renderer/queue_model.ts:183-188`, `desktop/renderer/app.ts:3616`; CHAT-259 is missing. refusal model only (chat/queue.rs) |
 | APPA-421 | DUP CHAT-121 | APPA `desktop/renderer/app.ts:3526` = CHAT-121 `desktop/renderer/queue_model.ts:49-58`, `desktop/renderer/app.ts:3526`; CHAT-121 is partial. In Rust: text only, chat_views.rs::staging_update_and_remove |
 | APPA-422 | DUP CHAT-121 | APPA `desktop/renderer/app.ts:3548` = CHAT-121 `desktop/renderer/queue_model.ts:49-58`, `desktop/renderer/app.ts:3526`; CHAT-121 is partial. In Rust: chat_views.rs::staging_update_and_remove |
