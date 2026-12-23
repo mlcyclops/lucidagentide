@@ -68,10 +68,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | env_file.test.ts | 13 | tests/ts_env_file.rs | 13 `ts_env_file_*`, 6 `char_env_file_*` |
 | oauth_relogin.test.ts | 10 | tests/ts_oauth_relogin.rs | 10 `ts_oauth_relogin_*`, 6 `char_oauth_relogin_*` |
 | (none) env_name_policy.ts | 0 | tests/ts_env_name_policy.rs | 8 `char_env_name_policy_*` |
-| market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 11 `char_market_auth_store_*`. The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
+| market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 17 `char_market_auth_store_*`, plus one unit test in `src/market_auth_store.rs` (concurrent callers share one renewal). The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 60 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -178,7 +178,8 @@ Differences from TS:
 ## env_name_policy
 
 - `vault_types::is_env_name` and `vault_types::VaultKind` are the pure items of `engine_vault.ts`, which is not ported. The `engine_vault` port should take them over or re-export them.
-- Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
+- Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`, and every `CARGO_` name except `CARGO_REGISTRY_TOKEN` and `CARGO_REGISTRIES_*_TOKEN`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
+- Upgrade effect: a `.env` import blanks the file, so a value already stored under a name only this port reserves is left in the vault alone and would stop reaching sessions. The port of `workspaceSecretEnv` should report such entries.
 - The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (not ported yet; when it is, this copy goes and the tables are used from there). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
 - Nothing calls it yet.
 
@@ -203,8 +204,10 @@ Differences from TS:
 ## market_auth_store
 
 - The vault is the `MarketVault` trait (`get`, `put`, `delete`). **No implementation exists:** `vault_store.ts` sits on `engine_vault.ts` and `harness/crypto`, neither ported.
-- Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
+- Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. A renewal that found no record reads again under the lock, so a sign-in that landed in between is reported. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
 - The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
+- `MarketVault::get` returns `io::Result<Option<String>>`. TS `vaultGet` answers the same for absent and unreadable; here an unreadable vault gives a renewal `Unavailable` with no view, and makes `write_receipts` fail without writing.
+- The caller sets `RenewOptions::now`. TS falls back to `Date.now()`; `Default` leaves 0, under which an expired token reads as live.
 - `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
 - `constructor` is an ordinary receipt id.
 - A lone surrogate escape in a stored value reads as U+FFFD. A number outside the f64 range (`1e999`) makes the whole receipts value read as empty.
