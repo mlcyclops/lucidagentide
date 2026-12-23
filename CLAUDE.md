@@ -72,8 +72,8 @@ increment is the exact failure this whole structure exists to prevent.
 ## The architecture in one paragraph
 
 We are building a security/provenance/memory layer **around** oh-my-pi (omp),
-not from scratch. The harness is **TypeScript on Bun, in-process with omp**. The
-**only** Python is `scanner-sidecar/` (the pure Unicode scanner). We extend omp
+not from scratch. The harness that runs today is **TypeScript on Bun, in-process
+with omp**; the engine moves to Rust (ADR-R001 amendment 3). The **only** Python is `scanner-sidecar/` (the pure Unicode scanner). We extend omp
 through hooks, custom tools, and its SDK. See DECISIONS.md ADR-0001.
 
 -----
@@ -97,14 +97,15 @@ before forking anything.
 
 ### 2. The language boundary is fixed.
 
-The harness is TypeScript. The ONLY directory containing Python is
+The running harness is TypeScript. The ONLY directory containing Python is
 `scanner-sidecar/`. Never add a `.py` file anywhere else. Never reimplement the
-scanner in TypeScript. If a second Python surface seems necessary, that’s a
+scanner in TypeScript or Rust. If a second Python surface seems necessary, that’s a
 drift signal — stop and write an ADR.
 
-Native sidecars the engine launches may be Rust, one crate per folder under
-`native/` only (ADR-0533). They hold no policy: hooks, tools, the gate and the
-engine stay TypeScript.
+Rust lives under `native/` only: the sidecars the engine launches (ADR-0533) and
+the app and engine crates (ADR-R001). The engine moves to Rust (ADR-R001
+amendment 3). While the TypeScript engine runs, its hooks, tools and gate stay
+TypeScript. A sidecar holds no policy.
 
 ### 3. Fail-closed is law.
 

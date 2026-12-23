@@ -7186,3 +7186,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## Rust port: the engine moves to Rust too (ADR-R001 amendment 3)
+- **shipped (2026-12-23):** the decision record, AGENTS.md/CLAUDE.md and the parity docs say the engine moves to Rust; the two ownership tools give every desktop module and harness file a crate or the "Moves last" list.
+- **stubbed:** `cargo xtask parity` still counts only `inventory.md`, not the engine behavior rows; no row status changed.
+- **next:** the design note on how the Rust engine works with omp and the order of the cutover, for the owner.

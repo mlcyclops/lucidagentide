@@ -14,10 +14,8 @@ How to read it:
   areas were written from the modules those lines call into. A control can therefore appear twice, once where
   `app.ts` wires it and once in the area of its module. Both rows stay until the port of that control closes them
   together.
-- The engine (`desktop/dev.ts` and the 57 modules listed under "Stays in TypeScript" in
-  [`modules.md`](modules.md), by ADR-R001 amendment 1) stays TypeScript and has no rows here, as the README says.
-  What a user can observe the engine doing is listed in [`engine-behaviors.md`](engine-behaviors.md), outside the
-  gate.
+- The engine moves to Rust too (ADR-R001 amendment 3). What a user can observe it doing is listed in
+  [`engine-behaviors.md`](engine-behaviors.md), not here; those rows are open work beside these.
 - Every row starts as `missing` with `no` on each OS. COLLAB rows that `native/lucid-relay` serves read
   `untested`: no CI run on this branch covers that crate.
 
