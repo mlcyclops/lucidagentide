@@ -687,8 +687,7 @@ Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_e
   and returns only an `https://` URL, each with a host; any `error` member refuses; a reply over 64 KiB is
   refused; the request has a 30 s timeout. Tests `stricter_than_the_original_*` in
   tests/ts_remote_entitlement.rs.
-- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at. No
-  implementation exists yet, and the other callers of the seam set no limit.
+- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at.
 - A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
 
 Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
@@ -706,8 +705,8 @@ handler, a broadcast cut short, `reconcile` and a torn-down pipe).
   A broadcast goes to the pipes that existed when it started and are still up.
 - `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
 
-- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)`, which the TS does not
-  have, sets the pipes to the live guests after a relay reconnect. The coordinator port must call it: with the
+- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)`
+  sets the pipes to the live guests after a relay reconnect. The coordinator port must call it: with the
   guests that were there before and still are, or with none for a room the relay made anew.
 - Kept as in the original: a unicast to a peer without a pipe builds one.
 
