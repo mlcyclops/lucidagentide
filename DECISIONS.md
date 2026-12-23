@@ -30164,6 +30164,7 @@ Three shipped binaries start with an agent-writable working folder:
 4. This device's own embedded relay (`source: "embedded"`) is governed by `allowServe` and `allowedBinds` through `authorizeRelayBind`, not by `allowedRelays`: loopback hosts, a non-loopback bind hosts only when `allowedBinds` lists it. An external relay on a loopback address still has to be in `allowedRelays`.
 5. With no managed policy, or a policy without `allowedRelays`, hosting is unchanged.
 6. A saved relay address must start with ws:// or wss://. The hosted LUCID relay is recognised by its parsed host name over wss only. The sign-in token travels only over wss, or over plain ws to this machine. The phone page address keeps its meaning for invite links either way.
+7. A policy that is present but cannot be read refuses hosting, and so does a `collab` setting of the wrong type: `collab` that is not an object, `allowedRelays` or `allowedBinds` that is not a list of texts, or `allowServe` that is not true or false. The reason names the setting. The cases are in `desktop/fixtures/policy_cases/hosting_relay.json`.
 
 **Proof.** `desktop/collab/hosting_relay_policy.test.ts` with `hosting_relay_cases.json`; `make demo-P-COLLAB.22` boots the engine with a temp HOME, its own port and a temp `LUCID_MANAGED_CONFIG`, and calls the real routes: an unlisted relay is refused at start and withheld from status with the join path's reason, a listed relay hosts, the loopback embedded relay hosts.
 

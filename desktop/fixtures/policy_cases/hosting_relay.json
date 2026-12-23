@@ -1,0 +1,15 @@
+[
+  {"id": "listed-relay-hosts", "policy": {"orgName": "Example Corp", "collab": {"allowedRelays": ["relay.corp.example"]}}, "damaged": false, "relay": {"wsBase": "wss://relay.corp.example", "source": "self-hosted"}, "ok": true},
+  {"id": "no-policy-hosts", "policy": null, "damaged": false, "relay": {"wsBase": "wss://relay.example.com", "source": "self-hosted"}, "ok": true},
+  {"id": "allowed-relays-as-text-is-refused", "policy": {"orgName": "Example Corp", "collab": {"allowedRelays": "relay.corp.example"}}, "damaged": false, "relay": {"wsBase": "wss://relay.corp.example", "source": "self-hosted"}, "ok": false, "reasonContains": "allowedRelays"},
+  {"id": "allowed-relays-as-object-is-refused", "policy": {"orgName": "Example Corp", "collab": {"allowedRelays": {"relay.corp.example": true}}}, "damaged": false, "relay": {"wsBase": "wss://relay.corp.example", "source": "self-hosted"}, "ok": false, "reasonContains": "allowedRelays"},
+  {"id": "allowed-relays-with-a-number-is-refused", "policy": {"orgName": "Example Corp", "collab": {"allowedRelays": ["relay.corp.example", 443]}}, "damaged": false, "relay": {"wsBase": "wss://relay.corp.example", "source": "self-hosted"}, "ok": false, "reasonContains": "allowedRelays"},
+  {"id": "allow-serve-as-text-is-refused", "policy": {"orgName": "Example Corp", "collab": {"allowServe": "false"}}, "damaged": false, "relay": {"wsBase": "ws://127.0.0.1:8790", "source": "embedded"}, "ok": false, "reasonContains": "allowServe"},
+  {"id": "allow-serve-as-text-is-refused-for-an-external-relay", "policy": {"orgName": "Example Corp", "collab": {"allowServe": "false"}}, "damaged": false, "relay": {"wsBase": "wss://relay.example.com", "source": "self-hosted"}, "ok": false, "reasonContains": "allowServe"},
+  {"id": "allowed-binds-as-text-is-refused", "policy": {"orgName": "Example Corp", "collab": {"allowedBinds": "10.0.0.5:8790"}}, "damaged": false, "relay": {"wsBase": "ws://10.0.0.5:8790", "source": "embedded"}, "ok": false, "reasonContains": "allowedBinds"},
+  {"id": "collab-as-text-is-refused", "policy": {"orgName": "Example Corp", "collab": "off"}, "damaged": false, "relay": {"wsBase": "wss://relay.example.com", "source": "self-hosted"}, "ok": false, "reasonContains": "collab"},
+  {"id": "collab-as-list-is-refused", "policy": {"orgName": "Example Corp", "collab": []}, "damaged": false, "relay": {"wsBase": "wss://relay.example.com", "source": "self-hosted"}, "ok": false, "reasonContains": "collab"},
+  {"id": "allow-serve-true-is-a-setting", "policy": {"orgName": "Example Corp", "collab": {"allowServe": true}}, "damaged": false, "relay": {"wsBase": "ws://127.0.0.1:8790", "source": "embedded"}, "ok": true},
+  {"id": "damaged-policy-is-refused", "policy": null, "damaged": true, "relay": {"wsBase": "wss://relay.example.com", "source": "self-hosted"}, "ok": false, "reasonContains": "policy"},
+  {"id": "damaged-policy-is-refused-for-this-device", "policy": null, "damaged": true, "relay": {"wsBase": "ws://127.0.0.1:8790", "source": "embedded"}, "ok": false, "reasonContains": "policy"}
+]

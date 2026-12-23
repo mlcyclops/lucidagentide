@@ -29,8 +29,8 @@ export interface RelayTarget { wsBase: string; httpBase: string; label: string; 
 /** P-COLLAB.22: the hosting check for `wsBase`, where `serving` is the address of the relay this device serves
  *  right now (null when none). Only that relay counts as this device's own; the same address after it stopped
  *  serving is an external relay like any other. */
-export function hostingAuthz(wsBase: string, serving: string | null, mc: ManagedConfig | null): RelayAuthz {
-  return hostingRelayAuthz(asServedNow({ wsBase, httpBase: "", label: "", source: "external" }, serving), mc);
+export function hostingAuthz(wsBase: string, serving: string | null, mc: ManagedConfig | null, damaged: string | null = null): RelayAuthz {
+  return hostingRelayAuthz(asServedNow({ wsBase, httpBase: "", label: "", source: "external" }, serving), mc, damaged);
 }
 
 /** `relay` labelled "embedded" exactly when it is the relay this device serves now (`serving`), else "external". */
@@ -61,10 +61,27 @@ export function isRelayWsUrl(url: string): boolean {
   try { const u = new URL(url); return (u.protocol === "ws:" || u.protocol === "wss:") && !!u.hostname; } catch { return false; }
 }
 
+/** P-COLLAB.22: the collab setting of `mc` that has the wrong type, as a reason naming it, or null. */
+function collabSettingProblem(mc: ManagedConfig | null): string | null {
+  const c: unknown = (mc as { collab?: unknown } | null)?.collab;
+  if (c === undefined || c === null) return null;
+  const org = mc?.orgName ?? "your organization";
+  if (typeof c !== "object" || Array.isArray(c)) return `the collab setting of ${org}'s policy is not a set of collaboration settings, so sharing is turned off`;
+  const s = c as Record<string, unknown>;
+  const strings = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+  if (!strings(s.allowedRelays)) return `the allowedRelays setting of ${org}'s policy is not a list of relay addresses, so sharing is turned off`;
+  if (!strings(s.allowedBinds)) return `the allowedBinds setting of ${org}'s policy is not a list of addresses, so sharing is turned off`;
+  if (s.allowServe !== undefined && typeof s.allowServe !== "boolean") return `the allowServe setting of ${org}'s policy is not true or false, so sharing is turned off`;
+  return null;
+}
+
 /** P-COLLAB.22 (ADR-0847): may a share be hosted through `relay` under managed policy `mc`? A relay must pass
  *  the join path's allowedRelays check (same reason text). This device's own embedded relay is governed by
  *  allowServe + allowedBinds instead: loopback is allowed, any other bind only when allowedBinds lists it. */
-export function hostingRelayAuthz(relay: RelayTarget, mc: ManagedConfig | null): RelayAuthz {
+export function hostingRelayAuthz(relay: RelayTarget, mc: ManagedConfig | null, damaged: string | null = null): RelayAuthz {
+  if (damaged) return { ok: false, reason: "the organization's policy is present but cannot be read, so sharing is turned off" };
+  const shape = collabSettingProblem(mc);
+  if (shape) return { ok: false, reason: shape };
   if (relay.source !== "embedded") return authorizeRelayConnect(relay.wsBase, mc);
   let u: URL;
   try { u = new URL(relay.wsBase); } catch { return { ok: false, reason: "malformed relay endpoint" }; }

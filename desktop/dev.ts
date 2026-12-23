@@ -909,7 +909,7 @@ function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTar
 
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
-  authorizeRelay: (relay) => hostingRelayAuthz(servedNow(relay), managedConfig().config), // P-COLLAB.22 (ADR-0847)
+  authorizeRelay: (relay) => hostingRelayAuthz(servedNow(relay), managedConfig().config, managedPolicyDamaged()), // P-COLLAB.22 (ADR-0847)
   onRelayEnded: (reason, share) => {
     collabShareEnded = reason;
     pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
@@ -8325,7 +8325,7 @@ return Bun.serve({
         const b = await readBody<{ wsBase?: unknown }>(req);
         const wsBase = String(b.wsBase ?? "").trim();
         if (!wsBase) return json({ ok: false, error: "no relay endpoint" });
-        const authz = hostingAuthz(wsBase, servingRelayBase(), managedConfig().config);
+        const authz = hostingAuthz(wsBase, servingRelayBase(), managedConfig().config, managedPolicyDamaged());
         return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
       }
       // P-COLLAB.18 (ADR-0204): the RENDERER hosts a direct-P2P share itself (RTCPeerConnection is renderer-only)
