@@ -714,6 +714,9 @@ fn providers_local_window_select_posts_setting() {
         h.query_by_label_contains("glm-5.3-flash has a 524,288 token context window")
             .is_some()
     );
+    h.get_by_label("Automatic (sized to the model)")
+        .scroll_to_me();
+    h.run();
     h.get_by_label("Automatic (sized to the model)").click();
     h.run();
     h.get_by_label("8 KB (about 2,048 tokens)").click();
