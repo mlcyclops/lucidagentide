@@ -185,7 +185,7 @@ fn installed_cards_show_kind_chip_description_and_state() {
         "Stopped with an error",
         "Not running",
         "Version 1.0.2",
-        "Installing from a file needs the LUCID desktop app.",
+        "Install from file",
     ] {
         assert!(
             h.query_all_by_label(text).next().is_some(),
