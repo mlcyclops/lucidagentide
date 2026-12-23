@@ -328,7 +328,18 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-795: done, no test (`note_item`)
 - FLEET-796: done (`review_send_failure_keeps_notes_and_retries_with_the_same_stage`)
 - FLEET-797: done (`review_send_success_closes_toasts_and_forgets_the_notes`); left: revealing the lane card
-- FLEET-798: left: commit panel (`git_ai_panel.ts`) not ported
+- FLEET-798: done (`fleet_commit.rs`)
+
+### Review: commit panel (WORKSPACE-233..271, `port/ws08-commit-panel`)
+
+`review/commit.rs` ports `desktop/renderer/git_ai_panel.ts`; the engine (`desktop/git_ai.ts`) answers `POST /api/git-ai/{status,draft,commit}` and keeps the last hook failure per agent. Tests: `tests/fleet_commit.rs`.
+
+Differences from the TS:
+
+- Draft with AI and Commit are text buttons, without the sparkle and check icons (WORKSPACE-253, 263).
+- The message box has no spellcheck (WORKSPACE-252).
+- While the panel is open the dialog handles no key of its own. The TS still handles non-Escape keys whose target is inside the dialog.
+- A press on the dialog's backdrop closes the panel and the dialog, as in the TS.
 - FLEET-799: done (`review_opens_from_the_card_and_reads_the_lane`)
 - FLEET-800: done (`review_notes_of_gone_lanes_are_pruned_once_read`); left: `forgetLaneNotes` on lane remove
 - FLEET-863: done (prune skipped while `restoring`), no direct test

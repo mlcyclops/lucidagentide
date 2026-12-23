@@ -127,6 +127,8 @@ impl Engine for Eng {
             "/api/attachments/policy" => self.policy.lock().expect("policy").clone(),
             "/api/attachments" => stage_answer(call.body.as_deref().unwrap_or_default()),
             "/api/chat" => STREAM.to_owned(),
+            // The shell's bell: nothing open.
+            "/api/attention?names=app" => r#"{"ok":true,"data":{"items":[]}}"#.to_owned(),
             _ => r#"{"ok":true,"data":{}}"#.to_owned(),
         };
         if self.hold.lock().expect("hold").contains(path) {

@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use eframe::egui;
+use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
 use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
@@ -83,19 +84,18 @@ impl Wire {
             if r.is_ok() {
                 engine.mark_up();
             }
-            let outcome = r.err();
-            *lock(&phase) = outcome
+            *lock(&phase) = r
                 .as_ref()
-                .map_or(Phase::Ready, |o| Phase::Failed(why(o)));
+                .map_or_else(|o| Phase::Failed(why(o)), |_| Phase::Ready);
             // Nobody listens for the first health wait or a Retry.
-            let _ = tx.send(outcome.unwrap_or(RelaunchOutcome::Healthy));
+            let _ = tx.send(r.unwrap_or_else(|o| o));
         });
         rx
     }
 }
 
 /// A step of the engine's life that [`Wire::settle`] runs.
-type Step = fn(&Mutex<EngineRun>, &AtomicBool) -> Result<(), RelaunchOutcome>;
+type Step = fn(&Mutex<EngineRun>, &AtomicBool) -> Result<RelaunchOutcome, RelaunchOutcome>;
 
 /// The failure screen's words for an engine step that did not succeed.
 fn why(outcome: &RelaunchOutcome) -> String {
@@ -109,8 +109,13 @@ fn why(outcome: &RelaunchOutcome) -> String {
 }
 
 /// The first health wait, as a [`Step`].
-fn wait_ready(run: &Mutex<EngineRun>, ending: &AtomicBool) -> Result<(), RelaunchOutcome> {
-    EngineRun::wait_ready(run, ending).map_err(RelaunchOutcome::Failed)
+fn wait_ready(
+    run: &Mutex<EngineRun>,
+    ending: &AtomicBool,
+) -> Result<RelaunchOutcome, RelaunchOutcome> {
+    EngineRun::wait_ready(run, ending)
+        .map(|()| RelaunchOutcome::Healthy)
+        .map_err(RelaunchOutcome::Failed)
 }
 
 /// RELAUNCH: the command an app relaunch runs, set when the window is asked to close for it.
@@ -327,7 +332,10 @@ fn main() -> eframe::Result {
     };
     let shell = Shell::new(engine)
         .with_prefs(open_prefs(user_data))
-        .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&ctx_cell))));
+        .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&ctx_cell))))
+        .with_file_reveal(Box::new(|path| {
+            opener::show_in_folder(path, &opener::SystemOpener)
+        }));
     let relaunch = RelaunchCell::default();
     let mut app = App {
         shell,
@@ -401,5 +409,57 @@ mod tests {
         }
         assert!(marker.exists(), "the relaunch did not start");
         let _ = std::fs::remove_file(&marker);
+    }
+
+    /// SHELL-227: where Ask Lucid is docked is written to the preferences file and read back by
+    /// the next launch.
+    #[test]
+    fn ask_lucid_placement_survives_a_relaunch() {
+        use egui_kittest::kittest::Queryable as _;
+        use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
+        use lucid_ui::areas::AreaId;
+
+        const EVIDENCE: &str =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+
+        /// One launch of the app over the preferences in `dir`, showing Ask Lucid.
+        fn launch(dir: &std::path::Path, theme: &str, size: egui::Vec2) -> Harness<'static, Shell> {
+            let mut shell = Shell::new(Box::new(NoEngine)).with_prefs(open_prefs(Some(dir.into())));
+            shell.set_theme(theme);
+            shell.set_nav(shell.nav().open(AreaId::AskLucid));
+            let mut h = Harness::builder()
+                .with_size(size)
+                .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+            h.run_steps(4);
+            h
+        }
+
+        let mut results = SnapshotResults::new();
+        for theme in ["lucid-dark", "lucid-light"] {
+            for (width, size) in [("wide", START_SIZE), ("narrow", MIN_SIZE)] {
+                let size = egui::Vec2::from(size);
+                let dir = std::env::temp_dir().join(format!(
+                    "lucid-app-dock-{theme}-{width}-{}",
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&dir);
+                let mut first = launch(&dir, theme, size);
+                let right = first.get_by_label("Dock bottom").rect();
+                first.get_by_label("Dock bottom").click();
+                first.run_steps(4);
+                let bottom = first.get_by_label("Dock bottom").rect();
+                assert_ne!(right, bottom, "the dock moved");
+                drop(first);
+
+                let mut again = launch(&dir, theme, size);
+                assert_eq!(again.get_by_label("Dock bottom").rect(), bottom);
+                let name = format!("SHELL-227-relaunched-{theme}-{width}-after");
+                let report = lucid_ui_kit::audit::audit_harness(&again);
+                assert!(report.is_clean(), "{name}: {report:?}");
+                again.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
+                results.extend_harness(&mut again);
+                std::fs::remove_dir_all(dir).expect("cleanup");
+            }
+        }
     }
 }

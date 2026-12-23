@@ -2469,6 +2469,7 @@ dependencies = [
  "lucid-skills",
  "lucid-ui-kit",
  "lucid-webview",
+ "serde",
  "serde_json",
  "syntect",
  "tokio",

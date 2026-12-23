@@ -52,9 +52,11 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
+use super::jobs::recovery::machine::Trigger;
+use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
-    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
-    StreamItem,
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
+    StreamCall, StreamItem,
 };
 
 /// Status checks after a refused send, one a second.
@@ -125,6 +127,8 @@ pub struct ChatArea {
     approvals: Approvals,
     /// The turn-reconnect banner (`#turnReconnect`).
     banner: Option<String>,
+    /// A recovery run serves the live turn view: the banner is held (`active.deferred`).
+    recovering: bool,
     saw_snapshot: bool,
     rejoined: bool,
     /// The stream already said why it was lost.
@@ -178,6 +182,7 @@ impl Default for ChatArea {
             turns: HashMap::new(),
             approvals: Approvals::default(),
             banner: None,
+            recovering: false,
             saw_snapshot: false,
             rejoined: false,
             lost: false,
@@ -326,6 +331,8 @@ impl ChatArea {
         self.stopping = false;
         match r {
             Ok(()) => {
+                ctx.recovery_moved_on();
+                self.recovering = false;
                 // Anything after the confirmed cancel belongs to the stopped turn.
                 self.seq += 1;
                 self.stream = None;
@@ -372,7 +379,17 @@ impl ChatArea {
                         Ok(_) => {
                             self.banner = Some("Unable to reconnect: The original turn is no longer available; Stop to release this composer".to_owned());
                         }
-                        Err(e) => self.banner = Some(format!("Unable to reconnect: {e}")),
+                        Err(e) => {
+                            self.banner = Some(format!("Unable to reconnect: {e}"));
+                            // The engine did not answer: find out why.
+                            ctx.recovery_trigger(
+                                Trigger::ConnectionFailed,
+                                RunOpts {
+                                    waiting: false,
+                                    can_retry: true,
+                                },
+                            );
+                        }
                     }
                 }
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
@@ -445,6 +462,18 @@ impl ChatArea {
                 // The next snapshot arrives on the re-attach stream.
                 self.rejoined = true;
                 self.lost = state == "failed";
+                let trigger = if self.lost {
+                    Trigger::ConnectionFailed
+                } else {
+                    Trigger::Reconnecting
+                };
+                ctx.recovery_trigger(
+                    trigger,
+                    RunOpts {
+                        waiting: true,
+                        can_retry: true,
+                    },
+                );
             }
             // A stream error before any snapshot: the engine refused the send.
             ChatEvent::Error(_) if !self.saw_snapshot => {
@@ -591,6 +620,14 @@ impl ChatArea {
         self.refused = Some(self.last_prompt.clone());
         self.rechecks = 0;
         self.check_status(ctx);
+        // The user's next send is the retry.
+        ctx.recovery_trigger(
+            Trigger::SendAlreadyRunning,
+            RunOpts {
+                waiting: false,
+                can_retry: false,
+            },
+        );
     }
 
     fn check_status(&self, ctx: &AreaCtx<'_>) {
@@ -685,7 +722,42 @@ impl ChatArea {
         );
     }
 
+    /// A step of the shell's recovery run (`RecoveryHooks` in app.ts).
+    fn on_recovery(&mut self, e: &RecoveryEvent, ctx: &AreaCtx<'_>) {
+        match e {
+            RecoveryEvent::Reattach(run) => {
+                // A send refused while another turn runs has no view to reattach.
+                let live = self.transcript.is_running();
+                if live && self.lost {
+                    self.reconnect(ctx);
+                }
+                let outcome = if live {
+                    Outcome::Worked
+                } else {
+                    Outcome::Failed
+                };
+                ctx.recovery_remedy(*run, outcome);
+            }
+            // The Rust conversation cannot reload a session's thread yet: say so.
+            RecoveryEvent::Resync(run) => ctx.recovery_remedy(*run, Outcome::Failed),
+            RecoveryEvent::Retry => self.reconnect(ctx),
+            RecoveryEvent::EngineReplaced => {
+                if self.transcript.is_running() {
+                    self.seq += 1;
+                    self.stream = None;
+                    self.settle_files(false);
+                    self.finish_turn(ctx, ctx.time());
+                }
+                self.banner = None;
+            }
+            RecoveryEvent::Started { holds_banner } => self.recovering = *holds_banner,
+            RecoveryEvent::Ended => self.recovering = false,
+        }
+    }
+
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        ctx.recovery_moved_on();
+        self.recovering = false;
         // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
         let out = self.composer.take_outgoing();
@@ -776,7 +848,10 @@ impl Area for ChatArea {
         AreaId::Chat
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if let ShellEvent::Recovery(e) = event {
+            self.on_recovery(e, ctx);
+        }
         if matches!(event, ShellEvent::WorkspaceOpened(_)) {
             self.reset();
         }
@@ -796,7 +871,8 @@ impl Area for ChatArea {
         let mut reconnect = false;
         let download;
         {
-            let (turns, approvals, banner) = (&mut self.turns, &self.approvals, &self.banner);
+            let (turns, approvals) = (&mut self.turns, &self.approvals);
+            let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
             download = self
                 .transcript
@@ -872,6 +948,11 @@ impl Area for ChatArea {
         if let Some(d) = download {
             self.download(&d, ctx);
         }
+    }
+
+    /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.drain(ctx, ctx.time());
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

@@ -16,8 +16,8 @@ mod support;
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::chat::transcript::EMPTY_TITLE;
 use lucid_ui::areas::settings::SettingsArea;
 use lucid_ui::areas::{Method, ShellEvent};
@@ -704,6 +704,316 @@ fn profile_says_when_the_engine_refuses_the_save() {
             "Not saved".to_owned(),
             "Use your corporate email (@acme.com).".to_owned()
         )]
+    );
+}
+
+// ---------------------------------------------------------------- Placeholders and passphrase forms
+
+fn hint(h: &Harness<'_, St>, name: &str) -> String {
+    field(h, name)
+        .accesskit_node()
+        .placeholder()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// `app.ts:13788`, `:13793`, `:13798`.
+#[test]
+fn workspace_fields_show_their_placeholders() {
+    let h = open("workspace", engine());
+    assert_eq!(hint(&h, "Folder path"), "e.g. ~/projects/my-app");
+    assert_eq!(
+        hint(&h, "Clone a git repo"),
+        "e.g. https://github.com/… or gitlab.com/…"
+    );
+    assert_eq!(hint(&h, "Git access token"), "For private repo clones");
+}
+
+/// Opens a collapsed header (not a button to accessibility).
+fn expand(h: &mut Harness<'_, St>, title: &str) {
+    h.get_by_label(title).scroll_to_me();
+    h.run();
+    h.get_by_label(title).click();
+    h.run();
+}
+
+/// Enabled, no store yet.
+fn unconfigured() -> FakeEngine {
+    let st = fx("personal_off.json").replace(r#""enabled":false"#, r#""enabled":true"#);
+    assert!(
+        st.contains(r#""enabled":true"#),
+        "personal_off.json changed shape"
+    );
+    engine()
+        .get("/api/personal", &st)
+        .post("/api/personal/setup", &fx("ok.json"))
+}
+
+/// `app.ts:7983-7986`, `:20828-20836`, `enter_submit.ts:24-27`.
+#[test]
+fn personal_create_store_hints_the_minimum_and_submits_by_button_or_enter() {
+    for enter in [false, true] {
+        let mut h = open("personal", unconfigured());
+        h.get_by_label_contains("cannot be recovered if lost");
+        assert_eq!(hint(&h, "New passphrase"), "New passphrase (min 8 chars)");
+        typ(&mut h, "New passphrase", "first-pass-1");
+        assert!(
+            !tree(&h).contains("first-pass-1"),
+            "the passphrase is echoed"
+        );
+        if enter {
+            h.key_press(egui::Key::Enter);
+            h.run();
+        } else {
+            click(&mut h, "Create");
+        }
+        assert_eq!(
+            body(&h, "/api/personal/setup")["passphrase"],
+            "first-pass-1"
+        );
+        assert_eq!(toasts(&h)[0].0, "Store created");
+    }
+}
+
+/// `app.ts:7989`, `:8018-8021`.
+#[test]
+fn personal_unlock_and_change_fields_show_their_hints() {
+    let locked = open(
+        "personal",
+        engine().get("/api/personal", &fx("personal_locked.json")),
+    );
+    assert_eq!(hint(&locked, "Passphrase"), "Passphrase");
+
+    let mut h = open("personal", engine());
+    expand(&mut h, "Change passphrase");
+    assert_eq!(hint(&h, "Current passphrase"), "Current passphrase");
+    assert_eq!(hint(&h, "New passphrase"), "New passphrase (min 8 chars)");
+    assert_eq!(hint(&h, "Confirm new passphrase"), "Confirm new passphrase");
+
+    let mut h = open(
+        "personal",
+        engine().get("/api/personal", &fx("personal_cui.json")),
+    );
+    expand(&mut h, "Change CUI passphrase");
+    assert_eq!(hint(&h, "Current CUI passphrase"), "Current CUI passphrase");
+    assert_eq!(
+        hint(&h, "New CUI passphrase"),
+        "New CUI passphrase (min 8 chars)"
+    );
+    assert_eq!(
+        hint(&h, "Confirm new CUI passphrase"),
+        "Confirm new CUI passphrase"
+    );
+}
+
+/// `app.ts:20844-20856`: only a change that worked rebuilds the form.
+#[test]
+fn personal_passphrase_change_keeps_the_entries_until_it_works() {
+    for (reply, kept) in [("bad_pass.json", true), ("ok.json", false)] {
+        let e = engine().post("/api/personal/passphrase", &fx(reply));
+        let mut h = open("personal", e);
+        expand(&mut h, "Change passphrase");
+        typ(&mut h, "Current passphrase", "old-pass-1");
+        typ(&mut h, "New passphrase", "new-pass-1");
+        typ(&mut h, "Confirm new passphrase", "new-pass-1");
+        click(&mut h, "Change");
+        assert_eq!(body(&h, "/api/personal/passphrase")["next"], "new-pass-1");
+        for name in [
+            "Current passphrase",
+            "New passphrase",
+            "Confirm new passphrase",
+        ] {
+            let typed = field(&h, name).value().unwrap_or_default();
+            assert_eq!(!typed.is_empty(), kept, "{reply}: {name}");
+        }
+    }
+}
+
+/// `secCui` (`app.ts:8049-8071`): create, unlock and lock of the isolated store.
+#[test]
+fn personal_cui_store_creates_unlocks_and_locks() {
+    let on_cui = fx("personal_cui.json");
+    let locked = on_cui.replace(r#""cuiUnlocked":true"#, r#""cuiUnlocked":false"#);
+    let none = locked.replace(r#""cuiConfigured":true"#, r#""cuiConfigured":false"#);
+    assert!(none.contains(r#""cuiConfigured":false,"cuiUnlocked":false"#));
+    for (status, field_name, placeholder, button, path, pass, toast) in [
+        (
+            &none,
+            "New CUI passphrase",
+            "New CUI passphrase (min 8)",
+            "Create CUI store",
+            "/api/personal/cui/setup",
+            "cui-new-pass",
+            "CUI store created",
+        ),
+        (
+            &locked,
+            "CUI passphrase",
+            "CUI passphrase",
+            "Unlock CUI",
+            "/api/personal/cui/unlock",
+            "cui-old-pass",
+            "CUI unlocked",
+        ),
+    ] {
+        let e = engine()
+            .get("/api/personal", status)
+            .post(path, &fx("ok.json"));
+        let mut h = open("personal", e);
+        assert_eq!(hint(&h, field_name), placeholder);
+        typ(&mut h, field_name, pass);
+        click(&mut h, button);
+        assert_eq!(body(&h, path)["passphrase"], pass);
+        assert_eq!(toasts(&h)[0].0, toast);
+    }
+
+    let e = engine()
+        .get("/api/personal", &on_cui)
+        .post("/api/personal/cui/lock", &fx("ok.json"));
+    let mut h = open("personal", e);
+    click(&mut h, "Lock CUI");
+    assert_eq!(h.state().engine.calls_to("/api/personal/cui/lock").len(), 1);
+    assert_eq!(toasts(&h)[0].0, "CUI locked");
+}
+
+/// One still per theme and width of a card holding empty form fields. `open_header` expands a
+/// collapsed form; `bottom` is the lowest field of a tall card, scrolled into view after the card
+/// is audited (scrolled-off controls keep accessibility boxes the audit would count).
+fn form_stills(
+    shot: &str,
+    sec: &str,
+    title: &str,
+    engine: &dyn Fn() -> FakeEngine,
+    open_header: Option<&str>,
+    bottom: Option<&str>,
+) {
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    let mut results = SnapshotResults::new();
+    for (theme, p) in [("lucid-dark", lucid_dark()), ("lucid-light", lucid_light())] {
+        for (tag, size) in [("wide", WIDE), ("narrow", NARROW)] {
+            let mut h = harness(p, size, engine(), |a| {
+                if tag == "narrow" {
+                    panel(a);
+                }
+                a.open_to(sec);
+            });
+            for _ in 0..4 {
+                h.run();
+            }
+            if let Some(header) = open_header {
+                // Not a pointer click: that needs the header on screen, and leaves a cursor.
+                h.get_by_label(header).click_accesskit();
+                for _ in 0..4 {
+                    h.run();
+                }
+            }
+            let name = format!("{shot}-after-{theme}-{tag}");
+            support::audit_card(&h, title, &name);
+            if let Some(field_name) = bottom {
+                field(&h, field_name).scroll_to_me();
+                for _ in 0..4 {
+                    h.run();
+                }
+            }
+            h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+            results.extend_harness(&mut h);
+        }
+    }
+}
+
+#[test]
+fn ev_workspace_placeholders() {
+    form_stills(
+        "WORKSPACE-372",
+        "workspace",
+        "Workspace",
+        &engine,
+        None,
+        None,
+    );
+}
+
+#[test]
+fn ev_personal_create() {
+    form_stills(
+        "KNOWLEDGE-132",
+        "personal",
+        "Personalization",
+        &unconfigured,
+        None,
+        None,
+    );
+}
+
+#[test]
+fn ev_personal_unlock() {
+    let locked = || engine().get("/api/personal", &fx("personal_locked.json"));
+    form_stills(
+        "KNOWLEDGE-132-unlock",
+        "personal",
+        "Personalization",
+        &locked,
+        None,
+        None,
+    );
+}
+
+#[test]
+fn ev_personal_change() {
+    form_stills(
+        "KNOWLEDGE-147",
+        "personal",
+        "Personalization",
+        &engine,
+        Some("Change passphrase"),
+        Some("Confirm new passphrase"),
+    );
+}
+
+#[test]
+fn ev_cui_create() {
+    let none = || {
+        let st = fx("personal_cui.json")
+            .replace(r#""cuiUnlocked":true"#, r#""cuiUnlocked":false"#)
+            .replace(r#""cuiConfigured":true"#, r#""cuiConfigured":false"#);
+        engine().get("/api/personal", &st)
+    };
+    form_stills(
+        "KNOWLEDGE-151",
+        "personal",
+        "Personalization",
+        &none,
+        None,
+        Some("New CUI passphrase"),
+    );
+}
+
+#[test]
+fn ev_cui_unlock() {
+    let locked = || {
+        let st = fx("personal_cui.json").replace(r#""cuiUnlocked":true"#, r#""cuiUnlocked":false"#);
+        engine().get("/api/personal", &st)
+    };
+    form_stills(
+        "KNOWLEDGE-152",
+        "personal",
+        "Personalization",
+        &locked,
+        None,
+        Some("CUI passphrase"),
+    );
+}
+
+#[test]
+fn ev_cui_change() {
+    let unlocked = || engine().get("/api/personal", &fx("personal_cui.json"));
+    form_stills(
+        "KNOWLEDGE-152-change",
+        "personal",
+        "Personalization",
+        &unlocked,
+        Some("Change CUI passphrase"),
+        Some("Confirm new CUI passphrase"),
     );
 }
 

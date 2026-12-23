@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::{ApiError, Client};
 
 /// `encodeURIComponent`: percent-encode every byte of the UTF-8 form except `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
-pub(crate) fn encode_uri_component(s: &str) -> String {
+pub fn encode_uri_component(s: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
