@@ -70,12 +70,12 @@ fn plain(r: &ProcRow) -> Value {
     Value::Object(o)
 }
 
-/// What the TS puts in `targets`. Ours differ in one way: the orphans of a gone engine are unproven.
+/// What the TS puts in `targets`. Ours differ in one way: the orphans of a dead engine are unproven.
 fn ts_targets(plan: &LeftoverPlan) -> &[LeftoverTarget] {
-    let (picked, empty) = if plan.engine_verdict == EngineVerdict::Gone {
-        (&plan.unproven, &plan.targets)
-    } else {
+    let (picked, empty) = if plan.engine_verdict == EngineVerdict::AliveOurs {
         (&plan.targets, &plan.unproven)
+    } else {
+        (&plan.unproven, &plan.targets)
     };
     assert_eq!(empty.as_slice(), [], "only one list is ever filled");
     picked

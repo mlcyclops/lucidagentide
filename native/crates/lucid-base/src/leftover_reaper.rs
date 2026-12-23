@@ -9,10 +9,10 @@
 //!    start.
 //! 2. The engine's descendants are ours, walked by parent pid with a creation-order check on every
 //!    edge: Windows never clears a parent pid, so a recycled one can only "look like" a child.
-//! 3. When a stranger holds the dead engine's pid, processes still naming that pid that were created
-//!    after the engine's recorded start and before the stranger are its orphans, plus their
-//!    descendants. When nobody holds the pid, such processes are only `unproven`: Windows keeps the
-//!    parent pid of a program that has exited, so the pid may have been somebody else's since.
+//! 3. When the engine is gone, processes still naming its pid that were created after its recorded
+//!    start (and before any process now holding that pid) may be its orphans, as may what they
+//!    started. They are only `unproven`: Windows keeps the parent pid of a program that has exited, so
+//!    the pid may have been somebody else's in between.
 //! 4. Never the current process or its descendants, never pids 0-4, never anything picked by name.
 //!
 //! Every selected pid is named explicitly. win32 runs one `taskkill /F` without `/T`, which would
@@ -120,8 +120,8 @@ pub struct LeftoverPlan {
     pub engine_verdict: EngineVerdict,
     /// Proven ours, so safe to stop: roots first, then descendants in walk order.
     pub targets: Vec<LeftoverTarget>,
-    /// May be ours, in the same order: orphans of an engine whose pid nobody holds any more, and what
-    /// they started. Never stop one without asking the user.
+    /// May be ours, in the same order: orphans of an engine that is no longer alive, and what they
+    /// started. Never stop one without asking the user.
     pub unproven: Vec<LeftoverTarget>,
 }
 
@@ -294,8 +294,8 @@ pub fn plan_leftovers(
             Some("engine"),
         );
     } else if let Some(ceiling) = holder.map_or(Some(f64::INFINITY), |h| h.started_at) {
-        // Orphans of the dead engine: still naming its pid as parent, created after it started, and
-        // (when a stranger now holds that pid) before the stranger, whose children the later ones are.
+        // Possible orphans of the dead engine: still naming its pid as parent, created after it started,
+        // and (when a stranger now holds that pid) before the stranger, whose children the later ones are.
         for r in rows {
             let orphan = is_prev(r.ppid)
                 && !is_prev(r.pid)
@@ -310,10 +310,10 @@ pub fn plan_leftovers(
             }
         }
     }
-    let (targets, unproven) = if engine_verdict == EngineVerdict::Gone {
-        (Vec::new(), picker.targets)
-    } else {
+    let (targets, unproven) = if ours.is_some() {
         (picker.targets, Vec::new())
+    } else {
+        (Vec::new(), picker.targets)
     };
     LeftoverPlan {
         engine_verdict,

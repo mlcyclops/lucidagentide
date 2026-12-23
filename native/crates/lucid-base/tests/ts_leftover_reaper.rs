@@ -220,7 +220,9 @@ fn ts_leftover_reaper_when_a_stranger_now_holds_the_engine_pid_only_orphans_crea
         win(180, 100, "chrome.exe", "C:\\chrome.exe", 21_000.0),
     ];
     let p = plan(&rows, Some(&prev()));
-    assert_eq!((pids(&p), unproven(&p)), (vec![101], Vec::new()));
+    // Rust returns them as unproven (see PORTING.md).
+    assert_eq!(p.targets, []);
+    assert_eq!(unproven(&p), [101]);
 }
 
 #[test]
@@ -382,7 +384,7 @@ fn unproven(plan: &LeftoverPlan) -> Vec<u32> {
 }
 
 /// Windows keeps the parent pid of a program that has exited, so naming the engine's old pid and being
-/// younger than the record proves nothing once nobody holds that pid.
+/// younger than the record proves nothing once the engine is gone.
 #[test]
 fn char_leftover_reaper_orphans_of_a_gone_engine_are_never_selected_for_stopping() {
     let explorer = "C:\\Windows\\explorer.exe";
@@ -401,6 +403,18 @@ fn char_leftover_reaper_orphans_of_a_gone_engine_are_never_selected_for_stopping
     assert_eq!(p.engine_verdict, EngineVerdict::Gone);
     assert_eq!(p.targets, []);
     assert_eq!(unproven(&p), [2100, 2200]);
+}
+
+#[test]
+fn char_leftover_reaper_a_stranger_on_the_engine_pid_proves_no_older_orphan() {
+    let rows = [
+        win(2100, 100, "explorer.exe", "C:\\explorer.exe", 80_000_000.0),
+        win(100, 900, "notepad.exe", "C:\\notepad.exe", 90_000_000.0),
+    ];
+    let p = plan(&rows, Some(&prev()));
+    assert_eq!(p.engine_verdict, EngineVerdict::PidReused);
+    assert_eq!(p.targets, []);
+    assert_eq!(unproven(&p), [2100]);
 }
 
 #[test]
