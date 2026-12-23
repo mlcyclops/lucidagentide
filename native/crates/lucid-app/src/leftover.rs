@@ -254,25 +254,25 @@ mod tests {
     #[test]
     fn a_lock_that_is_held_gets_no_button() {
         let me = std::process::id();
-        let cases: [(&str, Box<dyn Fn(&str) -> String>, String); 3] = [
+        let cases = [
             (
                 "running",
-                Box::new(move |host| format!("{host}-{me}")),
+                format!("HOST-{me}"),
                 format!("process {me} on this computer holds its lock"),
             ),
             (
                 "other",
-                Box::new(|_| "the-other-box-42".to_owned()),
+                "the-other-box-42".to_owned(),
                 "The computer the-other-box holds the lock (process 42 there)".to_owned(),
             ),
             (
                 "unknown",
-                Box::new(|_| "nonsense".to_owned()),
+                "nonsense".to_owned(),
                 "cannot tell whether".to_owned(),
             ),
         ];
         for (name, target, words) in cases {
-            let d = left_over(name, target);
+            let d = left_over(name, |host| target.replace("HOST", host));
             let (mut h, may_start) = open(&d, MIN_SIZE);
             assert!(text(&h, &words), "{name}");
             assert!(text(&h, &d.join("SingletonLock").display().to_string()));

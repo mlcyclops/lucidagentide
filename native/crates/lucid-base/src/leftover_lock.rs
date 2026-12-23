@@ -116,10 +116,13 @@ pub fn find(folder: &Path) -> Option<Leftover> {
         return None;
     }
     let lock = folder.join(LOCK);
-    let (holder, first) = match Seen::of(lock) {
+    let (holder, first) = match Seen::of(lock.clone()) {
         Ok(seen) => (judge(folder, &seen), Some(seen)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-        Err(e) => (unknown(None, format!("it cannot be read: {e}")), None),
+        Err(e) => {
+            let why = format!("{} cannot be read: {e}", lock.display());
+            (unknown(None, why), None)
+        }
     };
     let mut files: Vec<Seen> = first.into_iter().collect();
     files.extend(
@@ -139,6 +142,7 @@ fn unknown(pid: Option<i32>, why: String) -> Holder {
 }
 
 /// The host and process of a lock that leads to `<host>-<pid>`.
+#[cfg(unix)]
 fn named(target: &Path) -> Option<(&str, i32)> {
     let (host, pid) = target.to_str()?.rsplit_once('-')?;
     let pid: i32 = pid.parse().ok()?;
@@ -203,7 +207,8 @@ fn started(pid: i32) -> Option<SystemTime> {
         .parse()
         .ok()?;
     let per_second = rustix::param::clock_ticks_per_second();
-    let since_boot = std::time::Duration::from_secs(ticks.checked_div(per_second)?);
+    let since_boot =
+        std::time::Duration::from_millis(ticks.checked_mul(1000)?.checked_div(per_second)?);
     SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(booted) + since_boot)
 }
 
@@ -235,10 +240,7 @@ fn probe(link: &Path) -> io::Result<bool> {
         |_| link.to_path_buf(),
         |to| link.parent().map_or_else(|| to.clone(), |p| p.join(&to)),
     );
-    let address = match SocketAddrUnix::new(&path) {
-        Ok(a) => a,
-        Err(e) => return Err(e.into()),
-    };
+    let address = SocketAddrUnix::new(&path)?;
     let s = socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
     rustix::io::ioctl_fionbio(&s, true)?;
     match connect(&s, &address) {
@@ -301,18 +303,29 @@ fn take_away(seen: &Seen) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
     }
-    let ours = Seen::of(aside.clone()).is_ok_and(|now| {
-        (now.file, now.modified, &now.target) == (seen.file, seen.modified, &seen.target)
-    });
+    let now = Seen::of(aside.clone())?;
+    let ours = (now.file, now.modified, &now.target) == (seen.file, seen.modified, &seen.target);
     if !ours {
-        // A link, not a move: it never replaces what somebody has made under the name since.
-        match std::fs::hard_link(&aside, &seen.path) {
+        // Making a name never replaces what somebody has made under it since.
+        match put_back(&aside, &now, &seen.path) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
         }
     }
     std::fs::remove_file(&aside)?;
     Ok(ours)
+}
+
+/// Gives `name` back to what was moved `aside`. A link is made again from its text, which every file system with links
+/// can do; hard links to links are not to be had everywhere.
+fn put_back(aside: &Path, was: &Seen, name: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(to) = &was.target {
+        return std::os::unix::fs::symlink(to, name);
+    }
+    #[cfg(not(unix))]
+    let _ = was;
+    std::fs::hard_link(aside, name)
 }
 
 #[cfg(all(test, unix))]
