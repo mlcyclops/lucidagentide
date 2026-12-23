@@ -41,5 +41,7 @@ pub mod update_progress;
 pub mod update_schedule;
 /// Workspace setup port.
 pub mod workspace_setup;
+/// The files that tie a git worktree to its repository.
+mod worktree_links;
 /// File-scoped write waits (port of `desktop/write_claims.ts`).
 pub mod write_claims;

@@ -61,12 +61,6 @@ fn git(cwd: &str, args: &[&str]) -> String {
     assert!(out.status.success(), "git {args:?}: {out:?}");
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
-fn git_path() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "git.exe" } else { "git" };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|d| d.join(name))
-        .find(|p| p.is_absolute() && p.is_file())
-}
 /// A system error with a code, as the engine gets them (`EACCES`, Windows `EPERM`).
 fn denied() -> io::Error {
     io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 })
@@ -131,8 +125,7 @@ enum Fault {
     BusyUnknown,
     FolderUnknown,
     SettingsUnreadable,
-    SettingsWrite,
-    JobsWrite,
+    StateWrite,
     JournalWrite,
     NoPlaces,
 }
@@ -186,9 +179,6 @@ impl FolderHost for Fake {
             self.places.clone().or_else(Places::host)
         }
     }
-    fn git(&self) -> Option<PathBuf> {
-        git_path()
-    }
     fn lanes(&self) -> io::Result<Vec<FolderLane>> {
         self.lanes.as_ref().map_or_else(|| Ok(Vec::new()), |f| f())
     }
@@ -228,21 +218,16 @@ impl FolderHost for Fake {
         }
         Ok(self.seen().settings.clone())
     }
-    fn save_settings(&self, next: &FolderState) -> io::Result<()> {
-        if self.has(Fault::SettingsWrite) {
+    fn update_state(
+        &self,
+        change: &mut dyn FnMut(&mut FolderState, &mut Vec<Job>),
+    ) -> io::Result<()> {
+        if self.has(Fault::SettingsUnreadable) || self.has(Fault::StateWrite) {
             return Err(denied());
         }
-        self.seen().settings = next.clone();
-        Ok(())
-    }
-    fn load_jobs(&self) -> io::Result<Vec<Job>> {
-        Ok(self.seen().jobs.clone())
-    }
-    fn save_jobs(&self, jobs: &[Job]) -> io::Result<()> {
-        if self.has(Fault::JobsWrite) {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        self.seen().jobs = jobs.to_vec();
+        let mut seen = self.seen();
+        let Seen { settings, jobs, .. } = &mut *seen;
+        change(settings, jobs);
         Ok(())
     }
     fn rekey_sessions(&self, map: &dyn Fn(&str) -> Option<String>) -> io::Result<usize> {
@@ -284,8 +269,14 @@ impl FolderHost for Fake {
     }
 }
 
+/// The new folder is on another volume; what LUCID renames beside a folder is not.
 fn across_volumes() -> Rename {
-    Box::new(|_, _| Err(io::Error::from(io::ErrorKind::CrossesDevices)))
+    Box::new(|from, to| {
+        if [from, to].iter().any(|p| s(p).contains(".lucid-")) {
+            return fs::rename(from, to);
+        }
+        Err(io::Error::from(io::ErrorKind::CrossesDevices))
+    })
 }
 
 fn req(from: &str, to: &str, mode: FolderMode) -> FolderChangeRequest {
@@ -652,7 +643,10 @@ fn ts_agent_folder_copy_everything_lands_the_copys_agent_files_name_the_copy_the
     assert!(!exists(&stage_for(&to)));
     let seen = host.seen();
     assert_eq!(seen.journal, None);
-    assert_eq!(seen.phases, ["copying", "commit", "committed", "clear"]);
+    assert_eq!(
+        seen.phases,
+        ["copying", "landing", "commit", "committed", "clear"]
+    );
     assert_eq!(seen.audits.len(), 1);
     assert!(seen.audits[0].0);
 }
@@ -782,7 +776,7 @@ fn ts_agent_folder_a_state_write_that_fails_undoes_the_move() {
     let from = seed_agent(&r);
     let to = join(&r, "new/app");
     let host = Fake {
-        faults: vec![Fault::SettingsWrite],
+        faults: vec![Fault::StateWrite],
         ..Fake::default()
     };
     host.seen().settings = recents(&from, &join(&r, "elsewhere"));
@@ -806,7 +800,7 @@ fn ts_agent_folder_a_jobs_write_that_fails_after_a_copy_puts_settings_back_and_r
     let to = join(&r, "new/app");
     let host = Fake {
         rename: Some(across_volumes()),
-        faults: vec![Fault::JobsWrite],
+        faults: vec![Fault::StateWrite],
         ..Fake::default()
     }
     .jobs(vec![job("a", &from, "A", None)]);
@@ -965,7 +959,7 @@ fn ts_agent_folder_one_change_at_a_time_per_folder() {
     );
     assert_eq!(
         second.unwrap_err().to_string(),
-        "Another folder change is running on this folder. Wait for it to finish."
+        "Another folder change is running. Wait for it to finish."
     );
     release.send(()).unwrap();
     first.join().unwrap().unwrap();
@@ -1176,6 +1170,7 @@ fn journal(from: &str, to: &str, mode: FolderMode, phase: JournalPhase) -> Folde
         phase,
         how: None,
         stage: None,
+        id: None,
         at: 0,
     }
 }
@@ -1190,6 +1185,8 @@ fn ts_agent_folder_a_copy_in_progress_only_the_stage_named_for_the_new_folder_is
     put(&stage, "AGENTS.md", "half");
     let mut j = journal(&from, &to, FolderMode::Copy, JournalPhase::Copying);
     j.stage = Some(stage.clone());
+    j.id = Some("0123456789abcdef".to_owned());
+    put(&stage, ".lucid-folder-change", "0123456789abcdef");
     let host = Fake::default().journal(j.clone());
     let done = recover_folder_change(&host).unwrap().done;
     assert!(done.contains("copy was removed"), "{done}");
@@ -1259,6 +1256,7 @@ fn ts_agent_folder_the_journal_round_trips_through_its_file_and_a_malformed_one_
         JournalPhase::Commit,
     );
     j.how = Some(How::Copy);
+    j.id = Some("0123456789abcdef".to_owned());
     j.at = 5;
     write_folder_journal(Some(&j), &file).unwrap();
     assert_eq!(read_folder_journal(&file).unwrap(), Some(j));
