@@ -172,7 +172,10 @@ fn an_empty_folder_asks_what_it_is_for_first() {
     assert!(top(&h, "Build a new application") < top(&h, "Analyze documents"));
     click(&mut h, "Research or data analysis");
     assert!(has(&h, "Set up the .agents framework?"));
-    assert!(fake.sent("/api/workspace/agents-init").is_empty());
+    assert_eq!(
+        fake.sent("/api/workspace/agents-init"),
+        Vec::<String>::new()
+    );
     click(&mut h, SET_UP);
     assert_eq!(
         fake.sent("/api/workspace/agents-init"),
