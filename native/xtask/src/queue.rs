@@ -273,7 +273,9 @@ mod tests {
     fn only_cargo_test_programs_wait() {
         let program = |p: &str| is_test_program(OsStr::new(p));
         assert!(program("/w/target/debug/deps/shell-7a73f132539884a1"));
-        assert!(program("/w/target/debug/build/x/1f/out/lucid-ui-7a73f132539884a1.exe"));
+        assert!(program(
+            "/w/target/debug/build/x/1f/out/lucid-ui-7a73f132539884a1.exe"
+        ));
         assert!(!program("/tmp/rustdoctestAbC/rust_out"));
         assert!(!program("/w/target/debug/lucid-app"));
     }
