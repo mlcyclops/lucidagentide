@@ -2348,6 +2348,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "lucid-api",
+ "lucid-base",
  "lucid-shell",
  "lucid-ui",
  "lucid-ui-kit",
@@ -2375,6 +2376,7 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "url",
 ]

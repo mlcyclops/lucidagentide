@@ -531,19 +531,22 @@ impl LaneRuntime {
         let mut icacls =
             std::process::Command::new(lucid_base::exe_path::system32_exe("icacls.exe", &env));
         icacls.args([dir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)"]);
-        let failure =
-            match crate::child::run_bounded(icacls, Duration::from_secs(300), MAX_SMALL_FILE) {
-                Ok(out) if out.code == Some(0) => return,
-                Ok(out) => {
-                    let said: String = String::from_utf8_lossy(&out.stdout)
-                        .trim()
-                        .chars()
-                        .take(200)
-                        .collect();
-                    format!("icacls exit {:?}: {said}", out.code)
-                }
-                Err(e) => e.to_string(),
-            };
+        let failure = match lucid_base::child::run_bounded(
+            icacls,
+            Duration::from_secs(300),
+            MAX_SMALL_FILE,
+        ) {
+            Ok(out) if out.code == Some(0) => return,
+            Ok(out) => {
+                let said: String = String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .chars()
+                    .take(200)
+                    .collect();
+                format!("icacls exit {:?}: {said}", out.code)
+            }
+            Err(e) => e.to_string(),
+        };
         self.log(&format!(
             "[fleet] lane runtime copy: the container read grant failed: {failure}"
         ));

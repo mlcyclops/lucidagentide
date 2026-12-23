@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 
 /// What a finished child left.
 #[derive(Debug)]
-pub(crate) struct Captured {
+#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
+pub struct Captured {
     /// Exit code; `None` when a signal ended it.
-    pub(crate) code: Option<i32>,
+    pub code: Option<i32>,
     /// At most `max` bytes of stdout.
-    pub(crate) stdout: Vec<u8>,
+    pub stdout: Vec<u8>,
 }
 
 /// Runs `command` with no stdin and stderr discarded.
@@ -23,11 +24,7 @@ pub(crate) struct Captured {
 ///
 /// The spawn or read failure, `TimedOut` past `timeout`, `FileTooLarge` past `max` bytes of stdout.
 /// The child (on unix its whole process group) is killed in the last two cases.
-pub(crate) fn run_bounded(
-    mut command: Command,
-    timeout: Duration,
-    max: u64,
-) -> io::Result<Captured> {
+pub fn run_bounded(mut command: Command, timeout: Duration, max: u64) -> io::Result<Captured> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

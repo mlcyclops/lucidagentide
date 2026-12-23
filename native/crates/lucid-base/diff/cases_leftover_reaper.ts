@@ -1,15 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Differential cases for desktop/leftover_reaper.ts:
-//   bun native/crates/lucid-workspace/diff/cases_leftover_reaper.ts
+// Differential cases for desktop/leftover_reaper.ts, one record per line in their own fixture:
+//   bun native/crates/lucid-base/diff/cases_leftover_reaper.ts
 // TZ is forced to UTC0, the zone the Rust port asks ps for.
 
-import { desktop, emit, rec } from "./lib.ts";
+import * as lr from "../../../../desktop/leftover_reaper.ts";
 
+// Both are read when a case runs, not at import.
 process.env.TZ = "UTC";
 delete process.env.SystemRoot;
-const lr = await import(desktop("leftover_reaper"));
+
+// A lone surrogate becomes U+FFFD, as in the Rust port: serde_json cannot read one.
+const json = (x: unknown) => JSON.parse(JSON.stringify(x === undefined ? null : x, (_, v) => (typeof v === "string" ? v.toWellFormed() : v)));
+const rec = (i: unknown, o: unknown) => ({ in: json(i), out: json(o) });
 
 type Row = { pid: number; ppid: number; name: string; exe: string | null; command: string | null; startedAt: number | null };
 const row = (pid: number, ppid: number, name: string, exe: string | null, command: string | null, startedAt: number | null): Row => ({ pid, ppid, name, exe, command, startedAt });
@@ -49,7 +53,7 @@ const names = ["lucid-engine.exe", "LUCID-ENGINE", "omp", "OMP.EXE", "bun", "bun
 const probeRow = row(5, 1, "bun.exe", "C:\\b\\bun.exe", "bun omp", T0);
 const probes = ["win32", "linux"].flatMap((platform) => [null, probeRow, { ...probeRow, exe: null, startedAt: null }, { ...probeRow, exe: "" }].map((r) => ({ platform, row: r })));
 
-emit("leftover_reaper", {
+const sections: Record<string, unknown[]> = {
   plan_leftovers: plans,
   parse_win: win.map((s) => rec(s, lr.parseProcessList("win32", s))),
   parse_ps: ps.map((s) => rec(s, lr.parseProcessList("linux", s))),
@@ -57,4 +61,6 @@ emit("leftover_reaper", {
   record: probes.map((p) => rec(p, lr.engineRecordFromProbe(p.platform, 5, p.row, "spawned cmd", 123.5))),
   list_spec: ["win32", "linux", "darwin"].flatMap((platform) => [undefined, 1, 4242].map((pid) => rec({ platform, pid: pid ?? null }, (({ cmd, args }) => ({ cmd, args }))(lr.processListSpec(platform, pid))))),
   taskkill_args: [[], [1], [100, 101, 4294967295]].map((p) => rec(p, lr.taskkillArgs(p))),
-});
+};
+const body = Object.entries(sections).map(([k, records]) => `${JSON.stringify(k)}: [\n${records.map((r) => JSON.stringify(r)).join(",\n")}\n]`);
+await Bun.write(new URL("../tests/fixtures/diff_leftover_reaper.json", import.meta.url).pathname, `{\n${body.join(",\n")}\n}\n`);

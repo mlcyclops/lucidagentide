@@ -9,11 +9,6 @@
 //! Not here (callers own them): engine.log banner and incident records, the run ledger file, dialogs,
 //! the vault shutdown request, credential env preparation.
 
-#![expect(
-    clippy::float_cmp,
-    reason = "pids and ports are JS numbers compared exactly, as the TypeScript `===` does"
-)]
-
 use std::fmt::Write as _;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -23,15 +18,16 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lucid_base::leftover_reaper::{
+    LeftoverTarget, ProcRow, ProcessOps, Signal, StopFate, engine_record_from_probe,
+    plan_leftovers, role_of, stop_processes, strict_descendants,
+};
+use lucid_base::run_ledger::EngineRecord;
+
 use super::hide_window;
-use super::js;
 use super::launch::SpawnPlan;
 use super::launch_keys::Nonce;
 use super::port_guard::{HealthVerdict, health_body, health_verdict};
-use super::reaper::{
-    EngineRecord, LeftoverTarget, ProcRow, ProcessOps, Signal, StopFate, engine_record_from_probe,
-    plan_leftovers, role_of, stop_processes, strict_descendants,
-};
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
@@ -440,7 +436,7 @@ fn stop_texts(pid: u32, end: EngineEnd, processes: &[StoppedProcess]) -> (String
             s,
             "- {}: pid {} {} ({})",
             p.fate.as_str(),
-            js::fmt_num(p.target.row.pid),
+            p.target.row.pid,
             p.target.row.name,
             p.target.role
         );
@@ -475,7 +471,7 @@ impl<P: ProcessOps, C: EngineChild> ProcessOps for Reaping<'_, P, C> {
     fn signal(&mut self, pid: u32, sig: Signal) {
         self.procs.signal(pid, sig);
     }
-    fn taskkill(&mut self, pids: &[f64]) {
+    fn taskkill(&mut self, pids: &[u32]) {
         self.procs.taskkill(pids);
     }
     fn pause(&mut self, d: Duration) {
@@ -600,7 +596,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 let spawned_at = epoch_ms();
                 let row = NonZeroU32::new(pid)
                     .and_then(|p| self.procs.list(Some(p)).ok())
-                    .and_then(|rows| rows.into_iter().find(|r| r.pid == f64::from(pid)));
+                    .and_then(|rows| rows.into_iter().find(|r| r.pid == pid));
                 self.record = Some(engine_record_from_probe(
                     &self.platform,
                     pid,
@@ -682,10 +678,10 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         let mut walked = false;
         if let Ok(rows) = self.procs.list(None) {
             if was_running {
-                if let Some(root) = rows.iter().find(|r| r.pid == f64::from(pid)) {
+                if let Some(root) = rows.iter().find(|r| r.pid == pid) {
                     targets.push(LeftoverTarget {
                         row: root.clone(),
-                        role: "engine".into(),
+                        role: "engine",
                         why: String::new(),
                     });
                     targets.extend(
@@ -693,7 +689,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                             .into_iter()
                             .map(|d| LeftoverTarget {
                                 row: d.clone(),
-                                role: role_of(&d.name).into(),
+                                role: role_of(&d.name),
                                 why: String::new(),
                             }),
                     );
@@ -824,7 +820,6 @@ mod tests {
 
     use super::*;
     use crate::engine::launch::EnvPlan;
-    use crate::engine::reaper::ProcRow;
 
     #[derive(Debug, Default)]
     struct World {
@@ -855,7 +850,7 @@ mod tests {
             g.killed += 1;
             if g.exit_on_kill {
                 g.alive = false;
-                let pid = f64::from(self.1);
+                let pid = self.1;
                 g.rows.retain(|r| r.pid != pid);
             }
             Ok(())
@@ -878,8 +873,8 @@ mod tests {
             g.alive = true;
             let at = 1_000_000.0 + f64::from(self.1) * 10_000.0;
             g.rows.push(ProcRow {
-                pid: f64::from(self.1),
-                ppid: 1.0,
+                pid: self.1,
+                ppid: 1,
                 name: "bun".into(),
                 exe: None,
                 command: Some("/b/bun run desktop/dev.ts".into()),
@@ -888,8 +883,8 @@ mod tests {
                 io_bytes: None,
             });
             g.rows.push(ProcRow {
-                pid: f64::from(self.1 + 500),
-                ppid: f64::from(self.1),
+                pid: self.1 + 500,
+                ppid: self.1,
                 name: "omp".into(),
                 exe: None,
                 command: None,
@@ -922,14 +917,14 @@ mod tests {
         fn list(&mut self, _pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
             Ok(w(&self.0).rows.clone())
         }
-        fn signal(&mut self, pid: u32, _sig: crate::engine::reaper::Signal) {
+        fn signal(&mut self, pid: u32, _sig: Signal) {
             let mut g = w(&self.0);
-            g.rows.retain(|r| r.pid != f64::from(pid));
+            g.rows.retain(|r| r.pid != pid);
             if pid < 500 {
                 g.alive = false;
             }
         }
-        fn taskkill(&mut self, _pids: &[f64]) {}
+        fn taskkill(&mut self, _pids: &[u32]) {}
         fn pause(&mut self, d: Duration) {
             w(&self.0).clock += d;
         }
@@ -1028,11 +1023,11 @@ mod tests {
         assert_eq!(
             r.processes
                 .iter()
-                .map(|p| (p.target.row.pid, p.target.role.as_str(), p.fate))
+                .map(|p| (p.target.row.pid, p.target.role, p.fate))
                 .collect::<Vec<_>>(),
             [
-                (1.0, "engine", StopFate::Stopped),
-                (501.0, "agent (omp)", StopFate::Stopped)
+                (1, "engine", StopFate::Stopped),
+                (501, "agent (omp)", StopFate::Stopped)
             ]
         );
         assert_eq!(r.event, "Stopped the engine and 1 process(es) under it.");
@@ -1047,7 +1042,7 @@ mod tests {
         {
             let mut g = w(&world);
             g.alive = false;
-            g.rows.retain(|r| r.pid != 1.0);
+            g.rows.retain(|r| r.pid != 1);
         }
         let r = s.stop();
         assert!(r.verified);
@@ -1168,7 +1163,7 @@ mod tests {
     #[test]
     #[ignore = "needs bun (LUCID_TEST_BUN) and a `bun install`ed repo, which CI for the Rust workspace lacks; about 2.5s when present"]
     fn real_engine_boots_and_stops() {
-        use crate::engine::reaper::SystemProcesses;
+        use lucid_base::leftover_reaper::SystemProcesses;
         let bun = std::env::var("LUCID_TEST_BUN").expect("LUCID_TEST_BUN");
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let data = crate::engine::discovery::temp_dir("engine").expect("tmp");
@@ -1204,7 +1199,7 @@ mod tests {
         let mut s = Supervisor::new(
             StdSpawner::default(),
             LoopbackNet,
-            SystemProcesses::new("linux", None),
+            SystemProcesses::new("linux"),
             EngineTarget {
                 plan,
                 port,

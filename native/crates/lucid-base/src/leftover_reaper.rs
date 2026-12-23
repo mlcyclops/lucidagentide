@@ -23,16 +23,14 @@ use std::hash::BuildHasher;
 use std::io;
 use std::num::NonZeroU32;
 use std::process::Command;
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use lucid_base::exe_path::{powershell_exe, system32_exe};
-use lucid_base::run_ledger::EngineRecord;
-use regex::Regex;
 use serde_json::Value;
 
 use crate::child::run_bounded;
-use crate::js::{WS_CLASS, js_trim, parse_json_lenient};
+use crate::exe_path::{powershell_exe, system32_exe};
+use crate::jsnode::{is_js_space, js_trim};
+use crate::run_ledger::EngineRecord;
 
 /// One process-table row. `Debug` never prints the command line: arguments can hold tokens.
 #[derive(Clone, PartialEq)]
@@ -390,20 +388,15 @@ pub fn process_list_spec<S: BuildHasher>(
 const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
+/// The largest ECMAScript time value.
+const MAX_DATE_MS: f64 = 8.64e15;
 
-/// A `ps` line: pid, ppid, five `lstart` tokens (weekday month day hh:mm:ss year), then the command.
-#[expect(
-    clippy::unwrap_used,
-    reason = "constant regex literal, verified by tests"
-)]
-static PS_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    let not_ws = WS_CLASS.replacen('[', "[^", 1);
-    let gap = format!("{WS_CLASS}+");
-    Regex::new(&format!(
-        r"^{WS_CLASS}*([0-9]+){gap}([0-9]+){gap}{not_ws}+{gap}({not_ws}+){gap}([0-9]+){gap}([0-9]+):([0-9]+):([0-9]+){gap}([0-9]{{4}}){gap}({not_ws}[^\n\r\u{{2028}}\u{{2029}}]*)$"
-    ))
-    .unwrap()
-});
+/// `^\d+$` as a JS number.
+fn digits(s: &str) -> Option<f64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
 
 /// Days from 1970-01-01 to the proleptic Gregorian date (`month` 1..=12). Linear in `day`, so an
 /// out-of-range day rolls over as `Date` does.
@@ -423,27 +416,43 @@ fn days_from_civil(year: f64, month: f64, day: f64) -> f64 {
     era * 146_097.0 + day_of_era - 719_468.0
 }
 
+/// A `ps` line: pid, ppid, five `lstart` tokens (weekday month day hh:mm:ss year), then the command.
 fn parse_ps_line(line: &str) -> Option<ProcRow> {
-    let m = PS_LINE.captures(line)?;
-    let text = |i: usize| m.get(i).map_or("", |g| g.as_str());
-    let number = |i: usize| text(i).parse::<f64>().ok();
-    let command = js_trim(text(9));
-    let first = command.split(crate::js::is_js_ws).next().unwrap_or("");
-    let month = MONTHS
+    let mut rest = line.trim_start_matches(is_js_space);
+    let mut token = || {
+        let (token, tail) = rest.split_at(rest.find(is_js_space)?);
+        rest = tail.trim_start_matches(is_js_space);
+        Some(token)
+    };
+    let (pid, parent, _weekday, month) = (token()?, token()?, token()?, token()?);
+    let (day, time, year) = (token()?, token()?, token()?);
+    // The TS regex `(\S.*)$`: `.` stops at a line terminator, so one anywhere drops the row.
+    if rest.is_empty() || rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']) || year.len() != 4 {
+        return None;
+    }
+    let (pid, parent) = (whole_pid(digits(pid)?)?, whole_pid(digits(parent)?)?);
+    let (day, year) = (digits(day)?, digits(year)?);
+    let mut clock = time.split(':').map(digits);
+    let (hours, minutes, seconds) = (clock.next()??, clock.next()??, clock.next()??);
+    if clock.next().is_some() {
+        return None;
+    }
+    let started_at = MONTHS
         .iter()
         .zip(1u8..)
-        .find(|(name, _)| text(3).eq_ignore_ascii_case(name));
-    let started_at = match month {
-        Some((_, month)) => {
-            let days = days_from_civil(number(8)?, f64::from(month), number(4)?);
-            let seconds = days * 86_400.0 + number(5)? * 3600.0 + number(6)? * 60.0 + number(7)?;
-            Some(seconds * 1000.0).filter(|ms| ms.is_finite())
-        }
-        None => None,
-    };
+        .find(|(name, _)| month.eq_ignore_ascii_case(name))
+        .map(|(_, month)| {
+            // The `Date` constructor reads a year below 100 as 19xx.
+            let year = if year < 100.0 { 1900.0 + year } else { year };
+            let days = days_from_civil(year, f64::from(month), day);
+            (days * 86_400.0 + hours * 3600.0 + minutes * 60.0 + seconds) * 1000.0
+        })
+        .filter(|ms| ms.abs() <= MAX_DATE_MS);
+    let command = js_trim(rest);
+    let first = command.split(is_js_space).next().unwrap_or("");
     Some(ProcRow {
-        pid: text(1).parse().ok()?,
-        ppid: text(2).parse().ok()?,
+        pid,
+        ppid: parent,
         name: first.rsplit(['\\', '/']).next().unwrap_or(first).to_owned(),
         exe: None,
         command: Some(command.to_owned()),
@@ -453,15 +462,14 @@ fn parse_ps_line(line: &str) -> Option<ProcRow> {
     })
 }
 
-/// A JSON number that is a process id.
+/// The process id a JS number names: a whole number in `u32` range.
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "guarded to an exact integer in u32 range"
 )]
-fn as_pid(v: Option<&Value>) -> Option<u32> {
-    let n = v?.as_f64()?;
+fn whole_pid(n: f64) -> Option<u32> {
     (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u32)
 }
 
@@ -469,8 +477,8 @@ fn parse_win_row(item: &Value) -> Option<ProcRow> {
     let number = |k: &str| item.get(k).and_then(Value::as_f64);
     let string = |k: &str| item.get(k).and_then(Value::as_str);
     Some(ProcRow {
-        pid: as_pid(item.get("p"))?,
-        ppid: as_pid(item.get("pp"))?,
+        pid: whole_pid(number("p")?)?,
+        ppid: whole_pid(number("pp")?)?,
         name: string("n").unwrap_or("").to_owned(),
         exe: string("x").filter(|x| !x.is_empty()).map(str::to_owned),
         command: None,
@@ -490,10 +498,10 @@ pub fn parse_process_list(platform: &str, stdout: &str) -> Vec<ProcRow> {
     if platform != "win32" {
         return text.split('\n').filter_map(parse_ps_line).collect();
     }
-    match parse_json_lenient(text) {
-        Some(Value::Array(items)) => items.iter().filter_map(parse_win_row).collect(),
-        Some(item) => parse_win_row(&item).into_iter().collect(),
-        None => Vec::new(),
+    match crate::json::parse(text) {
+        Ok(Value::Array(items)) => items.iter().filter_map(parse_win_row).collect(),
+        Ok(item) => parse_win_row(&item).into_iter().collect(),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -546,7 +554,7 @@ pub enum Signal {
     Kill,
 }
 
-/// The OS side of enumeration and stopping.
+/// The OS side of enumeration and stopping, and its clock.
 pub trait ProcessOps {
     /// The whole table, or one pid.
     ///
@@ -558,6 +566,10 @@ pub trait ProcessOps {
     fn signal(&mut self, pid: u32, signal: Signal);
     /// One `taskkill` naming `pids` (win32). A failure shows up as a survivor.
     fn taskkill(&mut self, pids: &[u32]);
+    /// Waits `d`.
+    fn pause(&mut self, d: Duration);
+    /// Monotonic time since some fixed moment.
+    fn now(&mut self) -> Duration;
 }
 
 /// The real process table: `ps` and `kill`, or PowerShell and `taskkill`.
@@ -565,6 +577,7 @@ pub trait ProcessOps {
 pub struct SystemProcesses {
     platform: String,
     env: HashMap<String, String>,
+    started: Instant,
 }
 
 impl SystemProcesses {
@@ -577,6 +590,7 @@ impl SystemProcesses {
         Self {
             platform: platform.into(),
             env,
+            started: Instant::now(),
         }
     }
 }
@@ -634,6 +648,14 @@ impl ProcessOps for SystemProcesses {
         command.args(taskkill_args(&pids));
         // taskkill exits non-zero when any pid was already gone; the survivor check is the truth.
         let _ = run_bounded(command, QUERY_TIMEOUT, QUERY_MAX_BYTES);
+    }
+
+    fn pause(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
+
+    fn now(&mut self) -> Duration {
+        self.started.elapsed()
     }
 }
 
@@ -696,16 +718,16 @@ pub fn stop_processes(
         }
     }
     let mut left = survivors(ops, targets.to_vec());
-    let deadline = Instant::now() + grace.unwrap_or(Duration::from_secs(3));
-    while !left.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(250));
+    let deadline = ops.now() + grace.unwrap_or(Duration::from_secs(3));
+    while !left.is_empty() && ops.now() < deadline {
+        ops.pause(Duration::from_millis(250));
         left = survivors(ops, left);
     }
     if !left.is_empty() && !windows {
         for t in &left {
             ops.signal(t.pid, Signal::Kill);
         }
-        std::thread::sleep(Duration::from_millis(300));
+        ops.pause(Duration::from_millis(300));
         left = survivors(ops, left);
     }
     targets

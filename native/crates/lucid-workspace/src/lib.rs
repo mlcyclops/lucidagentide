@@ -3,8 +3,6 @@
 
 //! Rust ports of desktop TS modules. See PORTING.md.
 
-/// Bounded child processes.
-mod child;
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
@@ -21,8 +19,6 @@ pub mod git_broker;
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
 pub mod lane_runtime;
-/// Stop what the previous run left behind (port of `desktop/leftover_reaper.ts`).
-pub mod leftover_reaper;
 /// A repo's identity read from its files (port of `desktop/repo_fs.ts`).
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).

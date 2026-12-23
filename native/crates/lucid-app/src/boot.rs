@@ -27,14 +27,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lucid_base::leftover_reaper::{
+    ProcessOps as _, SystemProcesses, plan_leftovers, stop_processes,
+};
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
     user_data_dir,
 };
 use lucid_shell::engine::launch_keys::{Nonce, Token};
-use lucid_shell::engine::reaper::ProcessOps as _;
-use lucid_shell::engine::reaper::{SystemProcesses, plan_leftovers, stop_processes};
 use lucid_shell::engine::supervisor::{
     EngineTarget, LoopbackNet, RestartReason, SERVER_WAIT, ServerWait, StdSpawner, Supervisor,
     pick_free_loopback_port, port_accepting,
@@ -304,7 +305,7 @@ impl EngineRun {
         let p = platform();
         std::fs::create_dir_all(&l.user_data)?;
         let self_pid = std::process::id();
-        let mut procs = SystemProcesses::new(p, std::env::var("SystemRoot").ok());
+        let mut procs = SystemProcesses::new(p);
         let ledger_path = run_ledger_path(&l.user_data);
         // Startup recovery (desktop/main.ts:296): a run that died leaves its engine tree behind. A
         // run that still lives (this app without its instance lock, or one that is closing) uses its engine.
@@ -525,7 +526,7 @@ pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 mod tests {
     use std::process::Command;
 
-    use lucid_shell::engine::reaper::{ProcRow, engine_record_from_probe};
+    use lucid_base::leftover_reaper::{ProcRow, engine_record_from_probe};
 
     use super::*;
 
@@ -697,9 +698,7 @@ mod tests {
         }
 
         fn row(&self) -> Option<ProcRow> {
-            processes()
-                .into_iter()
-                .find(|r| r.pid.total_cmp(&f64::from(self.0)).is_eq())
+            processes().into_iter().find(|r| r.pid == self.0)
         }
 
         fn runs(&self) -> bool {
@@ -731,7 +730,7 @@ mod tests {
     }
 
     fn processes() -> Vec<ProcRow> {
-        SystemProcesses::new(platform(), std::env::var("SystemRoot").ok())
+        SystemProcesses::new(platform())
             .list(None)
             .expect("process list")
     }

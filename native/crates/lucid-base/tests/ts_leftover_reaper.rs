@@ -10,8 +10,8 @@ use std::io;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use lucid_base::leftover_reaper::*;
 use lucid_base::run_ledger::EngineRecord;
-use lucid_workspace::leftover_reaper::*;
 
 const T0: f64 = 1_790_000_000_000.0;
 const ENGINE_EXE: &str =
@@ -322,12 +322,16 @@ fn ts_leftover_reaper_a_single_pid_probe_refuses_a_non_integer_pid_it_is_interpo
 
 // ---- characterization ----
 
-/// A table that never changes: signals are recorded, nothing is sent.
+/// A table on a fake clock that records every signal.
 struct Fake {
     rows: Vec<ProcRow>,
+    /// The table from the first signal on.
     after_signal: Option<Vec<ProcRow>>,
+    /// Pids that SIGTERM ends; SIGKILL ends any.
+    dies: Vec<u32>,
     list_fails: bool,
     signals: Vec<(u32, Signal)>,
+    clock: Duration,
 }
 
 impl ProcessOps for Fake {
@@ -342,9 +346,18 @@ impl ProcessOps for Fake {
         if let Some(rows) = self.after_signal.take() {
             self.rows = rows;
         }
+        if signal == Signal::Kill || self.dies.contains(&pid) {
+            self.rows.retain(|r| r.pid != pid);
+        }
     }
     fn taskkill(&mut self, pids: &[u32]) {
         self.rows.retain(|r| !pids.contains(&r.pid));
+    }
+    fn pause(&mut self, d: Duration) {
+        self.clock += d;
+    }
+    fn now(&mut self) -> Duration {
+        self.clock
     }
 }
 
@@ -352,9 +365,25 @@ fn fake(rows: Vec<ProcRow>) -> Fake {
     Fake {
         rows,
         after_signal: None,
+        dies: Vec::new(),
         list_fails: false,
         signals: Vec::new(),
+        clock: Duration::ZERO,
     }
+}
+
+#[test]
+fn char_leftover_reaper_sigkill_waits_for_the_grace_period() {
+    let targets = [10, 11].map(|pid| row(pid, 1, "x", None, Some(T0)));
+    let mut t = fake(targets.to_vec());
+    t.dies = vec![10];
+    let fate = stop_processes(&mut t, &targets, "linux", None);
+    assert_eq!(fate, [(10, StopFate::Stopped), (11, StopFate::Stopped)]);
+    assert_eq!(
+        t.signals,
+        [(10, Signal::Term), (11, Signal::Term), (11, Signal::Kill)]
+    );
+    assert_eq!(t.clock, Duration::from_millis(3300));
 }
 
 #[test]
