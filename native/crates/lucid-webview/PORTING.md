@@ -14,8 +14,9 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 | `parent.postMessage({__lucid})` | `message::{BRIDGE_SCRIPT, parse, to_page_script}` | |
 | iframe layout in the DOM | `geom::visible_bounds` + egui `EmbeddedView` | A native view cannot sit under egui paint; it hides instead. |
 
-The `wry` host is `examples/host`, a standalone Cargo project (CI has no WebKitGTK). Rebuild the
-spike: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
+`host` is the `wry` host the app uses; on Linux it is built only with `--cfg lucid_webkitgtk` (CI has no WebKitGTK).
+Its content sits in a sandboxed iframe inside `frame.html`, so it has an origin of its own there. `examples/host` is the
+earlier spike, a standalone Cargo project. Rebuild it: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
 
 ## TypeScript copied
 
