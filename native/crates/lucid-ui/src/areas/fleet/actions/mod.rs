@@ -21,7 +21,10 @@ use super::model::lane_view_model::{LaneActivity, lane_stages, staged_chip};
 use super::wire::{Lane, data};
 use crate::areas::{AreaCtx, AreaId, EngineCall};
 
-pub(crate) use draw::{ask_button, card_body, card_tools, more_items, risk_modal};
+pub(crate) use draw::{
+    HeadTag, Tool, ask_button, ask_width, card_body, checkin_card, head_tags, model_width,
+    more_items, risk_modal, tool,
+};
 
 /// `LANE_STATUS_ASK`: the Check in card's canned status interject.
 const LANE_STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";

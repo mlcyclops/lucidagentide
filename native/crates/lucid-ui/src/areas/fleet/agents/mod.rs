@@ -29,6 +29,7 @@ use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, Relocate, RemovedAgent};
 
+pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.

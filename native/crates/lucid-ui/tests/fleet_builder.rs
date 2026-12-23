@@ -161,6 +161,8 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
             state,
         );
     h.run();
+    h.get_by_label("More").click();
+    h.run();
     h.get_by_label("Agent Builder").click();
     h.run();
     (h, calls)
@@ -397,7 +399,7 @@ fn escape_in_a_dropdown_or_text_field_closes_only_that() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(
-        h.get_by_label("Agent Builder").is_focused(),
+        h.get_by_label("More").is_focused(),
         "focus returns to the opener"
     );
 }

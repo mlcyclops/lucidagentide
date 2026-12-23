@@ -29,7 +29,10 @@ use crate::areas::{AreaCtx, EngineCall};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 pub(super) use persist::{remember, restore};
-pub(super) use ui::{body, header_controls, overlays, pill, settle, tabs};
+pub(super) use ui::{
+    HeadButton, HeadExtras, HeadPart, Place, body, group_width, head_button, head_button_width,
+    head_buttons, menu_row, overlays, pill, settle, tabs,
+};
 
 /// `BOARDS_MAX`.
 const BOARDS_MAX: usize = 24;

@@ -8,21 +8,29 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Color32, Frame, Label, RichText, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder};
+use egui::{Color32, Rect, Role, ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use lucid_api::workspace::{
     GithubRepoList, GithubVia, LocalRepoChoice, RemoteRepoChoice, RepoChoiceSource,
 };
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::{alpha, paint_icon};
+use lucid_ui_kit::parts::{Button, TextInput};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, MICRO, TINY, TypeStyle};
+use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Value as Json, json};
 
 use super::super::super::{AreaCtx, EngineCall};
-use super::{c, data, labeled_check};
+use super::super::skin::{IconBtn, at, check, line_in};
+use super::data;
 
 /// `REPO_FIND_KEY`: where the two box states persist.
 const FIND_KEY: &str = "lucid.repoFind.v1";
 /// `.repo-pick-list{max-height:300px}`.
 const LIST_H: f32 = 300.0;
+/// `.repo-pick-find-t`, `.repo-pick-src` and `.repo-pick-h`.
+const TITLE: TypeStyle = TINY.weight(700.0).spacing(0.4);
+const SOURCE: TypeStyle = CAPTION.spacing(0.0);
+const HEADING: TypeStyle = TypeStyle::new(9.5).weight(700.0).spacing(0.76);
 const NO_ANSWER: &str = "The engine did not answer.";
 const SIGN_IN: &str = "Sign in with the GitHub CLI (gh auth login) or save a GitHub token to list your repositories here.";
 
@@ -220,72 +228,72 @@ impl RepoPicker {
     }
 
     /// Draws the section; `current` is the folder the form holds. Returns a row clicked.
-    pub(super) fn ui(&mut self, ui: &mut Ui, p: &Palette, current: &str) -> Option<Pick> {
-        Frame::new()
-            .stroke(Stroke::new(1.0, c(p, "line-soft")))
-            .corner_radius(8)
-            .inner_margin(6)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.add(
-                        Label::new(RichText::new("FIND REPOS").size(10.0).color(c(p, "txt-4")))
-                            .selectable(false),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let any = self.checks.local || self.checks.github;
-                        let go = ui.add_enabled_ui(any, |ui| button(ui, "Search")).inner;
-                        let go = tooltip(go, "Search the checked sources");
-                        if go.clicked() {
-                            self.find(self.checks);
-                        }
-                    });
-                });
+    pub(super) fn ui(&mut self, ui: &mut Ui, current: &str) -> Option<Pick> {
+        let l = look(ui.ctx());
+        boxed(
+            ui,
+            egui::Margin::symmetric(8, 5),
+            l.bg_1.gamma_multiply(0.0),
+            |ui| {
+                let any = self.checks.local || self.checks.github;
+                let button = Button::new("Search").icon("search").icon_size(11.0);
+                let size = vec2(ui.available_width(), l.button.height());
+                let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+                let go = row.with_min_x(row.right() - button.measure(ui));
+                let title = row.with_max_x(go.left() - 6.0);
+                line_in(ui, title, TITLE, "FIND REPOS", l.txt_4);
+                let go = at(ui, go, "search", |ui| ui.add_enabled(any, button));
+                if tooltip(go, "Search the checked sources").clicked() {
+                    self.find(self.checks);
+                }
                 let before = self.checks;
-                let name = "On this machine";
-                tooltip(
-                    labeled_check(ui, &mut self.checks.local, name, name),
-                    "Git checkouts in the workspace, recent workspaces and live agents' folders",
-                );
-                let name = "On GitHub (GitHub CLI)";
-                tooltip(
-                    labeled_check(ui, &mut self.checks.github, name, name),
-                    "Your repositories, listed with the GitHub CLI sign-in (or a saved GitHub token)",
-                );
+                for (on, name, tip) in [
+                    (
+                        &mut self.checks.local,
+                        "On this machine",
+                        "Git checkouts in the workspace, recent workspaces and live agents' folders",
+                    ),
+                    (
+                        &mut self.checks.github,
+                        "On GitHub (GitHub CLI)",
+                        "Your repositories, listed with the GitHub CLI sign-in (or a saved GitHub token)",
+                    ),
+                ] {
+                    ui.add_space(3.0);
+                    tooltip(check(ui, on, name, name, (SOURCE, l.txt_3)), tip);
+                    ui.add_space(1.0);
+                }
                 self.dirty |= before != self.checks;
-            });
+            },
+        );
         if !self.asked.local && !self.asked.github {
             return None;
         }
-        text_field_hint(
-            ui,
-            &mut self.filter,
-            "Filter repositories",
-            "Filter repositories",
+        ui.add_space(6.0);
+        let name = "Filter repositories";
+        ui.add(
+            TextInput::new(&mut self.filter, name)
+                .part(&l.spawn_input)
+                .hint(name),
         );
-        Frame::new()
-            .fill(c(p, "bg-1"))
-            .stroke(Stroke::new(1.0, c(p, "line-soft")))
-            .corner_radius(8)
-            .inner_margin(4)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ScrollArea::vertical()
-                    .id_salt("fleet-spawn-repos")
-                    .max_height(LIST_H)
-                    .show(ui, |ui| self.list(ui, p, current))
-                    .inner
-            })
-            .inner
+        ui.add_space(6.0);
+        boxed(ui, egui::Margin::same(3), l.bg_1, |ui| {
+            ScrollArea::vertical()
+                .id_salt("fleet-spawn-repos")
+                .max_height(LIST_H)
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.list(ui, current))
+                .inner
+        })
     }
 
-    fn list(&mut self, ui: &mut Ui, p: &Palette, current: &str) -> Option<Pick> {
+    fn list(&mut self, ui: &mut Ui, current: &str) -> Option<Pick> {
         let mut pick = None;
         if self.asked.local {
-            pick = self.local_section(ui, p, current);
+            pick = self.local_section(ui, current);
         }
         if self.asked.github {
-            pick = self.github_section(ui, p).or(pick);
+            pick = self.github_section(ui).or(pick);
         }
         pick
     }
@@ -296,10 +304,10 @@ impl RepoPicker {
         needle.is_empty() || parts.iter().any(|s| s.to_lowercase().contains(&needle))
     }
 
-    fn local_section(&mut self, ui: &mut Ui, p: &Palette, current: &str) -> Option<Pick> {
-        heading(ui, p, "On this machine");
+    fn local_section(&mut self, ui: &mut Ui, current: &str) -> Option<Pick> {
+        heading(ui, "On this machine");
         let Some((_, all)) = &self.local.got else {
-            note(ui, p, "Searching this machine\u{2026}", "txt-4");
+            note(ui, "Searching this machine\u{2026}", false);
             return None;
         };
         let cur = if self.picked.is_empty() {
@@ -314,7 +322,7 @@ impl RepoPicker {
             .filter(|r| self.hit(&[&r.name, &r.slug, &r.branch, &r.path]))
         {
             any = true;
-            if local_row(ui, p, r, &cur) {
+            if local_row(ui, r, &cur) {
                 picked = Some((r.path.clone(), r.name.clone()));
             }
         }
@@ -324,23 +332,23 @@ impl RepoPicker {
             } else {
                 "No local match"
             };
-            note(ui, p, text, "txt-4");
+            note(ui, text, false);
         }
         let (path, name) = picked?;
         self.picked = norm(&path);
         Some(Pick::Local { path, name })
     }
 
-    fn github_section(&mut self, ui: &mut Ui, p: &Palette) -> Option<Pick> {
+    fn github_section(&mut self, ui: &mut Ui) -> Option<Pick> {
         let Some((_, g)) = &self.github.got else {
-            heading(ui, p, "On GitHub");
+            heading(ui, "On GitHub");
             let text = "Asking GitHub through the GitHub CLI\u{2026}";
-            note(ui, p, text, "txt-4");
+            note(ui, text, false);
             return None;
         };
         if g.via == GithubVia::None {
-            heading(ui, p, "On GitHub");
-            note(ui, p, SIGN_IN, "txt-4");
+            heading(ui, "On GitHub");
+            note(ui, SIGN_IN, false);
             return None;
         }
         let title = if g.via == GithubVia::Gh {
@@ -350,18 +358,23 @@ impl RepoPicker {
         };
         let mut refresh = false;
         let mut picked = None;
-        ui.horizontal(|ui| {
-            heading(ui, p, title);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = button(ui, "Refresh");
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(Role::Button, true, "Fetch the list again")
-                });
-                refresh = tooltip(r, "Fetch the list again").clicked();
-            });
-        });
+        // `.repo-pick-refresh` makes this heading 20 px high within its padding.
+        let top = heading_of(ui, title, 20.0);
+        let again = Rect::from_min_size(
+            pos2(top.right() - 20.0 - 7.0, top.top() + 6.0),
+            Vec2::splat(20.0),
+        );
+        let name = "Fetch the list again";
+        let btn = IconBtn {
+            part: &look(ui.ctx()).group_button,
+            icon: ("refresh", 11.0),
+            name,
+            tip: name,
+            ink: None,
+        };
+        refresh |= at(ui, again, "refresh", |ui| btn.sized(ui, Vec2::splat(20.0))).clicked();
         if let Some(e) = &g.error {
-            note(ui, p, e, "amber");
+            note(ui, e, true);
         } else {
             let cloned = |slug: &str| {
                 self.local
@@ -377,7 +390,7 @@ impl RepoPicker {
                 .filter(|r| !cloned(&r.slug) && self.hit(&[&r.slug, &r.description]))
             {
                 any = true;
-                if github_row(ui, p, r, &self.picked) {
+                if github_row(ui, r, &self.picked) {
                     picked = Some((r.clone_url.clone(), r.slug.clone(), r.name.clone(), g.via));
                 }
             }
@@ -387,7 +400,7 @@ impl RepoPicker {
                 } else {
                     "No GitHub match"
                 };
-                note(ui, p, text, "txt-4");
+                note(ui, text, false);
             }
         }
         if refresh {
@@ -418,26 +431,57 @@ fn no_answer() -> GithubRepoList {
         .expect("a fixed repo list parses")
 }
 
-fn heading(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.add(
-        Label::new(
-            RichText::new(text.to_uppercase())
-                .size(10.0)
-                .strong()
-                .color(c(p, "txt-4")),
-        )
-        .selectable(false)
-        .truncate(),
-    );
+/// A full-width box with a soft border (`.repo-pick-find`, `.repo-pick-list`).
+fn boxed<R>(ui: &mut Ui, pad: egui::Margin, fill: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let l = look(ui.ctx());
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, l.line_soft))
+        .corner_radius(8)
+        .inner_margin(pad)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            add(ui)
+        })
+        .inner
 }
 
-/// `.repo-pick-empty`: a wrapping line under a heading.
-fn note(ui: &mut Ui, p: &Palette, text: &str, color: &str) {
-    ui.add(Label::new(RichText::new(text).size(11.0).color(c(p, color))).wrap());
+/// `.repo-pick-h`: the name of a source in capitals; returns its row.
+fn heading(ui: &mut Ui, text: &str) -> Rect {
+    heading_of(ui, text, HEADING.line_px())
+}
+
+fn heading_of(ui: &mut Ui, text: &str, height: f32) -> Rect {
+    let l = look(ui.ctx());
+    let size = vec2(ui.available_width(), height + 9.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let words = Rect::from_min_max(rect.min + vec2(7.0, 6.0), rect.max - vec2(34.0, 3.0));
+    line_in(ui, words, HEADING, &text.to_uppercase(), l.txt_4);
+    rect
+}
+
+/// `.repo-pick-empty`: a wrapping line under a heading; `bad` when the list could not be read.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain note or one about a failure"
+)]
+fn note(ui: &mut Ui, text: &str, bad: bool) {
+    let l = look(ui.ctx());
+    let pad = egui::Margin {
+        left: 8,
+        right: 8,
+        top: 4,
+        bottom: 7,
+    };
+    egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+        let ink = if bad { l.amber } else { l.txt_4 };
+        CAPTION.line(1.45).label(ui, text, ink);
+    });
 }
 
 /// A local row, selected when its folder is `cur`; true when clicked.
-fn local_row(ui: &mut Ui, p: &Palette, r: &LocalRepoChoice, cur: &str) -> bool {
+fn local_row(ui: &mut Ui, r: &LocalRepoChoice, cur: &str) -> bool {
     let src = if r.worktree {
         "worktree"
     } else {
@@ -455,8 +499,8 @@ fn local_row(ui: &mut Ui, p: &Palette, r: &LocalRepoChoice, cur: &str) -> bool {
     };
     let resp = row(
         ui,
-        p,
         &Row {
+            icon: if r.is_git { "git" } else { "folder" },
             name: &r.name,
             src,
             sub: &sub,
@@ -479,7 +523,7 @@ fn local_row(ui: &mut Ui, p: &Palette, r: &LocalRepoChoice, cur: &str) -> bool {
     resp.on_hover_text(tip).clicked()
 }
 
-fn github_row(ui: &mut Ui, p: &Palette, r: &RemoteRepoChoice, picked: &str) -> bool {
+fn github_row(ui: &mut Ui, r: &RemoteRepoChoice, picked: &str) -> bool {
     let src = if r.private { "private" } else { "public" };
     let sub = if r.description.is_empty() {
         "Not on this machine yet: picking it clones it"
@@ -488,8 +532,8 @@ fn github_row(ui: &mut Ui, p: &Palette, r: &RemoteRepoChoice, picked: &str) -> b
     };
     let resp = row(
         ui,
-        p,
         &Row {
+            icon: "download",
             name: &r.slug,
             src,
             sub,
@@ -508,6 +552,7 @@ fn github_row(ui: &mut Ui, p: &Palette, r: &RemoteRepoChoice, picked: &str) -> b
 
 /// What one list row shows.
 struct Row<'a> {
+    icon: &'a str,
     name: &'a str,
     src: &'a str,
     sub: &'a str,
@@ -515,53 +560,60 @@ struct Row<'a> {
 }
 
 /// `.repo-pick-row`: name and source on one line, the detail under it, both ellipsized.
-fn row(ui: &mut Ui, p: &Palette, row: &Row<'_>) -> egui::Response {
-    let &Row { name, src, sub, on } = row;
-    let accent = c(p, "accent");
+fn row(ui: &mut Ui, row: &Row<'_>) -> egui::Response {
+    const NAME: TypeStyle = LABEL.weight(600.0).line(1.4);
+    const SRC: TypeStyle = TINY.line(1.4);
+    const SUB: TypeStyle = MICRO.line(1.4);
+    let &Row {
+        icon,
+        name,
+        src,
+        sub,
+        on,
+    } = row;
+    let l = look(ui.ctx());
+    // `padding: 5px 7px` in a 1 px border, the two lines 1 px apart. The kit audit wants 6 px
+    // between the rows; the box is painted 2 px larger than what takes the press.
+    let inner = NAME.line_px() + 1.0 + SUB.line_px();
+    let size = vec2(ui.available_width(), inner + 13.0);
+    let (cell, _) = ui.allocate_exact_size(size, Sense::hover());
+    let resp = ui.interact(
+        cell.shrink2(vec2(0.0, 3.0)),
+        ui.scope_id().with(("repo", name, sub)),
+        Sense::click(),
+    );
+    let rect = cell.shrink2(vec2(0.0, 0.5));
     let (fill, line) = if on {
-        (accent.gamma_multiply(0.12), accent.gamma_multiply(0.45))
+        let line = lucid_ui_kit::paint::mix(l.accent, 0.45, l.line);
+        (alpha(l.accent, 0.12), line)
+    } else if resp.hovered() || resp.has_focus() {
+        (l.bg_2, Color32::TRANSPARENT)
     } else {
         (Color32::TRANSPARENT, Color32::TRANSPARENT)
     };
-    let resp = ui
-        .scope_builder(
-            UiBuilder::new().id_salt((name, sub)).sense(Sense::click()),
-            |ui| {
-                let hover = ui.response().hovered() && !on;
-                Frame::new()
-                    .fill(if hover { c(p, "bg-2") } else { fill })
-                    .stroke(Stroke::new(1.0, line))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(6, 4))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.horizontal(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let dim = RichText::new(src).size(10.0).color(c(p, "txt-4"));
-                                    ui.add(Label::new(dim).selectable(false));
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            let strong = RichText::new(name).size(11.5).strong();
-                                            ui.add(Label::new(strong).selectable(false).truncate());
-                                        },
-                                    );
-                                },
-                            );
-                        });
-                        let dim = RichText::new(sub).size(10.5).color(c(p, "txt-3"));
-                        ui.add(Label::new(dim).selectable(false).truncate());
-                    });
-            },
-        )
-        .response;
+    let p = ui.painter();
+    let kind = egui::StrokeKind::Inside;
+    p.rect(rect, 7.0, fill, Stroke::new(1.0, line), kind);
+    let glyph = Rect::from_min_size(rect.min + vec2(8.0, 7.5), Vec2::splat(13.0));
+    let tint = if icon == "download" {
+        l.txt_3
+    } else {
+        l.accent_2
+    };
+    paint_icon(p, glyph, icon, tint);
+    let (left, right) = (glyph.right() + 6.0, rect.right() - 8.0);
+    let top = rect.top() + 6.0;
+    let g = SRC.one_line(ui.ctx(), src, l.txt_4, f32::INFINITY);
+    let end = right - g.size().x;
+    p.galley(pos2(end, top + NAME.line_px() - g.size().y), g, l.txt_4);
+    let g = NAME.one_line(ui.ctx(), name, l.txt, (end - 8.0 - left).max(0.0));
+    p.galley(pos2(left, top), g, l.txt);
+    let g = SUB.one_line(ui.ctx(), sub, l.txt_3, (right - left).max(0.0));
+    p.galley(pos2(left, top + NAME.line_px() + 1.0), g, l.txt_3);
     // The detail tells two checkouts with the same folder name apart.
     let label = format!("{name}, {src}, {sub}");
     resp.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, on, &label));
-    resp
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

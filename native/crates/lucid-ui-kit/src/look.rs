@@ -930,6 +930,133 @@ look! {
         scope_note_danger: Text [".pscope-note", ".pscope-note.danger"];
         /// `.psc`: a count of the store.
         stat: Text [".psc"];
+
+        // The Fleet (`areas/fleet`).
+        /// `.share-dock-btn`: the button that puts a dock away.
+        dock_button: Control [".share-dock-btn"] { hover: [".share-dock-btn:hover"] };
+        /// `.fleet-next`: "Next that needs you".
+        fleet_next: Control [".btn-mini", ".fleet-next"] { hover: [".btn-mini:hover", ".fleet-next"] };
+        /// `.fleet-hr-lanes`: how many agents run.
+        fleet_count: Text [".fleet-headroom", ".fleet-hr-lanes"];
+        /// `.fleet-hr-hot`: a meter that has held the line.
+        fleet_hot: Text [".fleet-headroom", ".fleet-hr-hot"];
+        /// `.fleet-hr-hot.over`.
+        fleet_hot_over: Text [".fleet-headroom", ".fleet-hr-hot", ".fleet-hr-hot.over"];
+        /// `.fleet-card`: an agent's card, idle or starting.
+        lane: Text [".fleet-card"];
+        /// `.fleet-card.lane-working`.
+        lane_working: Text [".fleet-card", ".fleet-card.lane-working"];
+        /// `.fleet-card.lane-awaiting-input`.
+        lane_awaiting: Text [".fleet-card", ".fleet-card.lane-awaiting-input"];
+        /// `.fleet-card.lane-needs-approval`.
+        lane_approval: Text [".fleet-card", ".fleet-card.lane-needs-approval"];
+        /// `.fleet-card.lane-done`.
+        lane_done: Text [".fleet-card", ".fleet-card.lane-done"];
+        /// `.fleet-card.lane-error`.
+        lane_error: Text [".fleet-card", ".fleet-card.lane-error"];
+        /// `.fleet-card.lane-likely-stuck`.
+        lane_stuck: Text [".fleet-card", ".fleet-card.lane-likely-stuck"];
+        /// `.fleet-card.lane-stopped`.
+        lane_stopped: Text [".fleet-card", ".fleet-card.lane-stopped"];
+        /// `.fleet-card-head`.
+        lane_head: Text [".fleet-card-head"];
+        /// The head of a card that waits for an approval.
+        lane_head_approval: Text [".fleet-card-head", ".fleet-card.lane-needs-approval .fleet-card-head"];
+        /// `.fleet-lane-name`.
+        lane_name: Text [".fleet-lane-name", ".fleet-card-head .fleet-lane-name"];
+        /// `.fleet-model`: the model select in a card's head.
+        lane_model: Control [".fleet-model", ".fleet-card-head .fleet-model"] { focus: [".fleet-model:focus"] };
+        /// `.fleet-card-head .fleet-card-btn`.
+        lane_button: Control [".fleet-card-btn", ".fleet-card-head .fleet-card-btn"]
+            { hover: [".fleet-card-btn:hover", ".fleet-card-head .fleet-card-btn:hover"] };
+        /// `.fleet-send`: the send button of a card's prompt bar.
+        lane_send: Control [".fleet-card-btn", ".fleet-send"] { hover: [".fleet-card-btn:hover"] };
+        /// `.fleet-grp-chip`; selected is a named group.
+        lane_group: Control [".fleet-grp-chip", ".fleet-card-head .fleet-grp-chip"]
+            { hover: [".fleet-grp-chip:hover"], selected: [".fleet-grp-chip.named"] };
+        /// `.fleet-group-head`: the divider over a group.
+        group_head: Text [".fleet-group-head"];
+        /// `.fleet-grp-btn`: its buttons.
+        group_button: Control [".fleet-grp-btn"] { hover: [".fleet-grp-btn:hover"] };
+        /// `.fleet-usage`: how full an agent's context is.
+        lane_usage: Text [".fleet-usage"];
+        /// `.fleet-usage` near its limit.
+        lane_usage_warn: Text [".fleet-usage", ".fleet-usage[data-tone=\"warn\"]"];
+        /// `.fleet-usage` at its limit.
+        lane_usage_danger: Text [".fleet-usage", ".fleet-usage[data-tone=\"danger\"]"];
+        /// `.fleet-quiet`: how long an agent has said nothing.
+        lane_quiet: Text [".fleet-quiet"];
+        /// `.fleet-health`: LUCID asked a quiet agent for its status.
+        lane_probe: Text [".fleet-health", ".fleet-health[data-health-action=\"probe\"]"];
+        /// `.fleet-health`: LUCID restarted an agent in place.
+        lane_recovered: Text [".fleet-health", ".fleet-health[data-health-action=\"recover\"]"];
+        /// `.fleet-approve`: the question of an agent.
+        lane_ask: Text [".fleet-approve"];
+        /// `.fleet-recover`: a stopped agent.
+        lane_recover: Text [".fleet-recover"];
+        /// `.fleet-recover` of a failed agent.
+        lane_recover_error: Text [".fleet-recover", ".fleet-card.lane-error .fleet-recover"];
+        /// `.fleet-tchip`: a tool call in a card.
+        lane_tool: Control [".fleet-tchip"] { hover: [".fleet-tchip:hover"] };
+        /// `.fleet-tchip.fail`.
+        lane_tool_fail: Control [".fleet-tchip", ".fleet-tchip.fail"] { hover: [".fleet-tchip:hover"] };
+        /// `.fleet-tinline`: what a tool call opens.
+        lane_tool_body: Text [".fleet-tinline"];
+        /// `.fleet-jump`: down to the newest line.
+        lane_jump: Control [".fleet-jump"] { hover: [".fleet-jump:hover"] };
+        /// `.fleet-turn-copy`.
+        lane_copy: Control [".fleet-turn-copy"] { hover: [".fleet-turn-copy:hover"] };
+        /// `.fleet-think`.
+        lane_think: Text [".fleet-think"];
+        /// `.fleet-attach`: the images of the next prompt.
+        lane_attach: Text [".fleet-attach"];
+        /// `.fleet-queue`: the staged prompts of a card.
+        lane_queue: Text [".fleet-queue"];
+        /// `.fleet-q-btn`.
+        lane_queue_button: Control [".fleet-q-btn"] { hover: [".fleet-q-btn:hover"] };
+        /// `.fleet-compose`: a card's prompt bar.
+        lane_compose: Text [".fleet-compose"];
+        /// `.fleet-input`.
+        lane_input: Control [".fleet-input"] { focus: [".fleet-input:focus"] };
+        /// `.fleet-checkin`.
+        lane_checkin: Text [".fleet-checkin"];
+        /// `.lane-progress`.
+        lane_progress: Text [".lane-progress"];
+        /// `.lane-alive`.
+        alive: Text [".lane-progress", ".lane-alive"];
+        /// `.lane-alive` of a turn that moves.
+        alive_ok: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"working\"]"];
+        /// `.lane-alive` of a turn that waits.
+        alive_wait: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"waiting\"]"];
+        /// `.lane-alive` of a call without activity.
+        alive_flat: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"flat\"]"];
+        /// `.lane-alive` of a stuck call or a gone process.
+        alive_dead: Text [".lane-progress", ".lane-alive", ".lane-alive[data-state=\"stuck\"]"];
+        /// `.fleet-spawn-in`: a field of the new agent form.
+        spawn_input: Control [".fleet-spawn-in"] { focus: [".fleet-spawn-in:focus"] };
+        /// `.fleet-spawn-err`.
+        spawn_error: Text [".fleet-spawn-err"];
+        /// `.fleet-spawn-more`: a part of the form that folds.
+        spawn_more: Text [".fleet-spawn-more"];
+        /// `.fleet-boards`: the row of board tabs.
+        boards: Text [".fleet-boards"];
+        /// `.fleet-boards-handle`: slides that row open.
+        boards_handle: Control [".fleet-boards-handle"] { hover: [".fleet-boards-handle:hover"] };
+        /// `.fleet-board-tab`.
+        board_tab: Control [".fleet-board-tab"]
+            { hover: [".fleet-board-tab:hover"], selected: [".fleet-board-tab.on"] };
+        /// `.fleet-board-more`: a board's menu button.
+        board_more: Control [".fleet-board-more"] { hover: [".fleet-board-more:hover"] };
+        /// `.fleet-board-add`.
+        board_add: Control [".fleet-board-add"] { hover: [".fleet-board-add:hover:not(:disabled)"] };
+        /// `.fleet-board-rename`.
+        board_rename: Control [".fleet-board-rename"];
+        /// `#fleetDockPill`: the Fleet put away; selected is an agent that needs you.
+        fleet_pill: Text [".share-dock-pill", "#fleetDockPill"]
+            { hover: [".share-dock-pill:hover"], selected: ["#fleetDockPill.attn"] };
+        /// `#fleetDockPill` while an agent works.
+        fleet_pill_live: Text [".share-dock-pill", "#fleetDockPill", ".share-dock-pill.live"]
+            { hover: [".share-dock-pill:hover"], selected: ["#fleetDockPill.attn"] };
     }
 }
 

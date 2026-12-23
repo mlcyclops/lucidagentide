@@ -59,6 +59,73 @@ pub enum Ends {
 
 /// Draws a parsed reply in the conversation's type.
 pub fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> ProseOutput {
+    draw(ui, doc, ends, &THREAD)
+}
+
+/// Draws a parsed reply as an agent's card in the Fleet does (`.fleet-md`): 12px at 1.5 over the whole
+/// width, with the browser's own margins for everything `.fleet-md` leaves alone.
+pub fn prose_lane(ui: &mut Ui, doc: &Doc) -> ProseOutput {
+    draw(ui, doc, Ends::Keep, &LANE)
+}
+
+/// What differs between the places a reply is drawn in.
+struct Scale {
+    /// The running text.
+    text: TypeStyle,
+    /// The widest a line gets.
+    measure: f32,
+    /// Bottom margin of a paragraph, and of what the CSS gives no own.
+    after: f32,
+    /// Margins of a list, and from its left edge to its text.
+    list: (f32, f32),
+    indent: f32,
+    /// Between two items of a list.
+    item: f32,
+    /// List marks in the lighter accent; the text's own color otherwise.
+    marks: bool,
+    /// Sizes of a heading by level, its weight, and whether it takes the thread's own look.
+    heading: [f32; 4],
+    /// A table's text and the room in its cells.
+    table: TypeStyle,
+    cell: Vec2,
+    /// The least a table's text column gets (`min-width: 9ch`).
+    column: f32,
+    /// Code in the thread's boxes, quotes beside its bar. Without them code is mono text and a quote
+    /// stands in by the browser's 40px.
+    framed: bool,
+}
+
+const THREAD: Scale = Scale {
+    text: PROSE,
+    measure: MEASURE,
+    after: 12.0,
+    list: (4.0, 12.0),
+    indent: INDENT,
+    item: 4.0,
+    marks: true,
+    heading: [1.42, 1.24, 1.09, 1.0],
+    table: TABLE,
+    cell: CELL_PAD,
+    column: 0.0,
+    framed: true,
+};
+
+const LANE: Scale = Scale {
+    text: TypeStyle::new(12.0).line(1.5),
+    measure: f32::INFINITY,
+    after: 4.0,
+    list: (12.0, 12.0),
+    indent: 40.0,
+    item: 0.0,
+    marks: false,
+    heading: [2.0, 1.5, 1.17, 1.0],
+    table: TypeStyle::new(12.0).line(1.5),
+    cell: vec2(9.0, 4.0),
+    column: 9.0 * 0.6365 * 12.0,
+    framed: false,
+};
+
+fn draw(ui: &mut Ui, doc: &Doc, ends: Ends, scale: &'static Scale) -> ProseOutput {
     let mut out = ProseOutput::default();
     let salt = ui.next_auto_id().with("lucid-prose");
     let l = look(ui.ctx());
@@ -68,7 +135,8 @@ pub fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) -> ProseOutput {
         let mut flow = Flow {
             l,
             out: &mut out,
-            measure: MEASURE.min(width),
+            s: scale,
+            measure: scale.measure.min(width),
             color: l.txt,
             slant: Slant::Upright,
         };
@@ -90,6 +158,7 @@ enum Slant {
 
 struct Flow<'a> {
     l: &'static Look,
+    s: &'static Scale,
     out: &'a mut ProseOutput,
     /// The widest a line of text gets, from the column's left edge.
     measure: f32,
@@ -98,7 +167,22 @@ struct Flow<'a> {
 }
 
 /// `(margin-top, margin-bottom)`.
-fn margins(b: &Block) -> (f32, f32) {
+fn margins(s: &Scale, b: &Block) -> (f32, f32) {
+    if !s.framed {
+        // The browser's own: `1em` around lists and code, `.67em` to `1.33em` of a heading's size.
+        let em = s.text.size;
+        return match b {
+            Block::Heading { level, .. } => {
+                let i = usize::from(*level).clamp(1, 4) - 1;
+                let m = [0.67, 0.83, 1.0, 1.33][i] * em * s.heading[i];
+                (m, m)
+            }
+            Block::Paragraph(_) => (0.0, s.after),
+            Block::Table(_) => (2.0, 6.0),
+            Block::Rule => (6.0, 6.0),
+            _ => s.list,
+        };
+    }
     match b {
         Block::Heading { .. } => (20.0, 9.0),
         Block::Code { .. } => (0.0, 14.0),
@@ -119,7 +203,7 @@ impl Flow<'_> {
         }
         let mut owed = lead;
         for (i, b) in bs.iter().enumerate() {
-            let (top, bottom) = margins(b);
+            let (top, bottom) = margins(self.s, b);
             match owed {
                 Some(owed) => ui.add_space(owed.max(top)),
                 None if matches!(b, Block::List { .. }) => ui.add_space(top),
@@ -137,13 +221,18 @@ impl Flow<'_> {
         match b {
             Block::Paragraph(spans) => self.paragraph(ui, spans, id),
             Block::Heading { level, spans } => {
-                let (scale, color, spacing) = match level {
-                    1 => (1.42, l.txt, -0.01),
-                    2 => (1.24, l.txt, -0.01),
-                    3 => (1.09, l.txt, -0.01),
-                    _ => (1.0, l.txt_2, 0.01),
+                if !self.s.framed {
+                    let i = usize::from(*level).clamp(1, 4) - 1;
+                    let size = self.s.text.size * self.s.heading[i];
+                    let style = TypeStyle::new(size).line(1.5).weight(700.0);
+                    self.line(ui, spans, style, self.color, ui.available_width(), id);
+                    return 0.0;
+                }
+                let (color, spacing) = match level {
+                    1..=3 => (l.txt, -0.01),
+                    _ => (l.txt_2, 0.01),
                 };
-                let size = 16.0 * scale;
+                let size = 16.0 * self.s.heading[usize::from(*level).clamp(1, 4) - 1];
                 let style = TypeStyle::new(size)
                     .line(1.3)
                     .weight(660.0)
@@ -161,12 +250,34 @@ impl Flow<'_> {
                     hairline(ui.painter(), r, l.line_soft);
                 }
             }
+            Block::Code { text, .. } if !self.s.framed => {
+                let style = self.s.text.mono();
+                let body = text.trim_end_matches('\n');
+                let g = style.wrapped(ui.ctx(), body, self.color, f32::INFINITY);
+                ScrollArea::horizontal()
+                    .id_salt(id)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| ui.add(egui::Label::new(g).extend()));
+            }
             Block::Code { lang, text } => self.code(ui, lang, text, id),
             Block::List {
                 start,
                 items,
                 loose,
             } => return self.list(ui, (*start, items, *loose), id, depth),
+            Block::Quote(inner) if !self.s.framed => {
+                let all = ui.available_rect_before_wrap();
+                let side = self.s.indent.min(all.width() / 4.0);
+                let room = all.shrink2(vec2(side, 0.0));
+                let measure = self.measure;
+                self.measure = room.width();
+                let mut rest = 0.0;
+                ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
+                    rest = self.blocks(ui, inner, id, depth + 1, None);
+                });
+                self.measure = measure;
+                return rest;
+            }
             Block::Quote(inner) => {
                 let edge = mix(l.accent, 0.6, l.line_strong);
                 let all = ui.available_rect_before_wrap();
@@ -187,6 +298,10 @@ impl Flow<'_> {
             Block::Rule => {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                if !self.s.framed {
+                    hairline(ui.painter(), r, l.line_strong);
+                    return 0.0;
+                }
                 let line = Gradient {
                     shape: GradientShape::Linear { deg: 90.0 },
                     stops: vec![
@@ -202,7 +317,7 @@ impl Flow<'_> {
                 fill_rect(ui.painter(), r, 0.0, &line.into());
             }
             Block::Html(h) => {
-                let style = PROSE.mono();
+                let style = self.s.text.mono();
                 let g = style.wrapped(ui.ctx(), h.trim_end(), self.color, self.measure);
                 ui.add(egui::Label::new(g));
             }
@@ -221,13 +336,13 @@ impl Flow<'_> {
             let mut s = s.clone();
             s.kind = SpanKind::Math { display: false };
             let style = TypeStyle {
-                size: 18.4,
-                ..PROSE
+                size: self.s.text.size * 1.15,
+                ..self.s.text
             };
             let measure = self.measure;
             let line = layout(
                 ui.ctx(),
-                self.l,
+                (self.l, self.s),
                 &[s],
                 style,
                 self.color,
@@ -242,7 +357,7 @@ impl Flow<'_> {
             return;
         }
         // Task boxes only exist in documents (`parse_document`), which `show` draws.
-        self.line(ui, spans, PROSE, self.color, self.measure, id);
+        self.line(ui, spans, self.s.text, self.color, self.measure, id);
     }
 
     fn line(
@@ -255,7 +370,15 @@ impl Flow<'_> {
         id: Id,
     ) {
         let width = width.min(ui.available_width());
-        let line = layout(ui.ctx(), self.l, spans, style, color, self.slant, width);
+        let line = layout(
+            ui.ctx(),
+            (self.l, self.s),
+            spans,
+            style,
+            color,
+            self.slant,
+            width,
+        );
         self.put(ui, &line, id);
     }
 
@@ -331,10 +454,11 @@ impl Flow<'_> {
             if i == 0 {
                 r.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
             }
-            let ink = if r.hovered() || r.has_focus() {
-                l.cyan
+            let ink = link_ink(l, self.s);
+            let ink = if !self.s.framed || r.hovered() || r.has_focus() {
+                ink
             } else {
-                alpha(l.cyan, 0.38)
+                alpha(ink, 0.38)
             };
             let under =
                 Rect::from_min_size(hit.left_bottom() - vec2(0.0, 1.0), vec2(hit.width(), 1.0));
@@ -357,15 +481,17 @@ impl Flow<'_> {
     ) -> f32 {
         let l = self.l;
         let measure = self.measure;
-        self.measure = (measure - INDENT).max(40.0);
-        let line = PROSE.line_px();
+        let indent = self.s.indent;
+        let text = self.s.text;
+        self.measure = (measure - indent).max(40.0);
+        let line = text.line_px();
         let mut owed: Option<f32> = None;
         for (n, item) in (start.unwrap_or(1)..).zip(items) {
             if let Some(owed) = owed {
-                ui.add_space(owed.max(4.0));
+                ui.add_space(owed.max(self.s.item));
             }
             let all = ui.available_rect_before_wrap();
-            let room = Rect::from_min_max(all.min + vec2(INDENT, 0.0), all.max);
+            let room = Rect::from_min_max(all.min + vec2(indent, 0.0), all.max);
             let mut rest = 0.0;
             ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
                 ui.set_min_height(line);
@@ -375,26 +501,25 @@ impl Flow<'_> {
                     self.tight(ui, item, id.with(n), depth + 1)
                 };
             });
-            owed = Some(rest.max(4.0));
+            owed = Some(rest.max(self.s.item));
             let p = ui.painter();
-            let base = all.top() + line / 2.0 + (SANS_EM.0 - SANS_EM.1) / 2.0 * PROSE.size;
+            let base = all.top() + line / 2.0 + (SANS_EM.0 - SANS_EM.1) / 2.0 * text.size;
+            let ink = if self.s.marks { l.accent_2 } else { self.color };
+            let k = text.size / PROSE.size;
             if start.is_some() {
-                let mark =
-                    PROSE
-                        .tabular()
-                        .one_line(ui.ctx(), &format!("{n}."), l.accent_2, INDENT * 2.0);
-                let space = 4.5;
+                let mark = text
+                    .tabular()
+                    .one_line(ui.ctx(), &format!("{n}."), ink, indent * 2.0);
+                let space = 4.5 * k;
                 let at = pos2(room.left() - LI_PAD - space - mark.size().x, all.top());
-                p.galley(at, mark, l.accent_2);
+                p.galley(at, mark, ink);
             } else {
                 // Chromium's disc: 6px, its middle a third of the ascent above the baseline.
-                let c = pos2(room.left() - 15.8, base - 5.0);
+                let c = pos2(room.left() - 15.8 * k, base - 5.0 * k);
                 match depth {
-                    0 => p.circle_filled(c, 3.0, l.accent_2),
-                    1 => p.circle_stroke(c, 2.6, Stroke::new(1.0, l.accent_2)),
-                    _ => {
-                        p.rect_filled(Rect::from_center_size(c, Vec2::splat(5.0)), 0.0, l.accent_2)
-                    }
+                    0 => p.circle_filled(c, 3.0 * k, ink),
+                    1 => p.circle_stroke(c, 2.6 * k, Stroke::new(1.0, ink)),
+                    _ => p.rect_filled(Rect::from_center_size(c, Vec2::splat(5.0 * k)), 0.0, ink),
                 };
             }
         }
@@ -407,7 +532,7 @@ impl Flow<'_> {
         let mut owed = 0.0_f32;
         for (i, b) in item.iter().enumerate() {
             let text = matches!(b, Block::Paragraph(_));
-            let (top, bottom) = if text { (0.0, 0.0) } else { margins(b) };
+            let (top, bottom) = if text { (0.0, 0.0) } else { margins(self.s, b) };
             if i > 0 {
                 ui.add_space(owed.max(top));
             }
@@ -531,6 +656,7 @@ impl Flow<'_> {
     fn table(&mut self, ui: &mut Ui, t: &Table, id: Id) {
         let l = self.l;
         let ctx = ui.ctx().clone();
+        let (table, cell, column) = (self.s.table, self.s.cell, self.s.column);
         let columns = t.head.len();
         if columns == 0 {
             return;
@@ -541,14 +667,22 @@ impl Flow<'_> {
             .collect();
         let styled = |head: bool| {
             if head {
-                (TABLE.weight(650.0), l.txt)
+                (table.weight(650.0), l.txt)
             } else {
-                (TABLE, l.txt_2)
+                (table, l.txt_2)
             }
         };
         let fit = |spans: &[Span], head: bool, width: f32| {
             let (style, color) = styled(head);
-            layout(&ctx, l, spans, style, color, Slant::Upright, width)
+            layout(
+                &ctx,
+                (l, self.s),
+                spans,
+                style,
+                color,
+                Slant::Upright,
+                width,
+            )
         };
         let mut most = vec![0.0_f32; columns];
         let mut least = vec![0.0_f32; columns];
@@ -562,12 +696,12 @@ impl Flow<'_> {
                 let word = if fixed {
                     w
                 } else {
-                    widest_word(&natural.galley)
+                    widest_word(&natural.galley).max(column)
                 };
                 least[c] = least[c].max(word);
             }
         }
-        let pads = CELL_PAD.x * 2.0;
+        let pads = cell.x * 2.0;
         let span_of = |w: &[f32]| w.iter().map(|x| x + pads).sum::<f32>();
         let inner = ui.available_width() - 2.0;
         let widths: Vec<f32> = if span_of(&most) <= inner {
@@ -603,9 +737,9 @@ impl Flow<'_> {
                 let text = row
                     .iter()
                     .map(|c| c.galley.size().y)
-                    .fold(TABLE.line_px(), f32::max);
+                    .fold(table.line_px(), f32::max);
                 let line = if r == final_row { 0.0 } else { 1.0 };
-                text + 2.0 * CELL_PAD.y + line
+                text + 2.0 * cell.y + line
             })
             .collect();
         let height = heights.iter().sum::<f32>();
@@ -638,12 +772,11 @@ impl Flow<'_> {
                         let mut x = area.left();
                         for (c, line) in row.iter().enumerate() {
                             // `th, td { text-align: left }` wins over the column's own alignment.
-                            let text_h =
-                                h - 2.0 * CELL_PAD.y - if r == final_row { 0.0 } else { 1.0 };
+                            let text_h = h - 2.0 * cell.y - if r == final_row { 0.0 } else { 1.0 };
                             let down = (text_h - line.galley.size().y) / 2.0;
-                            let at = pos2(x + CELL_PAD.x, y + CELL_PAD.y + down);
-                            let cell = Rect::from_min_size(at, line.galley.size());
-                            ui.scope_builder(UiBuilder::new().max_rect(cell), |ui| {
+                            let at = pos2(x + cell.x, y + cell.y + down);
+                            let spot = Rect::from_min_size(at, line.galley.size());
+                            ui.scope_builder(UiBuilder::new().max_rect(spot), |ui| {
                                 self.put(ui, line, id.with((r, c)));
                             });
                             x += widths[c] + pads;
@@ -654,6 +787,15 @@ impl Flow<'_> {
         });
         ui.painter()
             .rect_stroke(rect, 9.0, Stroke::new(1.0, l.line), StrokeKind::Inside);
+    }
+}
+
+/// A link: the thread's cyan, or the browser's own color in the scheme.
+fn link_ink(l: &Look, scale: &Scale) -> Color32 {
+    match (scale.framed, l.dark) {
+        (true, _) => l.cyan,
+        (false, true) => Color32::from_rgb(0x9e, 0x9e, 0xff),
+        (false, false) => Color32::from_rgb(0x00, 0x00, 0xee),
     }
 }
 
@@ -671,7 +813,7 @@ struct Line {
 
 fn layout(
     ctx: &Context,
-    l: &Look,
+    (l, scale): (&Look, &Scale),
     spans: &[Span],
     style: TypeStyle,
     color: Color32,
@@ -711,16 +853,19 @@ fn layout(
         } else {
             style.weight
         };
+        let boxed = code && scale.framed;
         let ink = if s.link.is_some() {
-            l.cyan
-        } else if code {
+            link_ink(l, scale)
+        } else if boxed {
             l.txt_2
         } else if s.strong && style.size >= PROSE.size {
             l.txt
         } else {
             color
         };
-        let mut format = if code {
+        let mut format = if code && !boxed {
+            style.mono().weight(weight).format(ctx, ink)
+        } else if code {
             let small = TypeStyle {
                 size: style.size * 0.86,
                 ..style
@@ -742,7 +887,7 @@ fn layout(
         let n = text.chars().count();
         let at = chars..chars + n;
         chars += n;
-        if code {
+        if boxed {
             lead += 7.0;
             codes.push(at.clone());
         }
@@ -753,7 +898,7 @@ fn layout(
             }
         }
         job.append(&text, lead, format);
-        lead = if code { 7.0 } else { 0.0 };
+        lead = if boxed { 7.0 } else { 0.0 };
     }
     Line {
         galley: ctx.fonts_mut(|f| f.layout_job(job)),

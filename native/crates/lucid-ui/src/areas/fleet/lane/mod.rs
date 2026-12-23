@@ -29,7 +29,9 @@ use super::model::dock::{
 };
 use super::wire::Lane;
 pub(crate) use queue::{Staged, images_json};
-pub(super) use view::{attach_strip, copy_all_button, lane_body, ring};
+pub(super) use view::{
+    attach_strip, copy_all_button, lane_pane, progress_strip, queue_strip, ring, ring_of,
+};
 
 /// The card's part of `LaneView`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

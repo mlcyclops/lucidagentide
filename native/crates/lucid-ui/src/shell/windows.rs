@@ -5,8 +5,8 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Modal, Modifiers, Order, Panel,
+    Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 
@@ -240,7 +240,7 @@ impl Shell {
                 let sh = paint::alpha(p, "sh-rgb", 0.5);
                 paint::shadow(painter, rect, 12, (18, 48, 0.0), sh);
                 painter.rect_filled(rect, 12, color(p, "bg-1"));
-                paint::border(painter, rect, 12, color(p, "line-strong"));
+                paint::border(painter, rect, 12, color(p, "line"));
                 // Before the content, so its controls win the press.
                 let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
                 let r = ui
@@ -251,10 +251,11 @@ impl Shell {
                 } else if r.drag_stopped() {
                     next = Some(places::snap_dock(rect, window, rail::WIDTH));
                 }
-                let body = Frame::new().inner_margin(Margin::symmetric(12, 10));
+                // The area draws its own head and padding, up to the border (`.share-dock-head`).
                 let inner = UiBuilder::new().max_rect(rect.shrink(1.0));
                 ui.scope_builder(inner, |ui| {
-                    body.show(ui, |ui| self.draw_area(ui, p, id));
+                    ui.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
+                    self.draw_area(ui, p, id);
                 });
                 if let Some(r) = resize(ui, layer, rect) {
                     next = Some(places::clamp_dock(r, window));

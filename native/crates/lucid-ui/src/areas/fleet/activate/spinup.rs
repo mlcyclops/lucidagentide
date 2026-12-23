@@ -509,6 +509,7 @@ mod tests {
             name: String::new(),
             cwd: "/p/ada".into(),
             repo_key: String::new(),
+            repo_hue: 0,
             chip: String::new(),
             status: status.into(),
             shown: status.into(),

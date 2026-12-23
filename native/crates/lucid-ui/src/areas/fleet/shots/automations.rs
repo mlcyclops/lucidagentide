@@ -263,22 +263,21 @@ fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
 }
 
 impl Automations {
-    /// The header's "Automations" button.
-    pub(in crate::areas::fleet) fn button(&mut self, ui: &mut Ui) {
-        let b = ui.add(Button::new("Automations").min_size(vec2(0.0, 24.0)));
-        let b = tooltip(
-            b,
-            "Scheduled automations|Saved /goal specs and agent runs on a cadence, only while the app is open. Each starts disabled.",
-        );
-        if b.clicked() {
+    /// Its row in the Fleet's More menu; the panel gives the focus back to `opener`. True when picked.
+    pub(in crate::areas::fleet) fn menu_item(&mut self, ui: &mut Ui, opener: Id) -> bool {
+        let r = crate::areas::fleet::dock::menu_row(ui, "clock", "Automations", false);
+        let tip = "Scheduled automations|Saved /goal specs and agent runs on a cadence, only while the app is open. Each starts disabled.";
+        let picked = tooltip(r, tip).clicked();
+        if picked {
             self.open = true;
-            self.opener = Some(b.id);
+            self.opener = Some(opener);
             self.focus_in = true;
             self.list = Loaded::Loading;
             let mut i = lock(&self.inbox);
             i.list = None;
             i.reload = true;
         }
+        picked
     }
 
     fn reload(&self, ctx: &AreaCtx<'_>, repaint: egui::Context) {

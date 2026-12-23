@@ -22,6 +22,7 @@ mod policy;
 mod review;
 pub mod sched;
 pub mod shots;
+mod skin;
 mod spawn;
 pub(crate) use spawn::parse_spawn;
 pub mod status;
@@ -267,7 +268,7 @@ impl Area for FleetArea {
         self.review.ui(ui, ctx);
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
-            dock::pill(ui, ctx.palette(), &mut self.fleet);
+            dock::pill(ui, &mut self.fleet);
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }

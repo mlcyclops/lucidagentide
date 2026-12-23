@@ -202,6 +202,8 @@ fn gets(h: &Harness<'_, State>, path: &str) -> usize {
 }
 
 fn open_panel(h: &mut Harness<'_, State>) {
+    h.get_by_label("More").click();
+    h.run();
     h.get_by_label("Automations").click();
     h.run();
 }
@@ -414,6 +416,8 @@ fn save_reply_toasts_after_the_panel_closed() {
         area.ui(ui, &ctx);
     });
     h.run();
+    h.get_by_label("More").click();
+    h.run();
     h.get_by_label("Automations").click();
     h.run();
     h.get_by_label("Goal").focus();
@@ -468,7 +472,7 @@ fn empty_failed_and_esc_close() {
     h.run();
     assert!(h.query_by_label("Scheduled automations").is_none());
     assert!(
-        h.get_by_label("Automations").is_focused(),
+        h.get_by_label("More").is_focused(),
         "focus returns to the opener"
     );
 
