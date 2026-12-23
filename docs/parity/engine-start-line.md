@@ -32,6 +32,6 @@ Measured with Bun 1.4.4, the version the app ships, on Linux, macOS and Windows:
 
 - `Bun.serve({ unix: path })` takes a socket file on all three. Streamed answers, uploads, clients that leave and web sockets work as on a port. A named pipe (`\\.\pipe\...`) does not work on Windows.
 - Each system tells a client which process listens on the file. `lucid-engine-rs` compares that with the engine it started, on every connection and before it sends anything.
-- `server.timeout(request, seconds)` has no effect on a socket file in Bun 1.4.4 (it has in 1.5.0). The engine therefore sets `idleTimeout: 0` there, or an answer that takes longer than the limit would be cut.
+- An answer may take as long as it needs, on a socket file as on a port.
 - The file stays when the engine ends, and Bun does not listen on a file that is there. Every start gets a new name.
 - A path has room for about 100 bytes.

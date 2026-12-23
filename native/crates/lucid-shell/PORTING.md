@@ -105,7 +105,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | Restart incident record, engine.log lines | `desktop/main.ts:421`, `:431-446` | not in this unit: incident owner (events returned in `RestartOutcome`) |
 | `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request: lead; the 20s cap is `QUIT_BUDGET`) |
 | Startup recovery from an unclean run | `desktop/main.ts:296-346` | `lucid_base::leftover_reaper` (incident: incident owner) |
-| `leftover_reaper.ts` | whole file | `lucid_base::leftover_reaper` |
+| `leftover_reaper.ts` | whole file | `lucid_base::leftover_reaper`; on Windows it reads the process list from the system itself (`lucid_base::windows_processes`), not through PowerShell |
 | `system32Exe`, `powershellExe` | `exe_path.ts:87`, `:93` | `engine::system32_exe`, `powershell_exe` |
 | Parent watchdog config and liveness rule (engine side) | `parent_watch.ts:42`, `:63` | `parent_watch::parent_watch_config`, `parent_alive` |
 | Discovery dirs, paths, parse, group, list, verify, prune | `engine_discovery.ts:59-240` | `discovery::*` |

@@ -936,6 +936,32 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
 }
 
 impl ProcessOps for SystemProcesses {
+    /// From the system's own table. It answers at once, so `limit` has nothing to end.
+    #[cfg(windows)]
+    fn list(&mut self, pid: Option<NonZeroU32>, _limit: Duration) -> io::Result<Vec<ProcRow>> {
+        let rows = crate::windows_processes::list(pid.map(NonZeroU32::get))?;
+        let row = |p: crate::windows_processes::Process| ProcRow {
+            pid: p.pid,
+            ppid: p.parent,
+            holder: p.exe.as_deref().is_some_and(is_holder),
+            name: p.name,
+            exe: p.exe,
+            command: None,
+            started_at: p.started_at,
+            start_ticks: None,
+            cpu_ms: p.cpu_ms,
+            io_bytes: p.io_bytes,
+        };
+        let rows: Vec<ProcRow> = rows.into_iter().map(row).collect();
+        if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
+            return Err(io::Error::other(
+                "the process list is incomplete: this process is missing",
+            ));
+        }
+        Ok(rows)
+    }
+
+    #[cfg(not(windows))]
     fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
         let spec = process_list_spec(&self.platform, pid, &self.env);
         let mut command = Command::new(&spec.cmd);
