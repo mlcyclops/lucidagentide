@@ -49,7 +49,10 @@ struct Ways {
     link: bool,
 }
 
-const WAYS: Ways = Ways { clone: true, link: cfg!(unix) };
+const WAYS: Ways = Ways {
+    clone: true,
+    link: cfg!(unix),
+};
 
 #[derive(Debug, Default, PartialEq)]
 struct Report {
@@ -130,8 +133,17 @@ fn walk(from: &Path, to: &Path, rel: &Path, out: &mut Vec<Entry>) -> io::Result<
 
 fn entry(path: PathBuf, dst: PathBuf, meta: &fs::Metadata) -> io::Result<Entry> {
     // A hard link of a symlink would be the symlink itself, so the file is named directly.
-    let src = if fs::symlink_metadata(&path)?.is_symlink() { fs::canonicalize(&path)? } else { path };
-    Ok(Entry { src, dst, len: meta.len(), modified: meta.modified().ok() })
+    let src = if fs::symlink_metadata(&path)?.is_symlink() {
+        fs::canonicalize(&path)?
+    } else {
+        path
+    };
+    Ok(Entry {
+        src,
+        dst,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
 }
 
 /// A new file at `dst` sharing `src`'s blocks, or an error when the file system cannot.
@@ -181,7 +193,14 @@ struct Placer {
 impl Placer {
     fn new(ways: Ways) -> Self {
         let zero = AtomicU64::default;
-        Self { clone: ways.clone.into(), link: ways.link.into(), cloned: zero(), linked: zero(), copied: zero(), written: zero() }
+        Self {
+            clone: ways.clone.into(),
+            link: ways.link.into(),
+            cloned: zero(),
+            linked: zero(),
+            copied: zero(),
+            written: zero(),
+        }
     }
 
     /// True when `e` went in without writing its bytes. A way that has not worked once when it first fails is not
@@ -217,7 +236,11 @@ impl Placer {
     }
 
     fn place(&self, e: &Entry) -> io::Result<()> {
-        if self.shared(e) { Ok(()) } else { self.copy(e) }
+        if self.shared(e) {
+            Ok(())
+        } else {
+            self.copy(e)
+        }
     }
 
     /// Small files on a few threads, large ones in order: the bundled Python ships its interpreter and its library
@@ -245,7 +268,9 @@ impl Placer {
                 if self.shared(e) {
                     return Ok(());
                 }
-                let twin = originals.iter().find(|o| o.len == e.len && same_bytes(&o.src, &e.src).unwrap_or(false));
+                let twin = originals
+                    .iter()
+                    .find(|o| o.len == e.len && same_bytes(&o.src, &e.src).unwrap_or(false));
                 if twin.is_some_and(|o| fs::hard_link(&o.dst, &e.dst).is_ok()) {
                     self.linked.fetch_add(1, Ordering::Relaxed);
                     return Ok(());
@@ -335,10 +360,13 @@ fn fill(plan: &Plan, partial: &Path, ways: Ways, before_verify: &dyn Fn()) -> io
     before_verify();
     verify(&entries)?;
     let key = plan.to.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
     fs::write(
         partial.join(COMPLETE),
-        serde_json::json!({ "key": key, "from": plan.from.to_string_lossy(), "files": report.files, "bytes": report.bytes, "at": at }).to_string(),
+        serde_json::json!({ "key": key, "from": plan.from.to_string_lossy(), "files": report.files, "bytes": report.bytes, "at": at })
+            .to_string(),
     )?;
     Ok(report)
 }
@@ -359,8 +387,16 @@ fn publish(partial: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn stage_with(plan: &Plan, ways: Ways, before_verify: &dyn Fn()) -> io::Result<Report> {
-    let root = plan.to.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| io::Error::other("--to has no parent folder"))?;
-    let name = plan.to.file_name().and_then(|n| n.to_str()).ok_or_else(|| io::Error::other("--to has no name"))?;
+    let root = plan
+        .to
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::other("--to has no parent folder"))?;
+    let name = plan
+        .to
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::other("--to has no name"))?;
     fs::create_dir_all(root)?;
     let lock = File::options().write(true).create(true).truncate(false).open(root.join(LOCK))?;
     lock.lock()?; // released when this process ends, however it ends
@@ -416,7 +452,13 @@ fn parse(mut it: impl Iterator<Item = OsString>) -> Result<Plan, String> {
     if !from.is_dir() {
         return Err(format!("--from {} is not a folder", from.display()));
     }
-    Ok(Plan { from, to: to.ok_or("--to is required")?, dirs, files, python })
+    Ok(Plan {
+        from,
+        to: to.ok_or("--to is required")?,
+        dirs,
+        files,
+        python,
+    })
 }
 
 pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {

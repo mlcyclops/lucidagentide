@@ -13,7 +13,11 @@ struct Temp(PathBuf);
 impl Temp {
     fn new(tag: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("lucid-stage-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!(
+            "lucid-stage-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -64,7 +68,10 @@ fn install(t: &Temp) -> PathBuf {
         ("repo/node_modules/@napi-rs/canvas-linux-x64-musl/skia.node", "musl"),
         ("repo/node_modules/@img/sharp-linuxmusl-x64/sharp.node", "musl"),
         ("repo/node_modules/some-musl/index.js", "musl"),
-        ("repo/node_modules/kept/node_modules/@duckdb/node-bindings-linux-x64-musl/duckdb.node", "musl"),
+        (
+            "repo/node_modules/kept/node_modules/@duckdb/node-bindings-linux-x64-musl/duckdb.node",
+            "musl",
+        ),
         ("repo/node_modules/kept/musl/notes.js", "not a package name"),
         ("runtimes/bun", "bun"),
         ("runtimes/python-x/lib/python3.12/os.py", "import sys"),
@@ -91,7 +98,10 @@ fn plan(from: &Path, to: &Path) -> Plan {
 }
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut all: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut all: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
     all.sort();
     all
 }
@@ -144,14 +154,24 @@ fn the_copy_carries_what_a_lane_runs_and_nothing_else() {
         "repo/node_modules/some-musl",
         "repo/node_modules/kept/node_modules/@duckdb/node-bindings-linux-x64-musl",
     ] {
-        assert_eq!(at(&to, musl).exists(), !cfg!(all(target_os = "linux", target_env = "gnu")), "{musl}");
+        assert_eq!(
+            at(&to, musl).exists(),
+            !cfg!(all(target_os = "linux", target_env = "gnu")),
+            "{musl}"
+        );
     }
     let marker: serde_json::Value = serde_json::from_slice(&fs::read(to.join(COMPLETE)).unwrap()).unwrap();
     assert_eq!(marker["key"], "1.0-abc");
     assert_eq!(marker["files"].as_u64(), Some(r.files));
     let overlay = fs::read_to_string(to.join(PYTHON_OVERLAY)).unwrap();
     let python = to.join("runtimes").join("python-x").join("bin").join("python3");
-    assert!(overlay.ends_with(&format!("\npython:\n  interpreter: {}\n", serde_json::to_string(python.to_str().unwrap()).unwrap())), "{overlay}");
+    assert!(
+        overlay.ends_with(&format!(
+            "\npython:\n  interpreter: {}\n",
+            serde_json::to_string(python.to_str().unwrap()).unwrap()
+        )),
+        "{overlay}"
+    );
     assert_eq!(names(&t.0.join("lane-runtime")), [".stage.lock", "1.0-abc"]);
 }
 
@@ -186,7 +206,10 @@ fn a_link_in_the_install_becomes_the_file_it_names() {
         let to = t.0.join("lane-runtime").join(name);
         stage_with(&plan(&from, &to), ways, &|| {}).unwrap();
         let omp = at(&to, "repo/node_modules/.bin/omp");
-        assert!(!fs::symlink_metadata(&omp).unwrap().is_symlink(), "{name}: the copy does not point back into the install");
+        assert!(
+            !fs::symlink_metadata(&omp).unwrap().is_symlink(),
+            "{name}: the copy does not point back into the install"
+        );
         assert_eq!(fs::read(&omp).unwrap(), b"the cli");
         assert!(!at(&to, "repo/node_modules/.bin/broken").exists());
     }
@@ -205,8 +228,16 @@ fn copying_keeps_permissions_and_writes_an_identical_large_file_once() {
     let python = |n: &str| at(&to, &format!("runtimes/python-x/bin/{n}"));
     assert_eq!(inode(&python("python")), inode(&python("python3")));
     assert_eq!(inode(&python("python")), inode(&python("python3.12")));
-    assert_ne!(inode(&python("python")), inode(&at(&from, "runtimes/python-x/bin/python")), "no file of the install is linked");
-    assert_ne!(inode(&python("python")), inode(&at(&to, "runtimes/python-x/lib/libpython3.12.so")), "same size, other bytes");
+    assert_ne!(
+        inode(&python("python")),
+        inode(&at(&from, "runtimes/python-x/bin/python")),
+        "no file of the install is linked"
+    );
+    assert_ne!(
+        inode(&python("python")),
+        inode(&at(&to, "runtimes/python-x/lib/libpython3.12.so")),
+        "same size, other bytes"
+    );
     assert_eq!(fs::read(at(&to, "runtimes/python-x/lib/libpython3.12.so")).unwrap(), large(2));
     assert_eq!((r.linked, r.cloned), (2, 0));
     assert_eq!(r.copied + r.linked, r.files);
@@ -286,7 +317,11 @@ fn two_at_once_make_one() {
     for round in 0..20 {
         let to = t.0.join("lane-runtime").join(format!("k{round}"));
         let made: Vec<bool> = std::thread::scope(|s| {
-            let one = || stage_with(&plan(&from, &to), WAYS, &|| std::thread::sleep(std::time::Duration::from_millis(2))).unwrap().made;
+            let one = || {
+                stage_with(&plan(&from, &to), WAYS, &|| std::thread::sleep(std::time::Duration::from_millis(2)))
+                    .unwrap()
+                    .made
+            };
             let (a, b) = (s.spawn(one), s.spawn(one));
             vec![a.join().unwrap(), b.join().unwrap()]
         });

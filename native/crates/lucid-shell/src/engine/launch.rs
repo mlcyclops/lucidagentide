@@ -435,6 +435,11 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
     env.set("LUCID_DISPLAY_NAME", i.flavor.display_name);
     env.set("LUCID_AUTH_PROTOCOL", i.flavor.auth_protocol);
     env.set("LUCID_DATA_ROOT", i.user_data.display().to_string());
+    // Held lanes' runtime copy is made at the first lane, not at the engine's start (`desktop/lane_runtime.ts`).
+    env.set(
+        "LUCID_LANE_RUNTIME",
+        i.inherited_or("LUCID_LANE_RUNTIME", || "lean".to_owned()),
+    );
     // CRED_DIR (desktop/main.ts:879)
     let cred_dir = i.inherited_or("LUCID_CRED_VAULT_DIR", || {
         if i.flavor.creator_build {
@@ -754,6 +759,42 @@ mod tests {
         let posix = engine_env(&inputs);
         assert_eq!(posix.get("Path"), Some("C:\\old"));
         assert_eq!(posix.get("PATH"), Some("C:\\bun;C:\\old"));
+    }
+
+    /// The engine copies the lane runtime only when a lane needs it (`desktop/lane_runtime.ts`); a value the user
+    /// set is kept.
+    #[test]
+    fn the_engine_is_told_to_copy_the_lane_runtime_at_the_first_lane() {
+        let token = Token::new("t".into());
+        let nonce = Nonce::new("n".into());
+        let lane_runtime = |inherited: &[(String, String)]| {
+            engine_env(&EngineEnvInputs {
+                inherited,
+                runtime_env: &[],
+                local_provider_env: &[],
+                cred_env: &[],
+                flavor: &AGENT_FLAVOR,
+                build_capabilities: &[],
+                user_data: Path::new("/u"),
+                home: Path::new("/h"),
+                resources_path: None,
+                port: 5319.0,
+                identity_port: 5319.0,
+                port_roll_holder: None,
+                main_token: &token,
+                vault_main_token: &token,
+                engine_nonce: &nonce,
+                main_pid: 1,
+                host_exe: Path::new("/l/lucid"),
+                platform: "linux",
+            })
+            .get("LUCID_LANE_RUNTIME")
+            .map(str::to_owned)
+        };
+        assert_eq!(lane_runtime(&[]).as_deref(), Some("lean"));
+        let set = |v: &str| vec![("LUCID_LANE_RUNTIME".to_owned(), v.to_owned())];
+        assert_eq!(lane_runtime(&set("")).as_deref(), Some("lean"));
+        assert_eq!(lane_runtime(&set("install")).as_deref(), Some("install"));
     }
 
     #[test]

@@ -11,7 +11,10 @@ use std::time::Instant;
 const HOLDER: &str = env!("CARGO_BIN_EXE_lucid-holder");
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut all: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut all: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
     all.sort();
     all
 }
@@ -48,10 +51,18 @@ fn a_stage_killed_in_the_middle_is_made_again_in_full() {
         if !to.exists() {
             killed_midway += 1;
         }
-        assert!(!to.exists() || to.join(".complete").is_file(), "round {round}: an unfinished copy took the name");
-        assert!(run().status().unwrap().success(), "round {round}: the lock of the killed one is free");
+        assert!(
+            !to.exists() || to.join(".complete").is_file(),
+            "round {round}: an unfinished copy took the name"
+        );
+        assert!(
+            run().status().unwrap().success(),
+            "round {round}: the lock of the killed one is free"
+        );
         assert_eq!(names(&root), [".stage.lock", "k"], "round {round}");
-        let files: usize = (0..40).map(|d| fs::read_dir(to.join("repo").join(format!("d{d}"))).unwrap().count()).sum();
+        let files: usize = (0..40)
+            .map(|d| fs::read_dir(to.join("repo").join(format!("d{d}"))).unwrap().count())
+            .sum();
         assert_eq!(files, 4000, "round {round}");
     }
     assert!(killed_midway > 0, "no round was killed in the middle");
