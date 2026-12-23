@@ -6,7 +6,7 @@
 //! snapshot evidence and a box audit of the empty, answered and error states.
 
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
@@ -18,7 +18,11 @@ use lucid_ui::areas::ask_lucid::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Role as TurnRole, Turn,
     request_body,
 };
-use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineReply, Method, NoEngine, Requests};
+use lucid_ui::areas::{
+    AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, NoEngine,
+    Requests, StreamCall, StreamSink,
+};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -457,6 +461,176 @@ fn evidence_snapshots() {
             results.extend(evidence("ASK-016", theme_id, size, |_| {}));
             results.extend(evidence("ASK-055", theme_id, size, answered));
             results.extend(evidence("ASK-058", theme_id, size, answered));
+        }
+    }
+    results.unwrap();
+}
+
+/// An engine whose Ask answer is fed line by line by the test.
+#[derive(Debug, Default, Clone)]
+struct Live {
+    /// Each question's body and sink, oldest first.
+    asks: Arc<Mutex<Vec<(String, StreamSink)>>>,
+    /// How many reads the app has ended.
+    detached: Arc<Mutex<usize>>,
+}
+
+impl Engine for Live {
+    fn call(&self, _: EngineCall, reply: EngineReply) {
+        reply(Err(EngineError::NotStarted));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let StreamCall::Lines { path, body } = call else {
+            panic!("Ask Lucid opens no chat turn: {call:?}");
+        };
+        assert_eq!(path, ASK_PATH, "only the question streams");
+        let (stream, sink) = EngineStream::new();
+        let detached = Arc::clone(&self.detached);
+        sink.on_detach(move || *detached.lock().expect("lock") += 1);
+        self.asks.lock().expect("lock").push((body, sink));
+        stream
+    }
+}
+
+impl Live {
+    fn line(&self, question: usize, line: &str) {
+        self.asks.lock().expect("lock")[question]
+            .1
+            .line(line.to_owned());
+    }
+
+    fn detached(&self) -> usize {
+        *self.detached.lock().expect("lock")
+    }
+}
+
+const READING: &str = r#"{"type":"phase","phase":"reading"}"#;
+const SCANNING: &str = r#"{"type":"phase","phase":"scanning"}"#;
+const ASKING: &str = r#"{"type":"phase","phase":"asking","model":"anthropic/claude-haiku-5-5"}"#;
+const WRITING: &str = r#"{"type":"phase","phase":"writing"}"#;
+const REPLY: &str = r#"{"type":"reply","data":{"ok":true,"reply":"Two lanes are running.","seen":{"lanes":2,"tasks":0,"hits":0,"screen":0,"activity":0,"sessions":0},"withheld":[],"actions":[],"actionsDropped":0}}"#;
+
+#[test]
+fn each_phase_line_shows_before_the_reply_ends() {
+    let engine = Live::default();
+    let mut h = harness(engine.clone());
+    ask(&mut h, "What now?");
+    for (line, shown) in [
+        (SCANNING, "Checking what he read with the security scanner"),
+        (ASKING, "Asking claude-haiku-5-5"),
+        (WRITING, "claude-haiku-5-5 is writing"),
+    ] {
+        engine.line(0, line);
+        h.run();
+        // The header's status line and the waiting line.
+        assert_eq!(h.query_all_by_label(shown).count(), 2, "{shown}");
+        assert!(ask_button_disabled(&h), "still out");
+    }
+    // The answer shows with its line, before the stream ends.
+    engine.line(0, REPLY);
+    h.run();
+    assert!(has(&h, "Two lanes are running."));
+    assert!(!ask_button_disabled(&h));
+    assert!(h.query_by_label("Stop").is_none());
+}
+
+#[test]
+fn a_stream_that_ends_without_a_reply_could_not_be_reached() {
+    let engine = Live::default();
+    let mut h = harness(engine.clone());
+    ask(&mut h, "What now?");
+    engine.line(0, READING);
+    engine.asks.lock().expect("lock")[0].1.finish(Ok(()));
+    h.run();
+    assert!(has(&h, COULD_NOT_REACH));
+}
+
+#[test]
+fn stop_ends_only_the_question_that_is_out() {
+    let engine = Live::default();
+    let mut h = harness(engine.clone());
+    ask(&mut h, "First?");
+    engine.line(0, READING);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Stop").click();
+    h.run();
+    assert_eq!(engine.detached(), 1, "the read ended");
+    assert!(has(&h, "Stopped."));
+    assert!(has(&h, IDLE_LINE));
+    assert!(!ask_button_disabled(&h));
+    // A late reply of the stopped question is not shown, and it is not history.
+    engine.line(0, REPLY);
+    ask(&mut h, "Second?");
+    assert!(!has(&h, "Two lanes are running."));
+    assert_eq!(
+        engine.asks.lock().expect("lock")[1].0,
+        request_body("Second?", &[], Ask::Question)
+    );
+    assert_eq!(engine.detached(), 1, "the second read is live");
+    engine.line(1, REPLY);
+    h.run();
+    assert!(has(&h, "Two lanes are running."));
+}
+
+/// The app's own shell: rail to Ask Lucid, type, and the phases arrive as the engine sends them.
+#[test]
+fn the_shell_shows_phases_as_they_arrive() {
+    let engine = Live::default();
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Shell| s.ui(ui),
+        Shell::new(Box::new(engine.clone())),
+    );
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Ask Lucid").click();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .type_text("What now?");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    engine.line(0, SCANNING);
+    h.run();
+    assert!(
+        h.query_all_by_label("Checking what he read with the security scanner")
+            .next()
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Stop").click();
+    h.run();
+    assert_eq!(engine.detached(), 1);
+}
+
+#[test]
+fn evidence_waiting() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for (size, width) in [(WIDE, "wide"), (NARROW, "narrow")] {
+            for (row, lines) in [
+                ("ASK-015", &[SCANNING][..]),
+                ("ASK-054", &[SCANNING, ASKING]),
+            ] {
+                let engine = Live::default();
+                let palette = theme::palette(theme_id).expect("theme");
+                let mut h = harness_with(engine.clone(), palette, size);
+                ask(&mut h, "What are my fleet agents doing right now?");
+                for l in lines {
+                    engine.line(0, l);
+                }
+                h.run();
+                let name = format!("{row}-after-{theme_id}-{width}");
+                let report = audit_harness(&h);
+                assert!(report.is_clean(), "{name}: {report:?}");
+                h.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
+                results.extend(h.take_snapshot_results());
+            }
         }
     }
     results.unwrap();

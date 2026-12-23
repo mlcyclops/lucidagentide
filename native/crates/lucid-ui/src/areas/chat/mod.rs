@@ -52,7 +52,10 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, StreamCall, StreamItem};
+use super::{
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
+    StreamItem,
+};
 
 /// Status checks after a refused send, one a second.
 const RECHECKS: u32 = 60;
@@ -292,6 +295,8 @@ impl ChatArea {
                 StreamItem::Event(e) => self.on_event(&e.into(), ctx, now),
                 StreamItem::End(r) => self.on_end(r, ctx, now),
                 StreamItem::Stopped(r) => self.on_stopped(r, ctx, now),
+                // The chat opens turn streams only.
+                StreamItem::Line(_) => {}
             }
         }
     }
@@ -525,6 +530,7 @@ impl ChatArea {
 
     /// app.ts `finishHud` for the turn at entry `i`.
     fn finish_view(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        ctx.raise(ShellEvent::TurnEnded);
         if let Some(v) = self.turns.get_mut(&i) {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);
