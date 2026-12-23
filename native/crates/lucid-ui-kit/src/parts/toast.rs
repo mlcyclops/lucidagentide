@@ -99,15 +99,6 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
     paint_svg_glow(&painter, art_box, art, 3.0, alpha(tone.tone, 0.6));
     paint_svg(&painter, art_box, art, tone.tone);
 
-    // Painted text is invisible to screen readers without a node of its own.
-    let label = |ui: &Ui, at: egui::Pos2, size: Vec2, name: &'static str, text: &str| {
-        ui.interact(
-            Rect::from_min_size(at, size),
-            ui.scope_id().with(name),
-            egui::Sense::hover(),
-        )
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
-    };
     let x = art_box.right() + part.gap;
     let mut y = art_box.top();
     let mut pressed = Pressed::default();
@@ -128,23 +119,11 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
     y += head_h;
     if let Some(g) = desc {
         y += 3.0;
-        let dy = g.size().y;
-        label(ui, pos2(x, y), g.size(), "desc", &opts.desc);
-        painter.galley(pos2(x, y), g, l.txt_2);
-        y += dy;
+        y += text(ui, pos2(x, y), g, l.txt_2);
     }
     if let Some(g) = meta {
         y += 6.0;
-        let dy = g.size().y;
-        label(
-            ui,
-            pos2(x, y),
-            g.size(),
-            "meta",
-            opts.meta.as_deref().unwrap_or_default(),
-        );
-        painter.galley(pos2(x, y), g, l.txt_3);
-        y += dy;
+        y += text(ui, pos2(x, y), g, l.txt_3);
     }
     if !opts.actions.is_empty() {
         let row = Rect::from_min_size(pos2(x, y + 10.0), vec2(body_w, l.button.height()));
@@ -171,6 +150,16 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
         progress(&painter, rect, tone, left);
     }
     (rect, pressed)
+}
+
+/// Paints `g` at `at` with a node of its own, so screen readers can read it. Returns its height.
+fn text(ui: &Ui, at: egui::Pos2, g: std::sync::Arc<egui::Galley>, color: egui::Color32) -> f32 {
+    let size = g.size();
+    let id = ui.scope_id().with(("text", at.y.to_bits()));
+    ui.interact(Rect::from_min_size(at, size), id, egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, g.text()));
+    ui.painter().galley(at, g, color);
+    size.y
 }
 
 /// `.toast-prog`: 2px along the foot. The card's round corners cut its ends, 8px in at that height.
