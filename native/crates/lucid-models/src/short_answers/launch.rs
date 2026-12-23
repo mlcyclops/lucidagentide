@@ -10,6 +10,8 @@ use std::process::Command;
 
 use lucid_base::repo_root::{KEYSTONE, RepoResolution, gate_refusal};
 
+use super::program;
+use super::start_folder::StartFolder;
 use crate::acp::AcpSpawn;
 use crate::omp_bin::{
     OMP_PROBE_TIMEOUT, OmpCandidateInput, OmpResolution, PathOmp, ProbeVerdict, resolve_omp_bin,
@@ -35,6 +37,19 @@ pub struct ConfigOverlays {
     pub skills: PathBuf,
 }
 
+/// The variables whose values are hidden from tool results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a new answer must be handled")]
+pub enum Redact {
+    /// These names, never values. An empty list starts nothing: say [`Redact::Nothing`].
+    Names(Vec<String>),
+    /// The vault was read and hands no value to this process.
+    Nothing {
+        /// How that is known.
+        reason: String,
+    },
+}
+
 /// Everything one start needs. The host makes a new one for every start: settings, keys and the
 /// lock may have changed since the last.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,11 +60,17 @@ pub struct ConfigOverlays {
 pub struct Launch {
     /// The omp program, by absolute path ([`find_omp`]).
     pub omp: String,
+    /// The Bun that runs omp's script, by absolute path (`LUCID_BUN_BIN`). None is enough only for
+    /// an omp that is a program itself.
+    pub bun: Option<String>,
+    /// A folder of LUCID's own that exists. omp starts in a new folder in it that
+    /// holds nothing but an empty `tsconfig.json`.
+    pub own_folder: PathBuf,
     /// Where the extensions are ([`lucid_base::repo_root::resolved_repo`]).
     pub repo: RepoResolution,
     /// The settings files, already written.
     pub overlays: ConfigOverlays,
-    /// The working folder.
+    /// The folder of the sessions, for `LUCID_REPO`. omp does not start in it.
     pub workspace: String,
     /// `LUCID_MODEL`: the last chat model, empty when unknown.
     pub model: String,
@@ -61,8 +82,8 @@ pub struct Launch {
     pub judge_local_providers: Vec<String>,
     /// Judges that are not asked again.
     pub judge_bans: Vec<String>,
-    /// Names, never values, of the variables whose values are hidden from tool results.
-    pub redact_names: Vec<String>,
+    /// What is hidden from tool results.
+    pub redact: Redact,
     /// Windows: start without a console window.
     pub windows_hide: bool,
 }
@@ -75,6 +96,14 @@ pub enum LaunchError {
     NoGate(String),
     /// This extension or settings file is not on disk.
     Missing(PathBuf),
+    /// omp is nothing that can be started as it should be.
+    Program(String),
+    /// There is no folder to start in.
+    StartFolder(String),
+    /// The names to hide were an empty list, or none for no reason.
+    RedactNotStated,
+    /// The question in which sandbox has no usable answer.
+    NoSandbox(String),
 }
 
 impl fmt::Display for LaunchError {
@@ -86,23 +115,53 @@ impl fmt::Display for LaunchError {
                 "refusing to start the agent: {} is not on disk",
                 path.display()
             ),
+            Self::Program(problem) | Self::StartFolder(problem) => {
+                write!(f, "refusing to start the agent: {problem}")
+            }
+            Self::RedactNotStated => f.write_str(
+                "refusing to start the agent: it was not stated which variables to hide",
+            ),
+            Self::NoSandbox(problem) => {
+                write!(
+                    f,
+                    "refusing to start the agent outside a sandbox: {problem}"
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for LaunchError {}
 
+/// A checked start.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Start {
+    /// The process.
+    pub spawn: AcpSpawn,
+    /// Its folder, there as long as this is.
+    pub(super) folder: StartFolder,
+}
+
 impl Launch {
-    /// The process to start.
+    /// The process to start, before the sandbox.
     ///
     /// # Errors
-    /// [`LaunchError`] when the gate, an extension or a settings file is not on disk. Only the
+    /// [`LaunchError`] when the gate, an extension or a settings file is not on disk, when the
+    /// variables to hide are not stated, or when omp or the folder to start in is not usable. Only the
     /// preview extension, a tool this process never needs, may be absent.
-    pub fn spawn(&self) -> Result<AcpSpawn, LaunchError> {
-        let mut spawn = AcpSpawn::new(&*self.omp, self.args()?, &*self.workspace);
-        let mut names = self.redact_names.clone();
+    pub fn spawn(&self) -> Result<Start, LaunchError> {
+        let (cmd, mut args) = program::command(&self.omp, self.bun.as_deref())?;
+        args.extend(self.args()?);
+        let mut names = match &self.redact {
+            Redact::Names(names) if !names.is_empty() => names.clone(),
+            Redact::Nothing { reason } if !reason.trim().is_empty() => Vec::new(),
+            Redact::Names(_) | Redact::Nothing { .. } => return Err(LaunchError::RedactNotStated),
+        };
         names.sort_unstable();
         names.dedup();
+        let folder = StartFolder::new(&self.own_folder)?;
+        let mut spawn = AcpSpawn::new(cmd, args, folder.path());
         spawn.env = [
             ("LUCID_MODEL", self.model.clone()),
             ("LUCID_IDENTITY", self.identity.clone()),
@@ -118,7 +177,7 @@ impl Launch {
         .map(|(name, value)| (name.to_owned(), value))
         .into();
         spawn.windows_hide = self.windows_hide;
-        Ok(spawn)
+        Ok(Start { spawn, folder })
     }
 
     fn args(&self) -> Result<Vec<String>, LaunchError> {
@@ -157,9 +216,19 @@ impl Launch {
     }
 }
 
-/// Which omp to start, proven by running `--version` (`ompBin`). `env_bin` is `LUCID_OMP_BIN`. Takes
-/// up to 30 seconds per candidate on a slow machine, so ask once and keep the answer.
-pub fn find_omp(env_bin: Option<&str>, home: &str) -> OmpResolution {
+/// Which omp to start, proven by running `--version` (`ompBin`). `env_bin` is `LUCID_OMP_BIN`, `bun`
+/// and `own_folder` are those of [`Launch`]. Takes up to 30 seconds per candidate on a slow machine,
+/// so ask once and keep the answer.
+///
+/// # Errors
+/// [`LaunchError::StartFolder`] when there is no folder to try them in.
+pub fn find_omp(
+    env_bin: Option<&str>,
+    home: &str,
+    bun: Option<&str>,
+    own_folder: &Path,
+) -> Result<OmpResolution, LaunchError> {
+    let folder = StartFolder::new(own_folder)?;
     let input = OmpCandidateInput {
         env_bin,
         installed: &[],
@@ -167,9 +236,15 @@ pub fn find_omp(env_bin: Option<&str>, home: &str) -> OmpResolution {
         exe_suffix: std::env::consts::EXE_SUFFIX,
         path_omp: PathOmp::Lookup,
     };
-    resolve_omp_bin(&input, |candidate| {
-        let mut command = Command::new(candidate);
-        command.arg("--version");
+    Ok(resolve_omp_bin(&input, |candidate| {
+        let Ok((cmd, args)) = program::command(candidate, bun) else {
+            return ProbeVerdict::Failed;
+        };
+        let mut command = Command::new(cmd);
+        command
+            .args(args)
+            .arg("--version")
+            .current_dir(folder.path());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         match Tool::start(&mut command, OMP_PROBE_TIMEOUT).map(Tool::finish) {
@@ -177,5 +252,5 @@ pub fn find_omp(env_bin: Option<&str>, home: &str) -> OmpResolution {
             Some(Some(done)) if done.success => ProbeVerdict::Ran,
             None | Some(Some(_)) => ProbeVerdict::Failed,
         }
-    })
+    }))
 }

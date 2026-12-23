@@ -17,6 +17,7 @@ export type Step =
   | { chunk: string }                      // one piece of the answer
   | { cut: string }                        // one piece whose line reaches the client in two writes, cut inside its last character
   | { thought: string }                    // thinking, which is not part of the answer
+  | { think: number }                      // thinking every so many milliseconds, until canceled
   | { line: string }                       // this line as it is, JSON or not
   | { flood: number; size: number }        // that many pieces of `size` letters
   | { pause: number }                      // milliseconds
@@ -52,7 +53,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
   const agent = side ? script.agent ?? {} : {};
   const trace = (o: object): void => appendFileSync(process.env.FAKE_ACP_TRACE!, JSON.stringify({ pid: process.pid, side, ...o }) + "\n");
   const env = Object.fromEntries(["LUCID_MODEL", "LUCID_IDENTITY", "LUCID_IDENTITY_SOURCE", "LUCID_REPO", "LUCID_JUDGE_LOCAL_PROVIDERS", "LUCID_JUDGE_BANS", "LUCID_VAULT_REDACT_NAMES"].map((k) => [k, process.env[k] ?? null]));
-  trace({ start: { args: process.argv.slice(2), cwd: process.cwd(), env } });
+  trace({ start: { args: process.argv.slice(2), cwd: process.cwd(), env, ...(process.env.FAKE_ACP_MARK ? { mark: process.env.FAKE_ACP_MARK } : {}) } });
 
   const waiting: { event: string; go: () => void }[] = [];
   const said = new Set<string>();
@@ -69,6 +70,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
   async function step(s: Step, sid: string): Promise<"end" | void> {
     if ("chunk" in s) put(piece(sid, s.chunk));
     else if ("thought" in s) put(update(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: s.thought } }));
+    else if ("think" in s) while (!running.get(sid)?.canceled) { put(update(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hm" } })); await Bun.sleep(s.think); }
     else if ("line" in s) put(s.line + "\n");
     else if ("cut" in s) {
       const bytes = new TextEncoder().encode(piece(sid, s.cut));

@@ -12,7 +12,11 @@
 //! [`ShortAnswers`](crate::short_answers::ShortAnswers) that owns it.
 
 mod launch;
+mod models;
+mod program;
 mod queue;
+mod sandbox;
+mod start_folder;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -22,15 +26,19 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
-use crate::acp::{AbortSignal, AcpClient, AcpError, Halves, Handlers, RequestOpts};
+use crate::acp::{AbortSignal, AcpClient, AcpError, AcpSpawn, Halves, Handlers, RequestOpts};
 
-pub use launch::{ConfigOverlays, Launch, LaunchError, find_omp};
+pub use launch::{ConfigOverlays, Launch, LaunchError, Redact, Start, find_omp};
+pub use models::{Lockdown, Managed, ModelFacts, ModelRule};
+pub use sandbox::{Carries, Isolation, Sandbox};
 
+use models::NoneAllowed;
 use queue::Queue;
+use start_folder::StartFolder;
 
 /// An answer longer than this ends the question.
 const ANSWER_MAX: usize = 16 * 1024 * 1024;
-/// How long a piece may take to come, unless the question says otherwise.
+/// How long text or thinking may take to come, unless the question says otherwise.
 const IDLE: Duration = Duration::from_secs(60);
 
 /// Every lock here guards a value that is whole between two statements, so a panic elsewhere never
@@ -39,26 +47,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Which models may answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::exhaustive_enums, reason = "a new rule must be handled")]
-pub enum ModelRule {
-    /// No lock: the model asked for, or omp's own.
-    Any,
-    /// Only these, always named. A model outside the list is exchanged for the first of the list.
-    Only {
-        /// The allowed models, best first. Empty: nothing may be asked.
-        allowed: Vec<String>,
-        /// The chat's model, for a question that names none.
-        current: Option<String>,
-    },
-}
-
 /// What the engine around this knows. Asked anew each time, because settings change.
 pub trait Host: Send + Sync {
     /// The folder sessions work in.
     fn workspace(&self) -> String;
-    /// Which models may answer. None, when it is not known, refuses every question.
+    /// Which models may answer. None, when it is not known or the managed configuration cannot be
+    /// read, refuses every question.
     fn models(&self) -> Option<ModelRule>;
     /// The MCP servers of a session that is not text only, as `session/new` takes them.
     fn mcp_servers(&self) -> Vec<Value>;
@@ -67,6 +61,13 @@ pub trait Host: Send + Sync {
     /// # Errors
     /// The reason nothing may be started.
     fn launch(&self) -> Result<Launch, String>;
+    /// In which sandbox `start` runs: the same as the chat's, which also needs the
+    /// [`workspace`](Self::workspace), where `start` itself does not begin. Asked before every start; there is
+    /// no default.
+    ///
+    /// # Errors
+    /// The reason it cannot be said. Nothing is started then.
+    fn sandbox(&self, start: &AcpSpawn) -> Result<Sandbox, String>;
     /// A question was refused by the model rule: record it as a blocked egress.
     fn refused(&self, reason: &str);
 }
@@ -127,7 +128,8 @@ pub struct Question {
     pub model: Option<String>,
     /// The model when omp refuses the first.
     pub fallback: Option<String>,
-    /// Give up when no piece came for this long. Thinking is not a piece.
+    /// Give up when neither text nor thinking came for this long. [`Limits::total`] ends an answer
+    /// that only thinks.
     pub idle: Option<Duration>,
     /// Open the session without MCP servers.
     pub text_only: bool,
@@ -170,7 +172,7 @@ pub enum End {
     Canceled,
     /// The total limit passed.
     TimedOut,
-    /// No piece came for the idle time.
+    /// Neither text nor thinking came for the idle time.
     Stalled,
     /// The answer passed 16 MiB.
     TooLong,
@@ -218,13 +220,12 @@ struct Sink {
     text: String,
     /// The first half of an emoji the text ends in, shown there as U+FFFD.
     half: Option<u16>,
-    last_piece: Instant,
+    last_sign: Instant,
     too_long: bool,
 }
 
 impl Sink {
     fn piece(&mut self, text: &str, halves: Option<Halves>) {
-        self.last_piece = Instant::now();
         if text.is_empty() || self.too_long {
             return;
         }
@@ -259,10 +260,12 @@ struct Side {
     sink: Arc<Mutex<Option<Sink>>>,
     /// Tells this process from the one before.
     number: u64,
+    /// Where it started. Goes with the last user of the process.
+    _folder: Arc<StartFolder>,
 }
 
 impl Side {
-    fn new(number: u64, spawn: crate::acp::AcpSpawn, log: Option<PathBuf>) -> Self {
+    fn new(number: u64, spawn: AcpSpawn, folder: StartFolder, log: Option<PathBuf>) -> Self {
         let sink = Arc::new(Mutex::new(None::<Sink>));
         let halves = Arc::new(Mutex::new(None));
         let (heard, found) = (Arc::clone(&sink), Arc::clone(&halves));
@@ -274,17 +277,22 @@ impl Side {
                     return;
                 }
                 let update = &params["update"];
-                let (Some("agent_message_chunk"), Some("text"), Some(text)) = (
-                    update["sessionUpdate"].as_str(),
-                    update["content"]["type"].as_str(),
-                    update["content"]["text"].as_str(),
-                ) else {
+                let kind = update["sessionUpdate"].as_str();
+                let mut heard = locked(&heard);
+                // A session that was given up may still send.
+                let Some(sink) = heard
+                    .as_mut()
+                    .filter(|sink| params["sessionId"].as_str() == Some(&sink.session))
+                else {
                     return;
                 };
-                // A session that was given up may still send.
-                if let Some(sink) = locked(&heard).as_mut()
-                    && params["sessionId"].as_str() == Some(&sink.session)
+                if kind == Some("agent_thought_chunk") {
+                    sink.last_sign = Instant::now();
+                } else if kind == Some("agent_message_chunk")
+                    && update["content"]["type"] == "text"
+                    && let Some(text) = update["content"]["text"].as_str()
                 {
+                    sink.last_sign = Instant::now();
                     sink.piece(text, halves);
                 }
             }),
@@ -294,6 +302,7 @@ impl Side {
             client: AcpClient::new(spawn, handlers, log),
             sink,
             number,
+            _folder: Arc::new(folder),
         }
     }
 
@@ -515,7 +524,7 @@ impl ShortAnswers {
             .fallback
             .as_deref()
             .filter(|f| Some(*f) != question.model.as_deref())
-            .and_then(|f| exchange(&rule, Some(f)).ok().flatten());
+            .and_then(|f| rule.choose(Some(f)).ok().flatten());
         let side = self.side()?;
         let mut session = if let Some(id) = self.take_spare(&side, model.as_deref(), question) {
             progress(Progress::Model(model));
@@ -543,7 +552,7 @@ impl ShortAnswers {
         Ok(prompt(&mut session, question, clock, progress))
     }
 
-    /// Put the session on the first model omp takes. Ok(None): omp's own, never under a lock.
+    /// Put the session on the first model omp takes. Ok(None): omp's own, never under a restriction.
     fn pin_model(
         &self,
         session: &Session<'_>,
@@ -557,10 +566,10 @@ impl ShortAnswers {
                 return Ok(Some(wanted));
             }
         }
-        match rule {
-            ModelRule::Any => Ok(None),
-            ModelRule::Only { .. } => Err(End::Refused("omp refused the allowed model".into())),
+        if rule.restricts() {
+            return Err(End::Refused("omp refused the allowed model".into()));
         }
+        Ok(None)
     }
 
     fn rule(&self) -> Result<ModelRule, End> {
@@ -570,7 +579,8 @@ impl ShortAnswers {
     }
 
     fn allowed(&self, rule: &ModelRule, asked: Option<&str>) -> Result<Option<String>, End> {
-        exchange(rule, asked).map_err(|NoneAllowed| self.refuse("no allowed model is available"))
+        rule.choose(asked)
+            .map_err(|NoneAllowed(reason)| self.refuse(reason))
     }
 
     fn refuse(&self, reason: &str) -> End {
@@ -593,15 +603,14 @@ impl ShortAnswers {
             }
         }
         let number = slot.take().map_or(0, |side| side.number + 1);
-        let spawn = self
-            .host
-            .launch()
-            .and_then(|launch| launch.spawn().map_err(|e| e.to_string()))
-            .map_err(End::NotStarted)?;
-        let side = Side::new(number, spawn, self.log.clone());
+        let (spawn, folder, release) = self.contained().map_err(End::NotStarted)?;
+        let side = Side::new(number, spawn, folder, self.log.clone());
+        side.client.release_after_start(release);
         {
             let mut current = locked(&self.current);
             if current.closed {
+                // Never started, this only runs the release.
+                side.client.stop();
                 return Err(End::NotStarted("closed".into()));
             }
             current.client = Some(side.client.clone());
@@ -628,6 +637,14 @@ impl ShortAnswers {
         }
     }
 
+    /// The start, in the sandbox the host names, and what to run once it started.
+    fn contained(&self) -> Result<(AcpSpawn, StartFolder, sandbox::Release), String> {
+        let start = self.host.launch()?.spawn().map_err(|e| e.to_string())?;
+        let answer = self.host.sandbox(&start.spawn)?;
+        let (spawn, release) = sandbox::contain(start.spawn, answer).map_err(|e| e.to_string())?;
+        Ok((spawn, start.folder, release))
+    }
+
     /// Open a session for `model` ahead of the next text-only question, unless a fitting one is
     /// there. Best effort: a failure only means the question opens its own. Returns at once while
     /// another call is at it.
@@ -639,7 +656,7 @@ impl ShortAnswers {
         let Some(rule) = self.host.models() else {
             return;
         };
-        let Ok(model) = exchange(&rule, model) else {
+        let Ok(model) = rule.choose(model) else {
             return;
         };
         let cwd = self.host.workspace();
@@ -722,24 +739,6 @@ impl Drop for Reset<'_> {
     }
 }
 
-/// The rule allows no model.
-struct NoneAllowed;
-
-/// The model to ask for under `rule` (`completionModel`).
-fn exchange(rule: &ModelRule, asked: Option<&str>) -> Result<Option<String>, NoneAllowed> {
-    let asked = asked.filter(|m| !m.is_empty());
-    match rule {
-        ModelRule::Any => Ok(asked.map(str::to_owned)),
-        ModelRule::Only { allowed, current } => asked
-            .or(current.as_deref())
-            .and_then(|wanted| allowed.iter().find(|a| *a == wanted))
-            .or_else(|| allowed.first())
-            .filter(|m| !m.is_empty())
-            .map(|m| Some(m.clone()))
-            .ok_or(NoneAllowed),
-    }
-}
-
 fn prompt_blocks(question: &Question) -> Vec<Value> {
     let text = format!("{}\n\n{}", question.system, question.user);
     let images = question
@@ -765,7 +764,7 @@ fn prompt(
         session: session.id.clone(),
         text: String::new(),
         half: None,
-        last_piece: Instant::now(),
+        last_sign: Instant::now(),
         too_long: false,
     });
     let _listening = Listening(side);
@@ -775,7 +774,7 @@ fn prompt(
         let (first, ended) = match locked(&side.sink).as_ref() {
             Some(sink) => (
                 !writing && !sink.text.is_empty(),
-                sink.too_long || sink.last_piece.elapsed() >= idle,
+                sink.too_long || sink.last_sign.elapsed() >= idle,
             ),
             None => (false, true),
         };

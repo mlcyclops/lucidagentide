@@ -19,7 +19,7 @@ interface Case extends Pick<StepScript, "agent"> {
   /** What Rust does otherwise, over the recorded result. */
   differs?: { why: string };
   name: string; prompts: Record<string, Step[]>; run: (Ask | { warm: string })[]; gate?: "missing";
-  limits?: { handshake?: number; session?: number; complete?: number }; offered?: string[]; active?: string; allowed?: string[];
+  limits?: { handshake?: number; session?: number; complete?: number }; offered?: string[]; active?: string;
 }
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");

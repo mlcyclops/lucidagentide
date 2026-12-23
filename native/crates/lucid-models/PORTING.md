@@ -508,7 +508,7 @@ Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holde
 
 ## short_answers (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: `complete`, `completeOn`, `warmSpare`, `startUtil`, and the start arguments in `ompConfigArgs`)
 
-Rust: `src/short_answers/` (`mod.rs` questions and process, `launch.rs` arguments and variables, `queue.rs`), `tests/short_answers.rs`. Here and not in `lucid-features`: it needs only the ACP client, `omp_bin` and `repo_root`. Nothing calls it yet.
+Rust: `src/short_answers/` (`mod.rs` questions and process, `launch.rs` arguments and variables, `program.rs` what runs omp, `start_folder.rs`, `models.rs` which model, `sandbox.rs`, `queue.rs`), `tests/short_answers.rs`. Here and not in `lucid-features`: it needs only the ACP client, `omp_bin`, `repo_root` and the lockdown predicate. Nothing calls it yet.
 
 The cases are a table, `diff/short_answers_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-models/diff/short_answers.ts` runs the original and records arguments, variables, messages, answers and progress; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
 
@@ -518,18 +518,32 @@ The cases are a table, `diff/short_answers_cases.json`, which both versions run 
 | `onPhase`, `onModel` | `Progress`, called on the asking thread |
 | `warmSpare(model)` | blocking `warm(model)` |
 | `restart()` for this process | `restart()`; `close()` for good, also when dropped |
+| `completionModel(model)` | `ModelRule::choose` |
 | settings, lock, workspace, servers | the `Host` trait, asked each time |
 
-Differences:
+What the host has to state, without a default:
+
+- In which sandbox the process runs (`Host::sandbox`): a wrapped start, or the reason there is none. A wrapped start names its wrapper by absolute path and carries the program and its arguments unchanged, or names a request file that exists. No answer, a required sandbox that is missing, or a start that does not fit: nothing starts.
+- Which variables are hidden from tool results (`Redact`): names, or that there are none and how that is known.
+- Which models may answer. A `ModelRule` is only made from the managed configuration as it was loaded, the user's lock and the offered models, so it always carries the managed lists. A policy that cannot be understood makes no rule, and without a rule nothing is asked.
+
+Intended differences:
 
 - No fallback to the chat's process: the answer is none, with `End::NotStarted`.
-- The allowed models are an input (`ModelRule`). Unknown refuses.
-- The gate, the other extensions and every settings file must be on disk, or nothing starts. Only the preview extension may be absent, as in the original.
-- An answer takes only pieces of its own session. A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
-- An answer over 16 MiB ends the question. A question canceled while it waits for its turn ends at once.
+- omp starts in a new folder of LUCID's own that holds only an empty `tsconfig.json`, also for the `--version` question of `find_omp`. The session gets the workspace. Bun is run by its own path with `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing.
+- Thinking starts the stall clock again. The total limit ends an answer that only thinks; nothing moves it.
+- A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
+- A question canceled while it waits for its turn ends at once.
 - A prepared session of another workspace is replaced by the next `warm`.
+
+Stricter than the original:
+
+- The gate, the other extensions and every settings file must be on disk, or nothing starts. Only the preview extension may be absent.
+- Under a lock or managed lists the model is always named, and omp's own model is never used.
+- An answer takes only pieces of its own session. A request from omp is answered with an error.
+- An answer over 16 MiB ends the question.
 - No new process starts until the end of the one before is confirmed.
 
-Kept as in the original: whatever came before the end is the answer; thinking does not restart the stall clock; a stalled turn is closed, not canceled; without a lock, a model omp refuses means omp's own.
+Kept as in the original: whatever came before the end is the answer; a stalled turn is closed, not canceled; without a restriction, a model omp refuses means omp's own.
 
-Not ported: writing the per-call-model and the skills file (the host does), and the shared-connection path.
+Not ported: the sandbox plan (`harness/runs/sandbox_exec.ts`), writing the per-call-model and the skills file (the host brings all three), and the shared-connection path.
