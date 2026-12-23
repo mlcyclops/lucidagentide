@@ -10,8 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::LaunchError;
 
-/// The only file in it: `{}`.
-const TSCONFIG: &str = "tsconfig.json";
+/// What is in it: name and content.
+#[cfg(not(windows))]
+const FILES: [(&str, &str); 1] = [("tsconfig.json", "{}\n")];
+/// What is in it: name and content. Windows has no `/dev/null` to name as Bun's settings.
+#[cfg(windows)]
+const FILES: [(&str, &str); 2] = [("tsconfig.json", "{}\n"), (BUNFIG, "")];
+#[cfg(windows)]
+const BUNFIG: &str = "bunfig.toml";
 
 /// A folder made for one start. Removed when dropped, unless something was put into it.
 #[derive(Debug)]
@@ -50,8 +56,10 @@ impl StartFolder {
                     let folder = Self(folder);
                     let mut options = OpenOptions::new();
                     options.write(true).create_new(true);
-                    let mut file = options.open(folder.0.join(TSCONFIG)).map_err(failed)?;
-                    file.write_all(b"{}\n").map_err(failed)?;
+                    for (name, content) in FILES {
+                        let mut file = options.open(folder.0.join(name)).map_err(failed)?;
+                        file.write_all(content.as_bytes()).map_err(failed)?;
+                    }
                     return Ok(folder);
                 }
                 // Left by a process that had this pid.
@@ -64,12 +72,26 @@ impl StartFolder {
     pub(super) fn path(&self) -> &Path {
         &self.0
     }
+
+    /// Empty settings for Bun, by an absolute path.
+    #[cfg_attr(
+        not(windows),
+        expect(clippy::unused_self, reason = "a file in it on Windows")
+    )]
+    pub(super) fn bun_settings(&self) -> PathBuf {
+        #[cfg(windows)]
+        return self.0.join(BUNFIG);
+        #[cfg(not(windows))]
+        PathBuf::from("/dev/null")
+    }
 }
 
 impl Drop for StartFolder {
     fn drop(&mut self) {
         // Anything else in it stays, and the folder with it.
-        let _ = fs::remove_file(self.0.join(TSCONFIG));
+        for (name, _) in FILES {
+            let _ = fs::remove_file(self.0.join(name));
+        }
         let _ = fs::remove_dir(&self.0);
     }
 }

@@ -530,7 +530,7 @@ What the host has to state, without a default:
 Intended differences:
 
 - No fallback to the chat's process: the answer is none, with `End::NotStarted`.
-- omp starts in a new folder of LUCID's own that holds only an empty `tsconfig.json`, also for the `--version` question of `find_omp`. The session gets the workspace. Bun is run by its own path with `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing.
+- omp starts in a new folder of LUCID's own that holds only an empty `tsconfig.json`, also for the `--version` question of `find_omp`. The session gets the workspace. A version whose help names `--cwd` is also told there. Bun is run by its own path with empty settings (`--config`), `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing.
 - Thinking starts the stall clock again. The total limit ends an answer that only thinks; nothing moves it.
 - A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
 - A question canceled while it waits for its turn ends at once.

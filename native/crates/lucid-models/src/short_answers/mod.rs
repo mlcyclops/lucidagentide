@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 
 use crate::acp::{AbortSignal, AcpClient, AcpError, AcpSpawn, Halves, Handlers, RequestOpts};
 
-pub use launch::{ConfigOverlays, Launch, LaunchError, Redact, Start, find_omp};
+pub use launch::{
+    ConfigOverlays, FoundOmp, Launch, LaunchError, Redact, Start, TellWorkspace, find_omp,
+};
 pub use models::{Lockdown, Managed, ModelFacts, ModelRule};
 pub use sandbox::{Carries, Isolation, Sandbox};
 

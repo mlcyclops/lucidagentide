@@ -14,7 +14,8 @@ use super::program;
 use super::start_folder::StartFolder;
 use crate::acp::AcpSpawn;
 use crate::omp_bin::{
-    OMP_PROBE_TIMEOUT, OmpCandidateInput, OmpResolution, PathOmp, ProbeVerdict, resolve_omp_bin,
+    OMP_PROBE_TIMEOUT, OmpCandidateInput, OmpProof, OmpResolution, PathOmp, ProbeVerdict,
+    resolve_omp_bin,
 };
 use crate::proc::Tool;
 
@@ -35,6 +36,26 @@ pub struct ConfigOverlays {
     pub per_call_model: PathBuf,
     /// The skills of this workspace.
     pub skills: PathBuf,
+}
+
+/// How omp is told which folder it works in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a new way must be handled")]
+pub enum TellWorkspace {
+    /// By `--cwd`, and by each session.
+    ByFlag,
+    /// By each session only: this version does not know `--cwd`.
+    BySession,
+}
+
+/// The omp to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FoundOmp {
+    /// Which one, and how sure that is.
+    pub resolution: OmpResolution,
+    /// For [`Launch::tell_workspace`].
+    pub workspace: TellWorkspace,
 }
 
 /// The variables whose values are hidden from tool results.
@@ -72,6 +93,8 @@ pub struct Launch {
     pub overlays: ConfigOverlays,
     /// The folder of the sessions, for `LUCID_REPO`. omp does not start in it.
     pub workspace: String,
+    /// How omp learns the workspace ([`FoundOmp::workspace`]).
+    pub tell_workspace: TellWorkspace,
     /// `LUCID_MODEL`: the last chat model, empty when unknown.
     pub model: String,
     /// `LUCID_IDENTITY`.
@@ -151,8 +174,7 @@ impl Launch {
     /// variables to hide are not stated, or when omp or the folder to start in is not usable. Only the
     /// preview extension, a tool this process never needs, may be absent.
     pub fn spawn(&self) -> Result<Start, LaunchError> {
-        let (cmd, mut args) = program::command(&self.omp, self.bun.as_deref())?;
-        args.extend(self.args()?);
+        let own = self.args()?;
         let mut names = match &self.redact {
             Redact::Names(names) if !names.is_empty() => names.clone(),
             Redact::Nothing { reason } if !reason.trim().is_empty() => Vec::new(),
@@ -161,6 +183,8 @@ impl Launch {
         names.sort_unstable();
         names.dedup();
         let folder = StartFolder::new(&self.own_folder)?;
+        let (cmd, mut args) = program::command(&self.omp, self.bun.as_deref(), &folder)?;
+        args.extend(own);
         let mut spawn = AcpSpawn::new(cmd, args, folder.path());
         spawn.env = [
             ("LUCID_MODEL", self.model.clone()),
@@ -189,6 +213,9 @@ impl Launch {
         }
         let omp_dir = root.join("harness").join("omp");
         let mut args = vec!["acp".to_owned()];
+        if self.tell_workspace == TellWorkspace::ByFlag {
+            args.extend(["--cwd".to_owned(), self.workspace.clone()]);
+        }
         let mut push = |flag: &str, path: &Path| {
             if !path.is_file() {
                 return Err(LaunchError::Missing(path.to_owned()));
@@ -216,7 +243,8 @@ impl Launch {
     }
 }
 
-/// Which omp to start, proven by running `--version` (`ompBin`). `env_bin` is `LUCID_OMP_BIN`, `bun`
+/// Which omp to start, proven by running `--version` (`ompBin`), and whether its
+/// `--help` names `--cwd`. `env_bin` is `LUCID_OMP_BIN`, `bun`
 /// and `own_folder` are those of [`Launch`]. Takes up to 30 seconds per candidate on a slow machine,
 /// so ask once and keep the answer.
 ///
@@ -227,7 +255,7 @@ pub fn find_omp(
     home: &str,
     bun: Option<&str>,
     own_folder: &Path,
-) -> Result<OmpResolution, LaunchError> {
+) -> Result<FoundOmp, LaunchError> {
     let folder = StartFolder::new(own_folder)?;
     let input = OmpCandidateInput {
         env_bin,
@@ -236,21 +264,32 @@ pub fn find_omp(
         exe_suffix: std::env::consts::EXE_SUFFIX,
         path_omp: PathOmp::Lookup,
     };
-    Ok(resolve_omp_bin(&input, |candidate| {
-        let Ok((cmd, args)) = program::command(candidate, bun) else {
-            return ProbeVerdict::Failed;
-        };
+    // None: it could not be started. Some(None): no answer in time.
+    let ask = |omp: &str, question: &str| {
+        let (cmd, args) = program::command(omp, bun, &folder).ok()?;
         let mut command = Command::new(cmd);
-        command
-            .args(args)
-            .arg("--version")
-            .current_dir(folder.path());
+        command.args(args).arg(question).current_dir(folder.path());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-        match Tool::start(&mut command, OMP_PROBE_TIMEOUT).map(Tool::finish) {
-            Some(None) => ProbeVerdict::TimedOut,
-            Some(Some(done)) if done.success => ProbeVerdict::Ran,
-            None | Some(Some(_)) => ProbeVerdict::Failed,
-        }
-    }))
+        Tool::start(&mut command, OMP_PROBE_TIMEOUT).map(Tool::finish)
+    };
+    let resolution = resolve_omp_bin(&input, |omp| match ask(omp, "--version") {
+        Some(None) => ProbeVerdict::TimedOut,
+        Some(Some(done)) if done.success => ProbeVerdict::Ran,
+        None | Some(Some(_)) => ProbeVerdict::Failed,
+    });
+    let knows_flag = resolution.proof == OmpProof::Proven
+        && ask(&resolution.bin, "--help")
+            .flatten()
+            .is_some_and(|help| {
+                help.success && String::from_utf8_lossy(&help.stdout).contains("--cwd")
+            });
+    Ok(FoundOmp {
+        resolution,
+        workspace: if knows_flag {
+            TellWorkspace::ByFlag
+        } else {
+            TellWorkspace::BySession
+        },
+    })
 }
