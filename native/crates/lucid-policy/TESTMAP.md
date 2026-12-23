@@ -132,8 +132,8 @@ Contract decisions: json::Value (std-only JSON enum) for unknown-typed inputs; i
 | refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine | ts_sandbox_control_refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine |
 | a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root | ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root |
 | runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir | ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir |
-| GPO values parse into security.sandbox, and either knob keeps the switch on | not ported: exercises parseRegistryPolicy and managedSandbox* (managed_config, outside this crate; see PORTING.md not-ported list) |
-| a policy file can override one sandbox knob without wiping the registry's others | not ported: exercises mergeManaged (managed_config, outside this crate; see PORTING.md not-ported list) |
+| GPO values parse into security.sandbox, and either knob keeps the switch on | ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_keeps_the_switch_on |
+| a policy file can override one sandbox knob without wiping the registry's others | ts_sandbox_control_a_policy_file_can_override_one_sandbox_knob_without_wiping_the_registry_s_others |
 | allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored | ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored |
 | lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them | ts_sandbox_control_lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them |
 | expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable | ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable |
@@ -153,7 +153,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## managed_config
 
-58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. The TS Windows-only "user file saying false" test runs everywhere here because the two paths are parameters. Differential cases: `diff/cases_managed_config.ts`.
+58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. `tests/policy_file_cases.rs` runs the shared cases of `policy_file.test.ts`, `tests/policy_file.rs` holds the rest of that file and `policy_settings.test.ts`, and `src/managed_config/query.rs` holds `policy_registry.test.ts`. Differential cases: `diff/cases_managed_config.ts`.
 
 ## egress_policy
 
@@ -165,4 +165,8 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## exec_policy
 
-71 TS `test(...)` calls (244 runtime tests in bun, from corpus and table loops), 71 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 5 `char_` tests cover malformed policy, the store file, `Debug` redaction, long input and the kept gaps. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).
+72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).
+
+## env_names
+
+`tests/env_name_cases.rs` runs the shared cases of `env_name_policy.test.ts` and the states of `env_name_answer.test.ts` that need no vault.

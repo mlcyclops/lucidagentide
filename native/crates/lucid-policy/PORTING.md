@@ -90,7 +90,7 @@ Follows commit 9325143b93ed702bd07c9339c4e32e7d42ad21ba (the names of ADR-0849);
 
 ## Where the files are
 
-`~/.omp/lucid-exec.json`, `~/.omp/lucid-egress.json` and `~/.omp/lucid-network-whitelist.json` hold the user's own choices, and the TypeScript engine reads and writes them, so both engines have to find them there. The policy file is the administrator's and is only read. The command ratings, the policy rules and the name rules keep nothing on disk.
+`~/.omp/lucid-exec.json`, `~/.omp/lucid-egress.json` and `~/.omp/lucid-whitelist.json` hold the user's own choices, and the TypeScript engine reads and writes them, so both engines have to find them there. The policy file is the administrator's and is only read. The command ratings, the policy rules and the name rules keep nothing on disk.
 
 ## exec_policy
 

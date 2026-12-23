@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 //! Port of `desktop/exec_policy.test.ts`, one test per TS `test(...)` call (a TS corpus loop is one test here), then
-//! `char_` tests for what the TS does not cover (malformed policy, the store file, decisions kept as in the original).
+//! `char_` tests for what the TS does not cover (malformed policy, the store file).
 
 use lucid_policy::exec_policy::*;
 use lucid_policy::json::Value;

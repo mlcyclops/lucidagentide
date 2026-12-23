@@ -9,6 +9,8 @@ use std::path::Path;
 use lucid_policy::env_names::*;
 use lucid_policy::json::Value;
 
+use EnvNameState::{Ask, In, Out};
+
 const CASES: &str = include_str!("../../../fixtures/policy_cases/env_names.json");
 
 #[test]
@@ -51,7 +53,6 @@ fn a_name_that_is_not_shaped_like_a_credential_is_asked_once() {
     let sessions = Some(NameAnswer::Sessions);
     let not = Some(NameAnswer::NotSessions);
     let states = |name| [None, sessions, not].map(|a| workspace_name_state(name, a));
-    use EnvNameState::{Ask, In, Out};
     assert_eq!(states("DATABASE_URL"), [Ask, In, Out]);
     assert_eq!(states("STRIPE_API_KEY"), [In, In, In]);
     assert_eq!(
