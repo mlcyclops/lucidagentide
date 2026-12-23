@@ -2,6 +2,20 @@
 
 Rust port of six `desktop/*.ts` modules: `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/device_code.ts` | `ae8fab04faede01ab9cc621f13747fc0508e68b3` | `203da84289` |
+| `desktop/market_token.ts` | `693eb973ad82d84e4b2935bdd4654c620a9e06ad` | `203da84289` |
+| `desktop/oauth_failure.ts` | `8a160f6cade1b78f7b963a2308a2886fcefba293` | `203da84289` |
+| `desktop/oscrypt_seed.ts` | `0aff6fbaeea089b1411f150a5e9c7d7a3118f46e` | `203da84289` |
+| `desktop/secret_intake_view.ts` | `859536f417adf009381a1859ab78de99ae06322e` | `c69437800a` |
+| `desktop/vault_hint.ts` | `a37dbee43dc72d69dbdb420a98f174caa739de35` | `203da84289` |
+
 ## Dependencies
 
 | Crate | Why |

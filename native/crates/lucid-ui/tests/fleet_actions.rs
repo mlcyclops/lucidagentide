@@ -12,7 +12,7 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests, fleet,
 };
 use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, audit_harness, collect_boxes};
 use lucid_ui_kit::theme::{self, Palette};
@@ -142,6 +142,7 @@ impl Engine for FakeEngine {
 
 struct State {
     area: Box<dyn Area>,
+    prefs: MemPrefs,
     engine: FakeEngine,
     palette: &'static Palette,
     applied: bool,
@@ -160,6 +161,10 @@ fn harness_with(
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
+        // The tab row is open, as for someone who made boards here before.
+        prefs: MemPrefs::from_entries(
+            [("lucid.fleetBoardsOpen".to_owned(), "1".to_owned())].into(),
+        ),
         engine: FakeEngine {
             status,
             drained: Mutex::default(),
@@ -179,7 +184,7 @@ fn harness_with(
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
             }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
             egui::Frame::new()
                 .fill(s.palette.color("bg-1").unwrap_or_default())
                 .inner_margin(12)

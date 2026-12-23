@@ -651,6 +651,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Session Share against the real engine (COLLAB-072, 075..077): the engine hosts its own
+    /// relay on loopback, the Remote area starts a share, a guest joins by the view link, the
+    /// roster shows it, and Stop ends it for the guest. Ignored for the same reason as above.
+    #[test]
+    #[ignore = "boots the real engine: needs bun and both bun installs"]
+    fn real_engine_hosts_a_share_a_guest_joins() {
+        use eframe::egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable as _;
+        use lucid_ui::areas::{Engine as _, EngineCall, EngineStream, StreamCall, StreamItem};
+        use std::sync::mpsc;
+
+        fn until(
+            h: &mut egui_kittest::Harness<'static, lucid_ui::shell::Shell>,
+            what: &str,
+            mut done: impl FnMut(&egui_kittest::Harness<'static, lucid_ui::shell::Shell>) -> bool,
+        ) {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !done(h) {
+                assert!(Instant::now() < deadline, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+                h.step();
+            }
+        }
+        fn read(stream: &EngineStream, seen: &mut String) {
+            for item in stream.poll() {
+                if let StreamItem::Line(line) = item {
+                    seen.push_str(&line);
+                    seen.push('\n');
+                }
+            }
+        }
+
+        let root =
+            std::env::temp_dir().join(format!("lucid-app-real-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let l = isolated(&root);
+        let (run, client) = EngineRun::start(&l).expect("start");
+        let run = Mutex::new(run);
+        let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
+        assert_eq!(ready, Ok(()), "engine did not come up");
+        let mut run = run.into_inner().expect("run");
+        let engine =
+            lucid_ui::engine::ApiEngine::new(client, std::sync::Arc::new(|| {})).expect("engine");
+        engine.mark_up();
+        let call = |call: EngineCall| {
+            let (tx, rx) = mpsc::channel();
+            engine.call(call, Box::new(move |r| tx.send(r).expect("send")));
+            let body = rx.recv_timeout(Duration::from_secs(30)).expect("reply");
+            serde_json::from_str::<serde_json::Value>(&body.expect("answer")).expect("json")
+        };
+        let port = pick_free_loopback_port().expect("relay port");
+        let served = call(EngineCall::post(
+            "/api/collab/relay/serve",
+            serde_json::json!({"enabled": true, "host": "127.0.0.1", "port": port}).to_string(),
+        ));
+        assert_eq!(served["ok"], true, "{served}");
+
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(eframe::egui::Vec2::new(1320.0, 860.0))
+            .build_ui_state(
+                |ui, shell: &mut lucid_ui::shell::Shell| shell.ui(ui),
+                lucid_ui::shell::Shell::new(Box::new(engine.clone())),
+            );
+        h.step();
+        h.get_by_role_and_label(Role::Button, "Remote agents")
+            .click();
+        until(&mut h, "Start sharing", |h| {
+            h.query_by_label("Start sharing").is_some()
+        });
+        h.get_by_label("Start sharing").click();
+        until(&mut h, "the live share", |h| {
+            h.query_by_label("Participants (0)").is_some()
+        });
+
+        let status = call(EngineCall::get("/api/collab/status"));
+        let link = status["data"]["viewLink"].as_str().expect("view link");
+        let guest = engine.stream(StreamCall::Lines {
+            path: "/api/collab/join".to_owned(),
+            body: serde_json::json!({ "link": link }).to_string(),
+        });
+        let mut heard = String::new();
+        until(&mut h, "the guest in the roster", |h| {
+            read(&guest, &mut heard);
+            h.query_by_label("Participants (1)").is_some()
+        });
+        until(&mut h, "the guest's welcome", |_| {
+            read(&guest, &mut heard);
+            heard.contains("welcome")
+        });
+
+        h.get_by_label("Stop sharing").click();
+        // The guest's reason is the host's bye or the relay's "room closed", whichever it reads
+        // first (the TypeScript guest decrypts the bye while the close arrives).
+        until(&mut h, "the end of the share", |h| {
+            read(&guest, &mut heard);
+            h.query_by_label("Start sharing").is_some() && heard.contains(r#""kind":"end""#)
+        });
+
+        drop(h);
+        drop(guest);
+        assert!(run.end(), "the engine tree stop was verified");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A launch under `root` whose engine program does not exist.
     fn no_engine(root: &Path) -> Launch {
         let _ = std::fs::remove_dir_all(root);
