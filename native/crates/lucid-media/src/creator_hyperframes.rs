@@ -161,7 +161,7 @@ pub(crate) fn argv_unsafe(s: &str) -> bool {
     s.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
-/// A name a shell would run. Windows ignores trailing dots and spaces, so they are not an escape.
+/// A name a shell would run. Trailing dots and spaces are removed before the extension is read.
 pub(crate) fn is_shell_launcher(exe: &str) -> bool {
     let name = exe.trim_end_matches([' ', '.']);
     name.rsplit_once('.').is_some_and(|(_, ext)| {
@@ -585,8 +585,7 @@ pub fn preflight_hyperframes(
     };
     let refs = find_external_refs(&html);
     if refs.is_empty() {
-        // Stricter than the original: under lockdown the rest of the project is scanned as OpenFilm's is,
-        // because Chrome also loads what index.html pulls in.
+        // Stricter than the original: under lockdown the rest of the project is scanned as OpenFilm's is.
         if locked {
             scan_project(files, &normal(dir))
                 .refuse_locked("the project", "Headless Chrome", "render")

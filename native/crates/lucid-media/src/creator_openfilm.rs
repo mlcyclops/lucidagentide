@@ -452,8 +452,7 @@ pub(crate) struct ProjectScan {
 
 /// Walk the project and collect external references. Dot folders and `node_modules` are skipped.
 ///
-/// Stricter than the original: a locked run also counts every quoted URL anywhere in a page, so an event
-/// handler or an oddly closed script is not missed.
+/// Stricter than the original: a locked run also counts every quoted URL anywhere in a page.
 pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str) -> ProjectScan {
     let mut scan = ProjectScan {
         refs: Vec::new(),

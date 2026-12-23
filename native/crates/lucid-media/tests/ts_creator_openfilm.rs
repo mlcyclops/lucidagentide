@@ -897,15 +897,11 @@ fn render_exit_0_with_no_file_or_a_non_zero_exit_fails_the_job() {
 }
 
 #[test]
-fn char_under_lockdown_a_url_in_an_event_handler_or_an_unclosed_script_refuses() {
-    for page in [
-        r#"<body onload="fetch('https://x.example/q')">"#,
-        r#"<script>fetch("https://x.example/q")</script/>"#,
-    ] {
-        let mut t = tree(&[("film.html", page)]);
-        assert!(
-            preflight_openfilm(&mut t, PROJECT, NODE, true).is_err(),
-            "{page}"
-        );
-    }
+fn char_under_lockdown_every_quoted_url_in_a_page_counts() {
+    let mut t = tree(&[("film.html", r#"<p title="https://x.example/q">x</p>"#)]);
+    assert!(preflight_openfilm(&mut t, PROJECT, NODE, true).is_err());
+    assert_eq!(
+        preflight_openfilm(&mut t, PROJECT, NODE, false),
+        Ok(String::new())
+    );
 }
