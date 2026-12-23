@@ -9,7 +9,9 @@ use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crate::{fsio, js};
+#[cfg(unix)]
+use crate::fsio;
+use crate::js;
 
 /// Past this the file is rewritten ...
 const LOG_MAX: u64 = 512 * 1024;

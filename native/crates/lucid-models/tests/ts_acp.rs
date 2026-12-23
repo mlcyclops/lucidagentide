@@ -13,8 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lucid_models::acp::*;
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 
+#[cfg(unix)]
 fn bounded(ms: u64) -> RequestOpts {
     RequestOpts {
         timeout: Some(Duration::from_millis(ms)),

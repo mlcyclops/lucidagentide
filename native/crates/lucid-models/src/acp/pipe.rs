@@ -27,6 +27,7 @@ pub(crate) fn pipe_file(pipe: impl Into<std::os::fd::OwnedFd>) -> io::Result<Fil
 }
 
 #[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the unix half")]
 pub(crate) fn pipe_file(pipe: impl Into<std::os::windows::io::OwnedHandle>) -> io::Result<File> {
     Ok(File::from(pipe.into()))
 }

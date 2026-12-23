@@ -54,13 +54,13 @@ fn diff_acp_client_caps() {
     acp_client_caps::run(&fixture()["acp_client_caps"]);
 }
 
-// The fixture records POSIX node:path; Windows results are pinned in tests/engine_launch.rs.
-#[cfg(not(windows))]
 #[test]
 fn diff_claude_releases() {
     claude_releases::run(&fixture()["claude_releases"]);
 }
 
+// The fixture records POSIX node:path; Windows results are pinned in tests/engine_launch.rs.
+#[cfg(not(windows))]
 #[test]
 fn diff_engine_launch() {
     engine_launch::run(&fixture()["engine_launch"]);
