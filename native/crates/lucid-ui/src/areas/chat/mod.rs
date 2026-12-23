@@ -46,12 +46,13 @@ use serde_json::Value as Json;
 
 use self::approvals::{Answer, Approvals, RADAR_URL};
 use self::composer::attach_menu::PlusMenuConfig;
+use self::composer::slash::Prepared;
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::ChatEvent;
 use self::hud::{Hud, HudAction, STATUS_ASK};
 use self::queue::{
-    AddOpts, EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
-    add_queued, edit_queued, next_hold, push_recovery,
+    EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
+    edit_queued, next_hold, push_recovery,
 };
 use self::report::Report;
 use self::stall::{SlowPending, SnapshotView, StreamJoin, slow_toast_copy, snapshot_phase_label};
@@ -198,6 +199,10 @@ pub struct ChatArea {
     timeline: TimelineDock,
     /// Prompts staged while a turn runs, in run order.
     staged: Vec<QueueEntry>,
+    /// The prompt sent mid-turn whose hold-or-push chooser is open (`#queueChooser`).
+    chooser: Option<String>,
+    /// The composer takes focus at its next draw (the chooser was canceled).
+    focus_composer: bool,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
     /// A turn ran at the last composer draw.
@@ -232,7 +237,9 @@ impl Default for ChatArea {
             reset_pending: false,
             transcript: Transcript::new(),
             composer: Composer::new(
-                ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
+                ComposerOpts::default()
+                    .with_attachments(PlusMenuConfig::full())
+                    .with_slash(),
             ),
             inbox: Arc::default(),
             seq: 0,
@@ -255,6 +262,8 @@ impl Default for ChatArea {
             turn_done: false,
             timeline: TimelineDock::default(),
             staged: Vec::new(),
+            chooser: None,
+            focus_composer: false,
             stop_holds: false,
             was_running: false,
             stop_shown_at: 0.0,
@@ -504,6 +513,7 @@ impl ChatArea {
         self.lost = false;
         self.stopping = false;
         self.return_refused();
+        self.cancel_chooser();
         self.recheck_at = None;
         self.rechecks = 0;
         self.turn_done = false;
@@ -879,6 +889,15 @@ impl ChatArea {
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
+        let wire = match self.composer.prepare(&text, ctx) {
+            Prepared::Send(w) => w,
+            Prepared::Done => return,
+            Prepared::Keep => {
+                self.composer.set_text(text);
+                return;
+            }
+        };
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
@@ -888,7 +907,7 @@ impl ChatArea {
         self.settle_files(false);
         let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(text.as_str())
+        let prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
                     .into_iter()
@@ -1245,17 +1264,18 @@ impl Area for ChatArea {
         if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
             self.queue_act(act, ui, ctx);
         }
-        // Enter while a turn runs stages the prompt (app.ts send() mid-turn) instead of sending.
+        self.chooser_ui(ui, ctx, now);
+        // Enter while a turn runs asks: hold it or push it (app.ts send() mid-turn).
         let field = self.composer.field_id();
         if running
-            && !self.composer.text().trim().is_empty()
+            && self.composer.has_draft()
             && ui.memory(|m| m.has_focus(field))
             && ui.input_mut(|i| {
                 let mods = i.modifiers;
                 !mods.shift && i.consume_key(mods, Key::Enter)
             })
         {
-            self.stage_composer(ctx);
+            self.open_chooser(ctx);
         }
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
@@ -1277,7 +1297,7 @@ impl Area for ChatArea {
                         self.stop_holds = true;
                         self.stop();
                     }
-                    StopIntent::Send => self.stage_composer(ctx),
+                    StopIntent::Send => self.open_chooser(ctx),
                 }
             }
             None => {}
@@ -1302,29 +1322,6 @@ impl ChatArea {
         &self.staged
     }
 
-    /// Stages the composer's text as a "next turn" item; a refusal is a toast and the text stays.
-    fn stage_composer(&mut self, ctx: &AreaCtx<'_>) {
-        if !self.composer.has_draft() {
-            return;
-        }
-        let text = self.composer.text().to_owned();
-        let opts = AddOpts {
-            before: self.restage_before.take(),
-            ..AddOpts::default()
-        };
-        match add_queued(&self.staged, &text, QueueMode::Hold, opts) {
-            Ok(q) => {
-                self.staged = q;
-                self.composer.set_text("");
-            }
-            Err(e) => {
-                let mut t = ToastOpts::new("Not staged", format!("{e}."));
-                t.tone = ToastTone::Warn;
-                ctx.toast(t);
-            }
-        }
-    }
-
     /// app.ts releaseHeldPrompt: at turn end the first "next turn" item runs, unless Stop held the
     /// queue or the composer holds a draft.
     fn release_held(&mut self, ctx: &AreaCtx<'_>, now: f64) {
@@ -1335,7 +1332,7 @@ impl ChatArea {
         }
         if let Some((next, rest)) = next_hold(&self.staged) {
             self.staged = rest;
-            self.send(next.text.clone(), ctx, now);
+            self.send_item(&next, ctx, now);
         }
     }
 
@@ -1360,6 +1357,8 @@ impl ChatArea {
                     self.staged = e.rest;
                     self.restage_before = e.before;
                     self.composer.set_text(e.item.text.clone());
+                    self.composer.put_back_images(e.item.atts.clone());
+                    self.composer.tray_mut().restore(&e.item.files);
                     ctx.toast(ToastOpts::new(
                             "Staged prompt back in the composer",
                             "Edit the text or its images. Staged again, it keeps its place in the stack.",
@@ -1379,7 +1378,7 @@ impl ChatArea {
                 // Never clobbers a draft: the item stays staged.
                 if let Some(q) = item(i).filter(|_| !self.composer.has_draft()) {
                     self.staged = without(&self.staged, i);
-                    self.send(q.text.clone(), ctx, ui.input(|i| i.time));
+                    self.send_item(&q, ctx, ui.input(|i| i.time));
                 }
             }
             QueueAct::CopyPrompt(i) => {
@@ -1556,6 +1555,7 @@ fn restage(staged: &mut Vec<QueueEntry>, at: usize, text: String) {
             text,
             mode: QueueMode::Hold,
             atts: Vec::new(),
+            files: Vec::new(),
         }),
     );
 }
@@ -1571,6 +1571,7 @@ mod tests {
                 text: t.to_owned(),
                 mode: QueueMode::Hold,
                 atts: Vec::new(),
+                files: Vec::new(),
             })
         };
         let mut s: Vec<QueueEntry> = vec![e("a"), e("c")];
