@@ -8,8 +8,8 @@
 //! exactly those commands while the tree holds dirty files owned by someone else, names the owner and
 //! says to stage explicit paths.
 //!
-//! No I/O, and nothing is deleted here. [`git_sweeps`] reads a bash command line (compound commands,
-//! quotes, `git -C dir`, global `-c k=v`); [`sweep_decision`] weighs the sweeps against the
+//! No I/O, and nothing is deleted here. `git_sweeps` reads a bash command line (compound commands,
+//! quotes, `git -C dir`, global `-c k=v`); `sweep_decision` weighs the sweeps against the
 //! ownership picture. The parse is conservative rather than a full shell: this is a coordination guard
 //! between cooperating sessions, not a trust boundary, so a missed exotic spelling costs a collision,
 //! not a breach.
