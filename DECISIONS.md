@@ -30155,7 +30155,7 @@ Three shipped binaries start with an agent-writable working folder:
 
 ## ADR-R001 -- The Electron desktop app is replaced by a native Rust app: egui shell, system webview for web content, one Cargo workspace under `native/` (2026-12-21)
 
-**Status:** Proposed. Becomes Accepted when the owner approves PR `staging/rust-integration` into `master`. The owner asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
+**Status:** Proposed. Becomes Accepted when mlcyclops approves PR `staging/rust-integration` into `master`. Alexander Blackwell asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
 
 **Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the scope that keeps the engine in TypeScript (item 1, and the consequence that Bun ships inside the product).
 
@@ -30211,8 +30211,8 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 | egui/eframe 0.38 + wry child views | MIT or Apache-2.0 | AccessKit, on by default | system webview where the content is web | to build on `TextEdit` and `syntect` | wgpu callbacks | chosen |
 | gpui 0.3.0 | Apache-2.0 | off in Zed itself | none | Zed's editor and terminal crates are GPL-3.0 and cannot be linked into a BUSL product | own renderer, no callback for foreign wgpu scenes | rejected |
 | iced 0.14 | MIT | none, and no release in 12 months | none | `text_editor` widget | wgpu shader widget | rejected: invariant 12 requires keyboard and focus support |
-| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by the owner for its license on 2026-12-09 (dgx-loader ADR-0043) |
-| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and the owner asked for a Rust app |
+| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by Alexander Blackwell for its license on 2026-12-09 (dgx-loader ADR-0043) |
+| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and Alexander Blackwell asked for a Rust app |
 | Dioxus 0.7 desktop | MIT or Apache-2.0 | browser | all of it | web | web | rejected: its desktop target draws in a webview, so it is Tauri with a Rust front end |
 | xilem 0.5, floem 0.2, freya 0.5 | permissive | partial | none | none | none | rejected: under 25,000 recent downloads each, no production app of this size |
 
@@ -30269,11 +30269,11 @@ Relates to ADR-R001 and ADR-R002.
 
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
-**Status:** Accepted. The owner's answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
+**Status:** Proposed (Alexander Blackwell, 2026-12-22), for mlcyclops to confirm before the merge into `master`. His answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
 
 **Replaced in part by ADR-R010 (2026-12-23):** items 1, 5 and 6, the port of Worlds in item 7, and that the merge does not wait. These areas are not ported.
 
-**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: "owner decisions, all approved 2026-12-22. (1) Deferred areas: write the follow-up ADR on staging that marks WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to master does not wait for them." The earlier owner note in #1024: "the areas the owner put last (Agent Worlds, visualizations, games and trainer; owner 2026-12-22)".
+**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: a follow-up ADR on staging marks the WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to `master` does not wait for them. The earlier note in #1024 names the same areas as the ones he put last.
 
 On the open questions of #1033, Alexander Blackwell decided on 2026-12-22 (relayed by the head session):
 - "CONFIRMED: both apps ship after the merge to master; Electron keeps shipping until every deferred row is parity or retired."
@@ -30283,13 +30283,13 @@ On the open questions of #1033, Alexander Blackwell decided on 2026-12-22 (relay
 **Context.** The merge gate in `docs/parity/README.md` required every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY sections hold 3,307 of the 10,188 rows, and other sections describe the same areas again (`app.ts` wiring, the arcade in ASK, Trivia Wire settings). None of these rows was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
 
 **Decision.**
-1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`. The provider plan guides filed under PLAY (`desktop/renderer/guides/*.html`, their links, opening and failure toast: PLAY-011 to PLAY-015 and PLAY-679 to PLAY-833) are not deferred: they stay in the gate and are ported before the merge (owner, 2026-12-22).
+1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`. The provider plan guides filed under PLAY (`desktop/renderer/guides/*.html`, their links, opening and failure toast: PLAY-011 to PLAY-015 and PLAY-679 to PLAY-833) are not deferred: they stay in the gate and are ported before the merge (Alexander Blackwell, 2026-12-22).
 2. So does every row of another section that is one of these views or exists only inside one: its panels, keys, toasts, settings and the background work only it uses.
 3. Games include the arcade (`desktop/renderer/mascot_game.ts`, `mascot_minigames.ts`, `desktop/arcade_games.ts`, `renderer/games/`: the app's own menu calls it "Games") and Trivia Wire (the app calls it a "status-bar game", it shares the arcade's points, and PLAY already lists it). The composer mascot and its animations are not games.
 4. A row of another section that only opens or links to one of these views from a surface that stays (the Visualize button, the World button, the Games menu entry, the Arcade button, the Trainer rail button, "Open in Visualize") stays in the gate. So do the store rows for restore, library, updates and purchase, except the purchase of Agent Worlds (item 7).
-5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app until every deferred row is `parity` or `retired` (amends ADR-R001 items 10 and 11; owner confirmed, 2026-12-22).
-6. **Owner confirmed, 2026-12-22.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
-7. **Owner changed, 2026-12-22.** The Rust app hides the purchase of Agent Worlds until Worlds are ported, so nobody pays there for something it cannot open. The paid world cards, the world packs, the Sponsor world picker and the pack purchase confirmation read `deferred (ADR-R004)` (PLUGINS-082 to PLUGINS-084, PLUGINS-086, PLUGINS-087, PLUGINS-154 to PLUGINS-225, PLUGINS-256): they ship with the Worlds port. Buttons and sheets that also sell apps stay in the gate, and the Rust app does not offer them for Worlds. Worlds a user already owns stay in the library and open in the Electron app as in item 6; the rows for the library, install, restore, owned state, world credits already bought and Open stay in the gate.
+5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app until every deferred row is `parity` or `retired` (amends ADR-R001 items 10 and 11; Alexander Blackwell, 2026-12-22).
+6. **Alexander Blackwell, 2026-12-22.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
+7. **Changed by Alexander Blackwell, 2026-12-22.** The Rust app hides the purchase of Agent Worlds until Worlds are ported, so nobody pays there for something it cannot open. The paid world cards, the world packs, the Sponsor world picker and the pack purchase confirmation read `deferred (ADR-R004)` (PLUGINS-082 to PLUGINS-084, PLUGINS-086, PLUGINS-087, PLUGINS-154 to PLUGINS-225, PLUGINS-256): they ship with the Worlds port. Buttons and sheets that also sell apps stay in the gate, and the Rust app does not offer them for Worlds. Worlds a user already owns stay in the library and open in the Electron app as in item 6; the rows for the library, install, restore, owned state, world credits already bought and Open stay in the gate.
 8. **Condition of the merge.** Both apps must be able to run at the same time. With #1006 as proposed, starting the Rust app stops the engine of a LUCID that is already open, because both use the same `run-state.json`. That is fixed before the merge to master; the hand-over of items 6 and 7 depends on it.
 
 **Consequences.** The merge to master does not wait for these areas. Users who want them keep the Electron app, so two apps are released, and must run side by side (item 8), until the last deferred row is ported or retired. The rows stay in the inventory, and `cargo xtask parity` counts them under Deferred. Changes to these areas on master still update their rows.
@@ -30347,11 +30347,11 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 
 ### ADR-R001 amendment 3 -- The engine moves to Rust too (2026-12-23)
 
-**Status:** Accepted (owner, 2026-12-23).
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
 
 **Replaced in part by ADR-R010 (2026-12-23):** the areas it keeps in TypeScript are not ported.
 
-**Context.** The owner: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
+**Context.** Alexander Blackwell: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
 
 **Decision.**
 1. **Target.** The whole app is Rust, the engine included: `desktop/dev.ts`, the desktop modules and `harness/` (hooks, custom tools, the gate, prompt assembly, the event log).
@@ -30359,6 +30359,7 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 3. **The count.** Engine-only rows are open work: the 1,300 rows of `engine-behaviors.md` count beside the rows of `inventory.md`. A row with nothing on screen is proven by a test, not a picture.
 4. **Owners.** Every `desktop/` module and `harness/` source file (QA scripts and tests aside) has a crate, or is in the list "Moves last" of `docs/parity/modules.md`: the sources that depend on omp, the gate or prompt assembly. `bun tools/parity_engine_boundary.ts --check` and `bun tools/parity_owners.ts` fail otherwise.
 5. **Until the cutover ships** the TypeScript engine keeps running in the app, and the Rust app stays a client of its loopback API.
+6. **omp** stays a dependency that LUCID brings in, with a pinned version, and is not ported (Alexander Blackwell, 2026-12-23), until mlcyclops decides otherwise. The gate probe (`harness/omp/gate_probe`) runs for each new omp version.
 
 **Supersedes.**
 - ADR-R001, as far as its scope keeps the engine in TypeScript.
@@ -30371,7 +30372,7 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 - How the Rust engine works with omp, which is TypeScript and third-party. Invariant 1 rules out a fork, invariant 4 puts the gate in a `pre` hook inside omp's runtime, and ADR-R001 records that a Rust process cannot host omp. A design that cannot keep an invariant as written has to amend it in its own ADR.
 - The order of the cutover: which area the running app switches to Rust first, and when.
 
-Both come from a design note and the owner.
+Both come from a design note and Alexander Blackwell.
 
 ## ADR-R005: UI views are egui native views, no embedded browser
 
@@ -30391,7 +30392,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 ## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
 
-**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+**Status:** Proposed, for mlcyclops to confirm before the merge into `master`. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
 
 **Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
 
@@ -30431,9 +30432,9 @@ Relates to ADR-R001.
 
 ## ADR-R010 -- Five areas are not ported: today's code keeps doing them (2026-12-23)
 
-**Status:** Accepted (owner, 2026-12-23).
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
 
-**Context.** ADR-R004 put Agent Worlds, visualizations, games and the trainer after the merge to `master`, served until then by the Electron app. ADR-R001 amendment 3 moves the engine to Rust. The owner decided on 2026-12-23 that some functions stay as they are.
+**Context.** ADR-R004 put Agent Worlds, visualizations, games and the trainer after the merge to `master`, served until then by the Electron app. ADR-R001 amendment 3 moves the engine to Rust. Alexander Blackwell decided on 2026-12-23, for the work on staging, that some functions stay as they are.
 
 **Decision.** These functions stay, today's code keeps doing them, and nothing of them is ported to Rust:
 1. Agent Worlds, Knowledge World, visualizations, games and the trainer: the existing pages in `lucid-webview`, created on open and destroyed on close.
