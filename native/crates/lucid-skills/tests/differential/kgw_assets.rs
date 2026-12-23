@@ -44,7 +44,7 @@ fn refused(dir: &std::path::Path, text: &str) {
         data: &data,
         origin: None,
     };
-    assert!(list_assets(None, dir).is_empty(), "{text:?}");
+    assert_eq!(list_assets(None, dir).len(), 0, "{text:?}");
     let kept = std::fs::read_to_string(dir.join("assets.json")).expect("index");
     assert_eq!(kept, text, "a list changed the index");
     store_asset(&new, dir, 7).expect("stored");
@@ -53,7 +53,11 @@ fn refused(dir: &std::path::Path, text: &str) {
         .map(|e| e.expect("entry").path())
         .find(|p| p.to_string_lossy().contains("assets.json.unreadable-7-"))
         .expect("set aside");
-    assert_eq!(std::fs::read_to_string(aside).expect("kept"), text);
+    assert_eq!(
+        std::fs::read_to_string(aside).expect("kept"),
+        text,
+        "set aside whole"
+    );
 }
 
 pub(crate) fn run(m: &Value) {

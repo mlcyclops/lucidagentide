@@ -274,13 +274,22 @@ pub fn resource_tree_problem(paths: &[&str]) -> Option<String> {
     })
 }
 
-/// Why the organization's policy refuses publishing. `damaged`: its file is there but cannot be used;
-/// `skill_registry`: that key of a usable file. Anything but an absent `enabled` or `true` refuses.
+/// The organization's policy file, as publishing asks it.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::exhaustive_enums, reason = "usable or not")]
+pub enum PolicyFile<'a> {
+    /// It is there and cannot be used.
+    Damaged,
+    /// Its `skillRegistry` key; `None` with no key or no file.
+    SkillRegistry(Option<&'a Value>),
+}
+
+/// Why the organization's policy refuses publishing. Anything but an absent `enabled` or `true` refuses.
 #[must_use]
-pub fn publish_refusal(damaged: bool, skill_registry: Option<&Value>) -> Option<&'static str> {
-    if damaged {
+pub fn publish_refusal(policy: PolicyFile<'_>) -> Option<&'static str> {
+    let PolicyFile::SkillRegistry(skill_registry) = policy else {
         return Some("your organization's policy file cannot be read, so publishing is off");
-    }
+    };
     match skill_registry {
         None => None,
         Some(registry) if !registry.is_object() => {
@@ -409,7 +418,8 @@ struct Manifest<'a> {
     version: &'a str,
     digest: &'a str,
     signature: &'a str,
-    manifest_signature: &'a str,
+    #[serde(rename = "manifestSignature")]
+    second_signature: &'a str,
     key_id: &'a str,
     resources: Vec<&'a str>,
     files: Vec<FileEntry<'a>>,
@@ -451,14 +461,20 @@ fn refusal(a: &SkillArtifact) -> Option<String> {
     if let Some(problem) = resource_tree_problem(&paths) {
         return Some(problem);
     }
-    let mut names = [a.name.as_str(), a.version.as_str()].into_iter().chain(paths);
+    let mut names = [a.name.as_str(), a.version.as_str()]
+        .into_iter()
+        .chain(paths);
     if cfg!(windows) && !names.all(windows_keeps) {
         return Some("a name or resource path that Windows cannot keep".into());
     }
     if a.content.len() > MAX_TEXT_BYTES {
         return Some("SKILL.md is over the 2 MiB limit".into());
     }
-    if let Some(big) = a.resources.iter().find(|r| r.content.len() > MAX_RESOURCE_BYTES) {
+    if let Some(big) = a
+        .resources
+        .iter()
+        .find(|r| r.content.len() > MAX_RESOURCE_BYTES)
+    {
         return Some(format!(
             "resource \"{}\" is over the 32 MiB limit",
             slice_utf16(&big.path, 80)
@@ -540,7 +556,7 @@ impl LocalRegistryPublisher {
             version: &a.version,
             digest: &a.digest,
             signature: a.signature.as_deref().unwrap_or(""),
-            manifest_signature: a.manifest_signature.as_deref().unwrap_or(""),
+            second_signature: a.manifest_signature.as_deref().unwrap_or(""),
             key_id: a.key_id.as_deref().unwrap_or(""),
             resources: a.resources.iter().map(|r| r.path.as_str()).collect(),
             files: file_entries(&a.resources),
@@ -617,14 +633,13 @@ impl RegistryPublisher for LocalRegistryPublisher {
     }
 
     fn publish(&self, a: &SkillArtifact) -> PublishReceipt {
-        let written = match (self.policy)().or_else(|| refusal(a)) {
-            Some(why) => Err(why),
-            None => {
-                let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
-                std::path::absolute(&self.root)
-                    .and_then(|root| Self::write(a, &root))
-                    .map_err(|e| slice_utf16(&e.to_string(), 200).to_owned())
-            }
+        let written = if let Some(why) = (self.policy)().or_else(|| refusal(a)) {
+            Err(why)
+        } else {
+            let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+            std::path::absolute(&self.root)
+                .and_then(|root| Self::write(a, &root))
+                .map_err(|e| slice_utf16(&e.to_string(), 200).to_owned())
         };
         let mut counters = self.counters();
         match &written {
@@ -760,7 +775,10 @@ pub fn load_from_local_registry(
     }
     let root = std::path::absolute(root).ok()?;
     let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
-    let skill = Folder::root(&root).ok()?.walk(Path::new(name), Missing::Refuse).ok()?;
+    let skill = Folder::root(&root)
+        .ok()?
+        .walk(Path::new(name), Missing::Refuse)
+        .ok()?;
     let version = match version {
         Some(v) => v.to_owned(),
         None => latest(&root.join(name))?,

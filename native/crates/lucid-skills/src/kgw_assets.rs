@@ -38,10 +38,11 @@ pub const MAX_INDEX_BYTES: usize = 8 * 1024 * 1024;
 /// The most entries an index takes; one already longer still lists and removes.
 pub const MAX_INDEX_ENTRIES: usize = 20_000;
 /// The longest upload.
-pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_mins(10);
 /// How long a store or removal waits for another engine's lock.
 const LOCK_WAIT: Duration = Duration::from_secs(3);
-const LIST_FULL: &str = "The Knowledge World asset list is full. Remove some images or music first.";
+const LIST_FULL: &str =
+    "The Knowledge World asset list is full. Remove some images or music first.";
 const INDEX: &str = "assets.json";
 const EXTS: [&str; 9] = [
     "png", "jpg", "webp", "gif", "mp3", "wav", "ogg", "flac", "m4a",
@@ -300,10 +301,16 @@ fn entries_for_write(root: &Path, now_ms: i64) -> Result<Vec<KgwAsset>, String> 
             let tag = random_hex::<3>().map_err(|e| not_stored(&e.to_string()))?;
             let aside = root.join(format!("{INDEX}.unreadable-{now_ms}-{tag}"));
             fs::rename(root.join(INDEX), &aside).map_err(|e| not_stored(&e.to_string()))?;
-            eprintln!(
-                "[kgw-assets] the asset index could not be read; set aside as {}",
-                aside.display()
-            );
+            #[expect(
+                clippy::print_stderr,
+                reason = "the engine's log names the set-aside file"
+            )]
+            {
+                eprintln!(
+                    "[kgw-assets] the asset index could not be read; set aside as {}",
+                    aside.display()
+                );
+            }
             Ok(Vec::new())
         }
     }
@@ -321,7 +328,9 @@ fn used_bytes(root: &Path, except: &str) -> io::Result<u64> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name();
-        let asset = name.to_str().is_some_and(|n| n != except && is_kgw_asset_id(n));
+        let asset = name
+            .to_str()
+            .is_some_and(|n| n != except && is_kgw_asset_id(n));
         if asset
             && let Ok(found) = entry.metadata()
             && found.is_file()
@@ -546,10 +555,10 @@ pub fn store_asset(input: &NewAsset<'_>, root: &Path, now_ms: i64) -> Result<Kgw
         created_at: js::iso_from_ms(now_ms),
         origin: input.origin,
     };
-    let room = index.len() < MAX_INDEX_ENTRIES;
+    let under_limit = index.len() < MAX_INDEX_ENTRIES;
     index.push(asset.clone());
     let json = index_json(&index).map_err(|e| not_stored(&e.to_string()))?;
-    if !room || json.len() > MAX_INDEX_BYTES {
+    if !under_limit || json.len() > MAX_INDEX_BYTES {
         return Err(LIST_FULL.into());
     }
     // Temp file and rename: a planted link at `file` is replaced, never written through.
@@ -625,8 +634,7 @@ pub fn remove_asset(id: &str, root: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let _one = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let _lock =
-        store_lock(root).map_err(|e| format!("The asset could not be removed: {e}"))?;
+    let _lock = store_lock(root).map_err(|e| format!("The asset could not be removed: {e}"))?;
     let index = match read_index(root) {
         Listed::Entries(assets) => assets,
         Listed::Unreadable | Listed::Full | Listed::Busy => Vec::new(),

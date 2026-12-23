@@ -5,6 +5,7 @@
 //! classified to a root with its trust, and the inspect, re-scan and remove actions. omp stays the authority on
 //! which skills exist ([`SkillsHost::discover`]).
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -166,7 +167,11 @@ fn capped(path: &Path, max: u64) -> Option<Vec<u8>> {
 /// The first `max` bytes of the regular file at `path`, decoded lossily.
 fn head(path: &Path, max: u64) -> Option<String> {
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(real_file::open(path).ok()?, max), &mut bytes).ok()?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(real_file::open(path).ok()?, max),
+        &mut bytes,
+    )
+    .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -188,9 +193,7 @@ impl Directory<'_> {
         } else {
             SkillRoot::Plugin
         };
-        let marked = || {
-            fs::metadata(base.join(REGISTRY_MARKER)).is_ok_and(|m| m.is_file())
-        };
+        let marked = || fs::metadata(base.join(REGISTRY_MARKER)).is_ok_and(|m| m.is_file());
         if root == SkillRoot::Project && marked() {
             SkillRoot::Registry
         } else {
@@ -199,7 +202,10 @@ impl Directory<'_> {
     }
 
     fn find(&self, name: &str, host: &dyn SkillsHost) -> Option<(DiscoveredSkill, SkillRoot)> {
-        let skill = host.discover(self.workspace).into_iter().find(|s| s.name == name)?;
+        let skill = host
+            .discover(self.workspace)
+            .into_iter()
+            .find(|s| s.name == name)?;
         let root = self.root_of(&skill.base_dir);
         Some((skill, root))
     }
@@ -264,7 +270,11 @@ impl Directory<'_> {
                 (!files.is_empty()).then_some(ResourceDir { dir, files })
             })
             .collect();
-        let verdict = self.verdicts.verdicts().get(&root.key(name)).map(|v| v.trust);
+        let verdict = self
+            .verdicts
+            .verdicts()
+            .get(&root.key(name))
+            .map(|v| v.trust);
         Inspect {
             ok: true,
             name: name.to_owned(),
@@ -344,7 +354,12 @@ impl Directory<'_> {
             .and_then(|f| capped(&f, MAX_SCANNED_BYTES));
         let Some(content) = content else {
             quarantine("the skill could not be read", "unreadable");
-            return done(TrustLabel::Quarantined, 0, true, "the skill could not be read".into());
+            return done(
+                TrustLabel::Quarantined,
+                0,
+                true,
+                "the skill could not be read".into(),
+            );
         };
         let decision = match host.scan(&String::from_utf8_lossy(&content)) {
             Ok(decision) => decision,
@@ -354,7 +369,8 @@ impl Directory<'_> {
                 return done(TrustLabel::Quarantined, 0, true, why);
             }
         };
-        self.verdicts.record(&key, decision.trust, decision.findings);
+        self.verdicts
+            .record(&key, decision.trust, decision.findings);
         if decision.block {
             host.record_block(&Block {
                 tool: "skill_rescan",
@@ -367,7 +383,12 @@ impl Directory<'_> {
                 reason: format!("skill \"{name}\" re-scan flagged: {}", decision.reason),
             });
         }
-        done(decision.trust, decision.findings, decision.block, decision.reason)
+        done(
+            decision.trust,
+            decision.findings,
+            decision.block,
+            decision.reason,
+        )
     }
 
     /// Deletes the folder of a project, user or registry skill, never outside its own tree.
@@ -383,7 +404,10 @@ impl Directory<'_> {
             return failed(None, "skill not found".into());
         };
         if !root.removable() {
-            return failed(Some(root), format!("{} skills are immutable", root.as_str()));
+            return failed(
+                Some(root),
+                format!("{} skills are immutable", root.as_str()),
+            );
         }
         let (confine, locked) = if root == SkillRoot::User {
             (self.home.join(".omp"), self.home.join(".omp"))
@@ -424,17 +448,22 @@ fn registry_provenance(base: &Path) -> String {
     let Some(marker) = marker else {
         return "from the enterprise skills registry".into();
     };
-    let field = |key| marker.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let field = |key| {
+        marker
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
     let version = field("version").map_or(String::new(), |v| format!("@{v}"));
     let mut line = format!(
         "from registry {}{version}",
         field("registryRef").unwrap_or("registry")
     );
     if let Some(key) = field("keyId") {
-        line += &format!(" · signed by {key}");
+        let _ = write!(line, " · signed by {key}");
     }
     if let Some(at) = field("installedAt") {
-        line += &format!(" · installed {at}");
+        let _ = write!(line, " · installed {at}");
     }
     if let Some(left) = marker.get("filesLeftOut").and_then(Value::as_f64)
         && left >= 1.0
@@ -447,15 +476,16 @@ fn registry_provenance(base: &Path) -> String {
             reason = "a whole number at least 1"
         )]
         let left = left as usize;
-        line += &format!(" · {}", left_out_note(left));
+        let _ = write!(line, " · {}", left_out_note(left));
     }
     // The marker is in the workspace: only a short plain path is shown.
     let plain = |f: &&str| {
         f.len() <= 200
-            && f.chars().all(|c| c.is_ascii_alphanumeric() || "_./\\-".contains(c))
+            && f.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./\\-".contains(c))
     };
     if let Some(folder) = field("replacedFolder").filter(plain) {
-        line += &format!(" · {}", replaced_note(folder));
+        let _ = write!(line, " · {}", replaced_note(folder));
     }
     line
 }

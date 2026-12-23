@@ -178,7 +178,10 @@ pub fn import_skill(
             ..result
         };
     }
-    let path = Path::new(".omp").join("skills").join(&slug).join("SKILL.md");
+    let path = Path::new(".omp")
+        .join("skills")
+        .join(&slug)
+        .join("SKILL.md");
     Import {
         ok: true,
         written: Some(true),

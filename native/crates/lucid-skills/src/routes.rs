@@ -129,10 +129,11 @@ impl SkillsRoutes {
 #[must_use]
 pub fn skill_activated(routes: &SkillsRoutes, body: &[u8]) -> Answer {
     with_body(body, |b| {
-        let source = match b.get("source").and_then(Value::as_str) {
-            Some(source @ ("project" | "task")) => source,
-            _ => "bundled",
-        };
+        let source = b
+            .get("source")
+            .and_then(Value::as_str)
+            .filter(|s| matches!(*s, "project" | "task"))
+            .unwrap_or("bundled");
         let (command, name) = (text(b.get("command")), text(b.get("name")));
         routes.host.emit(
             "skill_activated",
@@ -241,7 +242,9 @@ pub fn skills_registry_install(routes: &SkillsRoutes, body: &[u8]) -> Answer {
             Value::Array(_) | Value::Object(_) => true,
         });
         let Some(artifact) = artifact else {
-            return ok(json!({ "ok": false, "name": "", "installed": false, "stage": "validate", "reason": "missing artifact" }));
+            return ok(
+                json!({ "ok": false, "name": "", "installed": false, "stage": "validate", "reason": "missing artifact" }),
+            );
         };
         ok(install_registry_skill(
             artifact,
@@ -260,7 +263,9 @@ pub fn skills_publish(routes: &SkillsRoutes, body: &[u8]) -> Answer {
             .file_for_publish(name, routes.host.as_ref())
             .filter(|(_, content)| !js_trim(content).is_empty());
         let Some((name, content)) = skill else {
-            return ok(json!({ "ok": false, "receipts": [], "reason": "skill not found or empty" }));
+            return ok(
+                json!({ "ok": false, "receipts": [], "reason": "skill not found or empty" }),
+            );
         };
         let b = read(body);
         let version = b

@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use lucid_base::atomic_file::write_atomic;
 use lucid_policy::json::Value;
 
+use crate::lock;
 use crate::real_file;
 use crate::skill_publish::LOCK_WAIT;
-use crate::lock;
 
 /// Every built-in skill, in the order omp lists them.
 pub const BUILTIN_SKILLS: [&str; 5] = [
@@ -41,9 +41,8 @@ pub fn normalize_overrides(value: Option<&Value>) -> Result<Overrides, String> {
     for name in BUILTIN_SKILLS {
         let key = format!("builtin:{name}");
         match value.get(&key) {
-            None => {}
+            None | Some(Value::Bool(true)) => {}
             Some(Value::Bool(false)) => off.push(key),
-            Some(Value::Bool(true)) => {}
             Some(_) => return Err(format!("invalid override: {key}")),
         }
     }
@@ -76,7 +75,10 @@ pub fn set_overrides(state: &Path, off: &Overrides) -> io::Result<bool> {
         return Ok(false);
     }
     let entries: Vec<String> = off.iter().map(|key| format!("\"{key}\":false")).collect();
-    write_atomic(&state.join(FILE), format!("{{{}}}\n", entries.join(",")).as_bytes())?;
+    write_atomic(
+        &state.join(FILE),
+        format!("{{{}}}\n", entries.join(",")).as_bytes(),
+    )?;
     Ok(true)
 }
 

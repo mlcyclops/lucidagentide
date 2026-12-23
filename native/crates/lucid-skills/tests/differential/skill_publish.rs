@@ -86,7 +86,10 @@ pub(crate) fn run(m: &Value) {
         let mut want = c["out"].clone();
         // Stricter than the original: a resource path that is not a plain path under `res` refuses the
         // whole publish, and on Windows so does a name it cannot keep. Nothing is written.
-        let plain = artifact.resources.iter().all(|r| safe_resource_path(&r.path));
+        let plain = artifact
+            .resources
+            .iter()
+            .all(|r| safe_resource_path(&r.path));
         let kept = !cfg!(windows) || !artifact.resources.iter().any(|r| r.path.contains('"'));
         if valid(&want) && !(plain && kept) {
             assert_eq!(got["receipt"]["ok"], false, "publish[{i}] {input}");

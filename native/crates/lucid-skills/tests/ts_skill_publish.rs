@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lucid_skills::skill_publish::{
-    LocalRegistryPublisher, PublishDispatcher, PublishPolicy, PublishReceipt, PublisherStatus,
-    RegistryPublisher,
-    RemotePublishers, RemoteTarget, SkillArtifact, SkillRegistryConfig, SkillResource,
-    SkillSignature, build_skill_artifact, load_from_local_registry, publish_refusal, publishers_for,
-};
 use lucid_policy::json::Value;
+use lucid_skills::skill_publish::{
+    LocalRegistryPublisher, PolicyFile, PublishDispatcher, PublishPolicy, PublishReceipt,
+    PublisherStatus, RegistryPublisher, RemotePublishers, RemoteTarget, SkillArtifact,
+    SkillRegistryConfig, SkillResource, SkillSignature, build_skill_artifact,
+    load_from_local_registry, publish_refusal, publishers_for,
+};
 
 const SKILL: &str =
     "# incident-triage\n\n1. Pull signals. 2. One hypothesis. 3. Mitigate. 4. Write it up.";
@@ -440,10 +440,20 @@ fn a_link_inside_an_earlier_publish_is_replaced_and_never_followed() {
     std::fs::remove_dir_all(root.join("t/1/res/sub")).expect("removed");
     std::fs::create_dir_all(&outside).expect("outside");
     links::folder(&outside, &root.join("t/1/res/sub"));
-    assert_eq!(load_from_local_registry("t", None, &root), None, "read through a link");
+    assert_eq!(
+        load_from_local_registry("t", None, &root),
+        None,
+        "read through a link"
+    );
     assert!(publisher.publish(&a).ok);
     assert_eq!(entries(&outside), 0);
-    assert_eq!(load_from_local_registry("t", None, &root).expect("loaded").resources.len(), 1);
+    assert_eq!(
+        load_from_local_registry("t", None, &root)
+            .expect("loaded")
+            .resources
+            .len(),
+        1
+    );
 }
 
 // Stricter than the original on Windows: a name it cannot keep as written is refused before anything
@@ -487,13 +497,39 @@ fn a_name_windows_cannot_keep_leaves_the_published_skill_as_it_was_there() {
 fn a_path_that_is_not_a_plain_file_under_res_refuses_the_whole_publish() {
     let long = "n".repeat(201);
     for bad in [
-        "", "../x", "x/../y", "/abs", "a//b", "./a", "a/", "a:b", "a\\b", "SKILL.md", "skill.MD/x",
-        "Artifact.JSON", ".lucid-registry.json", "\u{ff33}KILL.md", "con", "sub/AUX.txt", "conin$",
-        "dot.", "space ", "tab\there", "zero\u{200b}width", "lost\u{fffd}half", &long,
+        "",
+        "../x",
+        "x/../y",
+        "/abs",
+        "a//b",
+        "./a",
+        "a/",
+        "a:b",
+        "a\\b",
+        "SKILL.md",
+        "skill.MD/x",
+        "Artifact.JSON",
+        ".lucid-registry.json",
+        "\u{ff33}KILL.md",
+        "con",
+        "sub/AUX.txt",
+        "conin$",
+        "dot.",
+        "space ",
+        "tab\there",
+        "zero\u{200b}width",
+        "lost\u{fffd}half",
+        &long,
     ] {
         let dir = TempDir::new();
         let root = dir.0.join("root");
-        let a = build_skill_artifact("t", "1", "c", vec![resource("ok", "A"), resource(bad, "B")], None);
+        let a = build_skill_artifact(
+            "t",
+            "1",
+            "c",
+            vec![resource("ok", "A"), resource(bad, "B")],
+            None,
+        );
         let r = LocalRegistryPublisher::new(root.clone()).publish(&a);
         assert!(!r.ok, "{bad:?}: {r:?}");
         assert!(!root.exists(), "{bad:?}: something was written");
@@ -502,11 +538,27 @@ fn a_path_that_is_not_a_plain_file_under_res_refuses_the_whole_publish() {
 
 #[test]
 fn two_paths_that_may_be_one_file_refuse_the_publish() {
-    for (a, b) in [("a/B", "a/b"), ("ss", "\u{df}"), ("\u{3c3}", "\u{3c2}"), ("a", "a/b"), ("x/y", "X"), ("one", "one")] {
+    for (a, b) in [
+        ("a/B", "a/b"),
+        ("ss", "\u{df}"),
+        ("\u{3c3}", "\u{3c2}"),
+        ("a", "a/b"),
+        ("x/y", "X"),
+        ("one", "one"),
+    ] {
         let dir = TempDir::new();
         let root = dir.0.join("root");
-        let art = build_skill_artifact("t", "1", "c", vec![resource(a, "A"), resource(b, "B")], None);
-        assert!(!LocalRegistryPublisher::new(root.clone()).publish(&art).ok, "{a} {b}");
+        let art = build_skill_artifact(
+            "t",
+            "1",
+            "c",
+            vec![resource(a, "A"), resource(b, "B")],
+            None,
+        );
+        assert!(
+            !LocalRegistryPublisher::new(root.clone()).publish(&art).ok,
+            "{a} {b}"
+        );
         assert!(!root.exists(), "{a} {b}: something was written");
     }
 }
@@ -521,7 +573,10 @@ fn publishing_a_version_again_replaces_it_whole() {
     assert!(r.ok, "{r:?}");
     assert!(dir.0.join("t/1/res/z").is_file());
     assert!(publisher.publish(&artifact("t", "1", "d")).ok);
-    assert!(!dir.0.join("t/1/res").exists(), "a file of the earlier publish stayed");
+    assert!(
+        !dir.0.join("t/1/res").exists(),
+        "a file of the earlier publish stayed"
+    );
     assert_eq!(entries(&dir.0.join("t")), 1, "a working folder stayed");
 }
 
@@ -541,9 +596,22 @@ fn the_size_limits_hold_before_anything_is_written() {
     let publisher = LocalRegistryPublisher::new(root.clone());
     let with = |resources| build_skill_artifact("t", "1", "c", resources, None);
     for (what, a) in [
-        ("SKILL.md over 2 MiB", artifact("t", "1", &"x".repeat((2 << 20) + 1))),
-        ("a resource over 32 MiB", with(vec![resource("a", &"x".repeat((32 << 20) + 1))])),
-        ("over 128 MiB together", with((0..5).map(|i| resource(&format!("r{i}"), &"x".repeat(26 << 20))).collect())),
+        (
+            "SKILL.md over 2 MiB",
+            artifact("t", "1", &"x".repeat((2 << 20) + 1)),
+        ),
+        (
+            "a resource over 32 MiB",
+            with(vec![resource("a", &"x".repeat((32 << 20) + 1))]),
+        ),
+        (
+            "over 128 MiB together",
+            with(
+                (0..5)
+                    .map(|i| resource(&format!("r{i}"), &"x".repeat(26 << 20)))
+                    .collect(),
+            ),
+        ),
     ] {
         assert!(!publisher.publish(&a).ok, "{what}");
         assert!(!root.exists(), "{what}: something was written");
@@ -556,9 +624,17 @@ fn the_size_limits_hold_before_anything_is_written() {
 fn a_linked_registry_folder_takes_no_publish_and_gives_no_artifact() {
     let dir = TempDir::new();
     let (real, root) = (dir.0.join("real"), dir.0.join("root"));
-    assert!(LocalRegistryPublisher::new(real.clone()).publish(&artifact("t", "1", "c")).ok);
+    assert!(
+        LocalRegistryPublisher::new(real.clone())
+            .publish(&artifact("t", "1", "c"))
+            .ok
+    );
     links::folder(&real, &root);
-    assert!(!LocalRegistryPublisher::new(root.clone()).publish(&artifact("u", "1", "c")).ok);
+    assert!(
+        !LocalRegistryPublisher::new(root.clone())
+            .publish(&artifact("u", "1", "c"))
+            .ok
+    );
     assert_eq!(entries(&real), 1);
     assert_eq!(load_from_local_registry("t", None, &root), None);
 }
@@ -571,9 +647,23 @@ fn published_files_are_the_users_only() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = TempDir::new();
         let a = build_skill_artifact("t", "1", "c", vec![resource("s/a", "A")], None);
-        assert!(LocalRegistryPublisher::new(dir.0.join("root")).publish(&a).ok);
-        for (path, want) in [("t", 0o700), ("t/1", 0o700), ("t/1/res/s", 0o700), ("t/1/SKILL.md", 0o600), ("t/1/artifact.json", 0o600), ("t/1/res/s/a", 0o600)] {
-            let mode = std::fs::metadata(dir.0.join("root").join(path)).expect(path).permissions().mode();
+        assert!(
+            LocalRegistryPublisher::new(dir.0.join("root"))
+                .publish(&a)
+                .ok
+        );
+        for (path, want) in [
+            ("t", 0o700),
+            ("t/1", 0o700),
+            ("t/1/res/s", 0o700),
+            ("t/1/SKILL.md", 0o600),
+            ("t/1/artifact.json", 0o600),
+            ("t/1/res/s/a", 0o600),
+        ] {
+            let mode = std::fs::metadata(dir.0.join("root").join(path))
+                .expect(path)
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, want, "{path}");
         }
     }
@@ -595,7 +685,11 @@ fn the_organizations_policy_is_asked_where_the_publish_happens() {
         (true, None, true),
     ] {
         let value = policy.map(registry);
-        let got = publish_refusal(damaged, value.as_ref());
+        let got = publish_refusal(if damaged {
+            PolicyFile::Damaged
+        } else {
+            PolicyFile::SkillRegistry(value.as_ref())
+        });
         assert_eq!(got.is_some(), refused, "{damaged} {policy:?}");
     }
     let off: PublishPolicy = Arc::new(|| Some("off here".into()));

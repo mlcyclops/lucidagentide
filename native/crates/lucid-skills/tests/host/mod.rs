@@ -6,12 +6,23 @@
 
 #![allow(dead_code, reason = "each test binary uses a part")]
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use lucid_skills::gov::TrustLabel;
 use lucid_skills::host::{Block, DiscoveredSkill, GateDecision, SkillsHost};
+use sha2::{Digest as _, Sha256};
+
+/// Lowercase hex SHA-256.
+pub(crate) fn sha(bytes: impl AsRef<[u8]>) -> String {
+    let mut hex = String::new();
+    for b in Sha256::digest(bytes) {
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
 
 /// A directory that is removed when dropped.
 pub(crate) struct TempDir(pub(crate) PathBuf);

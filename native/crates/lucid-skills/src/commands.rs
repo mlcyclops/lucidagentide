@@ -17,7 +17,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::gov::TrustLabel;
-use crate::host::{Block, SkillsHost};
+use crate::host::{Block, GateDecision, SkillsHost};
 use crate::import::{WS, replace_file};
 use crate::registry_install::real_folder;
 use crate::skill_publish::LOCK_WAIT;
@@ -87,9 +87,12 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
         return Err(vec!["command must be an object".into()]);
     };
     let mut errors: Vec<String> = Vec::new();
-    let name = c.get("name").and_then(Value::as_str).map_or_else(String::new, |n| {
-        js_trim(n).trim_start_matches('/').to_lowercase()
-    });
+    let name = c
+        .get("name")
+        .and_then(Value::as_str)
+        .map_or_else(String::new, |n| {
+            js_trim(n).trim_start_matches('/').to_lowercase()
+        });
     if !is_command_name(&name) {
         errors.push("name must be a lowercase token: a letter then letters/digits/hyphens, 1\u{2013}32 chars (no spaces, no leading '/')".into());
     } else if RESERVED.contains(&name.as_str()) {
@@ -97,7 +100,10 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
             "name \"{name}\" is reserved by a built-in command, choose another"
         ));
     }
-    let body = c.get("body").and_then(Value::as_str).filter(|b| !js_trim(b).is_empty());
+    let body = c
+        .get("body")
+        .and_then(Value::as_str)
+        .filter(|b| !js_trim(b).is_empty());
     match body {
         None => errors.push("body must be a non-empty string (the prompt the command runs)".into()),
         Some(b) if len_utf16(b) > MAX_BODY_UNITS => {
@@ -106,11 +112,10 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
         Some(_) => {}
     }
     match c.get("description") {
-        None => {}
         Some(Value::String(d)) if len_utf16(d) > MAX_DESCRIPTION_UNITS => errors.push(format!(
             "description must be \u{2264} {MAX_DESCRIPTION_UNITS} characters"
         )),
-        Some(Value::String(_)) => {}
+        None | Some(Value::String(_)) => {}
         Some(_) => errors.push("description must be a string when present".into()),
     }
     let mode = match c.get("mode") {
@@ -122,7 +127,9 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
     if mode.is_none() {
         errors.push("mode must be one of: send, skill".into());
     }
-    if c.get("spec_version").is_some_and(|v| *v != Value::Number(1.0)) {
+    if c.get("spec_version")
+        .is_some_and(|v| *v != Value::Number(1.0))
+    {
         errors.push("spec_version must be 1".into());
     }
     let time = |key: &str, errors: &mut Vec<String>| match c.get(key) {
@@ -264,6 +271,92 @@ pub fn secret_leaks(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn rejected(host: &dyn SkillsHost, name: &str, reason: &str) {
+    host.emit("command_rejected", &[("name", name), ("reason", reason)]);
+}
+
+/// The secret check and the gate over a valid draft: the gate's decision, or the refusal to answer with.
+fn checked(command: &UserCommand, host: &dyn SkillsHost) -> Result<GateDecision, Box<Created>> {
+    let name = command.name.as_str();
+    let result = Created {
+        name: Some(name.to_owned()),
+        ..Created::default()
+    };
+    let record = |severity, findings: String, reason: String| {
+        host.record_block(&Block {
+            tool: "slash_command_create",
+            severity,
+            findings,
+            reason,
+        });
+    };
+    let leaks: Vec<&str> = [
+        ("name", &command.name),
+        ("description", &command.description),
+        ("body", &command.body),
+    ]
+    .into_iter()
+    .flat_map(|(at, text)| secret_leaks(text).into_iter().map(move |_| at))
+    .collect();
+    if !leaks.is_empty() {
+        let at = leaks.join(", ");
+        record(
+            "high",
+            leaks.len().to_string(),
+            format!("/{name} blocked: embeds a secret in {at}"),
+        );
+        rejected(host, name, "embedded-secret");
+        return Err(Box::new(Created {
+            blocked: Some(true),
+            reason: Some(format!(
+                "embeds a secret in {at}. Keep credentials in the vault, not a command body"
+            )),
+            ..result
+        }));
+    }
+    let text = format!(
+        "{}\n{}\n{}",
+        command.name, command.description, command.body
+    );
+    let decision = match host.scan(&text) {
+        Ok(decision) => decision,
+        Err(why) => {
+            record(
+                "high",
+                "scanner-unavailable".into(),
+                format!("/{name} blocked: scanner unavailable"),
+            );
+            rejected(host, name, "scanner-unavailable");
+            return Err(Box::new(Created {
+                blocked: Some(true),
+                reason: Some(format!("scanner unavailable: {why}")),
+                ..result
+            }));
+        }
+    };
+    if decision.block {
+        let severity = if decision.trust == TrustLabel::Quarantined {
+            "high"
+        } else {
+            "medium"
+        };
+        record(
+            severity,
+            decision.findings.to_string(),
+            format!("/{name} blocked: {}", decision.reason),
+        );
+        rejected(host, name, &decision.reason);
+        return Err(Box::new(Created {
+            blocked: Some(true),
+            reason: Some(decision.reason),
+            trust_label: Some(decision.trust),
+            findings: Some(decision.findings),
+            ..result
+        }));
+    }
+    Ok(decision)
+}
+
 /// How creating a command went (`CommandCreateResult`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -301,13 +394,10 @@ pub fn create_user_command(
     workspace: &Path,
     host: &dyn SkillsHost,
 ) -> Created {
-    let rejected = |name: &str, reason: &str| {
-        host.emit("command_rejected", &[("name", name), ("reason", reason)]);
-    };
     let command = match validate_user_command(draft) {
         Ok(command) => command,
         Err(errors) => {
-            rejected("", "invalid");
+            rejected(host, "", "invalid");
             return Created {
                 reason: errors.first().cloned(),
                 errors: Some(errors),
@@ -316,92 +406,28 @@ pub fn create_user_command(
         }
     };
     let name = command.name.clone();
-    let result = Created {
-        name: Some(name.clone()),
-        ..Created::default()
-    };
-    let record = |severity, findings: String, reason: String| {
-        host.record_block(&Block {
-            tool: "slash_command_create",
-            severity,
-            findings,
-            reason,
-        });
-    };
-    let leaks: Vec<&str> = [
-        ("name", &command.name),
-        ("description", &command.description),
-        ("body", &command.body),
-    ]
-    .into_iter()
-    .flat_map(|(at, text)| secret_leaks(text).into_iter().map(move |_| at))
-    .collect();
-    if !leaks.is_empty() {
-        let at = leaks.join(", ");
-        record(
-            "high",
-            leaks.len().to_string(),
-            format!("/{name} blocked: embeds a secret in {at}"),
-        );
-        rejected(&name, "embedded-secret");
-        return Created {
-            blocked: Some(true),
-            reason: Some(format!(
-                "embeds a secret in {at}. Keep credentials in the vault, not a command body"
-            )),
-            ..result
-        };
-    }
-    let text = format!("{}\n{}\n{}", command.name, command.description, command.body);
-    let decision = match host.scan(&text) {
+    let decision = match checked(&command, host) {
         Ok(decision) => decision,
-        Err(why) => {
-            record(
-                "high",
-                "scanner-unavailable".into(),
-                format!("/{name} blocked: scanner unavailable"),
-            );
-            rejected(&name, "scanner-unavailable");
-            return Created {
-                blocked: Some(true),
-                reason: Some(format!("scanner unavailable: {why}")),
-                ..result
-            };
-        }
+        Err(refused) => return *refused,
     };
-    if decision.block {
-        let severity = if decision.trust == TrustLabel::Quarantined {
-            "high"
-        } else {
-            "medium"
-        };
-        record(
-            severity,
-            decision.findings.to_string(),
-            format!("/{name} blocked: {}", decision.reason),
-        );
-        rejected(&name, &decision.reason);
-        return Created {
-            blocked: Some(true),
-            reason: Some(decision.reason),
-            trust_label: Some(decision.trust),
-            findings: Some(decision.findings),
-            ..result
-        };
-    }
     if let Err(e) = save(workspace, &command) {
         return Created {
+            name: Some(name),
             reason: Some(format!("write failed: {e}")),
-            ..result
+            ..Created::default()
         };
     }
-    host.emit("command_created", &[("name", &name), ("mode", command.mode)]);
+    host.emit(
+        "command_created",
+        &[("name", &name), ("mode", command.mode)],
+    );
     Created {
         ok: true,
+        name: Some(name),
         command: Some(command),
         trust_label: Some(decision.trust),
         findings: Some(decision.findings),
-        ..result
+        ..Created::default()
     }
 }
 

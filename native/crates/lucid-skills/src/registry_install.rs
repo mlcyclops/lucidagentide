@@ -216,7 +216,11 @@ impl InstallResult {
 /// The card's line for a skill whose extra files were left out.
 #[must_use]
 pub fn left_out_note(n: usize) -> String {
-    let (files, were) = if n == 1 { ("file", "was") } else { ("files", "were") };
+    let (files, were) = if n == 1 {
+        ("file", "was")
+    } else {
+        ("files", "were")
+    };
     format!(
         "{n} extra {files} of this skill {were} not installed: its signature covers SKILL.md only. Ask the publisher to sign the list of files and publish it again."
     )
@@ -236,6 +240,111 @@ fn resources(offered: &[Value]) -> Vec<SkillResource> {
             content: text(r.get("content")),
         })
         .collect()
+}
+
+/// The files to install and how many the artifact lists that stay out, or the stage and why nothing installs.
+fn signed_files(
+    artifact: &Value,
+    name: &str,
+    version: &str,
+    content: &str,
+    key_id: &str,
+    trusted: &[TrustedKey],
+) -> Result<(Vec<SkillResource>, usize), (&'static str, String)> {
+    let offered = match artifact.get("resources") {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Array(a)) => a.as_slice(),
+        Some(_) => return Err(("validate", "the skill's resources are not a list".into())),
+    };
+    let signature = match artifact.get("manifestSignature") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(signature)) => signature,
+        Some(_) => {
+            return Err((
+                "signature",
+                "the signature over the list of files is not text; ask the publisher to publish the skill again".into(),
+            ));
+        }
+    };
+    let files = resources(offered);
+    if signature.is_empty() {
+        return Ok((Vec::new(), files.len()));
+    }
+    let signed = manifest_signing_text(name, version, content, &files);
+    if verify_signature(&signed, signature, trusted) != Ok(key_id) {
+        return Err((
+            "signature",
+            "the signed list of files does not match this skill; ask the publisher to publish it again".into(),
+        ));
+    }
+    // A path must have been given as text, not merely read as it. On Windows a path it would not keep as
+    // written (a device name among them) is refused too.
+    let plain = |r: &Value| {
+        r.get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|p| safe_resource_path(p) && (!cfg!(windows) || windows_keeps(p)))
+    };
+    if !offered.iter().all(plain) {
+        return Err((
+            "validate",
+            "a file path of this skill is not a plain path inside its folder".into(),
+        ));
+    }
+    let paths: Vec<&str> = files.iter().map(|r| r.path.as_str()).collect();
+    match resource_tree_problem(&paths) {
+        Some(problem) => Err(("validate", problem)),
+        None => Ok((files, 0)),
+    }
+}
+
+/// Runs the gate over `SKILL.md` and every file: the number of findings, or the result that stops the install.
+fn gate(
+    name: &str,
+    content: &str,
+    files: &[SkillResource],
+    host: &dyn SkillsHost,
+) -> Result<u64, Box<InstallResult>> {
+    let record = |findings: String, reason: String| {
+        host.record_block(&Block {
+            tool: "skill_registry_install",
+            severity: "high",
+            findings,
+            reason,
+        });
+    };
+    let mut findings = 0;
+    for scanned in std::iter::once(content).chain(files.iter().map(|r| r.content.as_str())) {
+        let decision = match host.scan(scanned) {
+            Ok(decision) => decision,
+            Err(why) => {
+                record(
+                    "scanner-unavailable".into(),
+                    format!("registry skill \"{name}\" blocked: scanner unavailable"),
+                );
+                let why = format!("scanner unavailable: {why}");
+                return Err(Box::new(InstallResult {
+                    trust: Some(TrustLabel::Quarantined),
+                    ..InstallResult::stopped(name, "scan", why)
+                }));
+            }
+        };
+        findings += decision.findings;
+        if decision.block {
+            record(
+                decision.findings.to_string(),
+                format!(
+                    "registry skill \"{name}\" blocked at the gate: {}",
+                    decision.reason
+                ),
+            );
+            return Err(Box::new(InstallResult {
+                trust: Some(decision.trust),
+                findings: Some(findings),
+                ..InstallResult::stopped(name, "scan", decision.reason)
+            }));
+        }
+    }
+    Ok(findings)
 }
 
 /// Verifies, scans and installs `artifact` into `<workspace>/.omp/skills/<name>`. It is shown `untrusted`
@@ -259,7 +368,10 @@ pub fn install_registry_skill(
         });
     };
     let refused = |reason: &str| {
-        record("signature", format!("registry skill \"{name}\" rejected: {reason}"));
+        record(
+            "signature",
+            format!("registry skill \"{name}\" rejected: {reason}"),
+        );
         stopped("signature", reason)
     };
     if !valid_name(name) {
@@ -276,81 +388,16 @@ pub fn install_registry_skill(
         Ok(id) => id,
         Err(why) => return refused(&why),
     };
-    let offered = match artifact.get("resources") {
-        None | Some(Value::Null) => &[][..],
-        Some(Value::Array(a)) => a.as_slice(),
-        Some(_) => return stopped("validate", "the skill's resources are not a list"),
-    };
     let version = text(artifact.get("version"));
-    let mut files = resources(offered);
-    let mut left_out = 0;
-    match artifact.get("manifestSignature") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(signature)) if signature.is_empty() => {}
-        Some(Value::String(signature)) => {
-            let signed = manifest_signing_text(name, &version, content, &files);
-            if verify_signature(&signed, signature, trusted) != Ok(key_id) {
-                return refused(
-                    "the signed list of files does not match this skill; ask the publisher to publish it again",
-                );
-            }
-        }
-        Some(_) => {
-            return refused(
-                "the signature over the list of files is not text; ask the publisher to publish the skill again",
-            );
-        }
-    }
-    let covered = artifact
-        .get("manifestSignature")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
-    if !covered {
-        left_out = files.len();
-        files.clear();
-    }
-    // A path must have been given as text, not merely read as it.
-    // On Windows a path it would not keep as written (a device name among them) is refused too.
-    let plain = |r: &Value| {
-        r.get("path")
-            .and_then(Value::as_str)
-            .is_some_and(|p| safe_resource_path(p) && (!cfg!(windows) || windows_keeps(p)))
+    let (files, left_out) = match signed_files(artifact, name, &version, content, key_id, trusted) {
+        Ok(files) => files,
+        Err(("signature", why)) => return refused(&why),
+        Err((stage, why)) => return stopped(stage, &why),
     };
-    if covered && !offered.iter().all(plain) {
-        return stopped("validate", "a file path of this skill is not a plain path inside its folder");
-    }
-    let paths: Vec<&str> = files.iter().map(|r| r.path.as_str()).collect();
-    if let Some(problem) = resource_tree_problem(&paths) {
-        return stopped("validate", &problem);
-    }
-    let mut findings = 0;
-    for scanned in std::iter::once(content).chain(files.iter().map(|r| r.content.as_str())) {
-        let decision = match host.scan(scanned) {
-            Ok(decision) => decision,
-            Err(why) => {
-                record(
-                    "scanner-unavailable",
-                    format!("registry skill \"{name}\" blocked: scanner unavailable"),
-                );
-                return InstallResult {
-                    trust: Some(TrustLabel::Quarantined),
-                    ..stopped("scan", &format!("scanner unavailable: {why}"))
-                };
-            }
-        };
-        findings += decision.findings;
-        if decision.block {
-            record(
-                &decision.findings.to_string(),
-                format!("registry skill \"{name}\" blocked at the gate: {}", decision.reason),
-            );
-            return InstallResult {
-                trust: Some(decision.trust),
-                findings: Some(findings),
-                ..stopped("scan", &decision.reason)
-            };
-        }
-    }
+    let findings = match gate(name, content, &files, host) {
+        Ok(findings) => findings,
+        Err(stop) => return *stop,
+    };
     let marker = Marker {
         registry_ref: &text(artifact.get("registryRef")),
         version: &version,
@@ -454,7 +501,9 @@ fn write(
     fs::create_dir_all(workspace)?;
     let workspace = real_file::real_path(workspace)?;
     let root = real_folder(&workspace, &[".omp", "skills"]).map_err(|_| {
-        io::Error::other("the workspace's .omp/skills is not a real folder, so nothing was installed")
+        io::Error::other(
+            "the workspace's .omp/skills is not a real folder, so nothing was installed",
+        )
     })?;
     let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
     let skill = root.join(name);
@@ -504,7 +553,8 @@ fn write(
 /// Whether `dir` is a real folder holding only what a registry install wrote, unchanged: its marker and the
 /// files the marker lists with their SHA-256.
 fn only_registry_files(dir: &Path) -> bool {
-    let read = |path: &Path, max| real_file::open(path).and_then(|f| real_file::read_capped(f, max));
+    let read =
+        |path: &Path, max| real_file::open(path).and_then(|f| real_file::read_capped(f, max));
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return false;
     }

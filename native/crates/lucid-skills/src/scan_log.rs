@@ -44,15 +44,25 @@ pub fn fold_verdicts(ledger: &str) -> HashMap<String, ScanVerdict> {
         let Ok(o) = Value::parse(line) else {
             continue;
         };
-        let key = o.get("key").and_then(Value::as_str).filter(|k| !k.is_empty());
-        let trust = o.get("trust").and_then(Value::as_str).and_then(TrustLabel::parse);
+        let key = o
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|k| !k.is_empty());
+        let trust = o
+            .get("trust")
+            .and_then(Value::as_str)
+            .and_then(TrustLabel::parse);
         let (Some(key), Some(trust)) = (key, trust) else {
             continue;
         };
         let findings = o.get("findings").map_or(f64::NAN, number_of);
         let verdict = ScanVerdict {
             trust,
-            findings: if findings.is_nan() { 0.0 } else { findings.max(0.0) },
+            findings: if findings.is_nan() {
+                0.0
+            } else {
+                findings.max(0.0)
+            },
             at: text(o.get("at")),
         };
         out.insert(key.to_owned(), verdict);
