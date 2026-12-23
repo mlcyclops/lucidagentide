@@ -8,6 +8,7 @@ use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
 use lucid_jobs::loop_estimate::*;
 use lucid_jobs::loop_report::*;
+use lucid_jobs::loop_runlog::*;
 #[cfg(unix)]
 use lucid_jobs::report_store::{BriefStore, Shelf};
 use lucid_policy::exec_policy::{DialType, LoopDial};
@@ -594,5 +595,73 @@ fn diff_report_full() {
         let m = loop_metrics(&c["metrics"]);
         eq(render_loop_report(&m), text(&c["expected"]).to_owned())?;
         eq(summarize_loop(&m), text(&c["summary"]).to_owned())
+    });
+}
+
+// ---- loop_runlog ---------------------------------------------------------------------------------
+
+/// A JS number: `JSON.stringify` writes a non-finite one as null.
+fn js_number(x: f64) -> Value {
+    if !x.is_finite() {
+        return Value::Null;
+    }
+    // Whole values as integers, as `JSON.stringify` writes them.
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        format!("{x:.0}")
+            .parse::<i64>()
+            .map_or(Value::Null, Value::from)
+    } else {
+        Value::from(x)
+    }
+}
+
+fn pairs(rows: &[(String, f64)]) -> Value {
+    Value::from(
+        rows.iter()
+            .map(|(k, v)| Value::from(vec![Value::from(k.as_str()), js_number(*v)]))
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn diff_runlog_parse_and_aggregate() {
+    run("runlog_parse", |c| {
+        let got = parse_run_log(text(&c["content"]));
+        let lines: Vec<Value> = got
+            .iter()
+            .map(|r| Value::from(run_record_line(r)))
+            .collect();
+        eq(Value::from(lines), c["lines"].clone())?;
+        let s = aggregate_runs(&got);
+        eq(summarize_run_stats(&s), text(&c["summary"]).to_owned())?;
+        let blockers: Vec<Value> = s
+            .top_blockers
+            .iter()
+            .map(|b| serde_json::json!({"reason": b.reason, "count": b.count}))
+            .collect();
+        eq(
+            serde_json::json!({
+                "runs": s.runs, "succeeded": s.succeeded,
+                "successRate": js_number(s.success_rate),
+                "avgItersToSucceed": js_number(s.avg_iters_to_succeed),
+                "avgDurationMs": js_number(s.avg_duration_ms),
+                "totalTools": js_number(s.total_tools),
+                "toolsByType": pairs(&s.tools_by_type),
+                "totalAdded": js_number(s.total_added),
+                "totalRemoved": js_number(s.total_removed),
+                "totalErrors": js_number(s.total_errors),
+                "totalSpendUsd": js_number(s.total_spend_usd),
+                "topBlockers": blockers,
+            }),
+            c["stats"].clone(),
+        )
+    });
+}
+
+#[test]
+fn diff_runlog_to_record() {
+    run("runlog_record", |c| {
+        let r = to_run_record(&loop_metrics(&c["metrics"]), text(&c["id"]), num(&c["ts"]));
+        eq(run_record_line(&r), text(&c["expected"]).to_owned())
     });
 }

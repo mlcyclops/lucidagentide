@@ -50,7 +50,7 @@ function metrics(over: Partial<r.LoopMetrics>): r.LoopMetrics {
     ...over,
   };
 }
-const METRICS: r.LoopMetrics[] = [
+export const METRICS: r.LoopMetrics[] = [
   metrics({}),
   metrics({ toolCalls: {}, loc: null, errors: [], websites: [], outcome: "stopped", outcomeReason: "hit the cap", perIteration: [{ n: 1, tools: 0, errors: 0, done: false, reason: "" }], dial: undefined }),
   metrics({ outcome: "cancelled", command: "", condition: "", loc: { added: 0, removed: 0, files: 1 }, spendUsd: 0.004, budgetUsd: 2, peakContextTokens: 21000 }),

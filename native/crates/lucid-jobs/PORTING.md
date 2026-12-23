@@ -9,6 +9,7 @@
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
 | src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/loop_runlog.rs | desktop/loop_runlog.ts | 45245b3ff543f5766bf02b3e540f4c32680ed549 |
 | src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
 
 ## Test mapping
@@ -81,6 +82,11 @@ All 25 TS tests, `ts_loop_report_<describe>_<name>`. `char_` tests: redacting `D
 "more" rows past 50, a UTF-16 cut through a surrogate pair. Differential cases: `diff/cases_loop_report.ts`
 (`report_*` sections: fixed edge inputs plus seeded random text for the URL, stall and tool-name scanners).
 
+### desktop/loop_runlog.test.ts -> tests/ts_loop_runlog.rs
+
+All 13 TS tests, `ts_loop_runlog_<describe>_<name>`. `char_` tests: a lone surrogate escape, redacting `Debug`.
+Differential cases: `diff/cases_loop_runlog.ts` (`runlog_parse`: coerced and malformed lines; `runlog_record`).
+
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
 Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
@@ -124,6 +130,8 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 - report_store, kept: containment is lexical (`path_within`), so a symlink inside the folder is followed. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
 
 - loop_report: the regexes are written out by hand (`.?` in `web.?search` takes one UTF-16 unit, `\b` after `rm` is ASCII). `render_blocks`, `bar` and the Mermaid helpers take typed values; TS default arguments (`cap` 50, `width` 20, `yTitle` "Count") are passed by the caller. Counts are `u32` (saturating in `parse_numstat`, where JS adds doubles). Tool tallies are a `Vec<(String, u32)>` in first-seen order; JS would list an integer-like tool name ("7") first among equal counts. `LoopBlock`, `LoopError`, `IterStat` and `LoopMetrics` have hand-written `Debug` that leaves out free text. Report text is not sanitized beyond the TS (the goal and command go in as they are).
+
+- loop_runlog: lines are read with `lucid_policy::json::Value` (a lone surrogate becomes U+FFFD; `serde_json` would drop the line). `run_record_line` writes what `JSON.stringify` writes, except that JS lists integer-like `toolsByType` keys first. A parsed record holds `toolsByType` values already coerced with `Number(v) || 0` (the TS keeps them raw and coerces in `aggregateRuns`), so it merges in first-seen order where JS moves index keys (an array `toolsByType`) first. An object with its own `toString` key as `outcomeReason` skips the line in JS; here it prints `[object Object]`. `normalize_budget_str` now shares the `Number()` emulation (`js::string_to_number`).
 
 ## Preserved quirks
 

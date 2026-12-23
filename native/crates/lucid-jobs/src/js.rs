@@ -40,6 +40,41 @@ pub(crate) fn head(s: &str, units: usize) -> &str {
     s
 }
 
+/// `Number(s)` for a string: trimmed, empty is 0, a decimal literal, `0x`/`0o`/`0b` integers,
+/// `Infinity`, else NaN.
+pub(crate) fn string_to_number(s: &str) -> f64 {
+    let t = trim(s);
+    let radix = |prefix: &str, r: u32| {
+        t.get(..2)
+            .filter(|head| head.eq_ignore_ascii_case(prefix))?;
+        let digits = t.get(2..).filter(|d| !d.is_empty())?;
+        digits.chars().try_fold(0f64, |acc, c| {
+            Some(acc * f64::from(r) + f64::from(c.to_digit(r)?))
+        })
+    };
+    if t.is_empty() {
+        return 0.0;
+    }
+    if let Some(v) = radix("0x", 16)
+        .or_else(|| radix("0o", 8))
+        .or_else(|| radix("0b", 2))
+    {
+        return v;
+    }
+    match t {
+        "Infinity" | "+Infinity" => f64::INFINITY,
+        "-Infinity" => f64::NEG_INFINITY,
+        // The character filter keeps out the words Rust accepts and JS does not (`inf`, `nan`).
+        _ if t
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'e' | b'E')) =>
+        {
+            t.parse().unwrap_or(f64::NAN)
+        }
+        _ => f64::NAN,
+    }
+}
+
 /// `Math.round`: ties toward +Infinity.
 pub(crate) fn round(x: f64) -> f64 {
     let f = x.floor();
