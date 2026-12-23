@@ -592,6 +592,7 @@ fn window_ui(
             });
         },
     );
+    p.set_screen_own(rect);
     p.window.active = false;
     if p.take_close_request() {
         p.close_dock();

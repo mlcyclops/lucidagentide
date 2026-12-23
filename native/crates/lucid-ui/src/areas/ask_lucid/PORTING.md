@@ -66,8 +66,7 @@ the engine's; the area is its client.
 - serde_json also rejects a lone UTF-16 surrogate escape (`"\ud800"`) that `JSON.parse` keeps, so such a blob falls
   back to the defaults. `serializeDockState` never writes one.
 - PR 2 (dock window) must wire `AskLucid::take_close_request`, `is_unread` and `is_open` into the shell.
-- Request body omits what the Rust side cannot produce yet: `screen`, `shot`, `settings`, `unusedFeatures`,
-  `images`, `attachments`.
+- Request body omits what the Rust side cannot produce yet: `settings`, `unusedFeatures`.
 - Every `EngineError` shows "Lucid could not be reached...", as the bridge's `catch` returns null.
 - Model names: the app maps ids through the model picker (`modelName`); there is no picker yet, so the meta
   line shows the id the reply carries and phases strip the provider prefix (the TS fallback).
@@ -281,3 +280,24 @@ Golden: `native/fixtures/lucid-ui/ask_lucid/cards_gen.ts` runs the real `answerA
 - Queue calls are single attempts; the bridge retries `/api/fleet/queue` with growing timeouts (`STAGE_ATTEMPT_MS`)
   under one stage id. The Engine trait has no timeout yet.
 - Evidence: ASK-079 (cards), ASK-089 (no image model), ASK-090 (result row), both themes, wide and narrow.
+
+## Screen context (`screen.rs`, WORKSPACE-228 to 231)
+
+Tests: `native/crates/lucid-ui/tests/ask_lucid_screen.rs`. The text view is bounded and redacted by
+`lucid_features::ask_lucid_screen::normalize_screen`, the engine scans it and decides about the picture.
+
+Intended differences from `screen_digest.ts` and `screen_shot.ts`:
+
+- egui has no DOM: the text is the frame's paint list (rows inside their clip, without those an opaque fill
+  painted later covers), the field rects are the AccessKit tree's input roles, turned on for the question.
+- Surfaces: the shell publishes its regions (`screen::publish`); other layers read as "Dialog" with no title;
+  toasts and tooltips are skipped. Titles are the area's name, not a heading in it.
+- No role or "main session is working" fact, and no Preview page: its web view is not in egui's paint list or
+  screenshot, and has no inspect bridge in the Rust app yet.
+- The picture is a PNG (`png`, already in the tree), not a JPEG; over 3,000,000 base64 characters it is scaled
+  down further. Masks of every frame from the question until the picture arrives are painted.
+- The question waits for the frame's text and the screenshot, at most 2 s (`PREP_SHOT_MS`).
+- Ask Lucid is still the main area or a dock inside it (no floating seam, ASK-002/003), so while it covers the
+  main area the screen is the window's chrome, the inspector and whatever dialog or float is over it.
+- Surface sampling feeds the suggestions (every 20 s while following closely). The once-a-minute
+  "feature seen" note is left: its catalog and ledger are onboarding's (ASK-096, ASK-097).
