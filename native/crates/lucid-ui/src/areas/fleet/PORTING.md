@@ -1,5 +1,52 @@
 # Fleet area port plan
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/agent_folder.ts` | not ported: engine side; the form shows its sentences | |
+| `desktop/automations.ts` | not ported: engine side; the cadence is not computed here | |
+| `desktop/collab/fleet_status.ts` | `4c2d82a542636cf4ff3d770d25fc066282b6fd75` | `0559bec2b8` |
+| `desktop/cron.ts` | `e91c7308a052da22f0b7978a08460f23e778e335` | `439ce52ef7` |
+| `desktop/fleet_boards.ts` | `5805d71df2fd2b7b97c3f5b18b6d5d35c2a10a12` | `0559bec2b8` |
+| `desktop/git_ai.ts` | not ported: engine side; the panel calls its routes | |
+| `desktop/git_url.ts` | `8d1800b1c4a343e92240e90a1a92acce2fc3227e` | `afb3d02b61` |
+| `desktop/lane_review_model.ts` | `ede07831f0dd6625ed2c2ae408b536fc1360064f` | `12fc4c77ef` |
+| `desktop/lockdown_route.ts` | `81751c9cef35ca0d374413be096f840a65d361ea` | `e18704a485` |
+| `desktop/renderer/agent_activate.ts` | `aa258a0e4ece772071fdbd9eae8b9f9d61f36b1e` | `c495221daa` |
+| `desktop/renderer/agent_builder.ts` | `92eda8222eb53dd44c3b9b51c0875f3e0141f863` | `f20223bd15` |
+| `desktop/renderer/agent_flow.ts` | `7826cca21f46caaa06936e49a229677a2f209227` | `f20223bd15` |
+| `desktop/renderer/agent_schedule.ts` | `2af10d68352131cd470b742b8f409ede7b810ff9` | `f20223bd15` |
+| `desktop/renderer/agent_spinup.ts` | `3aedb30801dab9c348bc63cce58b36147a2976cd` | `c495221daa` |
+| `desktop/renderer/agents_rail.ts` | `da3bcdbf5bbf127d401c74c6bc2a365bc66f2766` | `c495221daa` |
+| `desktop/renderer/agents_rail_art.ts` | `61fcb0eee16eaf64fec0382fbff8d91e1dda9151` | `479b4e5e71` |
+| `desktop/renderer/agents_store.ts` | `73eaac44394e15c3173ecfdbdfb925c35aeb4728` | `479b4e5e71` |
+| `desktop/renderer/bridge.ts` | `8e6b31c972fd685f833cd2a71691789c192bc470` | `77cce0ea60` |
+| `desktop/renderer/fleet_boards_view.ts` | `985cd6ba9e87e31586964d15cf337bf49ca1661d` | `2c183c420a` |
+| `desktop/renderer/fleet_dock_model.ts` | `f5eb20e471210cf6e4e0b58a060655a32310ec2a` | `2c183c420a` |
+| `desktop/renderer/fleet_grid.ts` | `25d5397668b3372e05aabd57cad9307f122f9063` | `951503efe6` |
+| `desktop/renderer/git_ai_panel.ts` | `eddbe060dd7d1c49266b50f3746ab9880e8f4632` | `6e2117c6d0` |
+| `desktop/renderer/jobs_view.ts` | `511ae71c74402f3b76def866e0e901d4555cb8b1` | `951503efe6` |
+| `desktop/renderer/lane_groups.ts` | `7154fd9196cfd7b044048570a311d45cc212e769` | `2c183c420a` |
+| `desktop/renderer/lane_layout.ts` | `63a7cf50bdfd8a9b516d66beb7481030edc1e71d` | `baa8decddd` |
+| `desktop/renderer/lane_review_panel.ts` | `805bf3457da369222032fe320bc522262510bdfb` | `12fc4c77ef` |
+| `desktop/renderer/lane_shots.ts` | `1cc12b96434588eac5d9bd9badb11eda42579a68` | `3db315f356` |
+| `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `c81e030425` |
+| `desktop/renderer/lane_view.ts` | `89ac7b22abbc91dc3ab3f0736b47c8d2ec091c49` | `c81e030425` |
+| `desktop/renderer/lane_view_model.ts` | `6b9f7c5796bd3b980d8cc7d58e55fbd35d7b5130` | `2c183c420a` |
+| `desktop/renderer/preview_chip.ts` | `7f9f4468274f52b60e8ecc3f0675a3fcefe2da00` | `3db315f356` |
+| `desktop/renderer/queue_model.ts` | `cf46a3c78272cc3ab3dfb8cd9ddb4d47d5fd8b37` | `bab5d94e59` |
+| `desktop/renderer/review_notes_store.ts` | `5cdb63d05ef519a550671cb27268b01ef2ff8dc0` | `12fc4c77ef` |
+| `desktop/renderer/spoke_prefs.ts` | `908baf304f610ef395a95a7112fe4246551585e0` | `afb3d02b61` |
+| `desktop/renderer/status_prefs.ts` | `ad52fe8a5800c874a3ee8a58db6c6a49391c5450` | `2fde8987a5` |
+| `desktop/renderer/styles.css` | `5c99d052af38c15fb979a0ba103a63778f6cf1a9` | `0559bec2b8` |
+| `desktop/renderer/ui.ts` | not ported: fleet/dock/ui.rs only shares the file name | |
+| `desktop/turn_progress.ts` | `907595d52246edfc720c1f2f59315449d47466f0` | `c81e030425` |
+| `harness/agent/spec.ts` | `41333b9dcb7200bc80841fa03db41b63848789c6` | `f20223bd15` |
+
 ## Purpose
 
 Port the Electron Fleet area (grid dock of agent lanes, boards, lane transcript, review panel, agents rail) to egui under `areas/fleet/`. TypeScript under `desktop/` is the read-only spec. Quirks are kept and marked `// PORT-QUIRK:`.
