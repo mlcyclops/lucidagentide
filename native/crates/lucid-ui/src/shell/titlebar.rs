@@ -9,6 +9,7 @@ use egui::{
     Align, Area as EguiArea, Color32, CursorIcon, FontId, Id, Key, Layout, Order, PointerButton,
     Rect, Response, Role, Sense, Ui, UiBuilder, ViewportCommand, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::paint::paint_svg;
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::icons::PI_MARK;
 use lucid_ui_kit::widgets::tooltip;
@@ -194,9 +195,8 @@ fn brand(ui: &mut Ui, p: &Palette, sense: Sense) -> Response {
     paint::put(painter, rect.left() + 0.35, rect.center().y, word.clone());
     paint::put(painter, rect.left(), rect.center().y, word);
     let pi = pos2(rect.right() - 8.0, rect.center().y);
-    // Only the paths: the tag before them carries the size.
-    let body = PI_MARK.split_once('>').map_or("", |(_, b)| b);
-    paint::svg(painter, pi, 16.0, body, color(p, "cyan"), 1.8);
+    let pi = Rect::from_center_size(pi, vec2(16.0, 16.0));
+    paint_svg(painter, pi, PI_MARK, color(p, "cyan"));
     if r.has_focus() {
         paint::focus_ring(painter, p, rect.expand(2.0), 4);
     }
