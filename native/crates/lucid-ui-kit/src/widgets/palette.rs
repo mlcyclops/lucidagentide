@@ -247,6 +247,10 @@ fn empty(ui: &mut Ui, ink: Color32, query: &str) {
 }
 
 /// One `.pal-item`: glyph, title, hint.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 fn row<T: Rankable + ?Sized>(ui: &mut Ui, p: &Palette, item: &T, on: bool) -> egui::Response {
     let color = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());

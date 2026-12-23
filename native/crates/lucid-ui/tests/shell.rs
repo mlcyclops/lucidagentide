@@ -151,7 +151,8 @@ fn search_opens_what_the_rail_does_not_list() {
     let mut h = harness("lucid-dark", WIDE);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     h.run_steps(3);
-    h.get_by_label("Command palette search").type_text("vault");
+    h.get_by_label("Search views, settings, sessions, agents and commands")
+        .type_text("vault");
     h.run_steps(3);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);

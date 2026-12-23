@@ -208,7 +208,7 @@ impl Shell {
             relaunch: None,
             mounts: mounts::Mounts::default(),
             frame: frame::Frame::default(),
-            sources: Default::default(),
+            sources: crate::areas::palette::Sources::default(),
             docks: windows::Docks::default(),
             bar_end_w: 260.0,
             zoom_shown: false,

@@ -18,14 +18,17 @@ use serde_json::{Value, json};
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const FIELD: &str = "Search views, settings, sessions, agents and commands";
 
+/// `(path, body)` of every call.
+type Calls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Default, Clone)]
 struct Fake {
-    calls: Arc<Mutex<Vec<(String, Option<String>)>>>,
-    /// The AskSage policy read fails.
+    calls: Calls,
+    /// The `AskSage` policy read fails.
     policy_down: bool,
     /// Only enclave models may run.
     lockdown: bool,
@@ -40,7 +43,7 @@ impl fmt::Debug for Fake {
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.clone();
-        lock(&self.calls).push((path.clone(), call.body.clone()));
+        lock(&self.calls).push((path.clone(), call.body));
         let config = json!([{ "id": "model", "currentValue": "anthropic/claude-opus-5-5",
             "options": [
                 { "value": "anthropic/claude-opus-5-5", "name": "Opus Five" },

@@ -22,7 +22,7 @@ pub trait Rankable {
         None
     }
     /// The `icons.ts` glyph the palette draws before the title.
-    fn icon(&self) -> &str {
+    fn icon(&self) -> &'static str {
         "command"
     }
 }

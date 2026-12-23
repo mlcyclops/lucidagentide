@@ -90,7 +90,7 @@ impl Rankable for Entry {
     fn keywords(&self) -> Option<&str> {
         Some(&self.keywords)
     }
-    fn icon(&self) -> &str {
+    fn icon(&self) -> &'static str {
         self.icon
     }
 }
@@ -267,6 +267,10 @@ impl Default for Sources {
 impl Sources {
     /// The list to show now. `open` is whether search is on screen: closed, nothing is read and
     /// the list is empty.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     pub(crate) fn list(&mut self, ctx: &AreaCtx<'_>, open: bool) -> &[Entry] {
         // The reply to a model picked here lands (and warns) after search closed.
         let arrived = self.models.pump(ctx);
