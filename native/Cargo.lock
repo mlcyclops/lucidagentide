@@ -2550,6 +2550,7 @@ dependencies = [
 name = "lucid-workspace"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "regex",
  "serde",
  "serde_json",

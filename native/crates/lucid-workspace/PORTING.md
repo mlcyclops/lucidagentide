@@ -148,3 +148,14 @@ Not differentially checkable:
 - update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).
 - update_schedule: version parts use `Number(x) || 0` (hex, octal, binary, exponent, `Infinity` forms; `d` of NaN counts as equal); prerelease strings compare by UTF-16 unit order.
 - workspace_setup: `package.json` that is a JSON array is accepted with no deps or scripts (TS `typeof [] === "object"`); a BOM makes it unreadable (JSON.parse rejects it). `scripts` keep JS own-key order (integer-like keys first). Directory entries are sorted by name, so the "first 200 entries of src/lib/app" cut is deterministic. The 6 scaffold files use `create_new`; the first non-EEXIST error wins, `ok` false keeps `created`/`skipped`.
+
+## Second batch
+
+Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_` test per TS test, plus `char_` tests) and, where the module has pure functions, `diff/cases_<module>.ts` writing `tests/fixtures/diff_<module>.json`, replayed by `tests/diff_<module>.rs`. Regenerate with `bun native/crates/lucid-workspace/diff/cases_<module>.ts` (no `node_modules` needed). Added dependency: `lucid-base` (workspace crate), for `git_url` and the other `desktop/*.ts` helpers already ported there.
+
+### repo_identity (desktop/repo_identity.ts)
+
+- 15 of 15 TS tests. `char_` tests: 6.
+- API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
+- The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
+- Differences: a remote URL with a scheme whose last segment holds `@`, `?` or `#` (`https://user:token@host`, no path) is named by the remote; TS shows the credential as the repo name. `clean_tool_path` returns "" for a `file://` URL with a broken percent escape; TS throws `URIError`. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).

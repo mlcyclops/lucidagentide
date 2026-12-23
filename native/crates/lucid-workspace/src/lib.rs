@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Rust port of seven desktop TS modules. See PORTING.md.
+//! Rust ports of desktop TS modules. See PORTING.md.
 
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
@@ -11,6 +11,8 @@ pub mod design_doc;
 pub mod git_broker;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
+/// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
+pub mod repo_identity;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).
 pub mod symbol_graph;
 /// Update progress port.

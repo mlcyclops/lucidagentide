@@ -1,0 +1,21 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Shared by the diff/cases_<module>.ts generators: record {in, out} pairs and write one fixture per module.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+export const desktop = (name: string) => join(import.meta.dir, "..", "..", "..", "..", "desktop", `${name}.ts`);
+
+const json = (x: unknown) => JSON.parse(JSON.stringify(x === undefined ? null : x));
+export const rec = (i: unknown, o: unknown) => ({ in: json(i), out: json(o) });
+
+export function emit(module: string, sections: Record<string, unknown[]>): void {
+  const dest = resolve(import.meta.dir, "..", "tests", "fixtures", `diff_${module}.json`);
+  mkdirSync(dirname(dest), { recursive: true });
+  // em/en dashes are written as JSON escapes so no dash character appears in the repo
+  const text = JSON.stringify(sections, null, 1).replace(/[\u2013\u2014]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+  writeFileSync(dest, `${text}\n`);
+  console.log("wrote", dest, Object.entries(sections).map(([k, v]) => `${k}=${v.length}`).join(" "));
+}
