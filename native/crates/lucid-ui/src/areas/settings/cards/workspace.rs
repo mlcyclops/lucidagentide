@@ -4,13 +4,18 @@
 //! The `workspace` card (`workspaceSection` in `desktop/renderer/app.ts`): the current folder, the
 //! folder path with Browse and Open, a clone URL, the git token field and the recent folders.
 //! Engine routes: `GET/POST /api/workspace`, `POST /api/workspace/clone`,
-//! `POST /api/workspace/recent-remove`, `POST /api/fs/pickfolder` (`desktop/dev.ts`).
+//! `POST /api/workspace/recent-remove` (`desktop/dev.ts`). Browse asks the window for a native folder
+//! dialog, as the Electron app does, and opens [`super::folder_browser`] when none can open. A
+//! switch or clone raises [`ShellEvent::WorkspaceOpened`], so every view starts over.
 //!
 //! The git token is saved as `git_pat` through the engine vault's UI routes (`GET /api/vault/list`,
 //! `POST /api/vault/put`, `POST /api/vault/delete`, `desktop/vault_routes.ts:113-170`), where the
 //! original calls the main process (`credStore`/`credList`/`credDelete`).
 
-use egui::{RichText, Ui};
+use std::borrow::Cow;
+use std::path::PathBuf;
+
+use egui::{RichText, Spinner, Ui};
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, icon_button, one_line_label, secret_field_hint, text_field_hint,
     tooltip,
@@ -18,8 +23,9 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, ready, s};
+use super::folder_browser::{Folder, FolderBrowser, Outcome, Row, icon, icon_row};
 use super::{Card, CardReq};
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult, ShellEvent};
 
 /// Width of the field labels (`.prov-field-label`).
 pub(super) const LABEL_W: f32 = 120.0;
@@ -79,7 +85,6 @@ enum Act {
     None,
     Open,
     Clone,
-    Browse,
     Forget,
 }
 
@@ -104,6 +109,10 @@ struct Workspace {
     asked: String,
     /// The folder shown when that Open was sent.
     before: String,
+    /// The native folder dialog Browse asked for, until it ends.
+    dialog: Option<DialogTicket>,
+    /// The in-app folder browser, while open.
+    browser: Option<FolderBrowser>,
 }
 
 impl Default for Workspace {
@@ -122,6 +131,8 @@ impl Default for Workspace {
             act: Act::None,
             asked: String::new(),
             before: String::new(),
+            dialog: None,
+            browser: None,
         }
     }
 }
@@ -217,6 +228,15 @@ impl Workspace {
             .send(ctx, post("/api/workspace", &json!({ "path": path })));
     }
 
+    /// The engine moved to the folder in `v` (`adoptWorkspace`): every area starts over there.
+    fn switched(&mut self, ctx: &AreaCtx<'_>, v: &Value) {
+        ctx.raise(ShellEvent::WorkspaceOpened(PathBuf::from(s(
+            data(v),
+            "current",
+        ))));
+        self.info.reload(ctx);
+    }
+
     fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let act = std::mem::take(&mut self.act);
         match (act, r) {
@@ -242,7 +262,7 @@ impl Workspace {
                     ToastOpts::new("Workspace set", format!("Agent now works in {name}."))
                         .timeout(2600.0),
                 );
-                self.info.reload(ctx);
+                self.switched(ctx, &v);
             }
             (Act::Clone, Ok(v)) if b(data(&v), "cloned") => {
                 // The original rebuilds the form, so a typed token never reaches the next host.
@@ -255,7 +275,7 @@ impl Workspace {
                     )
                     .timeout(3000.0),
                 );
-                self.info.reload(ctx);
+                self.switched(ctx, &v);
             }
             (Act::Clone, r) => {
                 let why = r
@@ -270,26 +290,6 @@ impl Workspace {
                         .tone(ToastTone::Danger)
                         .timeout(6000.0),
                 );
-            }
-            (Act::Browse, Ok(v)) => {
-                let d = data(&v);
-                match d.get("path").and_then(Value::as_str) {
-                    Some(p) if !p.is_empty() => {
-                        let p = p.to_owned();
-                        self.open(ctx, &p);
-                    }
-                    // Cancelled: nothing to do, like the original.
-                    _ if b(d, "supported") => {}
-                    // ponytail: the original falls back to its in-app folder browser, not ported.
-                    _ => ctx.toast(
-                        ToastOpts::new(
-                            "No folder dialog here",
-                            "Type the folder path and press Open.",
-                        )
-                        .tone(ToastTone::Warn)
-                        .timeout(4000.0),
-                    ),
-                }
             }
             (Act::Forget, Ok(_)) => self.info.reload(ctx),
             (_, Err(why)) => ctx.toast(
@@ -312,16 +312,44 @@ fn kept(before: &str, asked: &str, now: &str) -> bool {
 }
 
 impl Card for Workspace {
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+    /// Replies and the dialog's answer land even while the card is closed, so a switch always
+    /// reaches the other areas.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.call.poll() {
             self.landed(ctx, r);
         }
         if let Some(r) = self.vault_call.poll() {
             self.vault_landed(ctx, &r);
         }
+        if let Some(t) = self.dialog
+            && let Some(r) = ctx.dialog_result(t)
+        {
+            self.dialog = None;
+            match r {
+                FileDialogResult::Picked(p) => self.open(ctx, &p.to_string_lossy()),
+                FileDialogResult::Failed(_) => self.browser = Some(FolderBrowser::new(ctx)),
+                FileDialogResult::Cancelled => {}
+            }
+        }
+    }
+
+    /// Kept over a reopen while a switch or a dialog is under way.
+    fn reopen(&mut self) -> bool {
+        self.call.busy() || self.dialog.is_some()
+    }
+
+    fn sub(&self) -> Option<Cow<'static, str>> {
+        match self.info.state() {
+            Load::Ready(v) => Some(Cow::Owned(s(data(v), "name").to_owned())),
+            _ => None,
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         let saved = self.pat_saved(ctx);
         ui.spacing_mut().item_spacing.y = 8.0;
-        let busy = self.call.busy() || self.vault_call.busy();
+        let busy = self.call.busy() || self.vault_call.busy() || self.dialog.is_some();
+        let switching = self.act == Act::Open && self.call.busy();
         let Self {
             info,
             path,
@@ -335,21 +363,13 @@ impl Card for Workspace {
         let ws = data(v);
         let mut todo: Option<Todo> = None;
 
-        ui.horizontal(|ui| {
-            let git = b(ws, "isGit");
-            ui.label(RichText::new(if git { "git" } else { "folder" }).weak());
-            ui.add(egui::Label::new(RichText::new(s(ws, "name")).strong()).truncate());
-            if git {
-                ui.label(
-                    RichText::new("git").color(
-                        ctx.palette()
-                            .color("green")
-                            .unwrap_or(ui.visuals().text_color()),
-                    ),
-                );
-            }
-        });
-        ui.add(egui::Label::new(RichText::new(s(ws, "current")).weak().monospace()).truncate());
+        current_folder(ui, ctx, ws);
+        if switching {
+            ui.horizontal(|ui| {
+                ui.add(Spinner::new());
+                one_line_label(ui, "switching\u{2026}");
+            });
+        }
 
         let w = field_width(ui, TRAIL_W);
         ui.add_enabled_ui(!busy, |ui| {
@@ -372,8 +392,8 @@ impl Card for Workspace {
                 "Clone a git repo",
                 w,
                 |ui| {
-                    let ghost = "e.g. https://github.com/… or gitlab.com/…";
-                    text_field_hint(ui, clone_url, "Clone a git repo", ghost)
+                    let hint = "e.g. https://github.com/\u{2026} or gitlab.com/\u{2026}";
+                    text_field_hint(ui, clone_url, "Clone a git repo", hint)
                 },
                 |ui| {
                     if button(ui, "Clone").clicked() {
@@ -412,7 +432,26 @@ impl Card for Workspace {
         if let Some(t) = todo {
             self.run(ctx, t);
         }
+        if let Some(out) = self.browser.as_mut().and_then(|f| f.show(ui, ctx)) {
+            self.browser = None;
+            if let Outcome::Open(p) = out {
+                self.open(ctx, &p);
+            }
+        }
     }
+}
+
+/// The folder in use: its icon, name and `git` badge, then the full path.
+fn current_folder(ui: &mut Ui, ctx: &AreaCtx<'_>, ws: &Value) {
+    ui.horizontal(|ui| {
+        icon(ui, Folder::of(ws));
+        ui.add(egui::Label::new(RichText::new(s(ws, "name")).strong()).truncate());
+        if b(ws, "isGit") {
+            let green = ctx.palette().color("green");
+            ui.label(RichText::new("git").color(green.unwrap_or(ui.visuals().text_color())));
+        }
+    });
+    ui.add(egui::Label::new(RichText::new(s(ws, "current")).weak().monospace()).truncate());
 }
 
 /// The recent folders: a chip per folder (tip: its path) and its remove button.
@@ -422,7 +461,7 @@ fn recent_row(ui: &mut Ui, ws: &Value, todo: &mut Option<Todo>) {
         ui.horizontal_wrapped(|ui| {
             for r in recent {
                 let (p, name) = (s(r, "path"), s(r, "name"));
-                if tooltip(button(ui, name), p).clicked() {
+                if tooltip(icon_row(ui, Folder::of(r), name, Row::Pill), p).clicked() {
                     *todo = Some(Todo::Open(p.to_owned()));
                 }
                 if icon_button(ui, "×", &format!("Remove {name} from recents")).clicked() {
@@ -446,14 +485,11 @@ impl Workspace {
                 }
             }
             Todo::Browse => {
-                self.act = Act::Browse;
-                self.call.send(
-                    ctx,
-                    post(
-                        "/api/fs/pickfolder",
-                        &json!({ "title": "Choose or create a workspace folder", "buttonLabel": "Open this folder" }),
-                    ),
-                );
+                self.dialog = Some(ctx.file_dialog(FileDialog::PickFolder {
+                    title: "Choose or create a workspace folder".to_owned(),
+                    default_path: None,
+                    button_label: "Open this folder".to_owned(),
+                }));
             }
             Todo::Clone if !self.clone_url.trim().is_empty() => {
                 ctx.toast(

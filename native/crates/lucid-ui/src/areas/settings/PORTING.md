@@ -157,8 +157,8 @@ Taken: 372. Through PR 6: done 112, partial 96, left 164 (each with its reason),
 | SECURITY-255 | Gov dialog choice "Yes - set up CUI (gov) mode" ("Route through AskSage gov gateway (lockdown). We'll help... | left: first-run gov dialog (onboarding) |
 | SECURITY-256 | Gov dialog choice "No - standard use"; toast "Standard mode" / "You can enable AskSage gov lockdown any tim... | left: first-run gov dialog (onboarding) |
 | SETTINGS-196 | Workspace pill (folder/git icon, folder name, sliders icon, repo push line) opens Settings > Workspace card | left: the workspace pill is in the title bar (shell) |
-| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | partial: folder name shown in the body; cards cannot set their header sub yet (workspace_shows_current_folder_and_opens_a_typed_path) |
-| SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | partial: Browse uses the engine native dialog; the in-app folder browser fallback is not ported (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | done (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | done, but the native dialog keeps the platform's accept label (a_picked_folder_or_a_cancel_never_opens_the_browser, browse_from_home_into_a_subfolder_up_and_confirm) |
 | SETTINGS-244 | Workspace "Clone a git repo" URL input + "Clone"; toasts "Cloning…", "Cloned & opened" "Agent now works in... | done (workspace_clone_sends_the_inline_token_and_never_shows_it) |
 | SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it, workspace_token_save_failure_and_remove, workspace_remove_with_nothing_deleted_still_clears) |
 | SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes, workspace_recent_chip_tip_is_its_path) |
@@ -180,6 +180,20 @@ Taken: 372. Through PR 6: done 112, partial 96, left 164 (each with its reason),
 | SETTINGS-263 | "Lock" button wipes both in-memory keys; toast "Locked" | partial: wired, no dedicated test (personal_scope_switch_asks_first) |
 | SETTINGS-264 | CUI store: create, unlock, lock, "Destroy CUI records" (confirmation toast, irreversible), "Move into the C... | partial: destroy confirmed inline; create, unlock, lock and migrate wired without their own tests (personal_cui_destroy_asks_then_destroys) |
 | SETTINGS-265 | Personalization card auto-expands on open while unconfigured; "Set up personalization" prompt deep-links | left: auto-expand and the setup prompt belong to the nav and shell |
+
+### Workspace switching (WORKSPACE-321 to 333, 371 to 389)
+
+Differences from the Electron app, all deliberate:
+
+- Browse uses the window's native dialog, as Electron does, and never calls `/api/fs/pickfolder`
+  (that route serves the browser build). rfd reports a missing Linux dialog backend as a cancel, so
+  `lucid-app` checks for zenity or a `FileChooser` portal and answers `Failed`, which opens the
+  in-app browser.
+- "switching…" is a spinner in the card; there is no workspace bar. Send is not held during the
+  switch.
+- A switch raises `ShellEvent::WorkspaceOpened`: chat starts over (typed and staged prompts stay),
+  the session list reloads and the other Settings cards re-read. No titlebar repo chip is mounted.
+- An Open of a folder that does not exist says "Folder not found" instead of "Workspace set".
 
 ## PR 4: Models and providers category (109 rows)
 

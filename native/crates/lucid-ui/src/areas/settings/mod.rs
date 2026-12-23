@@ -15,7 +15,7 @@ use egui::{
 };
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
-use super::{Area, AreaCtx, AreaId};
+use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 mod card;
 pub use card::{DrawnCard, drawn_cards};
@@ -355,6 +355,15 @@ impl Area for SettingsArea {
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         for c in self.cards.values_mut() {
             c.background(ctx);
+        }
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        // `adoptWorkspace` renders Settings again: the other cards re-read the new folder. The
+        // Workspace card stays (it keeps this session's git token and reloads itself).
+        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
+            self.cards
+                .retain(|sec, c| *sec == "workspace" || c.reopen());
         }
     }
 

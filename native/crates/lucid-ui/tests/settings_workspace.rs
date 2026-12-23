@@ -18,8 +18,10 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
-use lucid_ui::areas::Method;
+use lucid_ui::areas::chat::transcript::EMPTY_TITLE;
 use lucid_ui::areas::settings::SettingsArea;
+use lucid_ui::areas::{Method, ShellEvent};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use serde_json::Value;
 use support::{FakeEngine, NARROW, St, WIDE, fixture, harness, panel, show_card};
@@ -1013,4 +1015,126 @@ fn ev_cui_change() {
         Some("Change CUI passphrase"),
         Some("Confirm new CUI passphrase"),
     );
+}
+
+// ---------------------------------------------------------------- Workspace switching
+
+#[test]
+fn workspace_switch_shows_a_spinner_until_the_engine_answers() {
+    let mut h = open("workspace", engine().silent(Method::Post, "/api/workspace"));
+    assert!(h.query_by_label("switching…").is_none());
+    h.get_by_role_and_label(Role::Button, "notes").click();
+    // The spinner repaints for as long as it shows, so single steps.
+    h.step();
+    h.step();
+    h.get_by_label("switching…");
+    assert_eq!(h.state().requests.take_events(), Vec::<ShellEvent>::new());
+}
+
+#[test]
+fn workspace_switch_and_clone_tell_every_area() {
+    let site = r#"{"ok":true,"data":{"current":"/home/ada/projects/site","name":"site","isGit":true,"recent":[]}}"#;
+    let mut h = open("workspace", engine().post("/api/workspace", site));
+    click(&mut h, "site");
+    assert_eq!(
+        h.state().requests.take_events(),
+        [ShellEvent::WorkspaceOpened(
+            "/home/ada/projects/site".into()
+        )]
+    );
+    typ(&mut h, "Clone a git repo", "https://github.com/acme/demo");
+    click(&mut h, "Clone");
+    assert_eq!(h.state().requests.take_events().len(), 1);
+}
+
+#[test]
+fn workspace_fields_say_what_to_type() {
+    let h = open("workspace", engine());
+    for (name, hint) in [
+        ("Folder path", "e.g. ~/projects/my-app"),
+        (
+            "Clone a git repo",
+            "e.g. https://github.com/… or gitlab.com/…",
+        ),
+        ("Git access token", "For private repo clones"),
+    ] {
+        assert_eq!(field(&h, name).accesskit_node().placeholder(), Some(hint));
+    }
+}
+
+#[test]
+fn workspace_clone_failure_shows_the_engines_hint() {
+    let fail = r#"{"ok":false,"data":{"cloned":false,"error":"Authentication failed. This looks like a private repo. Paste a personal access token in the form (GitHub: repo · GitLab: read_repository · Azure DevOps: Code read), or clone via the agent (which uses your saved git credentials). fatal: could not read Username"}}"#;
+    let mut h = open("workspace", engine().post("/api/workspace/clone", fail));
+    typ(
+        &mut h,
+        "Clone a git repo",
+        "https://github.com/acme/private",
+    );
+    click(&mut h, "Clone");
+    let (title, desc) = toasts(&h).remove(1);
+    assert_eq!(title, "Clone failed");
+    assert!(
+        desc.contains("GitHub: repo · GitLab: read_repository · Azure DevOps: Code read"),
+        "{desc}"
+    );
+    assert_eq!(h.state().requests.take_events(), Vec::<ShellEvent>::new());
+}
+
+/// The whole app: a message in the thread, then a switch from Settings. The thread starts over.
+#[test]
+fn switching_the_workspace_reseeds_the_chat() {
+    let site = r#"{"ok":true,"data":{"current":"/home/ada/projects/site","name":"site","isGit":true,"recent":[]}}"#;
+    let shell = Shell::new(Box::new(engine().post("/api/workspace", site)));
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(1320.0, 860.0))
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    let prompt = h.get_by_role(Role::MultilineTextInput);
+    prompt.focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("remember the old folder");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.query_by_label(EMPTY_TITLE).is_none(), "no turn was sent");
+
+    // Toasts animate, so fixed steps from here.
+    for label in [
+        "Settings",
+        "Workspace & profile",
+        "Workspace",
+        "site",
+        "Close",
+    ] {
+        let node = h.get_all_by_role_and_label(Role::Button, label).last();
+        node.unwrap_or_else(|| panic!("no button {label}")).click();
+        h.run_steps(8);
+    }
+    h.get_by_label(EMPTY_TITLE);
+}
+
+/// The card with a saved token, recent folders and their icons.
+#[test]
+fn workspace_card_stills() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (p, theme) in [(lucid_dark(), "lucid-dark"), (lucid_light(), "lucid-light")] {
+        for (size, width) in [(WIDE, "wide"), (NARROW, "narrow")] {
+            let e = engine().get("/api/vault/list", &fx("vault_list_saved.json"));
+            let mut h = harness(p, size, e, |a| {
+                if width == "narrow" {
+                    panel(a);
+                }
+                a.open_to("workspace");
+            });
+            h.run();
+            support::evidence_card(
+                &mut h,
+                "Workspace",
+                &format!("WORKSPACE-371-after-{theme}-{width}"),
+            );
+            results.extend(h.take_snapshot_results());
+        }
+    }
 }

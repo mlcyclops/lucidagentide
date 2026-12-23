@@ -5,6 +5,8 @@
 //! `lucid:saveTextFile`). Each dialog runs on its own thread so the window keeps painting; its
 //! result lands on the next frame.
 
+#[cfg(all(unix, not(target_os = "macos")))]
+use std::ffi::OsStr;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use eframe::egui;
@@ -76,6 +78,37 @@ pub(crate) fn run(d: &dyn Dialogs, dialog: FileDialog) -> FileDialogResult {
     }
 }
 
+/// Whether a folder dialog can open here. On Linux rfd asks the XDG `FileChooser` portal, then
+/// zenity, and reports having neither as a cancel; the caller must hear a failure instead, to open
+/// its own folder browser.
+// ponytail: looks for an installed backend, not a running one; a broken portal still reads as a
+// cancel until rfd reports errors.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn folder_dialog_installed(path: &OsStr, data_dirs: &OsStr) -> bool {
+    std::env::split_paths(path).any(|d| d.join("zenity").is_file())
+        || std::env::split_paths(data_dirs)
+            .filter_map(|d| std::fs::read_dir(d.join("xdg-desktop-portal/portals")).ok())
+            .flatten()
+            .flatten()
+            .any(|f| {
+                std::fs::read_to_string(f.path())
+                    .is_ok_and(|t| t.contains("org.freedesktop.impl.portal.FileChooser"))
+            })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn can_pick_folder() -> bool {
+    let data = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    folder_dialog_installed(&std::env::var_os("PATH").unwrap_or_default(), &data)
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn can_pick_folder() -> bool {
+    true
+}
+
 type Done = Arc<Mutex<Vec<(DialogTicket, FileDialogResult)>>>;
 
 /// The window's file dialogs. `ctx` is set on the first frame; results wake the window.
@@ -102,7 +135,11 @@ impl FileDialogs for AppDialogs {
         // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
         // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
         std::thread::spawn(move || {
-            let r = run(&RfdDialogs, dialog);
+            let r = if matches!(dialog, FileDialog::PickFolder { .. }) && !can_pick_folder() {
+                FileDialogResult::Failed("no folder dialog on this system".into())
+            } else {
+                run(&RfdDialogs, dialog)
+            };
             done.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((ticket, r));
@@ -206,5 +243,25 @@ mod tests {
             Some(PathBuf::from("out.txt"))
         );
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn folder_dialog_needs_zenity_or_a_file_chooser_portal() {
+        let dir = std::env::temp_dir().join(format!("lucid-dialogs-{}", std::process::id()));
+        let portals = dir.join("share/xdg-desktop-portal/portals");
+        std::fs::create_dir_all(&portals).unwrap();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let has =
+            || folder_dialog_installed(dir.join("bin").as_os_str(), dir.join("share").as_os_str());
+        std::fs::write(portals.join("wlr.portal"), "Interfaces=a.ScreenCast;").unwrap();
+        assert!(!has());
+        std::fs::write(dir.join("bin/zenity"), "").unwrap();
+        assert!(has());
+        std::fs::remove_file(dir.join("bin/zenity")).unwrap();
+        let chooser = "Interfaces=org.freedesktop.impl.portal.FileChooser;";
+        std::fs::write(portals.join("gtk.portal"), chooser).unwrap();
+        assert!(has());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -6,25 +6,25 @@ import { join } from "node:path";
 import { checkInventory, HEADER } from "./parity_inventory_check";
 
 const root = join(import.meta.dir, "..");
-const doc = (rows: string[], totals: string) =>
-  `# t\n\n${totals}\n\n## SHELL (${rows.length} rows)\n\n${HEADER}\n|---|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`;
+const doc = (rows: string[], intro = "") =>
+  `# t\n\n${intro}\n\n## SHELL (${rows.length} rows)\n\n${HEADER}\n|---|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`;
 const good = "| SHELL-001 | Splash window while the engine boots | View, launch the app, `desktop/main.ts:10-20` | | missing | no | no | no |";
 
 test("a well-formed inventory passes", () => {
-  expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([]);
+  expect(checkInventory(doc([good]), root).errors).toEqual([]);
 });
 
 test("deferred rows need a numbered ADR-R and may have no Rust equivalent", () => {
   const check = (status: string) => {
     const row = `| SHELL-001 | Splash window while the engine boots | View, launch the app, \`desktop/main.ts:10-20\` | | ${status} | no | no | no |`;
-    return checkInventory(doc([row], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors;
+    return checkInventory(doc([row]), root).errors;
   };
   expect(check("deferred (ADR-R004)")).toEqual([]);
   for (const status of ["deferred", "deferred (later)", "deferred (owner 2026-12-22)", "deferred (ADR-R pending)"])
     expect(check(status)).toEqual(["SHELL: SHELL-001: deferred needs a numbered ADR-R reference"]);
 });
 
-test("bad rows and stale totals are reported", () => {
+test("bad rows are reported", () => {
   const bad = [
     good,
     good, // duplicate id
@@ -34,9 +34,15 @@ test("bad rows and stale totals are reported", () => {
     "| SHELL-006 | Window remembers its size | Background, resize then relaunch, `desktop/main.ts:40` | | missing | yes | no | no |",
     "| SHELL-007 | Zoom with Ctrl and plus | Shortcut, Ctrl+plus, `desktop/main.ts:50` | `native/lucid-holder/src/main.rs:1` | partial | no | no | no |",
   ];
-  const e = checkInventory(doc(bad, "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors.join("\n");
-  for (const want of ["duplicate id", "no such file", "filled for parity", 'OS value "maybe"', 'status "done"', "has only", "cannot be yes", "must say what is missing", "totals line"])
+  const e = checkInventory(doc(bad), root).errors.join("\n");
+  for (const want of ["duplicate id", "no such file", "filled for parity", 'OS value "maybe"', 'status "done"', "has only", "cannot be yes", "must say what is missing"])
     expect(e).toContain(want);
+});
+
+test("a stored totals line is refused", () => {
+  expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([
+    "remove the stored totals line: this check counts the rows",
+  ]);
 });
 
 test("the real docs/parity/inventory.md passes", async () => {
