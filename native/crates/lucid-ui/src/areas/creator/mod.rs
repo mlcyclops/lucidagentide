@@ -133,7 +133,7 @@ fn answer(
     unreachable: &str,
     refused: &str,
 ) -> Result<Value, String> {
-    let Some(mut j) = reply.ok().and_then(|b| lucid_api::parse_json(&b).ok()) else {
+    let Some(mut j) = reply.ok().and_then(|b| lucid_base::json::parse(&b).ok()) else {
         return Err(unreachable.to_owned());
     };
     if j["ok"] == Value::Bool(true) {

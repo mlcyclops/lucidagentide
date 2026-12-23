@@ -43,7 +43,7 @@ impl BuildGate {
 
 /// `bridge.ts` `buildInfo`: the answer counts only with `creatorBuild` and a `features` object.
 fn is_creator_build(reply: Result<String, EngineError>) -> bool {
-    let Some(j) = reply.ok().and_then(|b| lucid_api::parse_json(&b).ok()) else {
+    let Some(j) = reply.ok().and_then(|b| lucid_base::json::parse(&b).ok()) else {
         return false;
     };
     j["ok"] == Value::Bool(true)
