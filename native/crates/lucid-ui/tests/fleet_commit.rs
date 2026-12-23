@@ -50,6 +50,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.split('?').next().unwrap_or_default().to_owned();
         let m = if call.method == Method::Get {

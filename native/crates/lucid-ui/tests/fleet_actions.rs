@@ -69,6 +69,11 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") if self.count_poll() => unreachable!(),

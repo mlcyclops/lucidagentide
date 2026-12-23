@@ -13,7 +13,8 @@ use egui::{OutputCommand, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall, StreamSink, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -57,6 +58,8 @@ struct FakeEngine {
     deferred: Deferred,
     /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
     spawns: Mutex<usize>,
+    /// The open lane watches, by lane.
+    watches: Mutex<Vec<(String, StreamSink)>>,
 }
 
 /// Held replies (not `Debug` themselves).
@@ -70,6 +73,17 @@ impl std::fmt::Debug for Deferred {
 }
 
 impl Engine for FakeEngine {
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        if let StreamCall::Lines { path, body } = call {
+            assert_eq!(path, "/api/fleet/watch");
+            let body: serde_json::Value = serde_json::from_str(&body).expect("json body");
+            let lane = body["laneId"].as_str().expect("a lane").to_owned();
+            self.watches.lock().expect("lock").push((lane, sink));
+        }
+        stream
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.asked.lock().expect("lock").push(call.path.clone());
         if call.method == Method::Post {
@@ -318,6 +332,57 @@ fn lane_follows_at_most_two_busy_lanes_per_poll() {
     assert!((6..=8).contains(&busy), "{busy}");
     assert_eq!(reads(&h, "lane-e"), 1);
     assert_eq!(reads(&h, "lane-d"), 1);
+}
+
+/// Sends `lines` down the watch of `lane`.
+fn say(h: &mut Harness<'_, State>, lane: &str, lines: &[&str]) {
+    let watches = h.state().engine.watches.lock().expect("lock");
+    let (_, sink) = watches
+        .iter()
+        .rfind(|(id, _)| id == lane)
+        .expect("a watch of the lane");
+    for l in lines {
+        sink.line((*l).to_owned());
+    }
+    drop(watches);
+    h.step();
+    h.step();
+}
+
+#[test]
+fn lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record() {
+    let mut h = harness("lucid-dark", WIDE);
+    let held: Vec<String> = {
+        let w = h.state().engine.watches.lock().expect("lock");
+        w.iter().map(|(id, _)| id.clone()).collect()
+    };
+    assert_eq!(held, ["lane-a", "lane-b"], "two busy lanes, one watch each");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"thinking","text":"The schema first."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"open"}"#,
+            r#"{"type":"token","text":"Now the "}"#,
+        ],
+    );
+    h.get_by_label("The schema first.");
+    h.get_by_label("Now the ");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"token","text":"handler."}"#,
+        ],
+    );
+    h.get_by_label("Now the handler.");
+    // The turn ends: the record is read, and what streamed makes room for it.
+    let before = reads(&h, "lane-a");
+    say(&mut h, "lane-a", &[r#"{"type":"done"}"#]);
+    h.run();
+    assert!(reads(&h, "lane-a") > before);
+    assert!(h.query_by_label("Now the handler.").is_none());
 }
 
 #[test]
