@@ -669,7 +669,7 @@ fn one_line(ui: &Ui, text: &str, width: f32, font: &FontId, color: Color32) -> A
 /// reason verbatim, else `promoteRefusal("")`. `None` when it attached.
 fn promote_refusal(body: Option<&str>) -> Option<String> {
     let data = body
-        .and_then(|b| lucid_api::parse_json(b).ok())
+        .and_then(|b| lucid_base::json::parse(b).ok())
         .and_then(|j| j.get("data").cloned());
     let ok = data.as_ref().is_some_and(|d| {
         d.get("ok") == Some(&Json::Bool(true)) && d.get("lane").is_some_and(Json::is_object)

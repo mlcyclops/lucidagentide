@@ -156,7 +156,7 @@ pub struct Listed {
 /// rows are dropped (`itemsOf`). `None` when the reply is not a list: refused, no item list, or
 /// rows of which none can be read, so that it never passes for an empty inbox.
 pub fn items_of(body: &str) -> Option<Listed> {
-    let reply = lucid_api::parse_json(body).ok()?;
+    let reply = lucid_base::json::parse(body).ok()?;
     if reply.get("ok")?.as_bool() != Some(true) {
         return None;
     }

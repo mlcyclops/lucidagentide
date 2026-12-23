@@ -4,7 +4,7 @@
 //! Origin, Host and token gates for the two loopback servers (port of `desktop/origin_guard.ts`).
 //!
 //! The TS leans on the WHATWG `URL` parser; std has none, so the subset the guards need lives in
-//! [`parse_url`]. Not modeled (they fail closed, never open): IPv4 shorthand and hex hosts, IDNA/punycode
+//! `parse_url`. Not modeled (they fail closed, never open): IPv4 shorthand and hex hosts, IDNA/punycode
 //! and percent-decoding in the host.
 
 use std::collections::HashSet;
