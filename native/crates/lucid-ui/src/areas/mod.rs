@@ -282,9 +282,13 @@ pub trait Area: fmt::Debug {
 ///
 /// # How to add an event
 ///
-/// Do not add a variant. Declare the event as a type in the slice's own file and raise it with
-/// [`ShellEvent::of`]; whoever cares reads it with [`ShellEvent::get`]. An area matches the
-/// variants it handles and ends with `_ => {}`, so no area needs an arm for anyone else's event.
+/// Do not add a variant. Declare the event as a `pub(crate)` type in the slice's own file (`pub`
+/// when a test under `tests/` names it), in a module other areas can reach, and raise it with
+/// [`ShellEvent::of`]; whoever cares reads it with [`ShellEvent::get`]. The Editor's "Send to
+/// chat" is one (`chat/parts/send_to_chat.rs`). The type is `Debug + Eq + Send + Sync + 'static`,
+/// so it holds no `f64`. An area matches the variants it handles and ends with `_ => {}`, so no
+/// area needs an arm for anyone else's event; the price is that a variant an area should handle
+/// is ignored without a compile error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ShellEvent {
@@ -299,8 +303,6 @@ pub enum ShellEvent {
         /// Fence language, empty when none.
         language: String,
     },
-    /// Append text to the conversation's composer (the panel's "Send to chat").
-    SendToChat(String),
     /// The shell opened a surface that shares the right edge (Settings, the knowledge graph,
     /// Preview, ...), so the Editor panel closes.
     RightSurfaceOpened,

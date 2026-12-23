@@ -55,7 +55,9 @@ impl ChatArea {
         match event {
             ShellEvent::SessionSwitching => self.opened.switching = true,
             ShellEvent::SessionKept => self.opened.switching = false,
+            // The switch ended in a new session: "New session" raises nothing else.
             ShellEvent::SessionReset => {
+                self.opened.switching = false;
                 self.leave_view(ctx);
                 self.opened.id = None;
             }
@@ -78,7 +80,7 @@ impl ChatArea {
     }
 
     /// Drops the view of the turn on screen (`leaveTurnView`): the engine's turn is untouched.
-    fn leave_view(&mut self, ctx: &AreaCtx<'_>) {
+    pub(super) fn leave_view(&mut self, ctx: &AreaCtx<'_>) {
         // A recovery run serving the view being left is over (`turnViewEpoch`).
         ctx.recovery_moved_on();
         self.recovering = false;
@@ -102,6 +104,7 @@ impl ChatArea {
         self.opened.ask += 1;
         self.opened.loading = false;
         self.opened.failed = false;
+        self.thread_reset();
     }
 
     /// Paints what is cached and asks for the transcript tail.

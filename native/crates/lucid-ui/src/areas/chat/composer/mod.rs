@@ -12,7 +12,7 @@ pub mod kinds;
 pub mod tray;
 
 use egui::{
-    Color32, Frame, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, TextBuffer, TextEdit, Ui,
+    Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui,
     UiBuilder, vec2,
 };
 use lucid_ui_kit::look::look;
@@ -507,16 +507,18 @@ impl Composer {
         face.paint(ui.painter(), rect);
         let style = l.composer_text.text;
         let color = if focused { l.txt_3 } else { l.txt_4 };
-        let hint = RichText::new(self.opts.placeholder.as_str())
-            .size(style.size)
-            .line_height(Some(style.line_px()))
-            .color(color);
         let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
             style.wrapped(ui.ctx(), text.as_str(), l.txt, width)
         };
         // `.composer textarea`: `padding: 7px 0 7px 4px`.
         let pad = vec2(part.pad.left + 1.0, part.pad.top + 1.0) + vec2(4.0, 7.0);
         let inner = Rect::from_min_max(rect.min + pad, rect.max - vec2(part.pad.right + 1.0, 0.0));
+        if self.text.is_empty() {
+            // `:placeholder-shown`: one line, ellipsized (#788); egui's own hint would wrap.
+            let hint = &self.opts.placeholder;
+            let hint = style.one_line(ui.ctx(), hint, color, inner.width());
+            ui.painter().galley(inner.min, hint, color);
+        }
         let used = ui
             .scope_builder(UiBuilder::new().max_rect(inner), |ui| {
                 let max = style.line_px() * row_count(self.opts.max_rows);
@@ -528,7 +530,6 @@ impl Composer {
                         ui.add(
                             TextEdit::multiline(&mut self.text)
                                 .id(id)
-                                .hint_text(hint)
                                 .frame(Frame::NONE)
                                 .margin(egui::Margin::ZERO)
                                 .desired_rows(1)
@@ -541,6 +542,9 @@ impl Composer {
                     .min(max)
             })
             .inner;
+        ui.ctx().accesskit_node_builder(id, |n| {
+            n.set_placeholder(self.opts.placeholder.as_str());
+        });
         let height = (used + 2.0 * pad.y).max(BOX_H);
         if (height - self.box_h).abs() > 0.5 {
             self.box_h = height;

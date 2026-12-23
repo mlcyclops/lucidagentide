@@ -1,11 +1,13 @@
 # APPD triage
 
+**Rule for applying this table:** a `DUP` of a `parity` row is closed only after a named check; a target row that is narrower gets a "carry" note. Carry notes here cover the rows the PR #1092 review compared; the other `DUP` rows were not compared for this.
+
 Every `missing` or `partial` APPD row (660) of `docs/parity/inventory.md` at `origin/staging/rust-integration` d19c26192. No status changed here.
 
-Counts: DUP 596, IN-RUST 8, MISSING 56.
+Counts: DUP 595, IN-RUST 9, MISSING 56.
 
-DUP targets by area: SETTINGS 156, APPA 66, COLLAB 59, SHELL 53, APPB 52, CREATOR 34, FLEET 30, WORKSPACE 29, APPC 25, KNOWLEDGE 21, CHAT 18, PLUGINS 17, SECURITY 14, RUNTIME 6, ASK 6, APPD 6, WORLDS 4.
-Status of the covering rows today: missing 448, partial 114, parity 30, deferred 4. A DUP row is not done until its covering row is; covering rows that are `partial` or `parity` already have Rust code.
+DUP targets by area: SETTINGS 156, APPA 65, COLLAB 59, SHELL 54, APPB 51, CREATOR 34, FLEET 30, WORKSPACE 28, APPC 25, KNOWLEDGE 21, CHAT 18, PLUGINS 18, SECURITY 14, RUNTIME 6, ASK 6, APPD 6, WORLDS 4.
+Status of the covering rows today: missing 450, partial 115, parity 26, deferred 4. A DUP row is not done until its covering row is; covering rows that are `partial` or `parity` already have Rust code. A `DUP` naming several rows (`A + B`) closes only when all of them are done and counts under the least done (and under the first row's area).
 
 How to read: a DUP cell shows the APPD source location(s), `=`, the covering row's location(s), its text and status. Duplicates were matched by feature from row text and locations, not by re-reading `app.ts` line by line; spot-check before closing rows. Where the covering row is narrower than the APPD row (a composite APPD row), close the APPD row only when the named row and its neighbours are done.
 
@@ -14,7 +16,7 @@ How to read: a DUP cell shows the APPD source location(s), `=`, the covering row
 | ID | Title | Rows | TS sources (desktop/renderer) | Engine routes | Rust area/files | Depends on | Acceptance test | Size |
 |---|---|---|---|---|---|---|---|---|
 | APPD-S01 | Goal loop run shows in chat | 012-018 | app.ts:17611-17657 | /api/goal, /api/goal/cancel | lucid-ui areas/chat (events.rs:402-416 already parses goal-* events; add rendering and start) | Goal form (APPC-360..383); CHAT-275 (AAR card) | Start a goal loop against a fake engine: user line, memory path, iteration headers, tool lines, checker verdict, met/stopped banner, in order; second start while running toasts "A turn is running" | M |
-| APPD-S02 | Saved automations in the goal form | 007, 010 | app.ts:17541-17565 | automations list and run routes (bridge.ts automationRun) | lucid-ui: new goal-form module; reuse areas/fleet/sched cadence labels | Goal form (APPC-360); FLEET-613..617; S01 | Saved automation lists cadence and last result; Run now closes the form and streams into chat labelled automation | S |
+| APPD-S02 | Run now for saved automations in the goal form | 010 | app.ts:17562-17565 | automations run route (bridge.ts automationRun) | lucid-ui: new goal-form module; `areas/fleet/shots/automations.rs` already lists them (APPD-007) | Goal form (APPC-360); FLEET-613..617; S01 | Run now closes the form and streams into chat labelled automation | S |
 | APPD-S03 | Slash autocomplete popup | 021, 028-032, 488 | app.ts:17664-17757, 21215-21219 | GET /api/commands plus skills list | lucid-ui areas/chat/composer (new slash.rs) | DUP rows 022-027 give the entry actions | Type / mid-sentence: popup lists skills, saved and omp commands ranked; arrows/Tab/Enter/Esc and click work; blur closes | M |
 | APPD-S04 | Text prompt dialog | 039 | app.ts:17825-17842 | none | lucid-ui-kit widgets | none (WORKSPACE-449 Save-As consumes it) | Enter saves, Esc and backdrop cancel, input focused and selected | S |
 | APPD-S05 | Share dock: relay setup and hosting | 052-055, 057, 061, 097, 099, 118 (and dups 119, 120) | app.ts:17984-18144, 18490-18551, 18729-18752 | /api/collab/status, relay settings routes | lucid-ui areas/remote (no share UI today) | Share dock shell (COLLAB-043..051) | Set self-hosted, public or LUCID relay with the validation errors; ready note and Change relay; host relay on this device toggle and toasts | L |
@@ -37,7 +39,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-004 | DUP APPC-390 | `desktop/renderer/app.ts:17523` = `desktop/renderer/app.ts:17507-17527` ""Run Pre-Flight Audit": "Auditing…", readiness banner L1-L3 with prior runs, report markdo" (missing) |
 | APPD-005 | DUP APPC-390 | `desktop/renderer/app.ts:17522-17527` = `desktop/renderer/app.ts:17507-17527` ""Run Pre-Flight Audit": "Auditing…", readiness banner L1-L3 with prior runs, report markdo" (missing) |
 | APPD-006 | DUP APPC-391 | `desktop/renderer/app.ts:17528-17537` = `desktop/renderer/app.ts:17528-17537` ""Adopt as goal" fills goal/command, threads criteria to checker, toast "Adopted into the g" (missing) |
-| APPD-007 | MISSING | slice APPD-S02; `desktop/renderer/app.ts:17541-17556` |
+| APPD-007 | IN-RUST | partial. Code `native/crates/lucid-ui/src/areas/fleet/shots/automations.rs:472-545` (rows: goal, cadence, last result or "not run yet"); test `native/crates/lucid-ui/tests/fleet_shots.rs:317` ::automation_rows_show_cadence_kind_and_last_result; stills `FLEET-613-after-*`. Gap: in the Fleet > Automations panel, not the /goal form. |
 | APPD-008 | DUP FLEET-616 | `desktop/renderer/app.ts:17560` = `desktop/automations.ts:136-168` `desktop/dev.ts:8403` "Automation enable/disable toggle (created disabled)" (missing) |
 | APPD-009 | DUP FLEET-617 | `desktop/renderer/app.ts:17561` = `desktop/automations.ts:170-176` `desktop/dev.ts:8408` "Automation delete" (missing) |
 | APPD-010 | MISSING | slice APPD-S02; `desktop/renderer/app.ts:17562-17565` |
@@ -99,7 +101,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-066 | DUP COLLAB-078 | `desktop/renderer/app.ts:18052-18055` = `desktop/collab/link.ts:84` `desktop/collab/manager.ts:156` "Edit link vs view link: full link (key + write token) can drive, view link is watch-only" (missing) |
 | APPD-067 | MISSING | slice APPD-S06; `desktop/renderer/app.ts:18640-18641` |
 | APPD-068 | DUP COLLAB-049 | `desktop/renderer/app.ts:18058` `desktop/renderer/app.ts:18553-18564` = `desktop/renderer/share_dock.ts:94` "Share dock participant count header and by-email dropdown with edit/view access" (missing) |
-| APPD-069 | DUP COLLAB-122 | `desktop/renderer/app.ts:18059` `desktop/renderer/app.ts:18713-18729` = `desktop/renderer/collab_p2p.ts:136` `desktop/renderer/app.ts:18722` "P2P share stop with audit share_stopped" (missing) |
+| APPD-069 | DUP COLLAB-075 + COLLAB-122 | `desktop/renderer/app.ts:18059` `desktop/renderer/app.ts:18713-18729` = COLLAB-075 `desktop/collab/manager.ts:162` "Stop share, guests get the bye" (missing); COLLAB-122 `desktop/renderer/app.ts:18722`, the P2P branch with its audit (missing). carry: instant idle paint and the "Sharing stopped" toast |
 | APPD-070 | DUP COLLAB-049 | `desktop/renderer/app.ts:18397` `desktop/renderer/app.ts:18451-18462` = `desktop/renderer/share_dock.ts:94` "Share dock participant count header and by-email dropdown with edit/view access" (missing) |
 | APPD-071 | DUP COLLAB-047 | `desktop/renderer/app.ts:18398` `desktop/renderer/app.ts:18470-18480` = `desktop/renderer/share_dock.ts:15` "Dock minimize to pill" (missing) |
 | APPD-072 | DUP COLLAB-057 | `desktop/renderer/app.ts:18399` `desktop/renderer/app.ts:18412-18414` = `desktop/renderer/share_dock_dom.ts:31` "Escape closes/minimizes focused dock unless an overlay is open" (missing) |
@@ -147,7 +149,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-114 | DUP COLLAB-093 | `desktop/renderer/app.ts:18671-18680` = `desktop/collab/host.ts:262` `desktop/collab/guest.ts:158` "Edit guest prompt runs through host composer, with images, audio, STT source" (missing) |
 | APPD-115 | DUP COLLAB-093 | `desktop/renderer/app.ts:18703` = `desktop/collab/host.ts:262` `desktop/collab/guest.ts:158` "Edit guest prompt runs through host composer, with images, audio, STT source" (missing) |
 | APPD-116 | DUP COLLAB-187 | `desktop/renderer/app.ts:18705-18710` = `desktop/renderer/app.ts:18706` "Auto-save reconnect code to Drive when share starts (toast "Reconnect code saved to Drive"" (missing) |
-| APPD-117 | DUP COLLAB-122 | `desktop/renderer/app.ts:18713-18729` = `desktop/renderer/collab_p2p.ts:136` `desktop/renderer/app.ts:18722` "P2P share stop with audit share_stopped" (missing) |
+| APPD-117 | DUP COLLAB-075 + COLLAB-122 | `desktop/renderer/app.ts:18713-18729` = COLLAB-075 `desktop/collab/manager.ts:162` "Stop share, guests get the bye" (missing); COLLAB-122 `desktop/renderer/app.ts:18722`, the P2P branch with its audit (missing). carry: instant idle paint and the "Sharing stopped" toast |
 | APPD-118 | MISSING | slice APPD-S05; `desktop/renderer/app.ts:18730` |
 | APPD-119 | DUP APPD-054 | `desktop/renderer/app.ts:18734-18743` = `desktop/renderer/app.ts:18734-18743` "Use the LUCID relay; error "The LUCID relay was not saved..."" (missing) |
 | APPD-120 | DUP APPD-053 | `desktop/renderer/app.ts:18744-18752` = `desktop/renderer/app.ts:18744-18753` "Save relay validation errors ("Enter a self-hosted wss:// URL, or tick the public relay."," (missing) |
@@ -205,7 +207,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-172 | DUP FLEET-558 | `desktop/renderer/app.ts:19248` = `desktop/renderer/agent_builder.ts:131` `desktop/renderer/app.ts:12653-12660` ""n8n ⇧" pushes to a hosted n8n instance (enterprise add-on n8n connector)" (missing) |
 | APPD-173 | DUP FLEET-556 | `desktop/renderer/app.ts:19249-19255` = `desktop/renderer/agent_builder.ts:129` `desktop/renderer/agent_builder.ts:133` ""Import" loads a .lucid-agent.json or n8n JSON, scanned and held for review" (missing) |
 | APPD-174 | DUP APPA-123 | `desktop/renderer/app.ts:19257` = `desktop/renderer/app.ts:689-695` "Skills directory & governance panel with Close" (missing) |
-| APPD-175 | DUP APPB-401 | `desktop/renderer/app.ts:19258` = `desktop/renderer/app.ts:10072` "Skill row Inspect action" (missing) |
+| APPD-175 | DUP PLUGINS-425 + PLUGINS-430 + PLUGINS-434 + PLUGINS-436 | `desktop/renderer/app.ts:19258` = `onSkillAction` `desktop/renderer/app.ts:10057-10086`: PLUGINS-425 toggle (partial), PLUGINS-430 inspect (partial), PLUGINS-434 re-scan (missing), PLUGINS-436 remove (partial) |
 | APPD-176 | DUP APPA-157 | `desktop/renderer/app.ts:19260` = `desktop/renderer/app.ts:781` "Preview Close button" (missing) |
 | APPD-178 | DUP APPA-166 | `desktop/renderer/app.ts:19268-19269` = `desktop/renderer/app.ts:805` "Preview Open button" (missing) |
 | APPD-179 | DUP APPA-151 | `desktop/renderer/app.ts:19270` = `desktop/renderer/app.ts:775` "Preview Reload button" (missing) |
@@ -228,7 +230,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-197 | DUP APPA-133 | `desktop/renderer/app.ts:19323` = `desktop/renderer/app.ts:722` "KG Re-sync code graph button" (missing) |
 | APPD-198 | DUP KNOWLEDGE-032 | `desktop/renderer/app.ts:19326` = `desktop/renderer/app.ts:737` `desktop/renderer/app.ts:13434` "Re-center button on the canvas fits the whole graph back into view" (missing) |
 | APPD-199 | DUP WORKSPACE-438 | `desktop/renderer/app.ts:19331-19334` = `desktop/renderer/app.ts:13637` `desktop/renderer/app.ts:13650-13658` "Code graph side panel entries open the real file in the IDE ("Open the file in the editor"" (missing) |
-| APPD-200 | DUP KNOWLEDGE-005 | `desktop/renderer/app.ts:19340-19380` = `desktop/renderer/app.ts:712` `desktop/renderer/app.ts:19375-19380` "Find a node search box in the KG header ("Find a node…"), highlights and centers matches a" (parity) |
+| APPD-200 | DUP KNOWLEDGE-005 + KNOWLEDGE-006 | `desktop/renderer/app.ts:19340-19380` = KNOWLEDGE-005 `desktop/renderer/app.ts:19375-19380`, highlight and center (parity); KNOWLEDGE-006 `desktop/renderer/app.ts:19378`, ranked results list (missing). carry: the "No matching nodes" text |
 | APPD-201 | DUP KNOWLEDGE-008 | `desktop/renderer/app.ts:19381-19392` = `desktop/renderer/app.ts:19381-19391` "Arrow Up/Down moves through search hits, Enter picks the highlighted hit, Escape clears th" (missing) |
 | APPD-202 | DUP KNOWLEDGE-009 | `desktop/renderer/app.ts:19399-19402` = `desktop/renderer/app.ts:19367-19374` `desktop/renderer/graph.ts:448-456` "Picking a search hit selects the node, glides it to the center and opens its side panel; c" (missing) |
 | APPD-203 | DUP KNOWLEDGE-014 | `desktop/renderer/app.ts:19404-19417` = `desktop/renderer/app.ts:716-718` `desktop/renderer/app.ts:10206-10208` "Flat / Orbit graph engine toggle ("Graph view"), choice persisted in localStorage lucid.kg" (missing) |
@@ -376,7 +378,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-345 | DUP COLLAB-249 | `desktop/renderer/app.ts:20125-20129` = `desktop/renderer/remote_spokes_view.ts:83` `desktop/remote_spokes.ts:108` "Admin tab: launcher opening hub admin panel in its own window (bootstrap secret URL)" (missing) |
 | APPD-346 | DUP WORKSPACE-408 | `desktop/renderer/app.ts:20131-20136` = `desktop/renderer/repo_chip.ts:123-142` `desktop/renderer/app.ts:4481` "Titlebar repo chip follows the composer target: Main's repo, or the attached Fleet agent's" (missing) |
 | APPD-347 | DUP FLEET-676 | `desktop/renderer/app.ts:20145-20151` = `desktop/renderer/fleet_dock_model.ts:27-32` `desktop/renderer/app.ts:20145-20151` "Fleet button (#ctFleet) restores a minimized grid, closes a shown orbit or grid, else open" (partial) |
-| APPD-348 | DUP SECURITY-165 | `desktop/renderer/app.ts:20153-20156` = `desktop/renderer/app.ts:527` `desktop/renderer/attention_bell.ts:56-164` ""Needs you" bell button in the title bar (bell icon, tooltip "Needs you\/Agents waiting on" (parity) |
+| APPD-348 | DUP SECURITY-173 + SECURITY-197 | `desktop/renderer/app.ts:20153-20156` = SECURITY-173 `desktop/renderer/attention_bell.ts:110-116`, a row opens its agent (partial: the composer cannot attach to the lane); SECURITY-197 `desktop/attention_notifier.ts:62-69`, a clicked OS notification opens its agent (missing). The bell button itself is SECURITY-165 |
 | APPD-349 | DUP SECURITY-182 | `desktop/renderer/app.ts:20160-20171` = `desktop/attention.ts:67-68` "Inbox event: an agent becoming likely stuck raises a "Likely stuck" item; recovering and s" (missing) |
 | APPD-350 | MISSING | slice APPD-S09; `desktop/renderer/app.ts:20172-20179` |
 | APPD-351 | DUP CHAT-151 | `desktop/renderer/app.ts:20182-20183` = `desktop/renderer/app.ts:640` "Timeline toolbar button (clock icon) "Timeline - review any session" toggles the timeline " (missing) |
@@ -468,7 +470,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-444 | DUP SETTINGS-253 | `desktop/renderer/app.ts:20812-20818` = `desktop/renderer/app.ts:7975-7980` `desktop/renderer/app.ts:20812-20818` "Personalization card toggle "Learn about me to tailor responses" (off by default); off-sta" (missing) |
 | APPD-445 | DUP SETTINGS-260 | `desktop/renderer/app.ts:20819-20824` = `desktop/renderer/app.ts:8005-8006` `desktop/renderer/app.ts:20819-20824` "Toggle "Richer graph (uses the model)" (one extra model call per turn, off by default)" (missing) |
 | APPD-446 | DUP SETTINGS-258 | `desktop/renderer/app.ts:20826-20827` = `desktop/renderer/app.ts:7721-7732` `desktop/renderer/app.ts:8001` "KG hero button (active KG name, "select · edit · upload") opens the knowledge-graph picker" (partial) |
-| APPD-447 | DUP SETTINGS-255 | `desktop/renderer/app.ts:20828-20836` = `desktop/renderer/app.ts:7983-7986` `desktop/renderer/app.ts:20828-20836` "Personalization create-store row: "New passphrase (min 8 chars)" + "Create"; note "cannot " (parity) |
+| APPD-447 | DUP SETTINGS-255 + SETTINGS-256 | `desktop/renderer/app.ts:20828-20836` = SETTINGS-255 `desktop/renderer/app.ts:7983-7986`, create row (parity); SETTINGS-256 `desktop/renderer/app.ts:7987-7991`, unlock row (partial). carry: the "Store created" / "Unlocked" and failure toasts |
 | APPD-448 | DUP SETTINGS-263 | `desktop/renderer/app.ts:20837-20842` = `desktop/renderer/app.ts:8009` `desktop/renderer/app.ts:20837-20842` ""Lock" button wipes both in-memory keys; toast "Locked"" (missing) |
 | APPD-449 | DUP SETTINGS-261 | `desktop/renderer/app.ts:20844-20856` = `desktop/renderer/app.ts:8015-8025` `desktop/renderer/app.ts:20844-20856` ""Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI " (parity) |
 | APPD-450 | DUP SETTINGS-256 | `desktop/renderer/app.ts:20859-20865` = `desktop/renderer/app.ts:7987-7991` `desktop/renderer/app.ts:20859-20864` "Personalization unlock row: "Passphrase" + "Unlock" (Enter submits), optional "Unlock with" (partial) |
@@ -648,7 +650,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-624 | DUP SETTINGS-041 | `desktop/renderer/app.ts:22492` = `desktop/auth_status.ts:162-221` `desktop/renderer/app.ts:22483-22503` "Risk-gated sign-in box inside the card: "Reading the account-risk warning…", then copy tit" (partial) |
 | APPD-625 | DUP SETTINGS-046 | `desktop/renderer/app.ts:22507-22513` = `desktop/auth_status.ts:233-236` `desktop/renderer/app.ts:22500-22509` "Continue stays disabled until the box is ticked; the engine refuses without acceptance: "T" (partial) |
 | APPD-626 | DUP SETTINGS-047 | `desktop/renderer/app.ts:22515-22534` = `desktop/auth_status.ts:104` `desktop/auth_status.ts:114` "Gated paste step: "Finish in your browser, then paste the code here", copy.paste text, inp" (partial) |
-| APPD-627 | DUP SETTINGS-048 | `desktop/renderer/app.ts:22520-22540` = `desktop/auth_status.ts:105` `desktop/auth_status.ts:115` "After the code is sent, the card shows copy.waiting ("Code sent. Waiting for Google… This " (partial) |
+| APPD-627 | DUP SETTINGS-047 + SETTINGS-048 | `desktop/renderer/app.ts:22520-22540` = SETTINGS-047 `desktop/auth_status.ts:104`, paste step with the "Nothing to send" and "Couldn't send the code" toasts (partial); SETTINGS-048 `desktop/auth_status.ts:105`, waiting text and card update (partial) |
 | APPD-628 | DUP SETTINGS-047 | `desktop/renderer/app.ts:22535` `desktop/renderer/app.ts:22638-22646` = `desktop/auth_status.ts:104` `desktop/auth_status.ts:114` "Gated paste step: "Finish in your browser, then paste the code here", copy.paste text, inp" (partial) |
 | APPD-629 | DUP SECURITY-162 | `desktop/renderer/app.ts:22547-22578` = `desktop/device_code.ts:30-43` "Show-code device login for OpenAI Codex (openai-codex-device, stored as openai-codex)" (partial) |
 | APPD-630 | DUP SECURITY-162 | `desktop/renderer/app.ts:22553-22558` = `desktop/device_code.ts:30-43` "Show-code device login for OpenAI Codex (openai-codex-device, stored as openai-codex)" (partial) |
@@ -656,7 +658,7 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-632 | DUP SETTINGS-008 | `desktop/renderer/app.ts:22614-22634` = `desktop/auth_status.ts:292` `desktop/renderer/app.ts:22612-22636` ""xAI · Grok" card: XAI_API_KEY box plus OAuth (xai-oauth, paste-the-device-code flow: "Pas" (missing) |
 | APPD-633 | DUP SETTINGS-053 | `desktop/renderer/app.ts:22542-22546` = `desktop/auth_status.ts:162` `desktop/renderer/app.ts:21908-21916` "A Login click from the re-login notice or picker for a gated, device-code or Copilot provi" (partial) |
 | APPD-634 | DUP SETTINGS-061 | `desktop/renderer/app.ts:22647-22650` = `desktop/auth_vault.ts:262` `desktop/renderer/app.ts:21783-21845` "Sign-in poll (2 s, about 5 min, re-checks when the window becomes visible) ends with toast" (partial) |
-| APPD-635 | DUP APPA-028 | `desktop/renderer/app.ts:23028-23046` = `desktop/renderer/app.ts:520` "Zoom level readout "100%", click resets zoom (Ctrl/Cmd+0)" (missing) |
+| APPD-635 | DUP SHELL-011 | `desktop/renderer/app.ts:23028-23046` = SHELL-011 `desktop/renderer/app.ts:23027-23036` "Native text zoom through Chromium's zoom factor, 70% to 180%, persisted" (missing). carry: the % chip (APPA-028) and the one-time rebaseline to the new 100% default |
 | APPD-636 | DUP SHELL-263 | `desktop/renderer/app.ts:23035-23036` = `desktop/renderer/app.ts:21484-21486` "Palette entries "Zoom in", "Zoom out", "Reset text zoom to 100%"" (missing) |
 | APPD-637 | DUP SHELL-228 | `desktop/renderer/app.ts:23032` = `desktop/renderer/dock.ts:719-721` `desktop/renderer/dock.ts:159-167` "Dock re-lays out on window resize and page zoom change" (partial) |
 | APPD-638 | DUP APPA-063 | `desktop/renderer/app.ts:23048-23092` = `desktop/renderer/app.ts:577` "Sessions sidebar drag-to-resize handle" (missing) |
@@ -690,4 +692,4 @@ Sizes: S about one file, M a few files, L a new surface.
 | APPD-666 | DUP APPB-410 | `desktop/renderer/app.ts:23256` = `desktop/renderer/app.ts:10172-10176` "First-run personalization onboarding: Personalization settings section auto-expanded while" (missing) |
 | APPD-667 | DUP APPC-293 | `desktop/renderer/app.ts:23260-23261` = `desktop/renderer/app.ts:15251-15279` "Provider budget auto-poll every 5 minutes; also refreshes provider quota bodies in Setting" (missing) |
 | APPD-668 | DUP APPC-290 | `desktop/renderer/app.ts:23264-23284` = `desktop/renderer/app.ts:15193-15224` "Data polling refresh: security, memory, usage, code activity; dev panel live while open" (missing) |
-| APPD-669 | DUP WORKSPACE-505 | `desktop/renderer/app.ts:23285` = `desktop/renderer/app.ts:23284-23285` `desktop/renderer/app.ts:17657` "Sidebar list auto-refresh: adaptive poll about every 15 s, on window becoming visible, and" (parity) |
+| APPD-669 | MISSING | slice APPC-S10; `desktop/renderer/app.ts:23285`. WORKSPACE-505 (parity) has only the session list; the status bar and inspector data are not ported |

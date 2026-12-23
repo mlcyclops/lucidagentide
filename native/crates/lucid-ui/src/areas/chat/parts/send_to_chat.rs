@@ -10,6 +10,11 @@ use lucid_ui_kit::widgets::ToastOpts;
 use super::{ChatArea, ChatPart};
 use crate::areas::{AreaCtx, ShellEvent};
 
+/// Append this text to the conversation's composer. The Editor panel raises it
+/// (`ShellEvent::of(SendToChat(text))`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SendToChat(pub(crate) String);
+
 #[derive(Debug, Default)]
 pub(super) struct Part {
     /// Text arrived from another area: focus the composer on its next draw.
@@ -18,7 +23,7 @@ pub(super) struct Part {
 
 impl ChatPart for Part {
     fn on_shell_event(&mut self, chat: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
-        let ShellEvent::SendToChat(text) = event else {
+        let Some(SendToChat(text)) = event.get() else {
             return;
         };
         let add = text.trim_start();
