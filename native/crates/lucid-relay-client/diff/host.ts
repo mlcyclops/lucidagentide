@@ -68,6 +68,7 @@ export async function cases(): Promise<unknown[]> {
       onParticipant: (kind, g) => log.push([kind, who(g)]),
     });
     host.start();
+    const editors = new Set<number>();
     const ops: unknown[] = [];
     const output: unknown[] = [];
     const steps = 20 + rand(30);
@@ -83,6 +84,11 @@ export async function cases(): Promise<unknown[]> {
       else if (kind < 18) op = { op: "options", options: pick([null, options]) };
       else if (kind < 19 || i < 15) op = { op: "posture", value: pick([null, { cui: true, lockdown: true }, { cui: false, lockdown: true }]) };
       else op = { op: "stop", reason: "bye now" };
+      // An edit guest's later hellos carry the token too: the port reads one without it in its own way.
+      if (op.op === "guest" && op.frame.t === "hello" && op.frame.protocol === 1) {
+        if (editors.has(op.peer)) op.frame.writeToken = TOKEN_B64;
+        if (write && op.frame.writeToken === TOKEN_B64) editors.add(op.peer);
+      } else if (op.op === "left") editors.delete(op.peer);
       ops.push(op);
       if (op.op === "userTurn") host.pushUserTurn(op.text, op.from ?? undefined);
       else if (op.op === "event") host.pushEvent(op.event, op.lane ?? undefined);

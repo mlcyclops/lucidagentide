@@ -2,6 +2,16 @@
 
 Rust port of 20 modules from `desktop/*.ts` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/navigation_policy.ts` | `c7cf4dad3b7c832dc8c56bc948427b0302cdd2eb` | `1e782219ed` |
+| `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | `1e782219ed` |
+
 ## Checks
 
 ```

@@ -1,5 +1,15 @@
 # lucid-relay porting notes
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/collab/relay_server.ts` | `f08e3e7bae26a73b560f6916a1347b32a1e2123a` | `5e7bba2469` |
+| `desktop/managed_config.ts` | `3e98a3412a004fa0be8e363a017eafd86246c579` | `c888815402` |
+
 ## `collab` (tools/relay/serve.ts over desktop/collab/relay_server.ts)
 
 - `IDLE_TIMEOUT_SEC` is the whole silence allowed, as Bun's `idleTimeout`: a silent socket is pinged 16, 8 or 4 s

@@ -55,7 +55,7 @@ impl GuestTransport for Mock {
         self.open();
     }
     fn send(&self, frame: &Frame, target_peer: u32) {
-        let Frame::Guest(f) = frame else {
+        let (Frame::Guest(f) | Frame::Write { frame: f, .. }) = frame else {
             panic!("a guest sends guest frames")
         };
         self.0.sent.borrow_mut().push((f.clone(), target_peer));
@@ -331,6 +331,7 @@ fn surfaces_a_host_error_without_ending_the_join() {
     let (guest, mock, seen) = started();
     mock.host(HostFrame::Error {
         message: "protocol mismatch: host speaks v1, guest sent v99".into(),
+        wid: None,
     });
     assert!(seen.errors.borrow()[0].contains("protocol mismatch"));
     assert!(
@@ -837,6 +838,7 @@ fn live_traffic_clears_the_retry_note_but_not_a_host_error() {
     assert_eq!((v.phase, v.note), (GuestPhase::Live, None));
     mock.host(HostFrame::Error {
         message: "nope".into(),
+        wid: None,
     });
     mock.host(event(json!({ "type": "token", "text": "x" }), None));
     assert_eq!(guest.view().note.as_deref(), Some("nope"));

@@ -45,7 +45,17 @@ const ws = {
     say({ closed: true });
   },
 };
-const socket = new CollabSocket({ wsUrl: "ws://interop/r/room", role: role as "host" | "guest", key, wsFactory: () => ws, keepaliveMs: 0, maxConnectionMs: 0 });
+let dialed = false;
+const dial = (): typeof ws => {
+  if (dialed) {
+    ws.readyState = 0;
+    // After the client has set its handlers.
+    setTimeout(() => say({ ev: "dial" }), 0);
+  }
+  dialed = true;
+  return ws;
+};
+const socket = new CollabSocket({ wsUrl: "ws://interop/r/room", role: role as "host" | "guest", key, wsFactory: dial, keepaliveMs: 0, maxConnectionMs: 0 });
 
 let command: (line: Line) => void;
 if (role === "host") {
@@ -90,7 +100,10 @@ for (;;) {
   while ((end = buffered.indexOf("\n")) >= 0) {
     const line = JSON.parse(buffered.slice(0, end)) as Line;
     buffered = buffered.slice(end + 1);
-    if (line.open) {
+    if (typeof line.cut === "number") {
+      ws.readyState = 3;
+      ws.onclose?.({ code: line.cut, reason: "" });
+    } else if (line.open) {
       ws.readyState = 1;
       ws.onopen?.();
     } else if (typeof line.b === "string") {

@@ -14,8 +14,10 @@ mod common;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use common::{ManualClock, MockWs, Sockets, envelope, error_frame, factory, new_key, unseal};
-use lucid_relay_client::crypto::{RoomKey, unpack_envelope};
+use common::{
+    ManualClock, MockWs, Sockets, envelope, error_frame, factory, new_key, share_key, unseal,
+};
+use lucid_relay_client::crypto::{EndKey, RoomKey, ShareKey, unpack_envelope};
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{Frame, HostFrame};
 use lucid_relay_client::relay_client::{
@@ -103,14 +105,22 @@ impl Rig {
 }
 
 fn rig(o: Opts) -> Rig {
-    let key = new_key();
+    let (share, key) = share_key();
+    if o.role == Role::Host {
+        rig_with(o, share, key)
+    } else {
+        rig_with(o, key.clone(), key)
+    }
+}
+
+fn rig_with<K: EndKey>(o: Opts, end: K, key: RoomKey) -> Rig {
     let sockets: Sockets = Rc::default();
     let events: Rc<Events> = Rc::default();
     let clock = ManualClock::new();
     let token_calls = Rc::new(Cell::new(0));
     let url = RelayUrl::authorize("wss://relay.example/r/room1", &RelayPolicy::Open)
         .expect("open policy");
-    let mut options = CollabSocketOptions::new(url, o.role, key.clone(), factory(&sockets));
+    let mut options = CollabSocketOptions::new(url, end, factory(&sockets));
     options.keepalive_ms = Some(o.keepalive_ms);
     options.max_connection_ms = Some(o.max_connection_ms);
     let jitter = o.jitter;
@@ -697,17 +707,13 @@ fn an_oversized_runt_or_unknown_inbound_message_is_dropped_and_the_socket_stays(
 
 #[test]
 fn an_authentic_frame_the_reader_will_not_take_is_dropped_not_fatal() {
-    let raw = [7u8; 32];
+    let share = ShareKey::generate().expect("rng");
+    let raw = *share.link_bytes();
     let seal_raw =
         |text: &str| lucid_relay_client::crypto::pack_envelope(3, &common::seal_text(&raw, text));
     let sockets: Sockets = Rc::default();
     let url = RelayUrl::authorize("ws://relay.test/r/x", &RelayPolicy::Open).expect("open");
-    let sock = CollabSocket::new(CollabSocketOptions::new(
-        url,
-        Role::Host,
-        RoomKey::import(&raw).expect("key"),
-        factory(&sockets),
-    ));
+    let sock = CollabSocket::new(CollabSocketOptions::new(url, share, factory(&sockets)));
     let frames: Rc<RefCell<Vec<Frame>>> = Rc::default();
     let got = Rc::clone(&frames);
     sock.set_on_frame(move |f, _| got.borrow_mut().push(f));
@@ -950,4 +956,14 @@ fn a_host_keeps_limits_for_128_numbers_and_starts_over_on_a_new_connection() {
         .emit_binary(envelope(&r.key, 130, &error_frame("x")));
     r.pump();
     assert_eq!(r.events.frames.borrow().len(), 130);
+}
+
+#[test]
+fn a_message_the_other_end_would_not_read_is_not_sent() {
+    let r = rig(Opts::default());
+    let ws = r.up();
+    r.sock
+        .send(&error_frame(&"x".repeat(MAX_ENVELOPE_BYTES)), 0);
+    assert!(ws.binaries.borrow().is_empty());
+    assert_eq!(r.events.logged("message too large to send"), 1);
 }

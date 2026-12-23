@@ -166141,7 +166141,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "ünïcode  name",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 0
           }
         },
@@ -166189,7 +166189,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "ünïcode  name",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": -1
           }
         },
@@ -167022,7 +167022,7 @@
             [
               2,
               "ünïcode name",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -167083,7 +167083,7 @@
                   "peerId": 2,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -167098,7 +167098,7 @@
                   "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -167116,7 +167116,7 @@
                   "peerId": 2,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -167136,6 +167136,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -167176,12 +167204,13 @@
         ],
         [
           [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+            "model",
+            [
+              2,
+              "ünïcode name",
+              "edit"
+            ],
+            "m1"
           ],
           [
             "count",
@@ -167214,7 +167243,7 @@
             [
               2,
               "ünïcode name",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -167280,7 +167309,7 @@
                   "peerId": 2,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -167295,7 +167324,7 @@
                   "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -167312,7 +167341,7 @@
                   "peerId": 2,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -167336,6 +167365,34 @@
             }
           ],
           [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
             "count",
             3,
             false
@@ -167352,7 +167409,7 @@
                   "peerId": 2,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -167603,7 +167660,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "ünïcode  name",
-            "since": 1
+            "since": 1,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -168743,7 +168801,7 @@
             [
               3,
               "ünïcode name",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -168805,10 +168863,10 @@
                   "peerId": 3,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -168832,7 +168890,7 @@
                   "peerId": 3,
                   "name": "ünïcode name",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -169046,7 +169104,7 @@
             3,
             {
               "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
+              "message": "that folder isn't available in this session"
             }
           ],
           [
@@ -170011,7 +170069,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "c\u0001d",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 9
           }
         },
@@ -171036,7 +171094,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-            "since": 9
+            "since": 9,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         }
       ],
@@ -171904,7 +171963,7 @@
             [
               1,
               "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -171926,7 +171985,7 @@
                   "peerId": 1,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -171935,7 +171994,7 @@
                   "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": false,
                 "lockdown": true
@@ -171953,7 +172012,7 @@
                   "peerId": 1,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -171967,6 +172026,34 @@
               "posture": {
                 "cui": false,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -174874,7 +174961,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "c\u0001d",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 3
           }
         }
@@ -176064,7 +176151,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "bob",
-            "since": 1
+            "since": 1,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -176607,7 +176695,7 @@
             [
               2,
               "bob",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -176636,10 +176724,10 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": false,
                 "lockdown": true
@@ -176657,7 +176745,7 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -178743,7 +178831,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "bob",
-            "since": -1
+            "since": -1,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -178761,7 +178850,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 0
           }
         },
@@ -178772,7 +178861,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
-            "since": 1
+            "since": 1,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -178805,7 +178895,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "  a\tb  ",
-            "since": 0
+            "since": 0,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -179323,7 +179414,7 @@
             [
               1,
               "bob",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -179351,10 +179442,10 @@
                   "peerId": 1,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -179377,7 +179468,7 @@
                   "peerId": 1,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -179385,6 +179476,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -179432,7 +179551,7 @@
             [
               2,
               "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -179454,16 +179573,16 @@
                   "peerId": 2,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -179481,13 +179600,13 @@
                   "peerId": 2,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -179495,6 +179614,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -179510,7 +179657,7 @@
             [
               1,
               "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -179532,16 +179679,16 @@
                   "peerId": 2,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -179559,13 +179706,13 @@
                   "peerId": 2,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -179573,6 +179720,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -179634,7 +179809,7 @@
             [
               2,
               "a b",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -179656,16 +179831,16 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -179683,13 +179858,13 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -179697,6 +179872,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -179717,13 +179920,13 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -179735,6 +179938,62 @@
             }
           ],
           [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
             "count",
             2,
             true
@@ -179742,12 +180001,21 @@
         ],
         [
           [
-            "send",
-            1,
+            "prompt",
+            [
+              1,
+              "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+              "edit"
+            ],
+            "  padded  ",
+            [
+              "data:image/png;base64,QQ=="
+            ],
             {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+              "b64": "QUJD",
+              "mime": "audio/wav"
+            },
+            "host"
           ],
           [
             "count",
@@ -179824,7 +180092,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "readOnly": false,
@@ -179850,7 +180118,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -179914,7 +180182,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -179957,7 +180225,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -179965,6 +180233,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -180048,12 +180344,12 @@
         ],
         [
           [
-            "send",
-            1,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+            "abort",
+            [
+              1,
+              "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+              "edit"
+            ]
           ],
           [
             "count",
@@ -180079,7 +180375,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -180091,6 +180387,34 @@
             }
           ],
           [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
             "count",
             1,
             false
@@ -180098,12 +180422,13 @@
         ],
         [
           [
-            "send",
-            1,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+            "fleet-stop",
+            [
+              1,
+              "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+              "edit"
+            ],
+            "l1"
           ],
           [
             "count",
@@ -180122,7 +180447,7 @@
                   "peerId": 1,
                   "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -180130,6 +180455,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -181383,7 +181736,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "c\u0001d",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 3
           }
         },
@@ -182145,7 +182498,7 @@
             [
               3,
               "c d",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -182179,10 +182532,10 @@
                   "peerId": 3,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -182212,7 +182565,7 @@
                   "peerId": 3,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -182254,7 +182607,7 @@
                   "peerId": 3,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -182305,12 +182658,19 @@
         ],
         [
           [
-            "send",
-            3,
+            "prompt",
+            [
+              3,
+              "c d",
+              "edit"
+            ],
+            "go",
+            [],
             {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+              "b64": "QUJD",
+              "mime": "audio/wav"
+            },
+            "host"
           ],
           [
             "count",
@@ -182426,7 +182786,7 @@
                   "peerId": 3,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 2,
@@ -182459,7 +182819,7 @@
                   "peerId": 3,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 2,
@@ -182544,7 +182904,7 @@
             [
               3,
               "c d",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -184169,7 +184529,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 0
           }
         },
@@ -184243,7 +184603,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "  a\tb  ",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 9
           }
         },
@@ -184294,7 +184654,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-            "since": -1
+            "since": -1,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -184941,7 +185302,7 @@
             [
               2,
               "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -184991,7 +185352,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -185006,7 +185367,7 @@
                   "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -185025,7 +185386,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -185138,7 +185499,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -185172,7 +185533,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -185212,7 +185573,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 3,
@@ -185273,7 +185634,7 @@
             2,
             {
               "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
+              "message": "that folder isn't available in this session"
             }
           ],
           [
@@ -185301,7 +185662,7 @@
                   "peerId": 2,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
@@ -185326,14 +185687,6 @@
         ],
         [
           [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
-          ],
-          [
             "count",
             2,
             false
@@ -185345,7 +185698,7 @@
             [
               2,
               "a b",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -185367,7 +185720,7 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
@@ -185376,7 +185729,7 @@
                   "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -185394,7 +185747,7 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
@@ -185435,7 +185788,7 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
@@ -185449,6 +185802,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -185510,7 +185891,7 @@
             [
               1,
               "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -185550,16 +185931,16 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -185576,13 +185957,13 @@
                   "peerId": 2,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 1,
                   "name": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -185590,6 +185971,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -185615,12 +186024,14 @@
         ],
         [
           [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+            "interject",
+            [
+              2,
+              "a b",
+              "edit"
+            ],
+            "l1",
+            "  padded  "
           ],
           [
             "count",
@@ -185630,12 +186041,13 @@
         ],
         [
           [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
+            "model",
+            [
+              2,
+              "a b",
+              "edit"
+            ],
+            "m2"
           ],
           [
             "count",
@@ -186728,7 +187140,7 @@
             "t": "hello",
             "protocol": 1,
             "name": "c\u0001d",
-            "writeToken": "nope",
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw",
             "since": 1.5
           }
         },
@@ -187096,7 +187508,7 @@
             [
               1,
               "c d",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -187134,10 +187546,10 @@
                   "peerId": 1,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -187154,7 +187566,7 @@
                   "peerId": 1,
                   "name": "c d",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -187162,6 +187574,34 @@
               "posture": {
                 "cui": true,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            1,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -188484,7 +188924,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "  a\tb  ",
-            "since": 0
+            "since": 0,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -189258,7 +189699,7 @@
             [
               1,
               "a b",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -189321,7 +189762,7 @@
                   "peerId": 1,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 2,
@@ -189330,7 +189771,7 @@
                   "access": "view"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": true,
                 "lockdown": true
@@ -189348,7 +189789,7 @@
                   "peerId": 1,
                   "name": "a b",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 },
                 {
                   "peerId": 2,
@@ -189685,7 +190126,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "bob",
-            "since": 3
+            "since": 3,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -189864,7 +190306,8 @@
             "t": "hello",
             "protocol": 1,
             "name": "bob",
-            "since": 9
+            "since": 9,
+            "writeToken": "BwcHBwcHBwcHBwcHBwcHBw"
           }
         },
         {
@@ -190565,7 +191008,7 @@
             [
               2,
               "bob",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -190599,10 +191042,10 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": false,
                 "lockdown": true
@@ -190632,7 +191075,7 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m1",
@@ -190732,14 +191175,6 @@
         ],
         [
           [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
-          ],
-          [
             "count",
             3,
             false
@@ -190751,7 +191186,7 @@
             2,
             {
               "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
+              "message": "that model isn't available in this session"
             }
           ],
           [
@@ -190798,7 +191233,7 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -190840,6 +191275,34 @@
           [
             "send",
             3,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
+            "send",
+            2,
             {
               "t": "options",
               "options": {
@@ -191288,7 +191751,7 @@
             [
               2,
               "bob",
-              "view"
+              "edit"
             ]
           ],
           [
@@ -191329,10 +191792,10 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
-              "readOnly": true,
+              "readOnly": false,
               "posture": {
                 "cui": false,
                 "lockdown": true
@@ -191362,7 +191825,7 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -191370,6 +191833,34 @@
               "posture": {
                 "cui": false,
                 "lockdown": true
+              }
+            }
+          ],
+          [
+            "send",
+            2,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
               }
             }
           ],
@@ -191419,7 +191910,7 @@
                   "peerId": 2,
                   "name": "bob",
                   "role": "guest",
-                  "access": "view"
+                  "access": "edit"
                 }
               ],
               "model": "m2",
@@ -191461,6 +191952,34 @@
           [
             "send",
             3,
+            {
+              "t": "options",
+              "options": {
+                "models": [
+                  {
+                    "value": "m1",
+                    "name": "One"
+                  },
+                  {
+                    "value": "m2",
+                    "name": "Two"
+                  }
+                ],
+                "activeModel": "m2",
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "name": "repo",
+                    "isGit": true
+                  }
+                ],
+                "activeWorkspaceId": "w1"
+              }
+            }
+          ],
+          [
+            "send",
+            2,
             {
               "t": "options",
               "options": {
@@ -191515,14 +192034,6 @@
           ]
         ],
         [
-          [
-            "send",
-            2,
-            {
-              "t": "error",
-              "message": "you are watching read-only - the host shared a view link"
-            }
-          ],
           [
             "count",
             3,

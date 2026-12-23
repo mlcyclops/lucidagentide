@@ -16,9 +16,23 @@ use crate::frames::{
     Posture, PromptAudio, SessionHeader, SttSource, Welcome,
 };
 use crate::prefer_p2p::PreferP2PTransport;
-use crate::relay_client::CollabSocket;
-use crate::support::{CloseHandler, FrameHandler, OpenHandler, js_trim};
+use crate::relay_client::{CollabSocket, MAX_ENVELOPE_BYTES, MAX_PENDING_BYTES};
+use crate::support::{
+    CloseHandler, FrameHandler, OpenHandler, Tick, TickHandler, js_trim, random_base36,
+};
 use crate::turn_journal::{Role, TranscriptTurn};
+
+/// A guest that is not welcomed says hello again this long after its hello, then after the next ones.
+pub const HELLO_AGAIN_MS: [i64; 3] = [2_000, 4_000, 8_000];
+
+/// A refused write is sent again only when the welcome comes within this time of it.
+pub const WRITE_AGAIN_WITHIN_MS: i64 = 30_000;
+
+/// Writes kept for that. An older one is not sent again.
+const MAX_KEPT_WRITES: usize = 16;
+
+/// What a prompt needs in its message besides its text, images and clip.
+const PROMPT_OVERHEAD_BYTES: usize = 1024;
 
 /// The slice of a transport the guest drives.
 pub trait GuestTransport {
@@ -28,6 +42,9 @@ pub trait GuestTransport {
     fn set_on_frame(&self, sink: FrameHandler);
     /// Sets the close handler.
     fn set_on_close(&self, sink: CloseHandler);
+    /// Sets the handler for the passing of time. A transport without timers leaves it out; its owner then passes the
+    /// time on from the relay socket.
+    fn set_on_tick(&self, _: TickHandler) {}
     /// Opens the connection.
     fn connect(&self);
     /// Sends to `target_peer`; the host is 0.
@@ -45,6 +62,9 @@ impl GuestTransport for CollabSocket {
     }
     fn set_on_close(&self, sink: CloseHandler) {
         Self::set_on_close(self, sink);
+    }
+    fn set_on_tick(&self, sink: TickHandler) {
+        Self::set_on_tick(self, sink);
     }
     fn connect(&self) {
         Self::connect(self);
@@ -169,6 +189,47 @@ impl std::fmt::Debug for GuestStartOpts {
     }
 }
 
+/// A hello without its welcome.
+#[derive(Default)]
+struct Hello {
+    repeats: usize,
+    /// `None` until the next tick, or after the last repeat.
+    due: Option<i64>,
+}
+
+/// A prompt or stop that is sent again when the host did not know this guest.
+struct Sent {
+    wid: String,
+    frame: GuestFrame,
+    /// The first tick after it.
+    at: Option<i64>,
+    /// Why the host refused it.
+    refused: Option<String>,
+    /// It was sent for the second time.
+    again: bool,
+}
+
+impl Sent {
+    fn bytes(&self) -> usize {
+        prompt_bytes(&self.frame)
+    }
+}
+
+fn prompt_bytes(frame: &GuestFrame) -> usize {
+    match frame {
+        GuestFrame::Prompt {
+            text,
+            images,
+            audio,
+            ..
+        } => {
+            let images: usize = images.iter().flatten().map(String::len).sum();
+            text.len() + images + audio.as_ref().map_or(0, |a| a.b64.len())
+        }
+        _ => 0,
+    }
+}
+
 struct State {
     view: GuestView,
     posture: Posture,
@@ -177,6 +238,8 @@ struct State {
     watching: String,
     /// Highest settled turn held (0: none).
     since: u64,
+    hello: Option<Hello>,
+    sent: Vec<Sent>,
 }
 
 struct Inner {
@@ -234,6 +297,8 @@ impl CollabGuest {
                     retrying: false,
                     watching: "master".to_owned(),
                     since: 0,
+                    hello: None,
+                    sent: Vec::new(),
                 }),
             }),
         }
@@ -262,6 +327,7 @@ impl CollabGuest {
                     guest.on_close(reason, again);
                 }
             }));
+        self.inner.transport.set_on_tick(Box::new(self.ticker()));
         self.inner.transport.connect();
     }
 
@@ -275,7 +341,7 @@ impl CollabGuest {
     }
 
     /// Sends a prompt to run in the host's session (edit access). `images` are data URLs; a clip that fails
-    /// the check is left out. False when nothing was sent.
+    /// the check is left out. False when nothing was sent: read-only, over, empty, or too large for one message.
     #[must_use]
     pub fn send_prompt(
         &self,
@@ -289,12 +355,13 @@ impl CollabGuest {
         if js_trim(text).is_empty() && images.is_empty() && audio.is_none() {
             return false;
         }
-        self.drive(GuestFrame::Prompt {
+        let prompt = GuestFrame::Prompt {
             text: text.to_owned(),
             images: (!images.is_empty()).then_some(images),
             audio,
             stt_source,
-        })
+        };
+        prompt_bytes(&prompt) <= MAX_ENVELOPE_BYTES - PROMPT_OVERHEAD_BYTES && self.drive(prompt)
     }
 
     /// Declares which conversation is on screen: `"master"` (or empty) or a lane id. Read-only, so a view
@@ -435,13 +502,122 @@ impl CollabGuest {
         self.inner.transport.send(&Frame::Guest(frame), 0);
     }
 
-    /// Sends a write, unless read-only or ended.
+    /// Sends a write under an id of its own, unless read-only or ended.
     fn drive(&self, frame: GuestFrame) -> bool {
         if self.ended() || self.read_only() {
             return false;
         }
-        self.send(frame);
+        self.send_write(Sent {
+            wid: random_base36(16),
+            frame,
+            at: None,
+            refused: None,
+            again: false,
+        });
         true
+    }
+
+    fn send_write(&self, sent: Sent) {
+        let again = sent.again;
+        let write = Frame::Write {
+            wid: sent.wid,
+            frame: sent.frame,
+        };
+        self.inner.transport.send(&write, 0);
+        let Frame::Write {
+            wid,
+            frame:
+                frame @ (GuestFrame::Prompt { .. } | GuestFrame::Abort | GuestFrame::FleetStop { .. }),
+        } = write
+        else {
+            return;
+        };
+        let dropped: Vec<Sent> = {
+            let mut s = self.inner.state.borrow_mut();
+            s.sent.push(Sent {
+                wid,
+                frame,
+                at: None,
+                refused: None,
+                again,
+            });
+            let mut bytes: usize = s.sent.iter().map(Sent::bytes).sum();
+            let mut over = 0;
+            while s.sent.len() - over > MAX_KEPT_WRITES || bytes > MAX_PENDING_BYTES {
+                bytes -= s.sent[over].bytes();
+                over += 1;
+            }
+            s.sent.drain(..over).collect()
+        };
+        self.tell_refused(dropped);
+    }
+
+    /// Drops the kept writes `gone` names.
+    fn drop_sent(&self, gone: impl Fn(&Sent) -> bool) {
+        let dropped = {
+            let mut s = self.inner.state.borrow_mut();
+            let (dropped, kept) = std::mem::take(&mut s.sent).into_iter().partition(gone);
+            s.sent = kept;
+            dropped
+        };
+        self.tell_refused(dropped);
+    }
+
+    /// These writes are not sent again: what the host said to the refused ones is shown now.
+    fn tell_refused(&self, dropped: Vec<Sent>) {
+        for refusal in dropped.into_iter().filter_map(|w| w.refused) {
+            self.show_refusal(&refusal);
+        }
+    }
+
+    fn show_refusal(&self, message: &str) {
+        self.inner.state.borrow_mut().view.note = Some(message.to_owned());
+        self.inner.hooks.error(message);
+        self.inner.hooks.view_changed();
+    }
+
+    /// Passes the time on, without keeping the guest alive.
+    pub(crate) fn ticker(&self) -> impl Fn(Tick) + 'static {
+        let weak = Rc::downgrade(&self.inner);
+        move |tick| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.tick(tick);
+            }
+        }
+    }
+
+    /// Says hello again when no welcome came, and gives up on writes that got too old.
+    fn tick(&self, tick: Tick) {
+        if self.ended() {
+            return;
+        }
+        let now = tick.now_ms;
+        let (hello, old) = {
+            let mut s = self.inner.state.borrow_mut();
+            let mut again = false;
+            if let Some(hello) = s.hello.as_mut().filter(|_| tick.ready) {
+                again = hello.due.is_some_and(|at| at <= now);
+                hello.repeats += usize::from(again);
+                if again || hello.due.is_none() {
+                    let wait = HELLO_AGAIN_MS.get(hello.repeats);
+                    hello.due = wait.map(|wait| now.saturating_add(*wait));
+                }
+            }
+            let mut old = false;
+            for write in &mut s.sent {
+                let at = *write.at.get_or_insert(now);
+                old |= now.saturating_sub(at) > WRITE_AGAIN_WITHIN_MS;
+            }
+            (again, old)
+        };
+        if old {
+            self.drop_sent(|w| {
+                w.at.is_some_and(|at| now.saturating_sub(at) > WRITE_AGAIN_WITHIN_MS)
+            });
+        }
+        if hello {
+            self.send_hello();
+        }
     }
 
     /// Says hello again when called, without keeping the guest alive: for a transport the guest owns.
@@ -455,7 +631,7 @@ impl CollabGuest {
     }
 
     fn say_hello(&self) {
-        let (since, watching) = {
+        {
             let mut s = self.inner.state.borrow_mut();
             if s.view.phase == GuestPhase::Ended {
                 return;
@@ -463,6 +639,14 @@ impl CollabGuest {
             if s.view.phase == GuestPhase::Reconnecting {
                 s.view.phase = GuestPhase::Connecting;
             }
+            s.hello = Some(Hello::default());
+        }
+        self.send_hello();
+    }
+
+    fn send_hello(&self) {
+        let (since, watching) = {
+            let s = self.inner.state.borrow();
             (s.since, s.watching.clone())
         };
         self.send(GuestFrame::Hello {
@@ -490,6 +674,7 @@ impl CollabGuest {
                 self.apply_welcome(&w);
                 hooks.welcome(&w);
                 hooks.view_changed();
+                self.send_refused_again();
             }
             HostFrame::Event { event, lane, seq } => self.on_live_event(&event, lane, seq),
             HostFrame::LaneSync { lane, transcript } => hooks.lane_sync(&lane, &transcript),
@@ -530,11 +715,39 @@ impl CollabGuest {
                     self.end(&reason);
                 }
             }
-            HostFrame::Error { message } => {
-                self.inner.state.borrow_mut().view.note = Some(message.clone());
-                hooks.error(&message);
-                hooks.view_changed();
+            HostFrame::Error { message, wid } => self.on_refusal(&message, wid.as_deref()),
+        }
+    }
+
+    /// A refused prompt or stop waits for the next welcome, once. Every other refusal is shown.
+    fn on_refusal(&self, message: &str, wid: Option<&str>) {
+        {
+            let mut s = self.inner.state.borrow_mut();
+            let index = s.sent.iter().position(|w| Some(w.wid.as_str()) == wid);
+            if let Some(index) = index {
+                if !s.sent[index].again {
+                    s.sent[index].refused = Some(message.to_owned());
+                    return;
+                }
+                s.sent.remove(index);
             }
+        }
+        self.show_refusal(message);
+    }
+
+    /// After a welcome: the host has read everything sent before the hello, so what it did not refuse is done.
+    fn send_refused_again(&self) {
+        if self.read_only() {
+            self.drop_sent(|_| true);
+            return;
+        }
+        let sent = std::mem::take(&mut self.inner.state.borrow_mut().sent);
+        for write in sent.into_iter().filter(|w| w.refused.is_some()) {
+            self.send_write(Sent {
+                refused: None,
+                again: true,
+                ..write
+            });
         }
     }
 
@@ -558,6 +771,7 @@ impl CollabGuest {
         s.view.participants.clone_from(&w.participants);
         s.view.model.clone_from(&w.header.model);
         s.view.read_only = w.read_only;
+        s.hello = None;
         s.posture = w.posture.unwrap_or(Posture::STRICT);
         s.view.phase = GuestPhase::Live;
         s.retrying = false;
@@ -649,6 +863,8 @@ impl CollabGuest {
             }
             s.view.phase = GuestPhase::Ended;
             s.view.note = Some(reason.to_owned());
+            s.hello = None;
+            s.sent = Vec::new();
         }
         self.inner.hooks.end(reason);
         self.inner.hooks.view_changed();

@@ -28,7 +28,7 @@ pub(super) fn run(cases: &[Value]) {
                 let frame = read_frame(&plain).expect("json").expect("a frame");
                 let side = match &frame {
                     Frame::Host(_) => "host",
-                    Frame::Guest(_) => "guest",
+                    Frame::Guest(_) | Frame::Write { .. } => "guest",
                     Frame::Signal(_) => "signal",
                 };
                 assert_eq!(case["side"], side, "{case}");

@@ -16,6 +16,19 @@ pub type FrameHandler = Box<dyn Fn(Frame, u32)>;
 /// A transport's close handler: the reason and whether a retry is coming.
 pub type CloseHandler = Box<dyn Fn(&str, bool)>;
 
+/// The time passed on to a guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a time and whether to act")]
+pub struct Tick {
+    /// Milliseconds of the transport's timers.
+    pub now_ms: i64,
+    /// Whether the transport takes traffic.
+    pub ready: bool,
+}
+
+/// A transport's handler for the passing of time.
+pub type TickHandler = Box<dyn Fn(Tick)>;
+
 /// A transport's relay control handler.
 pub type ControlHandler = Box<dyn Fn(RelayControlMessage)>;
 

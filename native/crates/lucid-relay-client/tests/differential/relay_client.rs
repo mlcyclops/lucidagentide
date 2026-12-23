@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use lucid_relay_client::crypto::RoomKey;
 use lucid_relay_client::relay_client::{
-    CollabSocket, CollabSocketOptions, Role, SendError, SocketEvent, WebSocket,
+    CollabSocket, CollabSocketOptions, SendError, SocketEvent, WebSocket,
 };
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl};
 use serde_json::{Value, json};
@@ -39,7 +39,6 @@ pub(super) fn run(cases: &[Value]) {
         let seen = Rc::clone(&dialed);
         let mut opts = CollabSocketOptions::new(
             url,
-            Role::Guest,
             RoomKey::import(&[3; 32]).expect("key"),
             Rc::new(move |url| {
                 url.clone_into(&mut seen.borrow_mut());

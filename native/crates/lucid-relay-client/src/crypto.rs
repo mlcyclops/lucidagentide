@@ -10,6 +10,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 
 use crate::frames::Frame;
 use crate::link::{ROOM_KEY_BYTES, WRITE_TOKEN_BYTES};
+use crate::relay_client::Role;
 
 pub(crate) const IV_LENGTH: usize = 12;
 
@@ -26,6 +27,8 @@ pub enum CryptoError {
     TooShort,
     /// Wrong key or tampered bytes.
     Auth,
+    /// The sealed message is larger than the other end reads.
+    TooLong,
     /// The OS random generator failed, or the cipher refused the input.
     Unavailable,
 }
@@ -38,6 +41,7 @@ impl std::fmt::Display for CryptoError {
             }
             Self::TooShort => f.write_str("sealed frame too short"),
             Self::Auth => f.write_str("frame does not authenticate under this room key"),
+            Self::TooLong => f.write_str("message too large to send"),
             Self::Unavailable => f.write_str("encryption unavailable"),
         }
     }
@@ -68,13 +72,77 @@ impl RoomKey {
     }
 }
 
+/// The room key of one share, made for it. Every share needs a fresh one: a host remembers what it has taken only as
+/// long as its share runs. So a host takes no other key than this, which cannot be copied or made from bytes, and
+/// which starting the share uses up.
+pub struct ShareKey {
+    key: RoomKey,
+    raw: [u8; ROOM_KEY_BYTES],
+}
+
+impl std::fmt::Debug for ShareKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ShareKey")
+    }
+}
+
+impl ShareKey {
+    /// A fresh key.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Unavailable`] when the OS random generator fails.
+    pub fn generate() -> Result<Self, CryptoError> {
+        let raw = generate_room_key()?;
+        Ok(Self {
+            key: RoomKey::import(&raw)?,
+            raw,
+        })
+    }
+
+    /// The secret for the invite link.
+    #[must_use]
+    pub fn link_bytes(&self) -> &[u8; ROOM_KEY_BYTES] {
+        &self.raw
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::RoomKey {}
+    impl Sealed for super::ShareKey {}
+}
+
+/// The key of one end of a share. Its type says which end: a host has a [`ShareKey`], a guest the [`RoomKey`] from
+/// the link.
+pub trait EndKey: sealed::Sealed {
+    /// The end.
+    const ROLE: Role;
+    /// The key itself.
+    fn into_room_key(self) -> RoomKey;
+}
+
+impl EndKey for ShareKey {
+    const ROLE: Role = Role::Host;
+    fn into_room_key(self) -> RoomKey {
+        self.key
+    }
+}
+
+impl EndKey for RoomKey {
+    const ROLE: Role = Role::Guest;
+    fn into_room_key(self) -> RoomKey {
+        self
+    }
+}
+
 fn random<const N: usize>() -> Result<[u8; N], CryptoError> {
     let mut bytes = [0; N];
     getrandom::getrandom(&mut bytes).map_err(|_| CryptoError::Unavailable)?;
     Ok(bytes)
 }
 
-/// A fresh room key, the secret carried in the link fragment.
+/// Fresh room-key bytes, the secret carried in the link fragment. A share takes a [`ShareKey`].
 ///
 /// # Errors
 ///

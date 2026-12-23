@@ -14,13 +14,13 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use lucid_relay_client::crypto::{RoomKey, generate_room_key, generate_write_token};
+use lucid_relay_client::crypto::{
+    EndKey, RoomKey, ShareKey, generate_room_key, generate_write_token,
+};
 use lucid_relay_client::frames::{Frame, HostFrame, Participant, Posture, SessionHeader, Welcome};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::host::{CollabHost, GuestPrompt, HostHooks, HostStartOpts};
-use lucid_relay_client::relay_client::{
-    CollabSocket, CollabSocketOptions, Role, SocketEvent, WebSocket,
-};
+use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions, SocketEvent, WebSocket};
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl};
 use memory_relay::MemoryRelay;
 use serde_json::{Value, json};
@@ -98,6 +98,7 @@ impl Ts {
                 SocketEvent::Open => self.write(&json!({ "open": true })),
                 SocketEvent::Text(s) => self.write(&json!({ "s": s })),
                 SocketEvent::Binary(b) => self.write(&json!({ "b": b64(&b) })),
+                SocketEvent::Close { code: 1006, .. } => self.write(&json!({ "cut": 1006 })),
                 // Not forwarded, so the TS end reads the `bye` sent just before it.
                 SocketEvent::Close { .. } => {}
             }
@@ -120,6 +121,14 @@ impl Ts {
     fn report(&self, ev: &str) -> Option<&Value> {
         self.reports.iter().find(|r| r["ev"] == ev)
     }
+
+    fn reports(&self, ev: &str) -> usize {
+        self.reports.iter().filter(|r| r["ev"] == ev).count()
+    }
+
+    fn redial(&mut self, relay: &MemoryRelay, role: &str) {
+        self.seat = (relay.factory())(&format!("ws://interop/r/room?role={role}"));
+    }
 }
 
 fn run_until(ts: &mut Ts, socket: &CollabSocket, what: &str, done: impl Fn(&Ts) -> bool) {
@@ -131,10 +140,24 @@ fn run_until(ts: &mut Ts, socket: &CollabSocket, what: &str, done: impl Fn(&Ts) 
     }
 }
 
-fn socket(relay: &MemoryRelay, role: Role, key: &[u8]) -> CollabSocket {
+fn socket(relay: &MemoryRelay, key: impl EndKey) -> CollabSocket {
     let url = RelayUrl::authorize("ws://interop/r/room", &RelayPolicy::Open).expect("open");
-    let key = RoomKey::import(key).expect("key");
-    CollabSocket::new(CollabSocketOptions::new(url, role, key, relay.factory()))
+    CollabSocket::new(CollabSocketOptions::new(url, key, relay.factory()))
+}
+
+fn writing_host(app: &Rc<App>, token: &[u8]) -> HostStartOpts {
+    let mut opts = HostStartOpts::new(SessionHeader {
+        session_id: "rs-session".into(),
+        title: WORDS.into(),
+        model: "model-a".into(),
+        host_name: "rusty".into(),
+        started_at: 1_000.0,
+    });
+    opts.write_token = Some(token.to_vec());
+    opts.allow_guest_write = true;
+    let hooks: Rc<dyn HostHooks> = Rc::<App>::clone(app);
+    opts.hooks = hooks;
+    opts
 }
 
 #[derive(Default)]
@@ -183,22 +206,12 @@ fn tool_event() -> Value {
 #[test]
 fn a_rust_host_serves_a_typescript_guest() {
     let relay = MemoryRelay::new();
-    let key = generate_room_key().expect("rng");
+    let share = ShareKey::generate().expect("rng");
+    let key = *share.link_bytes();
     let token = generate_write_token().expect("rng");
     let app = Rc::new(App::default());
-    let host_socket = socket(&relay, Role::Host, &key);
-    let mut opts = HostStartOpts::new(SessionHeader {
-        session_id: "rs-session".into(),
-        title: WORDS.into(),
-        model: "model-a".into(),
-        host_name: "rusty".into(),
-        started_at: 1_000.0,
-    });
-    opts.write_token = Some(token.to_vec());
-    opts.allow_guest_write = true;
-    let hooks: Rc<dyn HostHooks> = Rc::<App>::clone(&app);
-    opts.hooks = hooks;
-    let host = CollabHost::new(host_socket.clone(), opts);
+    let host_socket = socket(&relay, share);
+    let host = CollabHost::new(host_socket.clone(), writing_host(&app, &token));
     host.start();
     host.push_user_turn("earlier", None);
     host.push_event(&tool_event(), None);
@@ -253,7 +266,7 @@ fn a_typescript_host_serves_a_rust_guest() {
     let token = generate_write_token().expect("rng");
     let mut ts = Ts::spawn(&relay, "host", &key, &token);
     let app = Rc::new(App::default());
-    let guest_socket = socket(&relay, Role::Guest, &key);
+    let guest_socket = socket(&relay, RoomKey::import(&key).expect("key"));
     ts.write(&json!({ "cmd": "userTurn", "text": WORDS }));
     ts.write(&json!({ "cmd": "event", "event": tool_event() }));
     ts.write(&json!({ "cmd": "event", "event": { "type": "done", "text": "done" } }));
@@ -308,4 +321,73 @@ fn a_typescript_host_serves_a_rust_guest() {
         Some((json!({ "type": "token", "text": "live" }), Some(4)))
     );
     assert_eq!(guest.view().note.as_deref(), Some("over"));
+}
+
+#[test]
+fn a_typescript_guest_that_reconnects_writes_to_a_rust_host_again() {
+    let relay = MemoryRelay::new();
+    let share = ShareKey::generate().expect("rng");
+    let key = *share.link_bytes();
+    let token = generate_write_token().expect("rng");
+    let app = Rc::new(App::default());
+    let host_socket = socket(&relay, share);
+    let host = CollabHost::new(host_socket.clone(), writing_host(&app, &token));
+    host.start();
+    host_socket.pump();
+    let mut ts = Ts::spawn(&relay, "guest", &key, &token);
+    run_until(&mut ts, &host_socket, "the welcome", |ts| {
+        ts.reports("welcome") == 1
+    });
+    relay.cut_guests();
+    run_until(&mut ts, &host_socket, "the new dial", |ts| {
+        ts.reports("dial") == 1
+    });
+    ts.redial(&relay, "guest");
+    run_until(&mut ts, &host_socket, "the second welcome", |ts| {
+        ts.reports("welcome") == 2
+    });
+    ts.write(&json!({ "cmd": "prompt", "text": WORDS }));
+    run_until(&mut ts, &host_socket, "the prompt", |_| {
+        !app.prompts.borrow().is_empty()
+    });
+    assert_eq!(host.participant_count(), 1);
+}
+
+#[test]
+fn a_rust_guest_writes_to_a_typescript_host_after_either_reconnects() {
+    let relay = MemoryRelay::new();
+    let key = generate_room_key().expect("rng");
+    let token = generate_write_token().expect("rng");
+    let mut ts = Ts::spawn(&relay, "host", &key, &token);
+    let app = Rc::new(App::default());
+    let guest_socket = socket(&relay, RoomKey::import(&key).expect("key"));
+    let hooks: Rc<dyn GuestHooks> = Rc::<App>::clone(&app);
+    let opts = GuestStartOpts {
+        name: "rusty".into(),
+        write_token: Some(token.to_vec()),
+    };
+    let guest = CollabGuest::new(guest_socket.clone(), opts, hooks);
+    guest.start();
+    run_until(&mut ts, &guest_socket, "the welcome", |_| {
+        app.welcomes.borrow().len() == 1
+    });
+    relay.cut_guests();
+    guest_socket.pump();
+    guest_socket.reconnect_now();
+    run_until(&mut ts, &guest_socket, "the second welcome", |_| {
+        app.welcomes.borrow().len() == 2
+    });
+    assert!(guest.send_prompt("one", &[], None, None));
+    run_until(&mut ts, &guest_socket, "the prompt", |ts| {
+        ts.reports("prompt") == 1
+    });
+    relay.cut_host();
+    run_until(&mut ts, &guest_socket, "the new dial", |ts| {
+        ts.reports("dial") == 1
+    });
+    ts.redial(&relay, "host");
+    assert!(guest.send_prompt("two", &[], None, None));
+    run_until(&mut ts, &guest_socket, "the second prompt", |ts| {
+        ts.reports("prompt") == 2
+    });
 }
