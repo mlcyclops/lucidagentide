@@ -329,6 +329,7 @@ fn char_git_sweep_a_redirection_is_no_path_and_no_argument() {
         "git add -A >| log",
         "git add -A <<< x",
         "git add -A > >(tee log)",
+        "git add -A {fd}>f",
     ] {
         let sweeps = git_sweeps(cmd);
         assert_eq!(kinds_of(&sweeps), [AddAll], "{cmd}");
@@ -341,6 +342,7 @@ fn char_git_sweep_a_redirection_is_no_path_and_no_argument() {
     for (cmd, path) in [
         ("git add -A 2 >x", "2"),
         ("git add -A '2'>x", "2"),
+        ("git add -A {a,b}>x", "{a,b}"),
         ("git add -A 'a>b'", "a>b"),
         (r"git add -A a\>b", "a>b"),
     ] {

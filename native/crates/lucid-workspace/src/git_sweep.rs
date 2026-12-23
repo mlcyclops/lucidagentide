@@ -176,7 +176,7 @@ impl Words {
     }
     /// A redirection sign: the descriptor written against it is part of it.
     fn redirect(&mut self) {
-        let is_fd = self.plain && self.cur.bytes().all(|b| b.is_ascii_digit());
+        let is_fd = self.plain && is_descriptor(&self.cur);
         if self.has && is_fd {
             self.cur.clear();
             self.has = false;
@@ -185,6 +185,13 @@ impl Words {
         }
         self.target = true;
     }
+}
+
+/// `2`, or `{name}` for a descriptor the shell picks and keeps in a variable.
+fn is_descriptor(word: &str) -> bool {
+    let name = word.strip_prefix('{').and_then(|w| w.strip_suffix('}'));
+    word.bytes().all(|b| b.is_ascii_digit())
+        || name.is_some_and(|name| is_assignment(&format!("{name}=")))
 }
 
 /// Whitespace tokenizer that strips quotes and resolves backslash escapes. Stricter than the original:
