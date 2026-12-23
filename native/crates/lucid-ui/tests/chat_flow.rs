@@ -9,22 +9,26 @@ mod chat_fake;
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{Key, OutputCommand, Vec2};
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::chat::transcript::Transcript;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs, Requests,
     StreamCall, UiPrefs,
 };
+use lucid_ui::shell::{MIN_SIZE, Shell};
+use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::widgets::ToastOpts;
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
 
 type Scripted = Vec<(&'static str, VecDeque<Result<String, String>>)>;
 
@@ -97,16 +101,16 @@ struct Chat {
     area: ChatArea,
     requests: Requests,
     engine: Fake,
-    prefs: Arc<MemPrefs>,
+    prefs: Rc<MemPrefs>,
     copied: Vec<String>,
 }
 
-fn chat_with(engine: &Fake, prefs: &Arc<MemPrefs>, size: Vec2) -> Harness<'static, Chat> {
+fn chat_with(engine: &Fake, prefs: &Rc<MemPrefs>, size: Vec2) -> Harness<'static, Chat> {
     let state = Chat {
         area: ChatArea::default(),
         requests: Requests::default(),
         engine: engine.clone(),
-        prefs: Arc::clone(prefs),
+        prefs: Rc::clone(prefs),
         copied: Vec::new(),
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
@@ -129,7 +133,7 @@ fn chat_with(engine: &Fake, prefs: &Arc<MemPrefs>, size: Vec2) -> Harness<'stati
 }
 
 fn chat(engine: &Fake) -> Harness<'static, Chat> {
-    chat_with(engine, &Arc::default(), WIDE)
+    chat_with(engine, &Rc::default(), WIDE)
 }
 
 fn send(h: &mut Harness<'static, Chat>, prompt: &str) {
@@ -175,6 +179,7 @@ fn running(lines: &[&str]) -> Fake {
     Fake::default().on("/api/chat", Ok(&body))
 }
 
+#[expect(clippy::fn_params_excessive_bools, reason = "the engine's own flag")]
 fn liveness(state: &str, can_stop: bool) -> String {
     format!(
         r#"{{"type":"progress","progress":{{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":0,"stepsOpen":[],"liveness":{{"state":"{state}","label":"quiet for 5 m","detail":"d","canStopCall":{can_stop}}}}}}}"#
@@ -404,7 +409,7 @@ fn the_dock_reopens_where_it_was_left() {
     let engine = Fake::default()
         .on("/api/timeline", Ok(list))
         .on("/api/timeline", Ok(list));
-    let prefs = Arc::new(MemPrefs::default());
+    let prefs = Rc::new(MemPrefs::default());
     let mut h = chat_with(&engine, &prefs, WIDE);
     click(&mut h, "Timeline - review any session");
     assert_eq!(prefs.get("lucid.timelineDock.open").as_deref(), Some("1"));
@@ -456,4 +461,61 @@ fn tldr_explains_a_command_once_and_says_why_when_it_cannot() {
         [""; 0],
         "asks nothing else"
     );
+}
+
+/// A stuck turn in the whole window: the reply's actions under the pointer, the quiet line with
+/// Stop command and Restart agent, and a command card with its TLDR.
+fn scene(theme: &str, size: Vec2, tag: &str) {
+    let ask = r#"{"type":"permission","id":"c","tool":"bash","exec":true,"detail":"rm -rf build","options":[{"optionId":"ok","name":"Run once","kind":"allow"}]}"#;
+    let engine = running(&[
+        r#"{"type":"token","text":"Cleaning the build folder first."}"#,
+        &liveness("stuck", true),
+        ask,
+    ])
+    .on(
+        "/api/explain",
+        Ok(r#"{"ok":true,"data":{"ok":true,"text":"Deletes the build folder and everything in it.","model":"claude-haiku"}}"#),
+    );
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("clean up");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "TLDR").click();
+    h.run();
+    h.get_by_label("clean up").hover();
+    h.run();
+    let name = format!("APPA-339-after-{tag}");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+}
+
+#[test]
+fn flow_lucid_dark_wide() {
+    scene("lucid-dark", WIDE, "lucid-dark-wide");
+}
+
+#[test]
+fn flow_lucid_dark_narrow() {
+    scene("lucid-dark", NARROW, "lucid-dark-narrow");
+}
+
+#[test]
+fn flow_lucid_light_wide() {
+    scene("lucid-light", WIDE, "lucid-light-wide");
+}
+
+#[test]
+fn flow_lucid_light_narrow() {
+    scene("lucid-light", NARROW, "lucid-light-narrow");
 }

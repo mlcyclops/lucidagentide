@@ -27,7 +27,7 @@ pub const TOGGLE_TIP: &str = "Timeline - review any session";
 /// The dock body width at and above which list and transcript sit side by side.
 pub const TWO_PANE_MIN: f32 = 620.0;
 
-/// The renderer's `localStorage` keys (timeline_dock.ts).
+/// The renderer's `localStorage` keys (`timeline_dock.ts`).
 const PREF_RECT: &str = "lucid.timelineDock.v1";
 const PREF_OPEN: &str = "lucid.timelineDock.open";
 const PREF_SELF_TEST: &str = "lucid.timelineDock.selfTest";

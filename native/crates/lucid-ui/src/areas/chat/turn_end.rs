@@ -181,6 +181,15 @@ pub(super) enum Remedy {
     StopCall,
 }
 
+impl Remedy {
+    const fn at(self) -> usize {
+        match self {
+            Self::Restart => 0,
+            Self::StopCall => 1,
+        }
+    }
+}
+
 /// How long a remedy may take before it counts as unanswered (bridge.ts `postTimed`).
 const REMEDY_S: f64 = 90.0;
 
@@ -199,7 +208,7 @@ pub(super) struct Remedies {
 impl Remedies {
     /// Still waiting for the engine.
     pub(super) fn busy(&self, what: Remedy) -> bool {
-        self.asked[what as usize].is_some()
+        self.asked[what.at()].is_some()
     }
 
     /// Sends `what`, unless it is already in flight.
@@ -207,7 +216,7 @@ impl Remedies {
         if self.busy(what) {
             return;
         }
-        self.asked[what as usize] = Some(now);
+        self.asked[what.at()] = Some(now);
         let (path, body) = match what {
             Remedy::Restart => ("/api/recovery/recover", "{}"),
             Remedy::StopCall => ("/api/liveness/stop-call", r#"{"target":"master"}"#),
@@ -230,13 +239,13 @@ impl Remedies {
         let mut answers: Vec<_> =
             std::mem::take(&mut *self.answers.lock().unwrap_or_else(PoisonError::into_inner));
         for what in [Remedy::Restart, Remedy::StopCall] {
-            if self.asked[what as usize].is_some_and(|t| now - t > REMEDY_S) {
+            if self.asked[what.at()].is_some_and(|t| now - t > REMEDY_S) {
                 answers.push((what, None));
             }
         }
         for (what, body) in answers {
             // A late answer to a call already given up on says nothing new.
-            if self.asked[what as usize].take().is_none() {
+            if self.asked[what.at()].take().is_none() {
                 continue;
             }
             let v: Json = body
@@ -327,6 +336,10 @@ pub fn health_note(e: &ChatEvent) -> Option<String> {
 
 /// Draws the no-response card (`.noresp-card`); true when the startup card's Restart agent was
 /// pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether a restart is in flight"
+)]
 pub fn no_response_ui(ui: &mut Ui, head: &str, body: &str, restarting: bool) -> bool {
     let l = look(ui.ctx());
     let mut restart = false;

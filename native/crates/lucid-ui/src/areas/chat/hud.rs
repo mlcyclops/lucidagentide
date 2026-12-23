@@ -532,6 +532,10 @@ pub enum HudAction {
 
 /// One turn's HUD.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one turn"
+)]
 pub struct Hud {
     started: f64,
     ended: Option<f64>,
@@ -925,6 +929,10 @@ impl Hud {
         .inner
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether Stop command shows"
+    )]
     fn remedy_buttons(&self, ui: &mut Ui, stop: bool) -> Option<HudAction> {
         let l = look(ui.ctx());
         let mut act = None;

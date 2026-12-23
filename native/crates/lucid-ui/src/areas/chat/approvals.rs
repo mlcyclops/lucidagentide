@@ -132,8 +132,11 @@ pub struct Approvals {
     explained: std::collections::HashMap<String, Explained>,
     /// Card ids whose TLDR was pressed and not yet sent.
     wanted: Vec<String>,
-    replies: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    replies: Replies,
 }
+
+/// `/api/explain` replies, by card id.
+type Replies = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 /// A command card's TLDR (app.ts `.perm-tldr-out`).
 #[derive(Debug)]
@@ -612,7 +615,7 @@ fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str, tldr: Opti
     let m = copy.margin();
     let size = vec2(ICON, ICON) + m.sum();
     let mut pressed = false;
-    let side = if tldr.is_some() {
+    let tools_w = if tldr.is_some() {
         size.x + 6.0 + TLDR_W
     } else {
         size.x
@@ -622,7 +625,7 @@ fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str, tldr: Opti
         ui.set_min_width(all);
         ui.horizontal_top(|ui| {
             // The scroll area is given room to be measured in: a zero height would hide the command.
-            let text = vec2(all - side - l.ask_target.gap, 120.0);
+            let text = vec2(all - tools_w - l.ask_target.gap, 120.0);
             ui.allocate_ui_with_layout(text, Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text.x);
                 full_text(ui, (&c.id, "target"), TARGET, target, l.txt_2);

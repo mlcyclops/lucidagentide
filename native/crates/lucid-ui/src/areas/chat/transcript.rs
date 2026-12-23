@@ -257,6 +257,7 @@ pub enum Entry {
 pub struct SentImage {
     data_url: String,
     /// `None` until the first draw; `Some(None)` when it cannot be decoded.
+    #[expect(clippy::option_option, reason = "not yet tried, or tried and failed")]
     texture: Option<Option<TextureHandle>>,
 }
 
@@ -846,7 +847,7 @@ fn turn_ui(
     hook(ui, Slot::AfterAnswer(i, t));
 }
 
-/// PageUp, PageDown, the arrows, Home, End and Space scroll the thread while nothing else holds the
+/// `PageUp`, `PageDown`, the arrows, Home, End and Space scroll the thread while nothing else holds the
 /// keyboard (app.ts `initChatFollow`).
 fn scroll_keys(ui: &Ui) {
     let ctx = ui.ctx();

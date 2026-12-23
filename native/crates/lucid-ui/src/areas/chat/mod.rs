@@ -1108,10 +1108,10 @@ impl Area for ChatArea {
                     if let Some(text) = &v.end_text {
                         PROSE.label(ui, text, l.txt);
                     }
-                    if let Some((head, body)) = &v.no_response {
-                        if turn_end::no_response_ui(ui, head, body, v.hud.restarting()) {
-                            v.hud.restart(ctx, now);
-                        }
+                    if let Some((head, body)) = &v.no_response
+                        && turn_end::no_response_ui(ui, head, body, v.hud.restarting())
+                    {
+                        v.hud.restart(ctx, now);
                     }
                 }
                 Slot::AfterAnswer(i, t) => {
