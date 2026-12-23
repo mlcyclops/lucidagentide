@@ -14,17 +14,22 @@ const STATUS = /^(parity|missing|retired|partial|deferred)\b/;
 const OS = new Set(["yes", "no", "n/a", "untested"]);
 type Counts = { parity: number; partial: number; missing: number; retired: number; deferred: number };
 
-function checkArea(text: string, root: string, counts: Counts): { errors: string[]; rows: number } {
+// A HARNESS section is one folder of harness/ ("## HARNESS security (N rows)"): its rows cite harness/, and its ids
+// number on from the previous folder, so `ids` is shared by every section of one area.
+type Ids = { seen: Set<string>; last: number };
+const SECTION = /^## ([A-Z]+)(?: ([a-z]+))?/;
+
+function checkArea(text: string, root: string, counts: Counts, ids: Ids): { errors: string[]; rows: number } {
   const errors: string[] = [];
   const lines = text.split("\n");
-  const m = /^## ([A-Z]+) \((\d+) rows\)$/.exec(lines[0] ?? "");
+  const m = /^## ([A-Z]+)(?: [a-z]+)? \((\d+) rows\)$/.exec(lines[0] ?? "");
   if (!m) return { errors: [`heading must be "## <AREA> (<N> rows)"`], rows: 0 };
   const hi = lines.indexOf(HEADER);
   const area = m[1] ?? "";
+  const tree = area === "HARNESS" ? "harness" : "desktop";
   if (hi < 0) return { errors: ["header row missing or altered"], rows: 0 };
   const lineCount = new Map<string, number>();
-  const seen = new Set<string>();
-  let last = 0, rows = 0;
+  let rows = 0;
   for (let i = hi + 2; i < lines.length; i++) {
     const l = lines[i] ?? "";
     if (!l.startsWith("|")) { if (l.trim()) errors.push(`text after the table: ${l.slice(0, 40)}`); continue; }
@@ -35,7 +40,7 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
     const [id, fn, loc, rust, status, ...os] = cells as [string, string, string, string, string, ...string[]];
     const im = new RegExp(`^${area}-(\\d{3,4})$`).exec(id);
     if (!im) errors.push(`${at}: bad id`);
-    else { if (seen.has(id)) errors.push(`${at}: duplicate id`); if (+(im[1] ?? 0) <= last) errors.push(`${at}: ids must ascend`); last = +(im[1] ?? 0); seen.add(id); }
+    else { if (ids.seen.has(id)) errors.push(`${at}: duplicate id`); if (+(im[1] ?? 0) <= ids.last) errors.push(`${at}: ids must ascend`); ids.last = +(im[1] ?? 0); ids.seen.add(id); }
     if (fn.length < 8) errors.push(`${at}: function too short`);
     const s = STATUS.exec(status)?.[1] as keyof Counts | undefined;
     if (!s) errors.push(`${at}: status "${status}"`); else counts[s]++;
@@ -45,7 +50,7 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
     for (const o of os) if (!OS.has(o)) errors.push(`${at}: OS value "${o}"`);
     if (s === "missing" && os.some((o) => o === "yes")) errors.push(`${at}: a missing row cannot be yes on an OS`);
     const refs = [...(loc + " " + rust).matchAll(/`((?:desktop|native|harness|tools)\/[^`:]+)(?::(\d+)(?:-(\d+))?)?`/g)];
-    if (!refs.some((r) => (r[1] ?? "").startsWith("desktop/") && r[2])) errors.push(`${at}: location needs a \`desktop/<file>:<line>\` reference`);
+    if (!refs.some((r) => (r[1] ?? "").startsWith(`${tree}/`) && r[2])) errors.push(`${at}: location needs a \`${tree}/<file>:<line>\` reference`);
     for (const r of refs) {
       const p = join(root, r[1] ?? "");
       if (!lineCount.has(p)) lineCount.set(p, existsSync(p) ? readFileSync(p, "utf8").split("\n").length : -1);
@@ -67,10 +72,14 @@ export function checkInventory(text: string, root: string): { errors: string[]; 
   const perArea: [string, number][] = [];
   const counts: Counts = { parity: 0, partial: 0, missing: 0, retired: 0, deferred: 0 };
   if (/[\u2013\u2014]/.test(text)) errors.push("contains an em or en dash");
+  const ids = new Map<string, Ids>();
   const parts = text.split(/^(?=## )/m);
   for (const part of parts.slice(1)) {
-    const r = checkArea(part.trimEnd(), root, counts);
-    const area = /^## ([A-Z]+)/.exec(part)?.[1] ?? "?";
+    const [, name = "?", folder] = SECTION.exec(part) ?? [];
+    const area = folder ? `${name} ${folder}` : name;
+    const shared = ids.get(name) ?? { seen: new Set<string>(), last: 0 };
+    ids.set(name, shared);
+    const r = checkArea(part.trimEnd(), root, counts, shared);
     if (perArea.some(([a]) => a === area)) errors.push(`${area}: duplicate section`);
     perArea.push([area, r.rows]);
     errors.push(...r.errors.map((e) => `${area}: ${e}`));
