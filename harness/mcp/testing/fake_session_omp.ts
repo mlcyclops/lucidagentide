@@ -48,6 +48,7 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
   // omp needs far longer than this between its start and its first prompt.
   if (method === "initialize") { await Bun.sleep(Number(process.env.FAKE_START_MS ?? 100)); return { protocolVersion: 1, agentCapabilities: { loadSession: true } }; }
   if (method === "session/new") {
+    await Bun.sleep(Number(process.env.FAKE_NEW_MS ?? 0));
     const fresh = crypto.randomUUID();
     mkdirSync(folder, { recursive: true });
     save(fresh, { type: "session", id: fresh });

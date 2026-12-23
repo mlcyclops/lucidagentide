@@ -1109,7 +1109,7 @@ impl Area for ChatArea {
             self.stage_composer(ctx);
         }
         self.omp_needed
-            .frame(ui, ctx, field, !self.staged.is_empty(), now_ms);
+            .frame(ui, ctx, field, self.staged.len(), now_ms);
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {

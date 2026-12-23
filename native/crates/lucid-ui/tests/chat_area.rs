@@ -79,6 +79,10 @@ impl Engine for FakeEngine {
         {
             return reply(Err(EngineError::NotStarted));
         }
+        // Nor the word that omp will be needed (src/areas/chat/omp_needed.rs).
+        if call.path == "/api/needed" {
+            return;
+        }
         // So does the title bar repo chip (tests/repo_git_repo_chip.rs covers it). No repo here.
         if call.path == "/api/repo/context" {
             return reply(Ok(r#"{"ok":true,"data":null}"#.to_owned()));

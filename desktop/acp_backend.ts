@@ -1820,7 +1820,7 @@ class Backend {
     // hangs, `sessioning` stays pending and later callers await the same promise (getConfig still returns
     // via its own timeout).
     if (!this.sessioning) {
-      const opening: Promise<void> = (async () => {
+      this.sessioning = (async () => {
         // P-MODEL.1: capture the persisted last-used model BEFORE session/new - syncModelEnv() below stamps
         // omp's hardcoded default into the store the moment omp reports it, which would erase the real value.
         const remembered = lastModel();
@@ -1841,8 +1841,7 @@ class Backend {
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
         else this.modelSet = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
-      })().finally(() => { if (this.sessioning === opening) this.sessioning = null; });
-      this.sessioning = opening;
+      })().finally(() => { this.sessioning = null; });
     }
     await this.sessioning;
   }
@@ -2264,7 +2263,6 @@ class Backend {
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
     this.starting = null; this.sessionId = null; this.listener = null;
     this.asleep = null; this.restarts++; this.catalogStale = true;
-    if (this.idle) this.sessioning = null; // it waits for the stopped process and would fail whoever joins it
     this.reviveId = null; this.revivePending = false; // P-RECOVER.1: a deliberate restart supersedes an on-demand revival
     this.utilAcp = null; this.utilStarting = null; this.utilSink = null;
     this.memoryRecallDelivered = false; // persona/skill/profile are re-delivered every turn anyway (#54)

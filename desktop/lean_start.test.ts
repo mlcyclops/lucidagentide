@@ -26,7 +26,7 @@ for (const folder of [join(HOME, ".omp"), WS, DATA]) mkdirSync(folder, { recursi
 const SET: Record<string, string> = {
   HOME, USERPROFILE: HOME, LUCID_GUI_SETTINGS_FILE: join(HOME, ".omp", "lucid-gui.json"), LUCID_DATA_ROOT: DATA, LEAN_LOG: LOG,
 };
-const NAMES = [...Object.keys(SET), "LUCID_OMP_BIN", "FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS"];
+const NAMES = [...Object.keys(SET), "LUCID_OMP_BIN", "FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS", "FAKE_NEW_MS"];
 const BEFORE = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
 Object.assign(process.env, SET);
 writeFileSync(SET.LUCID_GUI_SETTINGS_FILE!, JSON.stringify({ workspace: WS }));
@@ -94,7 +94,7 @@ const asleep = (starts: number): Promise<void> => until(() => count("start") ===
 beforeEach(() => { rmSync(LOG, { force: true }); rmSync(join(DATA, "omp-catalog.json"), { force: true }); guest = null; });
 afterEach(async () => {
   for (const backend of made.splice(0)) backend.restart();
-  for (const name of ["FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS"]) delete process.env[name];
+  for (const name of ["FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS", "FAKE_NEW_MS"]) delete process.env[name];
   for (const e of events()) if (e.child && alive(e.child)) process.kill(e.child);
   await until(() => running().length === 0);
 });
@@ -136,6 +136,7 @@ describe("a process that is stopped when idle", () => {
     idle.used();
     await until(() => looks === 1);
     idle.used();
+    await Bun.sleep(60); // longer than the idle time: what the look found is still from before the use
     gate.resolve(null);
     await until(() => stopped > 0);
     expect(stopped).toBe(3);
@@ -412,6 +413,39 @@ describe("omp", () => {
     expect(await ask(backend, "two")).toContain("1 prompts");
   }, 30_000);
 
+  test("a new start waits until the old process has ended", async () => {
+    const backend = engine(80);
+    await backend.needed();
+    const { acp } = backend as unknown as { acp: { stop(): Promise<boolean> } };
+    const stop = acp.stop.bind(acp);
+    let ended = false;
+    acp.stop = async () => { const ok = await stop(); await Bun.sleep(400); ended = true; return ok; };
+    await asleep(1);
+    expect(ended).toBe(false);
+    await backend.needed();
+    expect(ended).toBe(true);
+  }, 30_000);
+
+  test("changed settings while it starts: the process with the old ones is not used, and nobody waits for it", async () => {
+    process.env.FAKE_START_MS = "300";
+    const backend = engine(5_000);
+    const early = backend.needed();
+    await until(() => count("start") === 1);
+    backend.restart();
+    expect(await ask(backend, "one")).toContain("1 prompts");
+    await early;
+    expect(count("start")).toBe(2);
+    expect(running()).toHaveLength(1);
+    process.env.FAKE_NEW_MS = "300";
+    await backend.newSession();
+    const opened = count("session/new");
+    const second = backend.newSession().catch(() => {});
+    await until(() => count("session/new") > opened);
+    backend.restart();
+    expect(await ask(backend, "two")).toContain("1 prompts");
+    await second;
+  }, 30_000);
+
   test("a goal loop wakes it and keeps it", async () => {
     const backend = engine(100);
     await ask(backend, "one");
@@ -459,7 +493,7 @@ describe(`races with real processes, ${ROUNDS} rounds each`, () => {
     }
     sound(texts);
     expect(count("session/new")).toBe(1);
-    expect(count("start")).toBeGreaterThan(1);
+    if (ROUNDS >= 50) expect(count("start")).toBeGreaterThan(ROUNDS / 10); // the pauses are random, so a few rounds may all miss the stop
   }, 30_000 + ROUNDS * 6_000);
 
   test("two sessions, switched while omp stops or starts", async () => {
