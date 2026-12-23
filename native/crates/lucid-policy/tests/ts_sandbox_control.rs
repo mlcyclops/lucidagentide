@@ -1,8 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! Port of `desktop/sandbox_control.test.ts`. The two `managed_config`-only tests (GPO parse, mergeManaged)
-//! are not ported here: `managed_config` is not part of this crate (see `notes_sandbox_control.md`).
+//! Port of `desktop/sandbox_control.test.ts`.
 
+use lucid_policy::managed_config::{
+    ManagedConfig, SandboxFolders, managed_sandbox_folders, managed_sandbox_folders_locked,
+    managed_sandbox_locks_on, merge_managed, parse_registry_policy,
+};
 use lucid_policy::sandbox_control::*;
 
 fn input() -> SandboxControlInput {
@@ -378,4 +381,54 @@ fn ts_sandbox_control_runtimefolderview_labels_the_policy_folders_as_your_organi
         s(&["rw C:\\ws", "rw D:\\scratch", "rx D:\\ref"])
     );
     assert!(v[1].why.contains("organization"));
+}
+
+fn mc(json: &str) -> ManagedConfig {
+    ManagedConfig::parse(json).expect("test policy is a JSON object")
+}
+
+#[test]
+fn ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_keeps_the_switch_on() {
+    let cfg = parse_registry_policy(
+        &[
+            r"HKEY_LOCAL_MACHINE\Software\Policies\LucidAgentIDE",
+            "    SandboxAllowUserOff    REG_DWORD    0x0",
+            r"    SandboxReadFolders    REG_MULTI_SZ    %USERPROFILE%\Documents\Specs\0D:\shared\refdata",
+            r"    SandboxReadWriteFolders    REG_SZ    D:\scratch",
+            "    SandboxLockFolders    REG_DWORD    0x1",
+        ]
+        .join("\r\n"),
+    );
+    assert_eq!(
+        cfg.as_ref().and_then(|c| c.get(&["security", "sandbox"])),
+        mc(r#"{"allowUserOff":false,"readFolders":["%USERPROFILE%\\Documents\\Specs","D:\\shared\\refdata"],"readWriteFolders":["D:\\scratch"],"lockUserFolders":true}"#)
+            .get(&[])
+    );
+    let cfg = cfg.as_ref();
+    assert!(managed_sandbox_locks_on(cfg));
+    assert!(managed_sandbox_folders_locked(cfg));
+    let isolation = mc(r#"{"security":{"exec":{"requireIsolation":true}}}"#);
+    assert!(managed_sandbox_locks_on(Some(&isolation)));
+    let user_may_off = mc(r#"{"security":{"sandbox":{"allowUserOff":true}}}"#);
+    assert!(!managed_sandbox_locks_on(Some(&user_may_off)));
+    assert!(!(managed_sandbox_locks_on(None) || managed_sandbox_folders_locked(None)));
+    assert_eq!(managed_sandbox_folders(None), SandboxFolders::default());
+    let mixed = mc(r#"{"security":{"sandbox":{"readFolders":["C:\\a",7," "]}}}"#);
+    assert_eq!(managed_sandbox_folders(Some(&mixed)).read, [r"C:\a"]);
+}
+
+#[test]
+fn ts_sandbox_control_a_policy_file_can_override_one_sandbox_knob_without_wiping_the_registry_s_others()
+ {
+    let merged = merge_managed(
+        Some(mc(
+            r#"{"security":{"sandbox":{"allowUserOff":false,"readFolders":["C:\\a"]}}}"#,
+        )),
+        Some(mc(r#"{"security":{"sandbox":{"lockUserFolders":true}}}"#)),
+    )
+    .expect("both sides present");
+    assert_eq!(
+        merged.get(&["security", "sandbox"]),
+        mc(r#"{"allowUserOff":false,"readFolders":["C:\\a"],"lockUserFolders":true}"#).get(&[])
+    );
 }

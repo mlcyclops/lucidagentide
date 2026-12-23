@@ -150,3 +150,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - tests/home_env.rs: unset HOME falls back to the passwd home like os.homedir().
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
 - diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).
+
+## managed_config
+
+58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. The TS Windows-only "user file saying false" test runs everywhere here because the two paths are parameters. Differential cases: `diff/cases_managed_config.ts`.

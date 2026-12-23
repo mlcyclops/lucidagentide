@@ -11,6 +11,7 @@ import gate_audit from "./cases_gate_audit.ts";
 import incident_report from "./cases_incident_report.ts";
 import judgment_policy from "./cases_judgment_policy.ts";
 import lockdown_route from "./cases_lockdown_route.ts";
+import managed_config from "./cases_managed_config.ts";
 import network_whitelist from "./cases_network_whitelist.ts";
 import sandbox_control from "./cases_sandbox_control.ts";
 
@@ -22,6 +23,7 @@ const all = {
   incident_report: incident_report(),
   judgment_policy: judgment_policy(),
   lockdown_route: lockdown_route(),
+  managed_config: managed_config(),
   network_whitelist: network_whitelist(),
   sandbox_control: sandbox_control(),
 };

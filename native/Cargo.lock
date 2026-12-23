@@ -2432,7 +2432,10 @@ name = "lucid-policy"
 version = "0.1.0"
 dependencies = [
  "idna",
+ "lucid-attach",
+ "lucid-base",
  "regex",
+ "serde_json",
 ]
 
 [[package]]

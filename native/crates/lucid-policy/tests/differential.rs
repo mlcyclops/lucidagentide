@@ -14,6 +14,8 @@ mod incident_report;
 mod judgment_policy;
 #[path = "diff/lockdown_route.rs"]
 mod lockdown_route;
+#[path = "diff/managed_config.rs"]
+mod managed_config;
 #[path = "diff/network_whitelist.rs"]
 mod network_whitelist;
 #[path = "diff/sandbox_control.rs"]
@@ -42,5 +44,6 @@ module_test!(gate_audit);
 module_test!(incident_report);
 module_test!(judgment_policy);
 module_test!(lockdown_route);
+module_test!(managed_config);
 module_test!(network_whitelist);
 module_test!(sandbox_control);

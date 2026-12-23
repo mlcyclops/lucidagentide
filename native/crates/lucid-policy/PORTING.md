@@ -1,6 +1,6 @@
 # lucid-policy porting notes
 
-Rust port of eight pure policy modules from `desktop/*.ts`. Library only, no async.
+Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 
 | Rust module | TS source | blob sha |
 | --- | --- | --- |
@@ -12,8 +12,9 @@ Rust port of eight pure policy modules from `desktop/*.ts`. Library only, no asy
 | network_whitelist | desktop/network_whitelist.ts | 6dce3e5cbb6c3b060ff1da88f6cc58c840cc5977 |
 | sandbox_control | desktop/sandbox_control.ts | 973fe5e52b723187e23f87935dd2e0710cb08ce9 |
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
+| managed_config | desktop/managed_config.ts | 3e98a3412a004fa0be8e363a017eafd86246c579 |
 
-Extra non-TS modules: `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
+Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
 ## Naming and types
 
@@ -22,7 +23,9 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 ## Dependencies
 
 - `regex`: the 12 redaction rules and a few JS regexes; keeps the rules as patterns instead of hand-written scanners.
-- No other crate. JSON, URL host parsing, punycode, IPv4/IPv6 and ISO dates are std-only code.
+- `lucid-attach` (`ATTACH_LIMITS`), `lucid-base` (`mcp_catalog`, `exe_path`, `atomic_file`): the TS imports of the same modules.
+- `serde_json` (already a workspace dependency): `lucid_base::mcp_catalog::normalize_org_catalog` takes its `Value`; managed_config converts the `mcpCatalog` subtree.
+- JSON, URL host parsing, IPv4/IPv6 and ISO dates are std-only code.
 
 ## Kept quirks (TS behavior reproduced)
 
@@ -46,9 +49,30 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 - incident_store paths use `std::path` lexical resolve; Windows-specific `path.resolve` rules are not reproduced.
 - `default_whitelist_path()` replaces the `~/.omp` constant; `load_whitelist`/`save_whitelist` take the path.
 
+## managed_config
+
+The policy stays the parsed JSON (`ManagedConfig`, an object or an array, as `fileConfig` adopts both) and each helper reads it with the TS rules: truthiness for `lock`, `disableDangerMode`, `requireIsolation`, `asksageOnly`; literal comparison for `requireFips`, `allowServe`, `enabled`. TS defaults that read the live policy are explicit `mc` parameters; `managed_config()` is the live value. `__resetManagedCache` has no port: tests use `load_managed_config`, `policy_damaged` and `require_fips_by` with explicit `PolicyPaths` and `RegistryPolicy`.
+
+Kept quirks:
+
+- `LUCID_MANAGED_CONFIG` (which a non-admin can set) is read before the machine file and replaces it; only `requireFips` is OR-ed over every source (ADR-0473).
+- A policy file with a UTF-8 byte order mark is malformed (`JSON.parse` rejects it), so the machine runs unmanaged; `managed_policy_damaged` names it.
+- A malformed, unreadable or non-admin-writable file runs unmanaged and is reported only by `managed_policy_damaged`.
+- An array policy counts as managed (a LAN relay bind is refused) and sets nothing.
+- `managedWorkspaceRoots([""])` is `Some([])`.
+- `deniedHosts`/`denylist` entries that are not strings never match.
+
+Deliberate differences (all refuse, none allow more):
+
+- Where the TS throws on a value of the wrong type (`models.denied`/`allowed`, `allowedEmailDomains`, a relay allowlist entry), the helper returns the refusal. `PolicyList::Malformed` marks such a list for egress and exec.
+- A policy file over 1 MiB, or nested deeper than 512, is unusable (TS reads it): the machine runs unmanaged and the file is reported as damaged.
+- The policy file is opened once (`O_NONBLOCK`, then `fstat` on the handle), so a FIFO cannot hang the start and the trust check and the read see the same file.
+- `reg.exe` output is capped at 1 MiB (node's default `maxBuffer`) and 4 s.
+
+Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.exe` read, `is_absolute` for drive paths, and the lack of a mode check.
+
 ## Not ported
 
-- `parseRegistryPolicy`, `managedSandbox*`, `mergeManaged` (managed_config, outside this module list).
 - `auth_vault` appliers tested next to account_policy (bun:sqlite).
 - `LUCID_DATA_ROOT`/`homedir()` argument defaults (see above).
 
