@@ -145,7 +145,9 @@ fn harness(shell: Shell, size: Vec2) -> Harness<'static, App> {
         shell,
         root: egui::Id::NULL,
     };
-    Harness::builder().with_size(size).build_ui_state(
+    // `size` is the window in screen pixels; at a UI scale the app lays out in fewer points.
+    let scale = env::var("LUCID_VISUAL_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0_f32);
+    Harness::builder().with_size(size / scale).with_pixels_per_point(scale).build_ui_state(
         |ui, app: &mut App| {
             // The harness draws inside an 8 px margin; the window has none.
             let window = ui.ctx().content_rect();
@@ -256,11 +258,14 @@ fn measure(ctx: &egui::Context, shapes: &[(Rect, &Shape)], r: Rect) -> Value {
         .filter(|q| q.blur_width == 0.0 && near(q, 2.0))
         .collect();
     let radius = own.iter().map(|q| q.corner_radius.nw).max().unwrap_or(0);
+    // The old side is measured in screen pixels.
+    let ppp = ctx.pixels_per_point();
+    let px = |v: f32| round(v * ppp);
     let border = own
         .iter()
         .rev()
         .find(|q| q.stroke.width > 0.0 && q.stroke.color.a() > 0)
-        .map(|q| json!({ "width": round(q.stroke.width), "color": rgba(over(q.stroke.color, background)) }));
+        .map(|q| json!({ "width": px(q.stroke.width), "color": rgba(over(q.stroke.color, background)) }));
     let shadow = rects().any(|q| q.blur_width > 0.0 && near(&q, 40.0));
     let text = text.map(|(_, t)| {
         let format = t
@@ -281,17 +286,17 @@ fn measure(ctx: &egui::Context, shapes: &[(Rect, &Shape)], r: Rect) -> Value {
         let at = text_rect(t).min - r.min;
         json!({
             "sample": t.galley.text().chars().take(40).collect::<String>(),
-            "size": round(format.font_id.size),
+            "size": px(format.font_id.size),
             "weight": weight,
             "family": family,
-            "lineHeight": t.galley.rows.first().map(|row| round(row.rect().height())),
+            "lineHeight": t.galley.rows.first().map(|row| px(row.rect().height())),
             "color": rgba(over(colour.gamma_multiply(t.opacity_factor), background)),
-            "inset": [round(at.x), round(at.y)],
+            "inset": [px(at.x), px(at.y)],
         })
     });
     json!({
-        "x": round(r.min.x), "y": round(r.min.y), "w": round(r.width()), "h": round(r.height()),
-        "background": rgba(background), "radius": radius, "border": border, "shadow": shadow,
+        "x": px(r.min.x), "y": px(r.min.y), "w": px(r.width()), "h": px(r.height()),
+        "background": rgba(background), "radius": px(f32::from(radius)), "border": border, "shadow": shadow,
         "text": text,
     })
 }

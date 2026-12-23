@@ -223,6 +223,10 @@ export async function captureOld(repo: string, screens: Screen[], shot: Shot, po
           try { await runSteps(stage, entry.steps, undefined, () => {}, { fixtureDir }); }
           catch (e) { stepError = String(e instanceof Error ? e.message : e).split("\n")[0]; }
           await stage.settle(1);
+          // The app takes its theme from the engine's settings, which the harness leaves unset: the harness's own
+          // `theme` option does not reach the page, so the palette is chosen here.
+          await page.evaluate((id: string) => { document.documentElement.dataset.theme = id; }, shot.theme);
+          await stage.settle(0.5);
           await stage.still(`${stem}.png`);
           const elements = (await page.evaluate(dumpPage, screen.elements.filter((e) => e.old))) as Record<string, Measured | null>;
           await usedFonts(cdp, screen.elements.filter((e) => e.old), elements);
