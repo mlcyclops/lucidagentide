@@ -438,15 +438,22 @@ export class HolderPool {
   }
 
   /** The pool for this engine, or null when no holder binary is available or the engine has no data root of its
-   *  own. Records name processes to reattach to, so they never live in ~/.omp, which agents can write. On a
-   *  packaged install the lane runtime copy is made in the background now, and copies no lane uses are removed. */
+   *  own. Records name processes to reattach to, so they never live in ~/.omp, which agents can write. */
   static forEngine(env: Record<string, string | undefined> = process.env): HolderPool | null {
     const bin = holderBinary(env);
     if (!bin || !env.LUCID_DATA_ROOT) return null;
     const pool = new HolderPool(join(env.LUCID_DATA_ROOT, "lane-holders"), bin, LaneRuntime.forEngine(env));
-    const rt = pool.runtime;
-    if (rt) void rt.prepare().then(() => pool.cleanupRuntimes());
+    pool.atEngineStart();
     return pool;
+  }
+
+  /** On a packaged install the lane runtime copy is made in the background now, and copies no lane uses are
+   *  removed. A lean runtime (the Rust app) copies nothing until a lane needs it. */
+  atEngineStart(): void {
+    const rt = this.runtime;
+    if (!rt) return;
+    if (rt.lean) this.cleanupRuntimes();
+    else void rt.prepare().then(() => this.cleanupRuntimes());
   }
 
   /** P-ENDPOINT.1 (ADR-0789): the file this pool's lanes read the engine's current port from on every call back. */
@@ -490,7 +497,7 @@ export class HolderPool {
     const channel = mintChannelKey();
     // P-HOLDER.2 (ADR-0574): the holder and everything its agent runs come from the runtime copy when there is one,
     // so an update can replace the install folder while this lane lives on. No copy: the install folder, as before.
-    const copy = this.runtime ? await this.runtime.prepare() : null;
+    const copy = this.runtime ? await this.runtime.prepare(!this.#installCommitted) : null;
     const holder = copy ? this.runtime!.holderIn(copy) : null;
     let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
     // P-SANDBOX.21 (ADR-0826): contained after the mapping, so the container's grants name the files the agent
@@ -541,10 +548,11 @@ export class HolderPool {
 
   /** P-HOLDER.2 (ADR-0574): the person chose to install an update. From now on no held lane starts from the install
    *  folder (one that would is refused). Returns how many such starts are still in progress: they are not yet in
-   *  the lane list, so the install must wait while any is. `false` lifts it (the update waited after all). */
+   *  the lane list, so the install must wait while any is. A copy of the runtime still being made reads the install
+   *  folder, so it counts too. `false` lifts it (the update waited after all). */
   commitInstall(on: boolean): number {
     this.#installCommitted = on;
-    return this.#installLaunches;
+    return this.#installLaunches + (this.runtime?.copying ? 1 : 0);
   }
 
   async #start(laneId: string, holderId: string, token: string, channel: string, bin: string, cwd: string, plan: { cmd: string; args: string[]; env: Record<string, string | undefined> }, runtime: string | null): Promise<LaunchedHolder> {

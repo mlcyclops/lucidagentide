@@ -7,15 +7,17 @@
 //   - a held lane's command, arguments and path variables point at the copy, but only to what the copy has;
 //   - P-HOLDER.3 (ADR-0606): a held lane's omp Python kernel resolves to the copy's interpreter, never the install's;
 //   - a new build gets its own copy, and cleanup never deletes the current copy or one a held lane's record names.
+// The Rust app's switch (LUCID_LANE_RUNTIME=lean): nothing is copied until the first lane; the install's holder
+// (native/lucid-holder stage.rs) makes a copy of what a lane runs, once; without the switch nothing changes.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { resolveExplicitPythonRuntime } from "@oh-my-pi/pi-coding-agent/eval/py/runtime";
 import { cfgPythonInterpreter } from "@oh-my-pi/pi-coding-agent/eval/settings";
-import { HolderPool } from "./lane_holder.ts";
+import { holderBinary, HolderPool } from "./lane_holder.ts";
 import { installResources, LaneRuntime, PYTHON_OVERLAY, pythonOverlayYaml } from "./lane_runtime.ts";
 
 const made: string[] = [];
@@ -269,4 +271,154 @@ describe("one copy per build, and cleanup", () => {
     expect(pool.cleanupRuntimes()).toEqual(["old-1234567890"]);
     expect(readdirSync(join(data, "lane-runtime")).sort()).toEqual([first.key, second.key].sort());
   });
+});
+
+const HOLDER = holderBinary();
+const EXE = process.platform === "win32" ? ".exe" : "";
+const PYTHON = join("runtimes", `python-${process.platform}-${process.arch}`, ...(process.platform === "win32" ? ["python.exe"] : ["bin", "python3"]));
+
+/** A packaged install of this platform, with the real holder in it when one is built. */
+function leanInstall(): { resources: string; data: string } {
+  const base = mkdtempSync(join(tmpdir(), "lucid-lane-lean-"));
+  made.push(base);
+  const resources = join(base, "resources");
+  const file = (rel: string, body = rel) => { const p = join(resources, rel); mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, body); };
+  file(join("repo", "package.json"), JSON.stringify({ version: "0.0.0" }));
+  file(join("repo", "desktop", "package.json"), JSON.stringify({ version: "2.8.2" }));
+  file(join("repo", "desktop", "renderer", "app.bundle.js"));
+  file(join("repo", "desktop", "renderer", "mcp_catalog.ts"));
+  file(join("repo", "desktop", "node_modules", "monaco-editor", "min", "loader.js"));
+  file(join("repo", "bin", `lucid-engine${EXE}`));
+  file(join("repo", "bin", `lucid-holder${EXE}`));
+  if (HOLDER) copyFileSync(HOLDER, join(resources, "repo", "bin", `lucid-holder${EXE}`));
+  file(join("repo", "harness", "omp", "security_extension.ts"));
+  file(join("runtimes", `bun${EXE}`));
+  file(PYTHON);
+  return { resources, data: join(base, "data") };
+}
+const lean = (resources: string, data: string, log: string[] = []) =>
+  new LaneRuntime({ resources, root: join(data, "lane-runtime"), lean: true, log: (l) => log.push(l) });
+const full = (resources: string, data: string) => new LaneRuntime({ resources, root: join(data, "lane-runtime"), log: () => {} });
+const poolOf = (data: string, rt: LaneRuntime) => new HolderPool(join(data, "lane-holders"), HOLDER ?? "no-holder", rt);
+async function gone(path: string): Promise<void> {
+  for (let i = 0; i < 400 && existsSync(path); i++) await Bun.sleep(25);
+  expect(existsSync(path)).toBe(false);
+}
+
+describe("the Rust app's switch: LUCID_LANE_RUNTIME=lean", () => {
+  test("only the switch turns it on, and it has copies of its own", () => {
+    const { resources, data } = leanInstall();
+    const env = (LUCID_LANE_RUNTIME?: string) => ({ LUCID_DATA_ROOT: data, LUCID_LANE_RUNTIME });
+    expect(LaneRuntime.forEngine(env(), resources)!.lean).toBe(false);
+    expect(LaneRuntime.forEngine(env("lean"), resources)!.lean).toBe(true);
+    expect(LaneRuntime.forEngine(env("install"), resources)).toBeNull();
+    expect(lean(resources, data).key).not.toBe(full(resources, data).key);
+  });
+
+  test("without the switch the engine copies everything a lane ran from, at its start, as before", async () => {
+    const { resources, data } = leanInstall();
+    const rt = full(resources, data);
+    poolOf(data, rt).atEngineStart();
+    for (let i = 0; i < 400 && !existsSync(join(rt.dir, ".complete")); i++) await Bun.sleep(25);
+    expect(existsSync(join(rt.dir, ".complete"))).toBe(true);
+    expect(existsSync(join(rt.dir, "repo", "desktop", "renderer", "app.bundle.js"))).toBe(true);
+    expect(existsSync(join(rt.dir, "repo", "desktop", "node_modules", "monaco-editor", "min", "loader.js"))).toBe(true);
+  });
+
+  test("with the switch nothing is copied at the engine's start, and unused copies still go", async () => {
+    const { resources, data } = leanInstall();
+    const old = join(data, "lane-runtime", "2.8.1-0000000000");
+    mkdirSync(join(old, "repo"), { recursive: true });
+    writeFileSync(join(old, ".complete"), "{}");
+    const rt = lean(resources, data);
+    poolOf(data, rt).atEngineStart();
+    expect(existsSync(join(old, ".complete"))).toBe(false); // no half-removed copy ever looks whole
+    await gone(old);
+    await Bun.sleep(200);
+    expect(readdirSync(join(data, "lane-runtime"))).toEqual([]);
+  });
+
+  test("cleanup leaves the lock and a copy another process is still making", async () => {
+    const { resources, data } = leanInstall();
+    const log: string[] = [];
+    const rt = lean(resources, data, log);
+    const root = join(data, "lane-runtime");
+    const busy = `${rt.key}.partial-${process.ppid}`;
+    const dead = `${rt.key}.partial-999999999`;
+    for (const d of [busy, dead]) mkdirSync(join(root, d), { recursive: true });
+    writeFileSync(join(root, ".stage.lock"), "");
+    expect(rt.cleanup(new Set())).toEqual([dead]);
+    await gone(join(root, dead));
+    expect(readdirSync(root).sort()).toEqual([".stage.lock", busy].sort());
+    expect(log).toEqual([]); // the lock is left alone, not tried and failed at every start
+  });
+
+  test.skipIf(!HOLDER)("the first lane's copy is made once for all who ask, with only what a lane runs", async () => {
+    const { resources, data } = leanInstall();
+    const log: string[] = [];
+    const [a, b] = [lean(resources, data, log), lean(resources, data, log)];
+    const got = await Promise.all([a.prepare(), a.prepare(), b.prepare()]);
+    expect(got).toEqual([a.dir, a.dir, a.dir]);
+    expect(log.filter((l) => l.includes(`"made":true`))).toHaveLength(1);
+    expect(existsSync(join(a.dir, ".complete"))).toBe(true);
+    expect(existsSync(join(a.dir, "repo", "desktop", "renderer", "mcp_catalog.ts"))).toBe(true);
+    for (const rel of [["desktop", "renderer", "app.bundle.js"], ["desktop", "node_modules"], ["bin", `lucid-engine${EXE}`]]) {
+      expect(existsSync(join(a.dir, "repo", ...rel))).toBe(false);
+    }
+    expect(readFileSync(join(a.dir, PYTHON_OVERLAY), "utf8")).toBe(pythonOverlayYaml(join(a.dir, PYTHON)));
+  });
+
+  test.skipIf(!HOLDER)("a copy that could not be made is not used, and the next lane tries again", async () => {
+    const { resources, data } = leanInstall();
+    const holder = join(resources, "repo", "bin", `lucid-holder${EXE}`);
+    rmSync(holder);
+    const log: string[] = [];
+    const rt = lean(resources, data, log);
+    expect(await rt.prepare()).toBeNull();
+    expect(existsSync(rt.dir)).toBe(false);
+    expect(log.join()).toContain("lane runtime copy failed");
+    expect(rt.copying).toBe(false);
+    copyFileSync(HOLDER!, holder);
+    // The key follows the holder's time, so this is the same object asked again: its own folder.
+    expect(await rt.prepare()).toBe(rt.dir);
+  });
+
+  test.skipIf(!HOLDER)("while an update is installing no copy is started, and one under way makes the install wait", async () => {
+    const { resources, data } = leanInstall();
+    const rt = lean(resources, data);
+    const pool = poolOf(data, rt);
+    expect(await rt.prepare(false)).toBeNull();
+    expect(existsSync(rt.dir)).toBe(false);
+    const making = rt.prepare();
+    expect(pool.commitInstall(true)).toBe(1);
+    expect(await rt.prepare(false)).toBe(rt.dir); // the one under way is waited for
+    await making;
+    expect(pool.commitInstall(true)).toBe(0);
+    expect(await lean(resources, data).prepare(false)).toBe(rt.dir);
+  });
+
+  test.skipIf(!HOLDER)("a lane started from the copy lives through an update that removes the install", async () => {
+    const { resources, data } = leanInstall();
+    copyFileSync(process.execPath, join(resources, "runtimes", `bun${EXE}`));
+    chmodSync(join(resources, "runtimes", `bun${EXE}`), 0o755);
+    writeFileSync(join(resources, "repo", "late.ts"), `export const late = "loaded after the update";`);
+    writeFileSync(join(resources, "repo", "agent.ts"), `for await (const line of console) console.log(line === "late" ? (await import("./late.ts")).late : "got " + line);`);
+    const rt = lean(resources, data);
+    const pool = poolOf(data, rt);
+    const h = await pool.launch("lane-1ea00001", join(resources, "runtimes", `bun${EXE}`), [join(resources, "repo", "agent.ts")], lanes(data), { ...process.env });
+    try {
+      expect(h.runtime).toBe(rt.key);
+      let out = "";
+      h.link.onStdout = (chunk) => { out += chunk.toString(); };
+      h.link.resume();
+      const said = async (text: string) => { for (let i = 0; i < 600 && !out.includes(text); i++) await Bun.sleep(25); expect(out).toContain(text); };
+      h.link.write("one\n");
+      await said("got one");
+      rmSync(resources, { recursive: true, force: true });
+      h.link.write("late\n");
+      await said("loaded after the update");
+    } finally {
+      await h.link.kill();
+    }
+  }, 60_000);
 });

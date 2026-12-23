@@ -28,6 +28,10 @@
 // held lane's kernel still pinned the install folder (issue #633). Each copy therefore carries `lane-python.yml`, an
 // omp settings overlay naming the copy's interpreter (`python.interpreter`), and a held lane's PI_CONFIG_FILES lists
 // it. The bundled Python needs no packages for omp's runner, so no venv is built.
+//
+// LUCID_LANE_RUNTIME=lean (only the Rust app sets it): nothing is copied until the first held lane needs it, and the
+// install's own holder makes the copy (native/lucid-holder stage.rs): only what a lane runs, each file a clone or a
+// hard link where the file system can, once however many ask, and whole or not at all.
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -37,6 +41,8 @@ import { resolvedRepo } from "./repo_root.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833): System32 tools by absolute path
 
 const COMPLETE = ".complete";
+/** The lock the holder's `stage` takes in the copies' folder (stage.rs LOCK). */
+const STAGE_LOCK = ".stage.lock";
 /** P-HOLDER.3 (ADR-0606): the omp settings overlay in a copy that names the copy's Python as omp's interpreter. */
 export const PYTHON_OVERLAY = "lane-python.yml";
 
@@ -59,6 +65,8 @@ export interface LaneRuntimeOptions {
   platform?: NodeJS.Platform;
   arch?: string;
   log?: (line: string) => void;
+  /** The Rust app's copy (see the file comment). */
+  lean?: boolean;
 }
 
 /** The install's `resources` folder when this engine runs from a packaged install (`<resources>/repo` is its repo
@@ -76,7 +84,9 @@ export class LaneRuntime {
   readonly #platform: NodeJS.Platform;
   readonly #arch: string;
   readonly #log: (line: string) => void;
+  readonly lean: boolean;
   #ready: Promise<string | null> | null = null;
+  #copying = false;
 
   constructor(o: LaneRuntimeOptions) {
     this.resources = o.resources;
@@ -84,16 +94,19 @@ export class LaneRuntime {
     this.#platform = o.platform ?? process.platform;
     this.#arch = o.arch ?? process.arch;
     this.#log = o.log ?? ((l) => console.log(l));
+    this.lean = o.lean ?? false;
     this.key = this.#computeKey();
   }
 
   /** The runtime for this engine, or null when it does not run from a packaged install, has no data root, or
    *  LUCID_LANE_RUNTIME=install keeps held lanes on the install folder. */
-  static forEngine(env: Record<string, string | undefined> = process.env): LaneRuntime | null {
+  static forEngine(env: Record<string, string | undefined> = process.env, resources: string | null = installResources()): LaneRuntime | null {
     if (env.LUCID_LANE_RUNTIME === "install" || !env.LUCID_DATA_ROOT) return null;
-    const resources = installResources();
-    return resources ? new LaneRuntime({ resources, root: join(env.LUCID_DATA_ROOT, "lane-runtime") }) : null;
+    return resources ? new LaneRuntime({ resources, root: join(env.LUCID_DATA_ROOT, "lane-runtime"), lean: env.LUCID_LANE_RUNTIME === "lean" }) : null;
   }
+
+  /** True while the holder is making this engine's copy from the install folder's files. */
+  get copying(): boolean { return this.#copying; }
 
   get dir(): string { return join(this.root, this.key); }
 
@@ -137,6 +150,7 @@ export class LaneRuntime {
     }
     // `layout:2` (P-SANDBOX.21): copies made before the container grant and the sandbox runtimes are made again.
     const h = createHash("sha256").update(this.resources.toLowerCase()).update("layout:2\n");
+    if (this.lean) h.update("lean\n"); // a lean copy and a full one never share a folder
     for (const rel of [join("repo", "package.json"), join("repo", "bin", `lucid-holder${this.#exe}`), join("repo", "node_modules", ".bin", `omp${this.#exe}`), join("runtimes", `bun${this.#exe}`), join("repo", "harness", "omp", "security_extension.ts")]) {
       try { const s = statSync(join(this.resources, rel)); h.update(`${rel}:${s.size}:${Math.round(s.mtimeMs)}\n`); } catch { h.update(`${rel}:-\n`); }
     }
@@ -144,14 +158,37 @@ export class LaneRuntime {
   }
 
   /** The copy's folder once it is complete (made now when missing; one copy at a time), or null when it could not
-   *  be made (the lane then runs from the install folder, as before, and says so in the log). */
-  prepare(): Promise<string | null> {
-    if (!this.#ready) this.#ready = this.#make().catch((e) => {
+   *  be made (the lane then runs from the install folder, as before, and says so in the log). `mayStart` false (an
+   *  update is installing): a lean copy that is neither there nor under way is not started. */
+  prepare(mayStart = true): Promise<string | null> {
+    if (!this.#ready && this.lean && !mayStart && !existsSync(join(this.dir, COMPLETE))) return Promise.resolve(null);
+    if (!this.#ready) this.#ready = (this.lean ? this.#stage() : this.#make()).catch((e) => {
       this.#log(`[fleet] lane runtime copy failed, held lanes run from the install folder: ${e instanceof Error ? e.message : String(e)}`);
       this.#ready = null; // tried again by the next lane
       return null;
     });
     return this.#ready;
+  }
+
+  /** The lean copy, made by the install's holder: it takes what the plan names and leaves out what no lane runs. */
+  async #stage(): Promise<string> {
+    const dest = this.dir;
+    if (existsSync(join(dest, COMPLETE))) return dest;
+    this.#copying = true; // set before the first wait, so a commit made now counts this copy
+    try {
+      await mkdir(this.root, { recursive: true });
+      await this.#grantContainers(this.root); // inherited by every copy made in it
+      const { dirs, files } = this.#plan();
+      const python = this.#pythonRels().find((rel) => existsSync(join(this.resources, rel)));
+      const args = ["stage", "--from", this.resources, "--to", dest, ...dirs.flatMap((d) => ["--dir", d]), ...files.flatMap((f) => ["--file", f]), ...(python ? ["--python", python] : [])];
+      const p = Bun.spawn([join(this.resources, "repo", "bin", `lucid-holder${this.#exe}`), ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      if (code !== 0) throw new Error(err.trim().slice(-500) || `lucid-holder stage exit ${code}`);
+      this.#log(`[fleet] lane runtime ${this.key}: ${out.trim()}`);
+      return dest;
+    } finally {
+      this.#copying = false;
+    }
   }
 
   async #make(): Promise<string> {
@@ -274,19 +311,35 @@ export class LaneRuntime {
 
   /** Delete every copy that is not the current one and that no held lane uses (`inUse`: the keys held lanes'
    *  records name), and partial copies an earlier engine left. Returns the keys removed. A copy whose files are
-   *  still open (a lane this engine did not know of) fails to delete and is tried again at the next start. */
+   *  still open (a lane this engine did not know of) fails to delete and is tried again at the next start. A lean
+   *  runtime also leaves the holder's lock and the copy another process is still making, takes a copy's marker
+   *  away before anything else, and deletes without holding up the engine. */
   cleanup(inUse: ReadonlySet<string>): string[] {
     const removed: string[] = [];
     let names: string[] = [];
     try { names = readdirSync(this.root); } catch { return removed; }
+    const kept = (e: unknown, n: string) => this.#log(`[fleet] lane runtime ${n} not removed yet: ${e instanceof Error ? e.message : String(e)}`);
     for (const n of names) {
+      if (this.lean && n === STAGE_LOCK) continue;
       const partialOf = /^(.+)\.partial-(\d+)$/.exec(n);
-      if (partialOf && Number(partialOf[2]) === process.pid) continue;
+      if (partialOf && (Number(partialOf[2]) === process.pid || (this.lean && running(Number(partialOf[2]))))) continue;
       if (!partialOf && (n === this.key || inUse.has(n))) continue;
-      try { rmSync(join(this.root, n), { recursive: true, force: true }); removed.push(n); } catch (e) {
-        this.#log(`[fleet] lane runtime ${n} not removed yet: ${e instanceof Error ? e.message : String(e)}`);
+      const path = join(this.root, n);
+      try {
+        if (this.lean) {
+          rmSync(join(path, COMPLETE), { force: true }); // an interrupted removal leaves no copy that looks whole
+          void rm(path, { recursive: true, force: true }).catch((e) => kept(e, n));
+        } else rmSync(path, { recursive: true, force: true });
+        removed.push(n);
+      } catch (e) {
+        kept(e, n);
       }
     }
     return removed;
   }
+}
+
+/** True when a process has `pid` (one of another account counts). */
+function running(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
 }
