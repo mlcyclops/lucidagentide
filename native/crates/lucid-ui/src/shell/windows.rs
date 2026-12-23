@@ -187,12 +187,12 @@ impl Shell {
                     // Settings draws its own head, with room at the right for the button.
                     let own_head = top == AreaId::Settings;
                     let closed = if own_head {
-                        close(ui, p, rect.right_top() + vec2(-31.0, 28.0), top)
+                        close(ui, p, rect.right_top() + vec2(-32.0, 29.0), top)
                     } else {
                         head(ui, p, top)
                     };
                     let pad = if own_head {
-                        vec2(16.0, 12.0)
+                        egui::Vec2::ZERO
                     } else {
                         vec2(18.0, 12.0)
                     };

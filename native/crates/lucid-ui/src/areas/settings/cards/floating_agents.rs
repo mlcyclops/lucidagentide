@@ -7,7 +7,8 @@
 
 use egui::Ui;
 
-use super::notifications::{note, switch};
+use super::super::form::note;
+use super::notifications::switch;
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
 

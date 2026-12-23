@@ -15,9 +15,12 @@ use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, RichText, Role, ScrollArea,
     Sense, Stroke, TextFormat, Ui, WidgetInfo, vec2,
 };
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
-};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, link, note_rich, note_with, rich, skeleton};
+use lucid_ui_kit::parts::thread::{chevron, turned};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, surface};
+use lucid_ui_kit::type_scale::{NOTE, ROW_LARGE};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
 
 use super::auth::{AuthStatus, ProviderAuth, ProviderField};
 use super::hub::{
@@ -36,6 +39,9 @@ use super::hub_signin::{
 use serde_json::{Value, json};
 
 use super::auth::truthy;
+use crate::areas::settings::form::{
+    self, bare_row, field_width, icon_btn, prov, prov_head, trail_width,
+};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The onboarding note at the top of the hub (SETTINGS-549).
@@ -1186,31 +1192,21 @@ impl HubUi {
 
     /// The loading, not-running and failed states; true once the status is here.
     fn load_gate(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
         let why = match &self.auth {
             Load::Ready(_) => return true,
             Load::Idle | Load::Loading => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    one_line_label(ui, "Loading providers");
-                });
+                skeleton(ui, "Loading providers");
                 return false;
             }
             Load::NotRunning => None,
             Load::Failed(why) => Some(why.clone()),
         };
-        match why {
-            None => {
-                one_line_label(ui, "The engine is not running, so providers cannot load.");
-            }
-            Some(why) => {
-                ui.label(
-                    RichText::new(format!("Couldn't load providers: {why}")).color(col("red")),
-                );
-            }
-        }
-        if button(ui, "Retry").clicked() {
+        let text = why.map_or_else(
+            || "The engine is not running, so providers cannot load.".to_owned(),
+            |why| format!("Couldn't load providers: {why}"),
+        );
+        note_rich(ui, NoteTone::Warn, "info", &[Span::T(&text)]);
+        if icon_btn(ui, "refresh", "Retry", ButtonKind::Default).clicked() {
             self.auth = Load::Loading;
             self.load(ctx);
         }
@@ -1246,7 +1242,6 @@ impl HubUi {
         if let Some(sec) = sections.iter().find(|s| s.key == key) {
             for hp in &sec.providers {
                 self.row(ui, ctx, hp, &mut act);
-                ui.add_space(GAP);
             }
         }
         if let Some(a) = act {
@@ -1259,35 +1254,47 @@ impl HubUi {
         let Some(pa) = self.provider(&hp.id) else {
             return;
         };
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
         let open = if self.rows.contains(&hp.id) {
             Open::Yes
         } else {
             Open::No
         };
         let pill = self.accounts.get(&hp.id).and_then(|a| account_pill(a));
-        Frame::new()
-            .fill(col("bg-2"))
-            .stroke(Stroke::new(1.0, col("line")))
-            .corner_radius(CornerRadius::same(11))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if row_head(ui, ctx, &pa, open, pill.as_deref()).clicked() {
-                    if open == Open::Yes {
-                        self.rows.remove(&hp.id);
-                    } else {
-                        self.rows.insert(hp.id.clone());
-                    }
-                }
+        let part = &look(ui.ctx()).accordion;
+        let head = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H));
+        let face = if ui.rect_contains_pointer(head) {
+            &part.hover
+        } else {
+            &part.rest
+        };
+        surface(ui, part, face, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if row_head(ui, &pa, open, pill.as_deref()).clicked() {
                 if open == Open::Yes {
-                    // A text field reaches 3px above its row; keep it clear of the head.
-                    ui.add_space(4.0);
-                    ui.push_id(&hp.id, |ui| {
-                        self.card_body(ui, ctx, &pa, Badges::InHead, act);
-                    });
+                    self.rows.remove(&hp.id);
+                } else {
+                    self.rows.insert(hp.id.clone());
                 }
-            });
+            }
+            if open == Open::Yes {
+                // `.prov-acc-b { padding: 2px 11px 11px }`.
+                let pad = Margin {
+                    left: 11,
+                    right: 11,
+                    top: 2,
+                    bottom: 11,
+                };
+                Frame::new().inner_margin(pad).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.push_id(&hp.id, |ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        self.accounts_ui(ui, ctx, &pa, act);
+                        prov(ui, |ui| self.card_body(ui, ctx, &pa, act));
+                    });
+                });
+            }
+        });
     }
 
     fn provider(&self, id: &str) -> Option<ProviderAuth> {
@@ -1593,182 +1600,230 @@ impl HubUi {
                 if tile(ui, ctx, hp, w, Open::Yes, n_accts).clicked() {
                     *act = Some(Action::Toggle(hp.id.clone()));
                 }
-                self.card_body(ui, ctx, &pa, Badges::InBody, act);
+                Frame::new()
+                    .inner_margin(Margin::symmetric(11, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+                        self.accounts_ui(ui, ctx, &pa, act);
+                        self.card_body(ui, ctx, &pa, act);
+                    });
             });
     }
 
-    /// The open card of one provider (`accountsBlock` and `provCard`).
-    #[expect(clippy::too_many_lines, reason = "the card body, as provCard")]
+    /// The named accounts of one provider (`accountsBlock`).
+    fn accounts_ui(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        pa: &ProviderAuth,
+        act: &mut Option<Action>,
+    ) {
+        let accts = self.accounts.get(&pa.id).cloned().unwrap_or_default();
+        let edit = self.acct_edit.entry(pa.id.clone()).or_default();
+        if let Some(a) = accounts_block(ui, ctx, pa, &accts, edit) {
+            *act = Some(Action::Acct(pa.id.clone(), a));
+        }
+    }
+
+    /// The open card of one provider (`provCard`).
     fn card_body(
         &mut self,
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,
         pa: &ProviderAuth,
-        badges: Badges,
         act: &mut Option<Action>,
     ) {
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-        let accts = self.accounts.get(&pa.id).cloned().unwrap_or_default();
-        let n_oauth = accts.iter().filter(|a| a.oauth).count();
-        Frame::new()
-                    .inner_margin(Margin::symmetric(11, 8))
-                    .show(ui, |ui| {
-                        if let Some(h) = prov_hint(&pa.id) {
-                            ui.add(egui::Label::new(RichText::new(h).size(12.0).color(col("txt-2"))).wrap());
-                        }
-                        if badges == Badges::InBody {
-                            ui.horizontal(|ui| {
-                                for (text, ok) in status_badges(pa) {
-                                    let c = col(if ok { "green-txt" } else { "txt-3" });
-                                    ui.label(RichText::new(text.to_uppercase()).size(9.5).color(c));
-                                }
-                            });
-                        }
-                        if let Some(a) = accounts_block(
-                            ui,
-                            ctx,
-                            pa,
-                            &accts,
-                            self.acct_edit.entry(pa.id.clone()).or_default(),
-                        ) {
-                            *act = Some(Action::Acct(pa.id.clone(), a));
-                        }
-                        if pa.id == "asksage" {
-                            if self.asksage == Some(true) {
-                                ui.label(RichText::new(ASKSAGE_ACTIVE).size(12.0).color(col("green-txt")));
-                                usage_ui(ui, ctx, self.tokens.as_ref());
-                            } else {
-                                ui.label(RichText::new(ASKSAGE_ADD_KEY).size(12.0).color(col("txt-2")));
-                            }
-                        }
-                        if pa.can_oauth {
-                            ui.horizontal(|ui| {
-                                if pa.oauth_active {
-                                    let who = pa.oauth_identity.as_deref().unwrap_or("connected");
-                                    ui.label(RichText::new(who).color(col("green-txt")));
-                                    if !pa.risk_gated
-                                        && tooltip(button(ui, "Add another account"), &format!("Add another account|Signs in a second {} account beside this one; nothing is signed out. If the browser page signs you in as this same account, switch accounts on that page first. The new account becomes the one in use; switch back any time in the account list.", pa.name)).clicked()
-                                    {
-                                        *act = Some(Action::Connect(pa.oauth_id.clone()));
-                                    }
-                                    let label = if n_oauth > 1 { "Disconnect all" } else { "Disconnect" };
-                                    let tip = if n_oauth > 1 {
-                                        format!("Disconnect all|Signs out all {n_oauth} {} accounts. To remove only one, use its trash button in the account list.", pa.name)
-                                    } else {
-                                        String::new()
-                                    };
-                                    if tooltip(button(ui, label), &tip).clicked() {
-                                        *act = Some(Action::Logout(pa.oauth_id.clone()));
-                                    }
-                                } else {
-                                    if button(ui, &connect_label(pa)).clicked() {
-                                        *act = Some(Action::Connect(pa.oauth_id.clone()));
-                                    }
-                                    if let Some(d) = &pa.device_oauth_id {
-                                        let tip = "Connect with a device code|Use this when the normal sign-in opens the browser but never comes back (a blocked localhost callback or a proxy 403). LUCID shows a short code; you type it on the provider's device page.";
-                                        if tooltip(button(ui, "Connect with a device code"), tip).clicked() {
-                                            *act = Some(Action::Connect(d.clone()));
-                                        }
-                                    }
-                                }
-                            });
-                            if let Some(note) = failure_note(pa, now_ms()) {
-                                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(col("red"))).wrap());
-                            }
-                            let mine = self.flow_oauth == pa.oauth_id
-                                || pa.device_oauth_id.as_ref() == Some(&self.flow_oauth);
-                            if let Some(flow) = self.flow.as_mut().filter(|_| mine) {
-                                let id = match flow {
-                                    Flow::ShowCode { .. } => pa.device_oauth_id.clone().unwrap_or_default(),
-                                    _ => pa.oauth_id.clone(),
-                                };
-                                if let Some(f) = flow_ui(ui, ctx, pa, flow, &mut self.flow_text) {
-                                    *act = Some(Action::Flow(id, f));
-                                }
-                            }
-                        }
-                        if !pa.env.is_empty() {
-                            if pa.can_oauth {
-                                ui.add_space(8.0);
-                            }
-                            let hint = if pa.key_set {
-                                format!(
-                                    "saved \u{2022}\u{2022}{} - type to replace",
-                                    pa.key_last4.as_deref().unwrap_or("")
-                                )
-                            } else {
-                                format!("Paste {}\u{2026}", pa.env)
-                            };
-                            let draft = self.field_text.entry(pa.env.clone()).or_default();
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().text_edit_width =
-                                    (ui.available_width() - 130.0).max(120.0);
-                                let r = secret_field(ui, draft, &pa.env);
-                                if draft.is_empty() {
-                                    ui.painter().text(
-                                        r.rect.left_center() + vec2(6.0, 0.0),
-                                        egui::Align2::LEFT_CENTER,
-                                        &hint,
-                                        FontId::proportional(12.5),
-                                        col("txt-4"),
-                                    );
-                                }
-                                if button(ui, "Save").clicked() {
-                                    *act = Some(Action::Save(pa.env.clone()));
-                                }
-                                if pa.key_set && button(ui, "Clear").clicked() {
-                                    *act = Some(Action::Clear(pa.env.clone()));
-                                }
-                            });
-                        }
-                        for f in &pa.fields {
-                            let text = self
-                                .field_text
-                                .entry(f.env.clone())
-                                .or_insert_with(|| field_seed(f));
-                            ui.horizontal(|ui| {
-                                ui.scope(|ui| {
-                                    ui.set_width(140.0);
-                                    one_line_label(ui, &f.label);
-                                });
-                                ui.spacing_mut().text_edit_width = (ui.available_width() - 130.0).max(100.0);
-                                let r = if !f.options.is_empty() {
-                                    let shown = f.options.iter().find(|o| o.0 == *text).map_or(text.as_str(), |o| o.1.as_str()).to_owned();
-                                    let r = egui::ComboBox::from_id_salt(&f.env)
-                                        .selected_text(shown)
-                                        .show_ui(ui, |ui| {
-                                            for (v, l) in &f.options {
-                                                ui.selectable_value(text, v.clone(), l.as_str());
-                                            }
-                                        })
-                                        .response;
-                                    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(f.env.as_str()));
-                                    r
-                                } else if f.secret {
-                                    secret_field(ui, text, &f.env)
-                                } else {
-                                    text_field(ui, text, &f.env)
-                                };
-                                if text.is_empty() {
-                                    ui.painter().text(
-                                        r.rect.left_center() + vec2(6.0, 0.0),
-                                        egui::Align2::LEFT_CENTER,
-                                        field_hint(f),
-                                        FontId::proportional(12.5),
-                                        col("txt-4"),
-                                    );
-                                }
-                                if button(ui, "Save").clicked() {
-                                    *act = Some(Action::Save(f.env.clone()));
-                                }
-                                if f.set && button(ui, "Clear").clicked() {
-                                    *act = Some(Action::Clear(f.env.clone()));
-                                }
-                            });
-                        }
-                    });
+        prov_head(ui, None, &pa.name, &[], |ui| {
+            // Right to left.
+            for (text, tone) in tones(pa).into_iter().rev() {
+                badge(ui, &text, tone);
+            }
+        });
+        if pa.id == "asksage" {
+            if self.asksage == Some(true) {
+                note_rich(ui, NoteTone::Ok, "check", &[Span::T(ASKSAGE_ACTIVE)]);
+                usage_ui(ui, ctx, self.tokens.as_ref());
+            } else {
+                note_rich(ui, NoteTone::Plain, "info", &[Span::T(ASKSAGE_ADD_KEY)]);
+            }
+        }
+        if pa.can_oauth {
+            self.oauth_ui(ui, ctx, pa, act);
+        }
+        self.fields_ui(ui, pa, act);
+        if let Some(h) = prov_hint(&pa.id) {
+            form::prov_hint(ui, &[Span::T(h)], &[]);
+        }
     }
+
+    /// The sign-in row, why the last sign-in failed and the open sign-in box.
+    fn oauth_ui(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        pa: &ProviderAuth,
+        act: &mut Option<Action>,
+    ) {
+        let n_oauth = self
+            .accounts
+            .get(&pa.id)
+            .map_or(0, |v| v.iter().filter(|a| a.oauth).count());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            if pa.oauth_active {
+                let who = pa.oauth_identity.as_deref().unwrap_or("connected");
+                let ink = look(ui.ctx()).txt_2;
+                NOTE.line_label(ui, who, ink);
+                if !pa.risk_gated {
+                    let tip = format!("Add another account|Signs in a second {} account beside this one; nothing is signed out. If the browser page signs you in as this same account, switch accounts on that page first. The new account becomes the one in use; switch back any time in the account list.", pa.name);
+                    let b = icon_btn(ui, "plus", "Add another account", ButtonKind::Default);
+                    if tooltip(b, &tip).clicked() {
+                        *act = Some(Action::Connect(pa.oauth_id.clone()));
+                    }
+                }
+                let (label, tip) = if n_oauth > 1 {
+                    ("Disconnect all", format!("Disconnect all|Signs out all {n_oauth} {} accounts. To remove only one, use its trash button in the account list.", pa.name))
+                } else {
+                    ("Disconnect", String::new())
+                };
+                let out = ui.add(Button::new(label).kind(ButtonKind::Danger));
+                if tooltip(out, &tip).clicked() {
+                    *act = Some(Action::Logout(pa.oauth_id.clone()));
+                }
+                return;
+            }
+            if icon_btn(ui, "expand", &connect_label(pa), ButtonKind::Ok).clicked() {
+                *act = Some(Action::Connect(pa.oauth_id.clone()));
+            }
+            if let Some(d) = &pa.device_oauth_id {
+                let tip = "Connect with a device code|Use this when the normal sign-in opens the browser but never comes back (a blocked localhost callback or a proxy 403). LUCID shows a short code; you type it on the provider's device page.";
+                let b = icon_btn(ui, "command", "Connect with a device code", ButtonKind::Default);
+                if tooltip(b, tip).clicked() {
+                    *act = Some(Action::Connect(d.clone()));
+                }
+            }
+        });
+        if let Some(note) = failure_note(pa, now_ms()) {
+            note_rich(ui, NoteTone::Plain, "shield", &[Span::T(&note)]);
+        }
+        let mine =
+            self.flow_oauth == pa.oauth_id || pa.device_oauth_id.as_ref() == Some(&self.flow_oauth);
+        if let Some(flow) = self.flow.as_mut().filter(|_| mine) {
+            let id = match flow {
+                Flow::ShowCode { .. } => pa.device_oauth_id.clone().unwrap_or_default(),
+                _ => pa.oauth_id.clone(),
+            };
+            if let Some(f) = flow_ui(ui, ctx, pa, flow, &mut self.flow_text) {
+                *act = Some(Action::Flow(id, f));
+            }
+        }
+    }
+
+    /// The key field and the provider's own fields, one width for all (`.prov-grid`).
+    fn fields_ui(&mut self, ui: &mut Ui, pa: &ProviderAuth, act: &mut Option<Action>) {
+        const SAVE: &[(&str, &str)] = &[("check", "Save")];
+        const BOTH: &[(&str, &str)] = &[("check", "Save"), ("", "Clear")];
+        let any_set = pa.key_set || pa.fields.iter().any(|f| f.set);
+        let trail = trail_width(ui, &[if any_set { BOTH } else { SAVE }]);
+        let w = field_width(ui, trail);
+        if !pa.env.is_empty() {
+            let hint = if pa.key_set {
+                format!(
+                    "saved \u{2022}\u{2022}{} - type to replace",
+                    pa.key_last4.as_deref().unwrap_or("")
+                )
+            } else {
+                format!("Paste {}\u{2026}", pa.env)
+            };
+            let draft = self.field_text.entry(pa.env.clone()).or_default();
+            let set = Set::from(pa.key_set);
+            bare_row(
+                ui,
+                w,
+                |ui| {
+                    let field = TextInput::new(draft, &pa.env).hint(&hint);
+                    ui.add(field.secret().width(w))
+                },
+                |ui| save_clear(ui, &pa.env, set, act),
+            );
+        }
+        for f in &pa.fields {
+            let text = self
+                .field_text
+                .entry(f.env.clone())
+                .or_insert_with(|| field_seed(f));
+            form::field_row(
+                ui,
+                &f.label,
+                w,
+                |ui| {
+                    if f.options.is_empty() {
+                        let hint = field_hint(f);
+                        let field = TextInput::new(text, &f.env).hint(&hint).width(w);
+                        return ui.add(if f.secret { field.secret() } else { field });
+                    }
+                    let options: Vec<(&str, &str)> = f
+                        .options
+                        .iter()
+                        .map(|(v, l)| (v.as_str(), l.as_str()))
+                        .collect();
+                    let (r, picked) = form::pick(ui, &f.env, text, w, &options);
+                    if let Some(v) = picked {
+                        v.clone_into(text);
+                    }
+                    r
+                },
+                |ui| save_clear(ui, &f.env, Set::from(f.set), act),
+            );
+        }
+    }
+}
+
+/// Whether a value is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Set {
+    Yes,
+    No,
+}
+
+impl From<bool> for Set {
+    fn from(set: bool) -> Self {
+        if set { Self::Yes } else { Self::No }
+    }
+}
+
+/// Save and, for a saved value, Clear.
+fn save_clear(ui: &mut Ui, env: &str, set: Set, act: &mut Option<Action>) {
+    if set == Set::No {
+        if form::fill_btn(ui, "check", "Save", ButtonKind::Ok).clicked() {
+            *act = Some(Action::Save(env.to_owned()));
+        }
+        return;
+    }
+    if icon_btn(ui, "check", "Save", ButtonKind::Ok).clicked() {
+        *act = Some(Action::Save(env.to_owned()));
+    }
+    if ui.add(Button::new("Clear")).clicked() {
+        *act = Some(Action::Clear(env.to_owned()));
+    }
+}
+
+/// `provStatusBadges` with their colors.
+fn tones(pa: &ProviderAuth) -> Vec<(String, Tone)> {
+    status_badges(pa)
+        .into_iter()
+        .map(|(text, ok)| {
+            let tone = if ok {
+                Tone::Green
+            } else if text == "not set" {
+                Tone::Neutral
+            } else {
+                Tone::Cyan
+            };
+            (text, tone)
+        })
+        .collect()
 }
 
 /// What `/api/auth/oauth` started: whether it did, the sign-in URL, a device code, the output.
@@ -1801,13 +1856,6 @@ enum Back {
     No,
 }
 
-/// Where a card's status words are drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Badges {
-    InBody,
-    InHead,
-}
-
 /// The acknowledgment to post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ack {
@@ -1831,29 +1879,26 @@ enum Action {
     Acct(String, AcctAction),
 }
 
-/// The subscription notice at the top of the hub (`app.ts` `providerQuotaNotice`).
-fn quota_notice(ui: &mut Ui, ctx: &AreaCtx<'_>) {
-    let p = ctx.palette();
-    let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-    Frame::new()
-        .stroke(Stroke::new(1.0, col("line")))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let [head, rest @ ..] = QUOTA_NOTICE;
-            ui.label(RichText::new(head).size(12.0).strong().color(col("txt")));
-            for para in rest {
-                ui.add(egui::Label::new(RichText::new(para).size(12.0).color(col("txt-2"))).wrap());
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (label, url) in QUOTA_LINKS {
-                    if ui.link(label).clicked() {
-                        let _ = ctx.open_external(url);
-                    }
+/// The subscription notice (`app.ts` `providerQuotaNotice`).
+pub(crate) fn quota_notice(ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    let [head, first, rest @ ..] = QUOTA_NOTICE;
+    let mut spans = vec![Span::B(head), Span::T(" ")];
+    spans.extend(form::marks(first));
+    note_with(ui, NoteTone::Plain, "info", &spans, |ui| {
+        let l = look(ui.ctx());
+        let style = l.note.text;
+        ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
+        for para in rest {
+            rich(ui, &form::marks(para), style, l.note.rest.text);
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (label, url) in QUOTA_LINKS {
+                if link(ui, style, label).clicked() {
+                    let _ = ctx.open_external(url);
                 }
-            });
+            }
         });
+    });
 }
 
 fn ack_reply(res: Result<String, EngineError>) -> Result<bool, String> {
@@ -1950,70 +1995,52 @@ fn tile(
     }
 }
 
-/// Height of a Settings provider row's head.
-const ROW_H: f32 = 40.0;
+/// Height of a Settings provider row's head: 10px around a 13.5px line.
+const ROW_H: f32 = 41.0;
 
 /// The head of a Settings provider row (`.prov-acc > summary`): chevron, the name on one
-/// ellipsized line, then the status words and the account pill. A button named after the
-/// provider; the words are labels of their own, which do not take the click.
-fn row_head(
-    ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
-    pa: &ProviderAuth,
-    open: Open,
-    pill: Option<&str>,
-) -> egui::Response {
-    let p = ctx.palette();
-    let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+/// ellipsized line, then the status badges and the account pill. A button named after the
+/// provider; the badges are labels of their own, which do not take the click.
+fn row_head(ui: &mut Ui, pa: &ProviderAuth, open: Open, pill: Option<&str>) -> egui::Response {
+    const PAD: f32 = 12.0;
+    let l = look(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let enabled = resp.enabled();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &pa.name));
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(11), col("bg-3"));
-    }
-    let pad = 12.0;
-    let cy = rect.center().y;
-    ui.painter().text(
-        egui::pos2(rect.left() + pad, cy),
-        egui::Align2::LEFT_CENTER,
-        if open == Open::Yes { "v" } else { ">" },
-        FontId::proportional(14.0),
-        col("txt-3"),
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let chev = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + PAD + 6.0, rect.center().y),
+        egui::Vec2::splat(12.0),
     );
-    let mut words: Vec<(String, &str)> = status_badges(pa)
-        .into_iter()
-        .map(|(t, ok)| (t, if ok { "green-txt" } else { "txt-3" }))
-        .collect();
-    words.extend(pill.map(|t| (t.to_owned(), "accent-2")));
-    let mut right = rect.right() - pad;
-    for (text, tone) in words.into_iter().rev() {
-        let job = RichText::new(text).size(11.0).color(col(tone));
-        let galley = egui::WidgetText::from(job.clone()).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Body,
-        );
-        let at = egui::Rect::from_min_size(
-            egui::pos2(right - galley.size().x, cy - galley.size().y / 2.0),
-            galley.size(),
-        );
-        ui.put(at, egui::Label::new(job).selectable(false));
-        right = at.left() - 10.0;
+    let turn = turned(ui.ctx(), resp.id, open == Open::Yes);
+    chevron(ui.painter(), chev, turn, l.txt_3);
+    if resp.has_focus() {
+        let ring = Stroke::new(2.0, l.accent_2);
+        let kind = egui::StrokeKind::Inside;
+        ui.painter().rect_stroke(rect, 10.0, ring, kind);
     }
-    let left = rect.left() + pad + 18.0;
-    let mut job = LayoutJob::single_section(
-        pa.name.clone(),
-        TextFormat::simple(FontId::proportional(13.5), col("txt")),
+    let mut words = tones(pa);
+    words.extend(pill.map(|t| (t.to_owned(), Tone::Accent)));
+    let area = rect
+        .with_min_x(chev.right() + 8.0)
+        .with_max_x(rect.right() - PAD);
+    let mut right = area.right();
+    // A child of its own: a scope would move the parent's cursor.
+    let mut side = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::right_to_left(Align::Center)),
     );
-    job.wrap.max_width = (right - left).max(10.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let name = ui.painter().layout_job(job);
+    side.spacing_mut().item_spacing.x = 6.0;
+    for (text, tone) in words.iter().rev() {
+        right = badge(&mut side, text, *tone).rect.left() - 8.0;
+    }
+    let style = ROW_LARGE.weight(600.0).spacing(0.1);
+    let room = (right - area.left()).max(10.0);
+    let name = style.one_line(ui.ctx(), &pa.name, l.txt, room);
     let elided = name.elided;
-    ui.painter()
-        .galley(egui::pos2(left, cy - name.size().y / 2.0), name, col("txt"));
+    let at = egui::pos2(area.left(), rect.center().y - name.size().y / 2.0);
+    ui.painter().galley(at, name, l.txt);
     if elided {
         resp.on_hover_text(pa.name.clone())
     } else {

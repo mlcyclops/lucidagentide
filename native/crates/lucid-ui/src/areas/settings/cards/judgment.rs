@@ -6,11 +6,16 @@
 //! omp is told and the banned local judges with "Ask them again". Reads and writes
 //! `/api/judgment` and `/api/judgment/bans/reset` (`dev.ts:4233`, `:4259`); the server clamps.
 
-use egui::{RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
+use egui::Ui;
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_rich, note_with};
+use lucid_ui_kit::parts::{ButtonKind, NoteTone, Tone, badge};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::asksage::{KeyRow, Tone, data, note, ready_data, select};
+use super::super::form::{icon_btn, marks, note};
+use super::asksage::{KeyRow, data, ready_data, select};
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, arr, b, ready, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -25,11 +30,11 @@ const MODES: [(&str, &str); 4] = [
     ("llm", "Your models - local providers, then the chat model"),
 ];
 
-const ABOUT: &str = "Judgments are the small typed questions LUCID's agent loop asks about its own \
+const ABOUT: &str = "**Judgments** are the small typed questions LUCID's agent loop asks about its own \
 work (the per-turn thinking-effort pick under Thinking: Auto, the unexpected-stop check, the agent's \
-own judge() calls). They are off by default: with None no separate judge model is consulted, and the \
+own `judge()` calls). They are **off by default**: with **None** no separate judge model is consulted, and the \
 one pick omp cannot skip (the effort pick) is answered by the chat model already in use. Opt in to \
-route them to Jev (TypeSafe's hosted System One model, built for exactly this) or to your own models: \
+route them to **Jev** (TypeSafe's hosted System One model, built for exactly this) or to your own models: \
 your local providers first, then the chat model. A local model that fails more than once is not asked \
 again until you reset it here.";
 
@@ -123,7 +128,7 @@ impl Card for Judgment {
             self.latest = None;
             self.view.reload(ctx);
         }
-        ui.label(ABOUT);
+        note(ui, ABOUT);
         let fetched = ready(ui, self.view.poll(ctx)).cloned();
         let Some(j) = self
             .latest
@@ -131,7 +136,7 @@ impl Card for Judgment {
             .or_else(|| fetched.as_ref().and_then(data).cloned())
         else {
             if fetched.is_some() {
-                ui.label(RichText::new("The engine did not report the judgment backend.").weak());
+                note(ui, "The engine did not report the judgment backend.");
             }
             return;
         };
@@ -152,21 +157,23 @@ impl Card for Judgment {
             );
         }
         if locked && clamped {
-            note(
+            note_rich(
                 ui,
-                ctx,
-                Tone::Danger,
-                &format!(
-                    "AskSage lockdown is on: judgments are pinned to the chat model (your gov-routed models). A judgment carries conversation text and tool output to the judge, so TypeSafe's public endpoint is CUI backflow under lockdown. Your saved choice ({stored}) is kept and takes effect again when lockdown is turned off."
-                ),
+                NoteTone::Plain,
+                "shield",
+                &[
+                    Span::B("AskSage lockdown is on:"),
+                    Span::T(" judgments are pinned to the "),
+                    Span::B("chat model"),
+                    Span::T(
+                        " (your gov-routed models). A judgment carries conversation text and tool output to the judge, so TypeSafe's public endpoint is CUI backflow under lockdown. Your saved choice (",
+                    ),
+                    Span::B(stored),
+                    Span::T(") is kept and takes effect again when lockdown is turned off."),
+                ],
             );
         }
         let chain: Vec<&str> = arr(&j, "chain").iter().filter_map(Value::as_str).collect();
-        let chain = if chain.is_empty() {
-            "no judge model".to_owned()
-        } else {
-            chain.join(" -> ")
-        };
         let effective = Some(s(&j, "effective"))
             .filter(|x| !x.is_empty())
             .unwrap_or("none");
@@ -175,38 +182,62 @@ impl Card for Judgment {
         } else {
             ""
         };
-        note(
-            ui,
-            ctx,
-            Tone::Ok,
-            &format!(
-                "omp is told {effective}{clamp}: judge chain {chain}. Changing the backend restarts the agent; the next turn uses it."
-            ),
-        );
+        let clamp = [Span::T(clamp), Span::T(": judge chain ")];
+        let mut told = vec![Span::T("omp is told "), Span::B(effective)];
+        told.extend(clamp);
+        if chain.is_empty() {
+            told.push(Span::B("no judge model"));
+        }
+        for (i, m) in chain.iter().enumerate() {
+            if i > 0 {
+                told.push(Span::T(" -> "));
+            }
+            told.push(Span::C(m));
+        }
+        told.push(Span::T(
+            ". Changing the backend restarts the agent; the next turn uses it.",
+        ));
+        note_rich(ui, NoteTone::Plain, "check", &told);
         let bans = arr(&j, "bans");
         if !bans.is_empty() {
-            note(
-                ui,
-                ctx,
-                Tone::Warn,
-                "Not asked any more (a local model that failed more than once, or a model your account cannot call):",
-            );
-            for ban in bans {
-                let n = ban.get("failures").and_then(Value::as_u64).unwrap_or(0);
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(RichText::new(s(ban, "label")).code()).truncate());
-                    ui.label(RichText::new(format!("{n} failed")).small());
-                });
-                ui.label(RichText::new(s(ban, "lastError")).weak());
+            let busy = self.reset.busy();
+            if ban_note(ui, bans, busy) {
+                self.reset
+                    .send(ctx, EngineCall::post("/api/judgment/bans/reset", "{}"));
             }
-            ui.add_enabled_ui(!self.reset.busy(), |ui| {
-                if button(ui, "Ask them again")
-                    .on_hover_text("Forget these failures. The models are asked again from the next agent start.")
-                    .clicked()
-                {
-                    self.reset.send(ctx, EngineCall::post("/api/judgment/bans/reset", "{}"));
-                }
-            });
         }
     }
+}
+
+/// The models no longer asked, one line each, with "Ask them again"; true when it was pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether a reset is under way"
+)]
+fn ban_note(ui: &mut Ui, bans: &[Value], busy: bool) -> bool {
+    let head = marks(
+        "**Not asked any more** (a local model that failed more than once, or a model your account cannot call):",
+    );
+    note_with(ui, NoteTone::Warn, "info", &head, |ui| {
+        let l = look(ui.ctx());
+        for ban in bans {
+            let n = ban.get("failures").and_then(Value::as_u64).unwrap_or(0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                CAPTION.mono().line_label(ui, s(ban, "label"), l.accent_2);
+                badge(ui, &format!("{n} failed"), Tone::Amber);
+                LABEL.line_label(ui, s(ban, "lastError"), l.txt_3);
+            });
+        }
+        ui.add_space(2.0);
+        ui.add_enabled_ui(!busy, |ui| {
+            icon_btn(ui, "refresh", "Ask them again", ButtonKind::Default)
+                .on_hover_text(
+                    "Forget these failures. The models are asked again from the next agent start.",
+                )
+                .clicked()
+        })
+        .inner
+    })
+    .inner
 }

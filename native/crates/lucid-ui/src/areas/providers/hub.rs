@@ -189,12 +189,12 @@ pub fn tile_badge(p: &HubProvider, n_accounts: usize) -> TileBadge {
 }
 
 /// The notice at the top of the hub (`app.ts` `providerQuotaNotice`), as paragraphs; the first
-/// is the bold heading. The plan and usage links are the last paragraphs.
+/// is the bold heading, `**` marks bold words. The plan and usage links are the last paragraphs.
 pub const QUOTA_NOTICE: [&str; 4] = [
     "Subscriptions are not unlimited agent time.",
-    "Entry subscriptions around $20-30/month have limited allowances for agentic use. Long-running or parallel jobs can exhaust them quickly; model, context and tool use affect consumption. Prices and limits vary by plan and region.",
-    "The provider controls subscription allowance. LUCID cannot raise or reset it. Check the provider's usage page before a large job, and wait for a reset or review its upgrade/credit options if needed.",
-    "API keys use separate metered billing and rate limits, not an unlimited extension of your subscription. A failed turn is not automatically a quota issue: check the actual error for authentication, connectivity, LUCID/tool failures or provider limits.",
+    "Entry subscriptions around **$20-30/month** have limited allowances for agentic use. Long-running or parallel jobs can exhaust them quickly; model, context and tool use affect consumption. Prices and limits vary by plan and region.",
+    "The provider controls subscription allowance. **LUCID cannot raise or reset it.** Check the provider's usage page before a large job, and wait for a reset or review its upgrade/credit options if needed.",
+    "**API keys use separate metered billing and rate limits**, not an unlimited extension of your subscription. A failed turn is not automatically a quota issue: check the actual error for authentication, connectivity, LUCID/tool failures or provider limits.",
 ];
 
 /// The plan and usage links under [`QUOTA_NOTICE`]: (label, url).

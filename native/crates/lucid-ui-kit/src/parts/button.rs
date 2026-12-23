@@ -69,6 +69,7 @@ pub struct Button<'a> {
     tip: &'a str,
     width: Option<f32>,
     pad_x: Option<f32>,
+    ring: bool,
 }
 
 impl<'a> Button<'a> {
@@ -82,6 +83,7 @@ impl<'a> Button<'a> {
             tip: "",
             width: None,
             pad_x: None,
+            ring: false,
         }
     }
 
@@ -112,6 +114,35 @@ impl<'a> Button<'a> {
     /// A fixed width; the label stays centered.
     pub fn width(mut self, px: f32) -> Self {
         self.width = Some(px);
+        self
+    }
+
+    /// How wide it draws itself without a fixed width.
+    pub fn measure(&self, ui: &Ui) -> f32 {
+        let part = self.kind.part(look(ui.ctx()));
+        let text = if self.kind == ButtonKind::Link {
+            &ROW
+        } else {
+            &part.text
+        };
+        let pad = self
+            .pad_x
+            .map_or(part.pad.left + part.pad.right, |x| 2.0 * x);
+        let icon = self.icon.map_or(0.0, |_| self.icon_size + part.gap);
+        let g = text.one_line(
+            ui.ctx(),
+            self.label,
+            egui::Color32::PLACEHOLDER,
+            f32::INFINITY,
+        );
+        (g.size().x + icon + pad + 2.0 * part.rest.border.width)
+            .ceil()
+            .max(part.size.x)
+    }
+
+    /// The faint green line inside a button that saves a field (`.prov-row .btn-mini.ok`).
+    pub fn ringed(mut self) -> Self {
+        self.ring = true;
         self
     }
 
@@ -159,6 +190,14 @@ impl Widget for Button<'_> {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
         if ui.is_rect_visible(rect) {
             let painted = paint_part(ui, rect, &resp, part, Chosen::No);
+            if self.ring {
+                let ink = alpha(l.green, 0.22 + 0.23 * painted.hover);
+                let inner = rect.shrink(border);
+                let edge = egui::Stroke::new(1.0, ink);
+                let radius = part.rest.radius - border;
+                let kind = egui::StrokeKind::Inside;
+                painted.painter.rect_stroke(inner, radius, edge, kind);
+            }
             let shift = match painted.state {
                 State::Hover | State::Pressed => part.face(painted.state).shift_y,
                 _ => 0.0,

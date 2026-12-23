@@ -9,8 +9,9 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{RichText, Spinner, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
 use serde_json::Value;
 
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -178,15 +179,20 @@ pub(crate) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
     match load {
         Load::Ready(v) => Some(v),
         Load::Idle | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new());
-                one_line_label(ui, "Reading the current state");
-            });
+            skeleton(ui, "Reading the current state");
             None
         }
         Load::Failed(why) => {
-            one_line_label(ui, "Could not load this card.");
-            ui.label(RichText::new(why.as_str()).weak());
+            note_rich(
+                ui,
+                NoteTone::Warn,
+                "info",
+                &[
+                    Span::B("Could not load this card."),
+                    Span::T(" "),
+                    Span::T(why),
+                ],
+            );
             None
         }
     }

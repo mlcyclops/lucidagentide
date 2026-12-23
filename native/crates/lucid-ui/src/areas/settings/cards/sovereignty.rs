@@ -5,8 +5,10 @@
 //! models". Drawn only when omp's model option lists a China-origin model; those stay hidden
 //! until the user types ACKNOWLEDGE. The flag lives in the engine (`/api/china-ack`).
 
-use egui::{Color32, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_link, note_rich};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
 use super::others::ack_gate;
@@ -132,8 +134,6 @@ impl Card for Sovereignty {
                 );
             }
         }
-        let pal = ctx.palette();
-        let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let n = self.count();
         let ack_load = self.ack.poll(ctx).clone();
         // `state.chinaAck` starts false until the engine answers; the original draws the locked card.
@@ -142,32 +142,28 @@ impl Card for Sovereignty {
             _ => false,
         });
         if acked {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{n} China-origin model(s) are unlocked and listed in the picker."
-                    ))
-                    .color(col("green")),
-                );
-                if button(ui, "Re-lock").clicked() && !self.set.busy() {
-                    self.set.send(
-                        ctx,
-                        EngineCall::post(
-                            "/api/china-ack",
-                            json!({ "acknowledge": false }).to_string(),
-                        ),
-                    );
-                }
-            });
+            let text = format!("{n} China-origin model(s) are unlocked and listed in the picker.");
+            let pressed = note_link(ui, NoteTone::Ok, "check", &[Span::T(&text)], "Re-lock");
+            if pressed.clicked() && !self.set.busy() {
+                let body = json!({ "acknowledge": false }).to_string();
+                self.set.send(ctx, EngineCall::post("/api/china-ack", body));
+            }
             return;
         }
-        ui.label(
-            RichText::new(format!(
-                "{n} model(s) from China-based providers (DeepSeek, Kimi/Moonshot, MiniMax, GLM/Zhipu, StepFun) are hidden. They route to servers outside U.S. jurisdiction with no U.S. data sovereignty; review each provider's privacy policy before use."
-            ))
-            .color(col("red")),
+        let who = format!("{n} model(s) from China-based providers");
+        note_rich(
+            ui,
+            NoteTone::Plain,
+            "shield",
+            &[
+                Span::B(&who),
+                Span::T(
+                    " (DeepSeek, Kimi/Moonshot, MiniMax, GLM/Zhipu, StepFun) are hidden. They route to servers outside U.S. jurisdiction with ",
+                ),
+                Span::B("no U.S. data sovereignty"),
+                Span::T("; review each provider's privacy policy before use."),
+            ],
         );
-        ui.add_space(6.0);
         if ack_gate(ui, &mut self.typed, "Type ACKNOWLEDGE to unlock", "Unlock") && !self.set.busy()
         {
             self.set.send(

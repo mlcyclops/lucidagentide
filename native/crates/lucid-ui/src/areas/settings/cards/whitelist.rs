@@ -9,12 +9,15 @@
 //! the credential vault, which lives in the Electron main process (`credStore`, `credList`,
 //! `credRotate`), and no engine route reaches it.
 
-use egui::{Color32, ComboBox, RichText, Ui};
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, icon_button, one_line_label, text_field, tooltip,
-};
+use egui::Ui;
+use lucid_ui_kit::parts::form::{Span, info_dot, toggle};
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
+use super::super::form::{
+    COL_GAP, icon_btn, lead, note, note_icon, pick, prov, prov_head, prov_new, rule,
+};
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, b, ready, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -126,26 +129,10 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     })
 }
 
-fn badge(ui: &mut Ui, ctx: &AreaCtx<'_>, text: &str, tone: &str, tip: &str) {
-    let c = ctx.palette().color(tone).unwrap_or(Color32::GRAY);
-    let r = ui.add(
-        egui::Label::new(RichText::new(text).small().color(c))
-            .truncate()
-            .show_tooltip_when_elided(tip.is_empty()),
-    );
-    if !tip.is_empty() {
-        tooltip(r, tip);
-    }
-}
-
 /// `ToastOpts` with small print (the kit has no `meta` builder).
 fn meta(mut t: ToastOpts, meta: &str) -> ToastOpts {
     t.meta = Some(meta.to_owned());
     t
-}
-
-fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).weak());
 }
 
 impl Whitelist {
@@ -225,55 +212,54 @@ impl Whitelist {
                 Toggle::Search,
                 "allowWebSearch",
                 "Allow web search",
-                "Allow web search - let the agent search the web (built-in providers).",
+                "let the agent search the web (built-in providers).",
                 SEARCH_TIP,
             ),
             (
                 Toggle::All,
                 "allowAll",
                 "Allow all websites + local LAN",
-                "Allow all websites + local LAN - reach any site + your local network without asking.",
+                "reach any site + your local network without asking.",
                 ALL_TIP,
             ),
         ];
+        lead(ui);
         for (which, key, name, text, tip) in rows {
-            let row = egui::vec2(ui.available_width(), 28.0);
-            ui.allocate_ui_with_layout(
-                row,
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    let mut on = b(p, key);
-                    let r = ui.add_enabled(open, egui::Checkbox::without_text(&mut on));
-                    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
-                    ui.add_space(2.0);
-                    icon_button(ui, "i", tip);
-                    one_line_label(ui, text);
-                    if r.changed() {
-                        let field = if matches!(which, Toggle::Search) {
-                            "allowWebSearch"
-                        } else {
-                            "allowAll"
-                        };
-                        self.toggled = Some((which, on));
-                        self.toggle.send(
-                            ctx,
-                            EngineCall::post(POSTURE, json!({ field: on }).to_string()),
-                        );
-                    }
-                },
-            );
+            let mut on = b(p, key);
+            let flipped = ui
+                .horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let width = ui.available_width() - 26.0;
+                    let r = ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                        ui.set_width(width);
+                        if !open {
+                            ui.disable();
+                        }
+                        toggle(ui, &mut on, name, &[Span::T(text)])
+                    });
+                    info_dot(ui, tip);
+                    r.inner.changed()
+                })
+                .inner;
+            if flipped {
+                self.toggled = Some((which, on));
+                let body = json!({ key: on }).to_string();
+                self.toggle.send(ctx, EngineCall::post(POSTURE, body));
+            }
         }
         if locked {
-            note(
+            note_icon(
                 ui,
-                "Managed by your organization - the curated whitelist is enforced. Contact your Support Desk to request a site.",
+                "shield",
+                "Managed by your organization - the curated whitelist is enforced. Contact your **Support Desk** to request a site.",
             );
         } else {
             note(
                 ui,
-                "The curated whitelist below is enforced only when \"Allow all\" is off. Even with allow-all on, the agent still asks before a public IP or a foreign-country site.",
+                "The curated whitelist below is **enforced only when \"Allow all\" is off**. Even with allow-all on, the agent still asks before a public IP or a foreign-country site.",
             );
         }
+        rule(ui);
     }
 
     fn entries(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, list: &Value) {
@@ -282,86 +268,99 @@ impl Whitelist {
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         if entries.is_empty() {
-            note(
+            empty_state(
                 ui,
                 "No whitelisted sites yet. Add a domain or IP range below - a match auto-allows the agent's network calls to it (still under any managed policy).",
             );
         }
         for e in entries {
-            ui.group(|ui| {
-                ui.set_width(ui.available_width());
-                one_line_label(ui, s(e, "pattern"));
+            prov(ui, |ui| {
+                let zone = s(e, "zone");
+                let zone_tone = if zone == "internal" {
+                    Tone::Green
+                } else {
+                    Tone::Cyan
+                };
+                let kind = if s(e, "kind") == "ip" { "IP" } else { "domain" };
+                let tags = [(kind, Tone::Cyan), (zone, zone_tone)];
+                prov_head(ui, None, s(e, "pattern"), &tags, |_| {});
                 ui.horizontal_wrapped(|ui| {
-                    badge(ui, ctx, if s(e, "kind") == "ip" { "IP" } else { "domain" }, "accent", "");
-                    let zone = s(e, "zone");
-                    badge(ui, ctx, zone, if zone == "internal" { "green" } else { "accent" }, "");
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                     let scope = s(e, "scope");
-                    badge(ui, ctx, scope_label(scope), "green", &format!("Trust scope|{}", scope_tip(scope)));
+                    let r = badge(ui, scope_label(scope), Tone::Green);
+                    tooltip(r, &format!("Trust scope|{}", scope_tip(scope)));
                     if let Some(n) = e.get("callBudget").and_then(Value::as_f64) {
-                        badge(ui, ctx, &format!("{n}/loop"), "accent", &format!("Call budget|Auto-allows at most {n} call(s) to this host per loop, then falls through to the gate."));
+                        let r = badge(ui, &format!("{n}/loop"), Tone::Cyan);
+                        tooltip(r, &format!("Call budget|Auto-allows at most {n} call(s) to this host per loop, then falls through to the gate."));
                     }
                     if let Some(a) = e.get("auth").filter(|a| a.is_object()) {
-                        let user = s(a, "username");
-                        let text = if user.is_empty() { s(a, "kind").to_owned() } else { format!("{} · {user}", s(a, "kind")) };
-                        badge(ui, ctx, &text, "accent", &format!("Auth attached|{} · stored OS-encrypted; the whitelist keeps only a reference, never the secret.", s(a, "kind")));
+                        let (kind, user) = (s(a, "kind"), s(a, "username"));
+                        let text = if user.is_empty() { kind.to_owned() } else { format!("{kind} · {user}") };
+                        let r = badge_icon(ui, "shield", &text, Tone::Cyan);
+                        tooltip(r, &format!("Auth attached|{kind} · stored OS-encrypted; the whitelist keeps only a reference, never the secret."));
                     }
                 });
-                let id = s(e, "id");
-                if ui.add_enabled(!self.remove.busy(), egui::Button::new("Remove")).clicked() {
-                    self.remove.send(ctx, EngineCall::post(REMOVE, json!({ "id": id }).to_string()));
+                let gone = ui.add_enabled_ui(!self.remove.busy(), |ui| {
+                    icon_btn(ui, "close", "Remove", ButtonKind::Danger).clicked()
+                });
+                if gone.inner {
+                    let body = json!({ "id": s(e, "id") }).to_string();
+                    self.remove.send(ctx, EngineCall::post(REMOVE, body));
                 }
             });
         }
     }
 
     fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        ui.group(|ui| {
-            ui.set_width(ui.available_width());
-            one_line_label(ui, "Add to whitelist");
-            let f = &mut self.form;
+        let busy = self.add.busy();
+        let f = &mut self.form;
+        let go = prov_new(ui, "Add to whitelist", |ui| {
+            let full = ui.available_width();
+            let field = TextInput::new(&mut f.pattern, "Pattern")
+                .hint("*.example.com  ·  api.example.com  ·  10.0.0.0/8");
+            tooltip(
+                ui.add(field.width(full)),
+                "Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8).",
+            );
+            // `.wl-controls`: two columns.
+            let half = (full - COL_GAP) / 2.0;
             ui.horizontal(|ui| {
-                ui.set_width(ui.available_width());
-                let r = text_field(ui, &mut f.pattern, "Pattern");
-                tooltip(r, "Pattern|A domain wildcard (*.com), an exact host (api.example.com), or an IP / CIDR range (10.0.0.0/8).");
+                let kinds = [("domain", "Domain"), ("ip", "IP / CIDR")];
+                let now = if f.ip { "ip" } else { "domain" };
+                let (r, picked) = pick(ui, "Kind", now, half, &kinds);
+                tooltip(r, "Kind|A domain pattern, or a single IP / CIDR range.");
+                if let Some(kind) = picked {
+                    f.ip = kind == "ip";
+                }
+                let zones = [("external", "External"), ("internal", "Internal")];
+                let now = if f.internal { "internal" } else { "external" };
+                let (r, picked) = pick(ui, "Network zone", now, half, &zones);
+                tooltip(
+                    r,
+                    "Network zone|Internal = your intranet; External = the public internet.",
+                );
+                if let Some(zone) = picked {
+                    f.internal = zone == "internal";
+                }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ComboBox::from_id_salt("wlKind")
-                    .selected_text(if f.ip { "IP / CIDR" } else { "Domain" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut f.ip, false, "Domain");
-                        ui.selectable_value(&mut f.ip, true, "IP / CIDR");
-                    })
-                    .response
-                    .on_hover_text("Kind: a domain pattern, or a single IP / CIDR range.");
-                ComboBox::from_id_salt("wlZone")
-                    .selected_text(if f.internal { "Internal" } else { "External" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut f.internal, false, "External");
-                        ui.selectable_value(&mut f.internal, true, "Internal");
-                    })
-                    .response
-                    .on_hover_text("Network zone: Internal = your intranet; External = the public internet.");
-                ComboBox::from_id_salt("wlScope")
-                    .selected_text(scope_label(f.scope))
-                    .show_ui(ui, |ui| {
-                        for sc in ["always", "project", "loop"] {
-                            ui.selectable_value(&mut f.scope, sc, scope_label(sc));
-                        }
-                    })
-                    .response
-                    .on_hover_text("Trust scope: Always = every session; Project = only this workspace; This loop = only during a /goal run.");
-                ui.scope(|ui| {
-                    ui.set_max_width(110.0);
-                    let r = text_field(ui, &mut f.budget, "Call budget");
-                    tooltip(r, "Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3).");
-                });
+            ui.horizontal(|ui| {
+                let scopes = ["always", "project", "loop"].map(|x| (x, scope_label(x)));
+                let (r, picked) = pick(ui, "Trust scope", f.scope, half, &scopes);
+                tooltip(r, "Trust scope|Always = every session; Project = only this workspace; This loop = only during a /goal run.");
+                if let Some(scope) = picked {
+                    f.scope = scope;
+                }
+                let field = TextInput::new(&mut f.budget, "Call budget").hint("calls/loop");
+                tooltip(ui.add(field.width(half)), "Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3).");
             });
-            let busy = self.add.busy();
-            if ui.add_enabled_ui(!busy, |ui| button(ui, "Add")).inner.clicked() {
-                self.submit(ctx);
-            }
+            ui.add_enabled_ui(!busy, |ui| {
+                icon_btn(ui, "check", "Add", ButtonKind::Ok).clicked()
+            })
+            .inner
         });
+        if go {
+            self.submit(ctx);
+        }
     }
 
     fn submit(&mut self, ctx: &AreaCtx<'_>) {
@@ -414,7 +413,6 @@ impl Card for Whitelist {
             return;
         };
         self.toggles(ui, ctx, &p);
-        ui.add_space(6.0);
         let standby = b(&p, "allowAll") && !b(&p, "managedLocked");
         ui.scope(|ui| {
             if standby {
@@ -427,7 +425,7 @@ impl Card for Whitelist {
         });
         note(
             ui,
-            "A whitelist match auto-allows the agent's network calls to that site (no prompt), always under your organization's managed policy ceiling - a managed-denied host is never granted (fail-closed). Anything not whitelisted still goes through the normal per-site approval.",
+            "A whitelist match **auto-allows** the agent's network calls to that site (no prompt), **always under your organization's managed policy ceiling** - a managed-denied host is never granted (fail-closed). Anything not whitelisted still goes through the normal per-site approval.",
         );
     }
 }

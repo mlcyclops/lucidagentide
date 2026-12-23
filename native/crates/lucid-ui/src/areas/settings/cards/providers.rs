@@ -6,13 +6,18 @@
 //! frontier provider cards (the providers area's `provCard`, `accountsBlock` and sign-in flows)
 //! and "Sign out of all providers".
 
-use egui::{Color32, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, tooltip};
-use serde_json::{Value, json};
+use egui::{Align, Layout, Rect, Response, Sense, Ui, UiBuilder, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_rich, note_with, rich};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, empty_state, surface};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use serde_json::Value;
 
+use super::super::form::rule;
 use super::{Card, CardReq};
 use crate::areas::providers::hub::HubSectionKey;
-use crate::areas::providers::hub_ui::HubUi;
+use crate::areas::providers::hub_ui::{HubUi, quota_notice};
 use crate::areas::settings::fetch::{Call, b};
 use crate::areas::{AreaCtx, AreaId, EngineCall};
 
@@ -84,6 +89,32 @@ impl Providers {
     }
 }
 
+/// `.prov-hubopen`: the button, then what it opens, in the rest of the row.
+fn hub_row(ui: &mut Ui) -> Response {
+    const TEXT: &str = "All providers in one place - native logos, OAuth or API key, open-weight & regional behind an acknowledgment.";
+    let button = Button::new("Open the Provider Hub")
+        .icon("plug")
+        .kind(ButtonKind::Ok);
+    let room = ui.available_rect_before_wrap();
+    let left = room.left() + button.measure(ui);
+    let side = UiBuilder::new().max_rect(room.with_min_x(left + 9.0));
+    let mut side = ui.new_child(side);
+    // `.prov-hubopen .set-note`: 11px, without a glyph.
+    let part = &look(side.ctx()).note;
+    surface(&mut side, part, &part.rest, |ui| {
+        ui.set_width(ui.available_width());
+        let ink = look(ui.ctx()).txt_3;
+        rich(ui, &[Span::T(TEXT)], CAPTION.line(1.6), ink);
+    });
+    let height = side.min_rect().height();
+    let at = Rect::from_min_size(room.min, vec2(left - room.left(), height));
+    let layout = Layout::left_to_right(Align::Center);
+    let mut own = ui.new_child(UiBuilder::new().max_rect(at).layout(layout));
+    let pressed = own.add(button);
+    ui.allocate_exact_size(vec2(room.width(), height), Sense::hover());
+    pressed
+}
+
 impl Card for Providers {
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.land_signout(ctx);
@@ -98,53 +129,58 @@ impl Card for Providers {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        let pal = ctx.palette();
-        let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
-        ui.horizontal(|ui| {
-            if button(ui, "Open the Provider Hub").clicked() {
-                ctx.open(AreaId::Providers);
-            }
-        });
-        ui.label(
-            RichText::new(
-                "All providers in one place - native logos, OAuth or API key, open-weight & regional behind an acknowledgment.",
-            )
-            .weak(),
-        );
-        ui.add_space(6.0);
+        if hub_row(ui).clicked() {
+            ctx.open(AreaId::Providers);
+        }
+        rule(ui);
         self.hub
             .embed(ui, ctx, HubSectionKey::Frontier, |ui, auth| {
-                if let Some((note, warn)) = custody_note(auth.vault.as_ref()) {
-                    let t = RichText::new(note).size(12.0);
-                    ui.label(if warn {
-                        t.color(col("amber"))
+                if let Some((text, warn)) = custody_note(auth.vault.as_ref()) {
+                    let tone = if warn {
+                        NoteTone::Warn
                     } else {
-                        t.weak()
-                    });
+                        NoteTone::Plain
+                    };
+                    note_rich(ui, tone, "info", &[Span::T(text)]);
                 }
+                quota_notice(ui, ctx);
                 if auth.majors.is_empty() {
-                    one_line_label(ui, "couldn't read auth - is the server up to date?");
+                    empty_state(ui, "couldn't read auth - is the server up to date?");
                 }
             });
-        ui.add_space(6.0);
+        rule(ui);
         if self.confirm {
-            ui.label(RichText::new("Sign out of all providers?").strong());
-            ui.label("Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.");
-            ui.horizontal(|ui| {
-                if button(ui, "Sign out of all").clicked() {
-                    self.confirm = false;
-                    self.signout.send(
-                        ctx,
-                        EngineCall::post("/api/auth/logout-all", json!({}).to_string()),
-                    );
-                }
-                if button(ui, "Cancel").clicked() {
-                    self.confirm = false;
-                }
-            });
-        } else {
-            let busy = self.signout.busy();
-            let r = ui.add_enabled(!busy, egui::Button::new("Sign out of all providers"));
+            let ask = [
+                Span::B("Sign out of all providers?"),
+                Span::T(
+                    " Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.",
+                ),
+            ];
+            let (all, cancel) = note_with(ui, NoteTone::Warn, "info", &ask, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let all = Button::new("Sign out of all").kind(ButtonKind::Danger);
+                    let all = ui.add(all).clicked();
+                    (all, ui.add(Button::new("Cancel")).clicked())
+                })
+                .inner
+            })
+            .inner;
+            if all {
+                self.signout
+                    .send(ctx, EngineCall::post("/api/auth/logout-all", "{}"));
+            }
+            if all || cancel {
+                self.confirm = false;
+            }
+            return;
+        }
+        let row = egui::vec2(ui.available_width(), 26.0);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            let out = Button::new("Sign out of all providers")
+                .icon("trash")
+                .kind(ButtonKind::Danger);
+            let r = ui.add_enabled(!self.signout.busy(), out);
             if tooltip(
                 r,
                 "Delete EVERY saved OAuth login - all providers, including stale or orphaned ones. Your API keys are kept. Use this to fully reset provider logins (e.g. after reinstalling).",
@@ -153,6 +189,6 @@ impl Card for Providers {
             {
                 self.confirm = true;
             }
-        }
+        });
     }
 }

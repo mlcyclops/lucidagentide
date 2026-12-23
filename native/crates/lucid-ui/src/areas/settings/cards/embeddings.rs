@@ -6,14 +6,18 @@
 //! OpenAI-compatible `/embeddings` endpoint. The engine owns the config (`/api/embeddings-config`)
 //! and decides whether an embedder is `active`; the card shows that and sends the form.
 
-use egui::{Color32, ComboBox, Frame, RichText, Stroke, Ui, vec2};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
-};
+use egui::{Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_badge, toggle};
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, Tone};
+use lucid_ui_kit::type_scale::{CAPTION, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, b, ready, s};
+use super::super::form::{
+    COL_GAP, bare_row, field_row, field_width, icon_btn, marks, pick, trail_width,
+};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -115,71 +119,81 @@ struct Embeddings {
     submitted: Value,
 }
 
-/// A small status pill (`.abadge`).
-pub(super) fn pill(ui: &mut Ui, p: &Palette, text: &str, tone: &str) {
-    let c = p.color(tone).unwrap_or(Color32::GRAY);
-    Frame::new()
-        .stroke(Stroke::new(1.0, c))
-        .corner_radius(8)
-        .inner_margin(vec2(6.0, 1.0))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).small().color(c)).truncate());
-        });
+/// Base URL, model and dims, auth and key with Test and Save (`.prov-grid`). `busy` is Test's, then
+/// Save's; returns which was pressed.
+fn fields(ui: &mut Ui, form: &mut Form, busy: [bool; 2]) -> [bool; 2] {
+    const DIM_W: f32 = 90.0;
+    const AUTH_W: f32 = 160.0;
+    let w = field_width(ui, DIM_W);
+    let field = TextInput::new(&mut form.base, "Base URL").hint("e.g. http://localhost:11434/v1");
+    field_row(ui, "Base URL", w, |ui| ui.add(field.width(w)), |_| {});
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let quiet = look(ui.ctx()).txt_3;
+        bare_labels(ui, w, ["Embedding model", "Dims"], quiet);
+        let model =
+            TextInput::new(&mut form.model, "Embedding model").hint("e.g. nomic-embed-text");
+        let dim = TextInput::new(&mut form.dim, "Dims").hint("768");
+        bare_row(
+            ui,
+            w,
+            |ui| ui.add(model.width(w)),
+            |ui| ui.add(dim.width(DIM_W)),
+        );
+    });
+    let test = if busy[0] { "Testing…" } else { "Test" };
+    let room = field_width(ui, trail_width(ui, &[&[("bolt", test), ("check", "Save")]]));
+    let auth_w = AUTH_W.min(room / 2.0);
+    let hint = if form.has_ref {
+        "Key saved - blank keeps it"
+    } else {
+        "Stored in the OS vault"
+    };
+    let key_w = room - auth_w - COL_GAP;
+    let mut picked = None;
+    let now = form.auth_kind();
+    let key = &mut form.key.0;
+    let (_, pressed) = field_row(
+        ui,
+        "Auth and API key",
+        auth_w,
+        |ui| {
+            let (r, p) = pick(ui, "Embedding auth", now, auth_w, &AUTH);
+            picked = p;
+            r
+        },
+        |ui| {
+            let field = TextInput::new(key, "Embeddings API key").hint(hint);
+            ui.add(field.secret().width(key_w));
+            let mut press = |on: bool, icon, label, kind| {
+                ui.add_enabled_ui(on, |ui| icon_btn(ui, icon, label, kind).clicked())
+                    .inner
+            };
+            [
+                press(!busy[0], "bolt", test, ButtonKind::Default),
+                press(!busy[1], "check", "Save", ButtonKind::Ok),
+            ]
+        },
+    );
+    if let Some(i) = picked.and_then(|v| AUTH.iter().position(|(a, _)| *a == v)) {
+        form.auth = i;
+    }
+    pressed
 }
 
-/// Base URL, model and dims, auth and key (`.prov-grid`); text fields share one width.
-fn fields(ui: &mut Ui, form: &mut Form) {
-    let w = (ui.available_width() - 260.0).clamp(140.0, 320.0);
-    ui.spacing_mut().text_edit_width = w;
-    egui::Grid::new("embGrid")
-        .num_columns(2)
-        .min_col_width(120.0)
-        .spacing(vec2(10.0, 8.0))
-        .show(ui, |ui| {
-            one_line_label(ui, "Base URL");
-            text_field(ui, &mut form.base, "Base URL");
-            ui.end_row();
-            one_line_label(ui, "Embedding model");
-            ui.horizontal(|ui| {
-                text_field(ui, &mut form.model, "Embedding model");
-                one_line_label(ui, "Dims");
-                ui.scope(|ui| {
-                    ui.spacing_mut().text_edit_width = 90.0;
-                    text_field(ui, &mut form.dim, "Dims");
-                });
+/// Two field labels on one line: over a field `w` wide and over the one beside it.
+fn bare_labels(ui: &mut Ui, w: f32, labels: [&str; 2], ink: egui::Color32) {
+    let style = SMALL.line(1.3);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = COL_GAP;
+        for (label, width) in labels.into_iter().zip([w, 90.0]) {
+            let size = vec2(width, style.line_px());
+            ui.allocate_ui(size, |ui| {
+                ui.set_width(width);
+                style.line_label(ui, label, ink);
             });
-            ui.end_row();
-            one_line_label(ui, "Auth");
-            let cur = AUTH.get(form.auth).map_or("", |a| a.1);
-            let r = ComboBox::from_id_salt("embAuth")
-                .selected_text(cur)
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    for (i, (_, label)) in AUTH.iter().enumerate() {
-                        ui.selectable_value(&mut form.auth, i, *label);
-                    }
-                });
-            ui.ctx()
-                .accesskit_node_builder(r.response.id, |n| n.set_label("Embedding auth"));
-            ui.end_row();
-            one_line_label(ui, "API key");
-            let r = secret_field(ui, &mut form.key.0, "Embeddings API key");
-            if form.key.0.is_empty() {
-                let hint = if form.has_ref {
-                    "Key saved - blank keeps it"
-                } else {
-                    "Stored in the OS vault"
-                };
-                ui.painter().text(
-                    r.rect.left_center() + vec2(6.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    hint,
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().weak_text_color(),
-                );
-            }
-            ui.end_row();
-        });
+        }
+    });
 }
 
 impl Embeddings {
@@ -400,80 +414,54 @@ impl Card for Embeddings {
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
-        ui.spacing_mut().item_spacing.y = 8.0;
         let load = self.cfg.poll(ctx).clone();
         let Some(v) = ready(ui, &load) else { return };
         let data = v.get("data").unwrap_or(&Value::Null);
         let cfg = data.get("config").unwrap_or(&Value::Null);
         let active = b(data, "active");
         let form = self.form.get_or_insert_with(|| Form::from_cfg(cfg));
-        let p = ctx.palette();
-
-        ui.label(
-            "Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama \
-             (offline / air-gap: http://localhost:11434/v1 · nomic-embed-text · dim 768) or a cloud \
-             endpoint (OpenAI text-embedding-3-small · dim 1536). Off = lexical search only.",
+        let ground = marks(
+            "Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama (offline / air-gap: `http://localhost:11434/v1` · `nomic-embed-text` · dim 768) or a cloud endpoint (OpenAI `text-embedding-3-small` · dim 1536). Off = lexical search only.",
         );
-        // The pill reflects the SAVED config, not the unsaved checkbox (`c.enabled`).
-        if active {
-            pill(ui, p, "active", "green");
+        // The badge reflects the saved config, not the unsaved switch (`c.enabled`).
+        let (state, tone) = if active {
+            ("active", Tone::Green)
         } else if b(cfg, "enabled") {
-            pill(ui, p, "needs a key / relaunch", "amber");
+            ("needs a key / relaunch", Tone::Amber)
         } else {
-            pill(ui, p, "off", "txt-3");
-        }
-        ui.checkbox(
-            &mut form.enabled,
-            RichText::new("Enable semantic search").strong(),
-        );
-        ui.label(RichText::new("Embed ingested knowledge for meaning-based retrieval.").weak());
+            ("off", Tone::Plain)
+        };
+        note_badge(ui, "search", &ground, state, tone);
+        let about = [Span::T(
+            "embed ingested knowledge for meaning-based retrieval.",
+        )];
+        toggle(ui, &mut form.enabled, "Enable semantic search", &about);
 
-        fields(ui, form);
-
-        let (mut test, mut save) = (false, false);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let busy = self.test.busy();
-            test = ui
-                .add_enabled_ui(!busy, |ui| {
-                    button(ui, if busy { "Testing…" } else { "Test" })
-                })
-                .inner
-                .clicked();
-            save = ui
-                .add_enabled_ui(!self.save.busy() && !self.vault.busy(), |ui| {
-                    button(ui, "Save")
-                })
-                .inner
-                .clicked();
-        });
+        let busy = [self.test.busy(), self.save.busy() || self.vault.busy()];
+        let [test, save] = fields(ui, form, busy);
         let mut reindex = false;
+        let quiet = look(ui.ctx()).txt_4;
         if active {
             let busy = self.reindex.busy();
-            reindex = ui
-                .add_enabled_ui(!busy, |ui| {
-                    button(
-                        ui,
-                        if busy {
-                            "Re-indexing…"
-                        } else {
-                            "Re-index knowledge graphs"
-                        },
-                    )
-                })
-                .inner
-                .clicked();
-            ui.label(
-                RichText::new("Rebuild every KG's semantic index from its compiled pages.").weak(),
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                let label = if busy {
+                    "Re-indexing…"
+                } else {
+                    "Re-index knowledge graphs"
+                };
+                let again = Button::new(label).icon("refresh").icon_size(13.0);
+                reindex = ui.add_enabled(!busy, again).clicked();
+                let text = "Rebuild every KG's semantic index from its compiled pages.";
+                CAPTION.weight(600.0).line_label(ui, text, quiet);
+            });
         }
-        ui.label(
-            RichText::new(
-                "A local no-auth endpoint applies immediately; a cloud key is vaulted and takes effect on \
-                 the next launch. Test checks connectivity + fills in the model's dimension. Re-ingest (or \
-                 re-index) a knowledge graph to build its semantic index.",
-            )
-            .weak(),
+        CAPTION.weight(600.0).label(
+            ui,
+            "A local no-auth endpoint applies immediately; a cloud key is vaulted and takes effect on \
+             the next launch. Test checks connectivity + fills in the model's dimension. Re-ingest (or \
+             re-index) a knowledge graph to build its semantic index.",
+            quiet,
         );
         if test {
             self.do_test(ctx);

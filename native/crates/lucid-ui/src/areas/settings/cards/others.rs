@@ -6,30 +6,34 @@
 //! engine (`/api/thirdparty-ack`, `desktop/settings_store.ts`), so it stays in step with the
 //! Provider Hub. The provider cards are the providers area's (`provCard`).
 
-use egui::{Color32, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, button, one_line_label, text_field};
+use std::borrow::Cow;
+
+use egui::Ui;
+use lucid_ui_kit::parts::form::{Span, note_link};
+use lucid_ui_kit::parts::{Button, NoteTone, TextInput, empty_state};
+use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::json;
 
+use super::super::form::{bare_row, field_width, note_icon, trail_width};
 use super::providers::data;
 use super::{Card, CardReq};
 use crate::areas::providers::hub::HubSectionKey;
 use crate::areas::providers::hub_ui::HubUi;
-use crate::areas::settings::fetch::{Call, Fetch, b, ready};
+use crate::areas::settings::fetch::{Call, Fetch, Load, b, ready};
 use crate::areas::{AreaCtx, EngineCall};
 
-/// The typed gate (`.china-unlock`): the prompt line, the field and the button, enabled only for
-/// the exact word (trimmed, as the original reads it). True when the button was clicked.
+/// The typed gate (`.china-unlock`): the field and the button, enabled only for the exact word
+/// (trimmed, as the original reads it). True when the button was clicked.
 pub(super) fn ack_gate(ui: &mut Ui, typed: &mut String, prompt: &str, label: &str) -> bool {
-    one_line_label(ui, prompt);
-    let mut go = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().text_edit_width = 220.0;
-        text_field(ui, typed, prompt);
-        go = ui
-            .add_enabled(typed.trim() == "ACKNOWLEDGE", egui::Button::new(label))
-            .clicked();
-    });
-    go
+    let w = field_width(ui, trail_width(ui, &[&[("", label)]]));
+    let ready = typed.trim() == "ACKNOWLEDGE";
+    bare_row(
+        ui,
+        w,
+        |ui| ui.add(TextInput::new(typed, prompt).hint(prompt).width(w)),
+        |ui| ui.add_enabled(ready, Button::new(label)).clicked(),
+    )
+    .1
 }
 
 /// The engine-held acknowledgment flag.
@@ -86,6 +90,16 @@ impl Others {
 }
 
 impl Card for Others {
+    fn sub(&self) -> Option<Cow<'static, str>> {
+        let read = || match self.ack.state() {
+            Load::Ready(v) => data(v).is_some_and(|d| b(d, "acknowledged")),
+            _ => false,
+        };
+        self.acked
+            .unwrap_or_else(read)
+            .then_some(Cow::Borrowed("third-party \u{b7} non-U.S. / custom"))
+    }
+
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.land_set(ctx);
         self.hub.background(ctx);
@@ -102,21 +116,17 @@ impl Card for Others {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        let pal = ctx.palette();
-        let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let load = self.ack.poll(ctx).clone();
         let Some(v) = ready(ui, &load) else { return };
         let acked = self
             .acked
             .unwrap_or_else(|| data(v).is_some_and(|d| b(d, "acknowledged")));
         if !acked {
-            ui.label(
-                RichText::new(
-                    "Third-party models (non-U.S. / custom) - OpenRouter, DeepSeek, Kimi/Moonshot, Groq. These route to third-party or non-U.S. servers (or aggregate many origins) with no U.S. data-sovereignty guarantee; review each provider's terms before use.",
-                )
-                .color(col("red")),
+            note_icon(
+                ui,
+                "shield",
+                "**Third-party models (non-U.S. / custom)** - OpenRouter, DeepSeek, Kimi/Moonshot, Groq. These route to third-party or non-U.S. servers (or aggregate many origins) with **no U.S. data-sovereignty guarantee**; review each provider's terms before use.",
             );
-            ui.add_space(6.0);
             if ack_gate(ui, &mut self.typed, "Type ACKNOWLEDGE to reveal", "Reveal")
                 && !self.set.busy()
             {
@@ -127,19 +137,14 @@ impl Card for Others {
             }
             return;
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("You acknowledged the third-party risk.").color(col("green")));
-            if button(ui, "Re-lock").clicked() && !self.set.busy() {
-                self.set.send(
-                    ctx,
-                    EngineCall::post(PATH, json!({ "acknowledge": false }).to_string()),
-                );
-            }
-        });
-        ui.add_space(6.0);
+        let said = [Span::T("You acknowledged the third-party risk.")];
+        if note_link(ui, NoteTone::Ok, "check", &said, "Re-lock").clicked() && !self.set.busy() {
+            let body = json!({ "acknowledge": false }).to_string();
+            self.set.send(ctx, EngineCall::post(PATH, body));
+        }
         self.hub.embed(ui, ctx, HubSectionKey::Open, |ui, auth| {
             if auth.others.is_empty() {
-                one_line_label(ui, "none");
+                empty_state(ui, "none");
             }
         });
     }

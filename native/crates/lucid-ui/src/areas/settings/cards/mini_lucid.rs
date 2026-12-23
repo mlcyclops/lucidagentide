@@ -12,7 +12,8 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, ready};
-use super::notifications::{group, note, radio, switch, ui_pref};
+use super::super::form::note;
+use super::notifications::{group, radio, switch, ui_pref};
 use super::{Card, CardReq};
 use crate::areas::ask_lucid::screen::{PICTURE_KEY, picture_enabled};
 use crate::areas::{AreaCtx, EngineCall};

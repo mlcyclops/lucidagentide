@@ -667,6 +667,8 @@ look! {
         badge_cyan: Text [".abadge", ".abadge.set"];
         /// `.abadge.none`.
         badge_neutral: Text [".abadge", ".abadge.none"];
+        /// `.abadge` alone: a word in bold, without a box of its own color.
+        badge_plain: Text [".abadge"];
         /// `.abadge.warn`.
         badge_amber: Text [".abadge", ".abadge.warn"];
         /// `.abadge.danger`.
@@ -832,6 +834,102 @@ look! {
         code_copy: Control [".code-copy-btn"] { hover: [".code-copy-btn:hover"] };
         /// `.code-ide-btn`.
         code_ide: Control [".code-ide-btn"] { hover: [".code-ide-btn:hover"] };
+
+        // Settings (`parts/form.rs`, `areas/settings`).
+        /// `.set-coll-h`: a settings card's header button.
+        settings_head: Control [".set-coll-h", "#settings .set-coll-h"]
+            { hover: [".set-coll-h:hover"], pressed: [".set-coll-h:active"] };
+        /// `.set-coll[data-sec="personal"]`: the Personalization card, with its accent glow.
+        settings_personal: Text [".set-coll", ".set-coll[data-sec=\"personal\"]"]
+            { selected: [".set-coll[data-sec=\"personal\"].open"] };
+        /// `.set-search`: the search box in the Settings head.
+        settings_search: Text [".set-search"] { focus: [".set-search:focus-within"] };
+        /// `.set-nav-it`: a category.
+        nav_item: Control [".set-nav-it"]
+            { hover: [".set-nav-it:hover"], focus: [".set-nav-it:focus-visible"], selected: [".set-nav-it.on"] };
+        /// `.set-tile`: a status tile of the Overview.
+        tile: Control [".set-tile"] { hover: [".set-tile:hover"], focus: [".set-tile:focus-visible"] };
+        /// `.set-tile-b`: its badge.
+        tile_badge: Control [".set-tile-b"];
+        /// `.set-tile-b.t-ok`.
+        tile_badge_ok: Control [".set-tile-b", ".set-tile-b.t-ok"];
+        /// `.set-tile-b.t-warn`.
+        tile_badge_warn: Control [".set-tile-b", ".set-tile-b.t-warn"];
+        /// `.set-tile-b.t-info`.
+        tile_badge_info: Control [".set-tile-b", ".set-tile-b.t-info"];
+        /// `.set-tile-b.t-wait`.
+        tile_badge_wait: Control [".set-tile-b", ".set-tile-b.t-wait"];
+        /// `.set-toggle`: a switch or radio with its text.
+        toggle: Text [".set-toggle"] { hover: [".set-toggle:hover"] };
+        /// `.set-skel`: a bar that stands for what is still loading.
+        skeleton: Text [".set-skel"];
+        /// `.prov-acc`: a provider that folds.
+        accordion: Text [".prov-acc"] { hover: [".prov-acc:hover"] };
+        /// `.role-seg`: a role chip.
+        role: Control [".role-seg"] { hover: [".role-seg:hover"], selected: [".role-seg.on"] };
+        /// `.role-seg-hero`: the wide chip under them.
+        role_hero: Control [".role-seg", ".role-seg-hero"]
+            { hover: [".role-seg-hero:hover"], selected: [".role-seg.on", ".role-seg-hero.on"] };
+        /// `.psc-kg-hero`: the wide button to the knowledge graphs.
+        kg_hero: Control [".role-seg", ".role-seg-hero", ".psc-kg-hero"] { hover: [".psc-kg-hero:hover"] };
+        /// `.ws-current`: the folder in use.
+        folder: Text [".ws-current"];
+        /// `.ws-recent-item`: a recent folder and its remove button.
+        recent: Text [".ws-recent-item"] { hover: [".ws-recent-item:hover"] };
+        /// `.mcpq-chip`: a filter.
+        filter: Control [".mcpq-chip"] { hover: [".mcpq-chip:hover"], selected: [".mcpq-chip.on"] };
+        /// `.mcpq-tile`: a server of the catalog.
+        catalog_tile: Text [".mcpq-tile"];
+        /// `.lp-preset-chip`: fills a form with a known setup.
+        preset: Control [".lp-preset-chip"] { hover: [".lp-preset-chip:hover"] };
+        /// `.lp-row-wrap`: a saved local provider.
+        local_row: Text [".lp-row-wrap"];
+        /// `.lp-add`: the dashed form that adds one.
+        local_add: Text [".lp-add"];
+        /// `.lp-pill`.
+        tag: Text [".lp-pill"];
+        /// `.lp-pill.ok`.
+        tag_ok: Text [".lp-pill", ".lp-pill.ok"];
+        /// `.lp-pill.warn`.
+        tag_warn: Text [".lp-pill", ".lp-pill.warn"];
+        /// `.ds-chip`: a dataset.
+        dataset: Text [".ds-chip"]
+            { hover: [".ds-chip:hover"], focus: [".ds-chip:focus-visible"], selected: [".ds-chip.on"] };
+        /// `.ds-pbtn`: the persona button.
+        persona: Control [".ds-pbtn"] { hover: [".ds-pbtn:hover"], selected: [".ds-pbtn.on"] };
+        /// `.aq`: the monthly allowance.
+        allowance: Text [".aq"];
+        /// `.wl-auth`: the credential part of the whitelist form.
+        auth_box: Text [".wl-auth"];
+        /// `.bg-thumb.empty`: no background image yet.
+        thumb: Text [".bg-thumb", ".bg-thumb.empty"];
+        /// `.theme-opt`: a theme tile.
+        theme_tile: Control [".theme-opt"]
+            { hover: [".theme-opt:hover"], focus: [".theme-opt:focus-visible"], selected: [".theme-opt.on"] };
+        /// `.season-dd`: the box of the special themes; selected is open.
+        season_box: Text [".season-dd"] { selected: [".season-dd.open"] };
+        /// `.season-trigger`: its button.
+        season_trigger: Control [".season-trigger"] { hover: [".season-trigger:hover"] };
+        /// `.season-opt`: one of its rows.
+        season_row: Control [".season-opt"]
+            { hover: [".season-opt:hover"], focus: [".season-opt:hover"], selected: [".season-opt.on"] };
+        /// `.season-kind`: "Holiday" or "Event".
+        season_kind: Text [".season-kind"];
+        /// `.seg.pscope-seg`: the compartments' trough.
+        scope: Text [".seg", ".seg.pscope-seg"];
+        /// `.seg-btn.pscope`: a compartment.
+        scope_item: Control [".seg button", ".seg-btn.pscope"]
+            { hover: [".seg-btn.pscope:hover"], selected: [".seg-btn.pscope.on"] };
+        /// `.pscope-note`: what the chosen compartment means.
+        scope_note: Text [".pscope-note"];
+        /// `.pscope-note.ok`.
+        scope_note_ok: Text [".pscope-note", ".pscope-note.ok"];
+        /// `.pscope-note.warn`.
+        scope_note_warn: Text [".pscope-note", ".pscope-note.warn"];
+        /// `.pscope-note.danger`.
+        scope_note_danger: Text [".pscope-note", ".pscope-note.danger"];
+        /// `.psc`: a count of the store.
+        stat: Text [".psc"];
     }
 }
 

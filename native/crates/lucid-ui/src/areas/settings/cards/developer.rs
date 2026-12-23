@@ -6,12 +6,14 @@
 //! `{enabled}` (the engine respawns the agent on a real change), then re-reads it. The crash-dump
 //! note shows when `/api/build-info` names a dump folder.
 
-use egui::{Checkbox, RichText, Ui};
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich, toggle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
 use super::super::fetch::{Call, Fetch, Load, b, ready, s};
-use super::notifications::note;
+use super::super::form::{marks, note};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -71,14 +73,12 @@ impl Card for Developer {
         let mut on = self
             .mode
             .unwrap_or_else(|| v.get("data").is_some_and(|d| b(d, "enabled")));
-        let r = ui.add_enabled(
-            !busy,
-            Checkbox::new(&mut on, RichText::new("Developer mode").strong()),
+        let about = marks(
+            "reveal a read-only **Logs** panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on **AskSage tool-call diagnostics**. Read-only, on this machine, off by default.",
         );
-        ui.label(
-            RichText::new("reveal a read-only Logs panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on AskSage tool-call diagnostics. Read-only, on this machine, off by default.")
-                .weak(),
-        );
+        let r = ui
+            .add_enabled_ui(!busy, |ui| toggle(ui, &mut on, "Developer mode", &about))
+            .inner;
         if r.changed() {
             self.asked = on;
             let body = json!({ "enabled": on }).to_string();
@@ -86,16 +86,22 @@ impl Card for Developer {
         }
         note(
             ui,
-            "Turning this on respawns the agent so the diagnostics take effect immediately, then adds a Logs panel to the left rail. Open it and expand AskSage tool calls to watch each request live.",
+            "Turning this on respawns the agent so the diagnostics take effect immediately, then adds a **Logs** panel to the left rail. Open it and expand **AskSage tool calls** to watch each request live.",
         );
         if let Load::Ready(v) = self.build.poll(ctx) {
             let dir = v.get("data").map_or("", |d| s(d, "crashDumpDir"));
             if !dir.is_empty() {
-                note(
+                note_rich(
                     ui,
-                    &format!(
-                        "Crash dumps are kept in {dir}; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust."
-                    ),
+                    NoteTone::Plain,
+                    "info",
+                    &[
+                        Span::T("Crash dumps are kept in "),
+                        Span::C(dir),
+                        Span::T(
+                            "; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.",
+                        ),
+                    ],
                 );
             }
         }

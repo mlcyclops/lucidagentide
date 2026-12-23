@@ -17,6 +17,8 @@ pub enum Tone {
     /// Nothing in particular.
     #[default]
     Neutral,
+    /// A plain word, not a state.
+    Plain,
     /// The brand.
     Accent,
     /// Data.
@@ -55,23 +57,48 @@ pub fn pill(ui: &mut Ui, text: &str, tone: Tone) -> Response {
         Tone::Amber => &l.pill_amber,
         Tone::Green => &l.pill_green,
         Tone::Blue | Tone::Cyan => &l.pill_blue,
-        Tone::Neutral | Tone::Accent => &l.pill_neutral,
+        Tone::Neutral | Tone::Plain | Tone::Accent => &l.pill_neutral,
     };
     label_box(ui, part, text)
 }
 
-/// `.abadge`: a small status tag beside a name.
-pub fn badge(ui: &mut Ui, text: &str, tone: Tone) -> Response {
-    let l = look(ui.ctx());
-    let part = match tone {
+pub(super) fn badge_part(l: &Look, tone: Tone) -> &Part {
+    match tone {
         Tone::Neutral => &l.badge_neutral,
+        Tone::Plain => &l.badge_plain,
         Tone::Accent => &l.badge_accent,
         Tone::Cyan | Tone::Blue => &l.badge_cyan,
         Tone::Green => &l.badge_green,
         Tone::Amber => &l.badge_amber,
         Tone::Red => &l.badge_red,
-    };
-    label_box(ui, part, text)
+    }
+}
+
+/// `.abadge`: a small status tag beside a name.
+pub fn badge(ui: &mut Ui, text: &str, tone: Tone) -> Response {
+    label_box(ui, badge_part(look(ui.ctx()), tone), text)
+}
+
+/// [`badge`] with an 11px `icons.ts` glyph before the text.
+pub fn badge_icon(ui: &mut Ui, icon: &str, text: &str, tone: Tone) -> Response {
+    const ICON: f32 = 11.0;
+    let part = badge_part(look(ui.ctx()), tone);
+    let (m, ink) = (part.margin(), part.rest.text);
+    let room = ui.available_width() - m.sum().x - ICON - part.gap;
+    let g = part.text.one_line(ui.ctx(), text, ink, room.max(0.0));
+    let w = (g.size().x + m.sum().x + ICON + part.gap).ceil();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, part.height()), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    if ui.is_rect_visible(rect) {
+        part.rest.paint(ui.painter(), rect);
+        let mid = rect.center().y;
+        let left = rect.left() + m.leftf();
+        let at = Rect::from_center_size(pos2(left + ICON / 2.0, mid), vec2(ICON, ICON));
+        paint_icon(ui.painter(), at, icon, ink);
+        let at = pos2(at.right() + part.gap, mid - g.size().y / 2.0);
+        ui.painter().galley(at, g, ink);
+    }
+    resp
 }
 
 /// `.acc-head .count`: a quiet count in a header.
@@ -148,7 +175,7 @@ pub fn stat_chip(ui: &mut Ui, figure: &str, label: &str, tone: Tone, width: f32)
 
 fn tone_color(l: &Look, tone: Tone) -> Option<Color32> {
     Some(match tone {
-        Tone::Neutral => return None,
+        Tone::Neutral | Tone::Plain => return None,
         Tone::Accent => l.accent_2,
         Tone::Cyan => l.cyan,
         Tone::Green => l.green,

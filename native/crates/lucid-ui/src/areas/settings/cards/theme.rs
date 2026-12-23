@@ -25,7 +25,8 @@ use lucid_ui_kit::theme::{
 use lucid_ui_kit::widgets::{ToastOpts, one_line_label};
 use serde_json::{Value, json};
 
-use super::chat_scroll::{note, select_row};
+use super::super::form::note;
+use super::chat_scroll::select_row;
 use super::notifications::ui_pref;
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
