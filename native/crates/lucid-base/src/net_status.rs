@@ -11,7 +11,7 @@ use std::fmt;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::jsnode::js_round;
+use crate::jsnode::{has_o_series, is_word, js_round};
 
 /// The closed set of connection states the indicator shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,10 +380,6 @@ impl FailureCause {
     }
 }
 
-fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
 /// Whether `word` occurs in `s` with a `\b` on both sides.
 fn has_word(s: &str, word: &str) -> bool {
     let bytes = s.as_bytes();
@@ -655,14 +651,6 @@ pub fn probe_target_for<'a>(model: &str, opts: ProbeOpts<'a>) -> &'a str {
     }
     let v = model.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| v.contains(w));
-    let o_series = || {
-        let b = v.as_bytes();
-        v.match_indices('o').any(|(i, _)| {
-            i.checked_sub(1)
-                .is_none_or(|p| matches!(b.get(p), Some(b'-' | b'/')))
-                && b.get(i + 1).is_some_and(u8::is_ascii_digit)
-        })
-    };
     if let Some(base) = opts.asksage_base.filter(|b| !b.is_empty())
         && has(&["asksage"])
     {
@@ -675,7 +663,7 @@ pub fn probe_target_for<'a>(model: &str, opts: ProbeOpts<'a>) -> &'a str {
         "https://api.x.ai"
     } else if has(&["openrouter"]) {
         "https://openrouter.ai"
-    } else if has(&["gpt", "openai", "codex"]) || o_series() {
+    } else if has(&["gpt", "openai", "codex"]) || has_o_series(&v) {
         "https://api.openai.com"
     } else {
         // Unknown provider: the connectivity check Windows itself uses. No credentials.

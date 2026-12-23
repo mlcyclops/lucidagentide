@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 
-use crate::jsnode::{is_js_space, js_trim};
+use crate::jsnode::{has_o_series, is_js_space, is_word, js_trim};
 
 /// One model the engine offers (TS `ModelOption`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,10 +102,6 @@ fn js_lower(s: &str) -> Cow<'_, str> {
     } else {
         Cow::Owned(s.to_lowercase())
     }
-}
-
-fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 fn byte(s: &str, i: usize) -> Option<u8> {
@@ -813,15 +809,11 @@ pub fn provider_label_of(value: &str) -> &'static str {
     }
     let v = js_lower(value);
     let v = v.as_ref();
-    let o_series = finds(v, "o").any(|i| {
-        (i == 0 || matches!(byte(v, i - 1), Some(b'-' | b'/')))
-            && byte(v, i + 1).is_some_and(|c| c.is_ascii_digit())
-    });
     if v.contains("claude") || v.contains("fable") {
         "Anthropic"
     } else if v.contains("gemini") {
         "Google"
-    } else if v.contains("gpt") || o_series || v.contains("openai") {
+    } else if v.contains("gpt") || has_o_series(v) || v.contains("openai") {
         "OpenAI"
     } else {
         "the provider"
