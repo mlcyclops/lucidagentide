@@ -620,6 +620,21 @@ fn a_run_report_is_written_and_opens() {
     assert!(opened, "the report shows in the editor");
 }
 
+/// APPA-352: an answer without a tool call has no footer.
+#[test]
+fn a_plain_answer_offers_no_report() {
+    let plain = concat!(
+        r#"{"type":"token","text":"Four."}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let mut h = direct(RouteEngine::new(Some(plain)), 0.25);
+    type_enter(&mut h, "what is 2 + 2?");
+    assert!(h.query_by_label("Four.").is_some());
+    assert!(h.query_by_label(REPORT).is_none());
+}
+
 /// A report that could not be saved says so, and the button is back for another try.
 #[test]
 fn a_failed_report_can_be_asked_for_again() {

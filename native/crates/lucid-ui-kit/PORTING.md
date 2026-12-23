@@ -81,6 +81,7 @@ drawing for the older widgets. Until something calls it, those widgets draw as b
 | `.set-head`, `.modal-icon` and title, `.modal-actions` | `parts::panel_header`, `dialog_header`, `dialog_actions` |
 | `.modal-ov`, `.set-scrim`, `#scrim` | `parts::Scrim::{Dialog, Panel, Palette}` |
 | `.titlebar`, `.rail`, `.sidebar`, `.statusbar`, `body` | the faces `look(ctx).titlebar` and so on, `.rest.paint(..)` |
+| `.msg`, `.tinline`, `.reasoning`, `.toolwin` | `parts::thread::{message, tool_chip, Fold}` |
 | any other box | `look(ctx).<part>` and `parts::surface`, or `paint::{fill_rect, box_shadows}` |
 | `font-size` and friends | the named styles in `type_scale` |
 | `icon(name, size)` | `paint::paint_icon` |
@@ -133,6 +134,8 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
   tables, strikethrough and task lists. Soft breaks become line breaks (marked `breaks: true`).
   `show(ui, &doc)` draws headings, paragraphs, emphasis, strike, code spans, fenced code (monospace
   frame, horizontal scroll), lists, quotes, tables, links and rules.
+- `prose(ui, &doc)` draws the same document as an answer in the conversation: `.md` sizes and margins, a 68ch
+  measure, one text label per paragraph (links are their own nodes), and loose lists (`Block::List { loose, .. }`).
 - Golden fixtures: `native/fixtures/lucid-ui-kit/markdown/gen.ts` imports `md_table_fit.ts`, lifts
   `extractMath` and `emojify` out of markdown.ts source (with a `tex()` that records instead of
   calling KaTeX), and runs DOMPurify in jsdom 26 against both configs. It writes `golden.json` and
