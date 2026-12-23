@@ -80,7 +80,7 @@ pub fn js_num(x: f64) -> String {
     }
     let a = x.abs();
     if (1e-6..1e21).contains(&a) {
-        format!("{x}")
+        even_tie(x, format!("{x}"))
     } else {
         let s = format!("{x:e}");
         if s.contains("e-") {
@@ -89,6 +89,46 @@ pub fn js_num(x: f64) -> String {
             s.replacen('e', "e+", 1)
         }
     }
+}
+
+/// Of two shortest numerals equally near `x`, JavaScript takes the one that ends in an even digit, where Rust takes
+/// the larger (`1700001248884.15625` is `"…884.1562"`, not `"…884.1563"`). `written` is what Rust wrote.
+fn even_tie(x: f64, written: String) -> String {
+    let decimals = written.split_once('.').map_or(0, |(_, f)| f.len());
+    // Only a number with exactly one binary place more than the numeral has decimals lies halfway.
+    let bits = x.to_bits();
+    let exponent = i64::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0));
+    let fraction = bits & ((1 << 52) - 1);
+    let mantissa = if exponent == 0 {
+        fraction
+    } else {
+        fraction | 1 << 52
+    };
+    let places = 1075 - exponent.max(1) - i64::from(mantissa.trailing_zeros());
+    if decimals == 0 || usize::try_from(places) != Ok(decimals + 1) {
+        return written;
+    }
+    // Exact, so its last digit is the 5 of the tie.
+    let mut digits = format!("{x:.*}", decimals + 1).into_bytes();
+    digits.pop();
+    if digits.last().is_some_and(|d| d % 2 == 1) {
+        for digit in digits.iter_mut().rev() {
+            match *digit {
+                b'9' => *digit = b'0',
+                b'0'..=b'8' => {
+                    *digit += 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut even = String::from_utf8(digits).unwrap_or_default();
+    // A trailing zero would not be the shortest numeral.
+    while even.contains('.') && (even.ends_with('0') || even.ends_with('.')) {
+        even.pop();
+    }
+    if even.parse() == Ok(x) { even } else { written }
 }
 
 /// `os.homedir()`: USERPROFILE on Windows (HOME from Git Bash or MSYS2 is ignored), `$HOME`
@@ -183,5 +223,30 @@ pub fn truthy(v: &Value) -> bool {
         Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
         Value::String(s) => !s.is_empty(),
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::js_num;
+
+    #[test]
+    #[expect(
+        clippy::excessive_precision,
+        reason = "the exact halfway values are the cases"
+    )]
+    fn a_number_halfway_between_two_numerals_ends_in_an_even_digit_as_in_javascript() {
+        for (x, want) in [
+            (1_700_001_248_884.156_25, "1700001248884.1562"),
+            (-1_700_001_248_884.156_25, "-1700001248884.1562"),
+            (1_700_001_248_884.156_738_3, "1700001248884.1567"),
+            (1_125_899_906_842_624.25, "1125899906842624.2"),
+            (1_125_899_906_842_624.75, "1125899906842624.8"),
+            (100_000_000_000_000.015_625, "100000000000000.02"),
+            (2.5, "2.5"),
+            (0.000_001_430_511_474_609_375, "0.000001430511474609375"),
+        ] {
+            assert_eq!(js_num(x), want);
+        }
     }
 }
