@@ -110,7 +110,7 @@ Not differentially checkable:
 ## Not ported
 
 - git_broker: `hold`/`Held` (Win32 `CreateFileW` via bun:ffi), `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `emptyHooksDir`, `runBrokeredGit` and `BrokerDeps`. They need Win32 FFI or the Bun runtime, and `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`).
-- **SECURITY REQUIREMENT (git_broker runner)**: the pure policy ported here is not the whole boundary. Any Rust runner that replaces `runBrokeredGit` MUST re-implement real-path / junction confinement (resolve symlinks and Windows junctions of the repo and every path argument and re-check workspace containment on the resolved path), the config hold (the held `CreateFileW` handles that keep `.git/config` and hooks from changing between check and spawn) and `sweepGate` (the post-run sweep that rejects config, hooks or worktree escapes). Skipping any of them reopens a TOCTOU / escape that `plan_git_call` alone does not close.
+- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does.
 - symbol_graph: `loadTs`, `parseFile`, `refsOf` (the npm `typescript` compiler has no Rust equivalent). Ported: graph assembly from a parsed table, ingest/load persistence, the empty-graph fallback.
 
 ## Preserved quirks (tests pin them; keep them)
@@ -122,7 +122,7 @@ Not differentially checkable:
 
 ## Deliberate deviations
 
-- git_broker: `plan_git_call` refuses JS prototype names (`constructor`, `__proto__`, `toString`) as unknown subcommands. TS looks them up on a plain object and returns a plan with `repo` undefined. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
+- git_broker: `plan_git_call` refuses JS prototype names as unknown subcommands, stricter than the original. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
 
 - `Number(string)` (`js::js_number`): a second sign (`--2`, `-+1`) is NaN as in JS. Hex/octal/binary literals accumulate exactly in u128 and round once; beyond u128 (~38 hex digits) per-digit f64 accumulation can differ from JS by an ulp.
 - update_schedule: `Math.sign` keeps NaN. TS `compareVersions` can return NaN (digit-only prerelease ids overflowing to Infinity); `compare_versions` maps that to 0 (its `i32` cannot hold NaN) while `offer_pending` sees the raw NaN, so `NaN <= 0` is false and the pending version is replaced, as in TS.
@@ -130,16 +130,10 @@ Not differentially checkable:
 - `load_code_graph` / symbol_graph load: TS ingests any parsed JSON (`{}` gives `ingested: true`); Rust returns `None` / `ingested: false` for JSON that is not the graph shape. Saner, kept on purpose.
 - workspace_setup: `today` must be the UTC date `YYYY-MM-DD` (TS `toISOString`). A failed scaffold's `error` text is Rust io text, not Node's `EACCES: ...`; consumers must not match on it.
 
-## Known TS-parity quirks kept on purpose (pre-existing TS bugs, fix TS first)
-
-- git_broker: long options may be abbreviated (git accepts unique prefixes) and bypass `DENY_LONG`.
-- workspace_setup: a package.json script name is injected unescaped into the generated AGENTS.md.
-- git_broker `within()`: a relative path starting with `..` (`C:\ws\..foo`) is refused although inside the workspace.
-- git_broker `is_engine_worktree` never compares `top` with the recomputed record; a foreign `top` is accepted (the later same-dir check limits it).
-- symbol_graph `refsOf`: class member names count as references to same-named imports; default imports resolve by local name.
-
 ## Behavior notes
 
+- symbol_graph `refsOf`: class member names count as references to same-named imports; default imports resolve by local name.
+- git_broker `within()` refuses a relative path that starts with `..`, whatever follows.
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
 - design_doc: `design_doc_path` joins with the host's rules, as node:path does: win32 (the git_broker port) on Windows, POSIX elsewhere. The POSIX fixture and normalization tests run off Windows only.
 - design_doc: `is_design_doc_path` is hand-matched on UTF-16 units. The TS interpolates `DESIGN.md` into a regex unescaped, so `.` matches any unit except `\n \r U+2028 U+2029` (`DESIGNxmd` matches). Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
@@ -158,14 +152,14 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 15 of 15 TS tests. `char_` tests: 6.
 - API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
 - The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
-- Differences: stricter than the original, a remote URL with a scheme whose last segment holds `@`, `?` or `#` is named by the remote. `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
+- Differences: stricter than the original in when a remote is named by its URL and when by its name (`char_repo_identity_a_credential_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
 
 ### repo_fs (desktop/repo_fs.ts)
 
 - 23 of 23 TS tests. `char_` tests: 6.
 - Added dependency: `libc` on unix, for `O_NONBLOCK` only.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
-- Differences: stricter than the original, every file is opened non-blocking, must be a regular file by fstat and at most 64 MiB, else it counts as unreadable. `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- Differences: stricter than the original in which files are read: a regular file of at most 64 MiB, opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
 - Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test.
 - Untested: `cfg(windows)` case folding in `key_of`.
 

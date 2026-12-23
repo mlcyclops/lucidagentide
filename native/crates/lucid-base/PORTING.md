@@ -23,26 +23,44 @@ bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/ca
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
 - `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser.
-- `libc` (runtime, unix): `kill(2)` for `leftover_reaper` and for the process group of `child::run_bounded`. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
+- `libc` (runtime, unix): signals and process identity for `leftover_reaper`, `waitid` and `getpgid` for `owned_child`, the process group of `child::run_bounded`.
+- `windows-sys` (runtime, Windows): job objects, process and thread handles for `owned_child` and `leftover_reaper`.
+- Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
 
 ## Modules
 
 ### leftover_reaper
 
-Source: `desktop/leftover_reaper.ts`. Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery).
+Source: `desktop/leftover_reaper.ts`. Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). The rules (how a process is known to be ours, what is ended, what is only reported, what `verified` promises) are in the module's own documentation.
 
-- 13 of 13 TS tests in `tests/ts_leftover_reaper.rs`, named after their titles. `char_` tests: 11, two of which stop real children of the test process.
-- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both are replayed by `tests/differential/leftover_reaper.rs`.
-- API: `plan_leftovers`, `strict_descendants`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `taskkill_args`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`. All calls block.
-- `child::run_bounded` runs the queries: stdout capped (16 MiB here), a deadline (15 s here), stderr discarded, and the whole process group killed on either limit.
-- Stricter than the original: when the recorded engine is not alive (nobody holds its pid, or another process does), its possible orphans and what they started are returned in `LeftoverPlan::unproven`, not in `targets`. Callers never stop an unproven process by themselves; a dialog may ask. This stays until the run ledger records the engine's children.
-- Differences, all toward "do not claim a stop or a match": a full listing that succeeds but names no process, or output that does not parse, is an error. SIGKILL goes only to a process that the last listing showed with the same pid and the same known creation time; an unknown creation time or a failed listing reads as `stop-failed`, never as a match. A lone surrogate in the win32 JSON becomes U+FFFD instead of failing the whole table. Rows whose pid is not an integer in `u32` are dropped.
-- Added at the OS boundary: `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls `kill(2)` itself.
-- POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database; the TS reads local time).
-- Kept: a `ps` line whose command holds a line terminator is dropped; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx.
-- `Debug` of `ProcRow` redacts the command line.
-- `json.rs` is a private helper for this module until the shared JSON reader is here.
-- Untested: every `cfg(windows)` path (PowerShell query, `taskkill`, window flags) and macOS `ps`.
+- `tests/ts_leftover_reaper.rs`: 12 of the 13 TS tests, named after their titles; the 13th is about the `taskkill` arguments, which are not used here. `char_` tests: 18, three of which signal real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both are replayed by `tests/differential/leftover_reaper.rs`, except their `taskkill` sections.
+- API: `plan_leftovers`, `engine_tree`, `strict_descendants`, `held_lanes`, `recorded_alive`, `identity`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `child::run_bounded` runs the queries: stdout capped (16 MiB here), at most 5 s each, stderr discarded, and the whole process group killed on either limit.
+
+Stricter than the original, each with its test:
+
+- `LeftoverPlan::unproven` holds what may be the previous engine's but is not proven: possible orphans of an engine that is gone, on Windows also the descendants of one that runs, a process with the engine's pid and program but another start time, and children whose start time is unknown. Callers never end these by themselves.
+- A listing counts only when every line of it could be read and it shows this very process. A stop target counts as stopped only when two listings in a row do not show it.
+- A process is signalled only after a check that the pid still is the process that was listed: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` instead of `taskkill`).
+- A start time that changed under the same name is "cannot tell", not "gone"; it never leads to SIGKILL.
+- Held lanes (`lucid-holder` and what runs under it) are left out of every list.
+
+Also different: a lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database). On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and zombies are left out.
+
+Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is dropped (`read_process_list` keeps it); dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line. `json.rs` is a private helper for this module until the shared JSON reader is here.
+
+### owned_child
+
+No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
+
+Unit tests with real processes on unix. Not run yet, only type-checked for `x86_64-pc-windows-gnu`: everything under `cfg(windows)`. A Windows CI run has to show:
+
+1. `owned_child::windows_tests`: an engine that is started suspended does run and its exit code arrives; a helper whose parent has ended is still in the job; this process is not in it; `SystemProcesses` refuses a process with another creation time and ends the right one; the job no longer lists it afterwards.
+2. `lucid-app`, `boot::tests::start_stops_the_engine_of_a_dead_run_only` and `start_leaves_an_open_electron_app_and_its_ledger_alone`: the PowerShell listing holds this process, its creation times equal those of `GetProcessTimes` to the millisecond, and it answers within 5 s.
+3. `lucid-shell`, `real_engine_boots_and_stops` with `platform` `win32`: the real engine boots inside the job and the stop is `verified`.
+4. By hand or in a new test: a lane holder started by that engine leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and outlives the stop.
+5. A quit with a real engine stays well under its 20 s budget (up to five PowerShell listings).
 
 ### url_policy
 
