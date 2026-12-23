@@ -1775,7 +1775,10 @@ fn a_start_removes_the_folders_of_processes_that_are_gone() {
     let launch = bench.launch();
     bench.start(&launch).expect("complete");
     let own = bench.root.join("own");
-    let mut child = Command::new("/bin/true").spawn().expect("true");
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", ":"])
+        .spawn()
+        .expect("sh");
     let gone = child.id();
     child.wait().expect("ended");
     let runs = std::process::id();
