@@ -434,7 +434,7 @@ fn escape_on_the_secret_dialog_keeps_the_form_under_it() {
     click(&mut h, "Models & providers");
     for label in ["Local Providers", "Add a local provider"] {
         h.get_by_role_and_label(Role::Button, label).scroll_to_me();
-        h.run_steps(3);
+        h.run_steps(12);
         click(&mut h, label);
     }
     h.get_by_label("Add provider");

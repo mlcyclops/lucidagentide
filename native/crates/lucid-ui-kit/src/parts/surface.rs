@@ -127,7 +127,10 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
         part.outer_height(title_style.line_px()),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, title));
+    resp.widget_info(|| {
+        let name = format!("{title} {count}");
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, name.trim_end())
+    });
     if resp.clicked() {
         *open = !*open;
     }

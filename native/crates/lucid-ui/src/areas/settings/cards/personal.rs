@@ -448,6 +448,21 @@ fn cui_toast(act: Act, v: &Value) -> Option<ToastOpts> {
 }
 
 impl Card for Personal {
+    /// Reads the status while the card is still closed, for [`Card::starts_open`].
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.status.poll(ctx);
+        true
+    }
+
+    /// `maybeOnboardPersonal`: open until a passphrase is set, so the way to set one is not hidden.
+    fn starts_open(&self) -> Option<bool> {
+        match self.status.state() {
+            Load::Ready(v) if data(v).is_object() => Some(!b(data(v), "configured")),
+            Load::Ready(_) | Load::Failed(_) => Some(false),
+            Load::Idle | Load::Loading => None,
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.call.poll() {
             self.landed(ctx, r);
@@ -678,6 +693,7 @@ fn scope_row(ui: &mut Ui, v: &View<'_>, todo: &mut Option<Todo>) -> &'static str
                     *todo = Some(Todo::Ask(Confirm::Scope(id)));
                 }
             }
+            lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), GAP);
         });
     });
     let (part, icon, ink) = match tone {
@@ -921,7 +937,8 @@ fn change_form(ui: &mut Ui, which: Which, f: &mut [String; 3], todo: &mut Option
     );
     note_rich(ui, NoteTone::Plain, "info", &[Span::T(&text)]);
     let [cur, new, conf] = f;
-    let full = ui.available_width();
+    // As wide as the last field, which shares its row with the button (ADR-0633).
+    let full = field_width(ui, trail_width(ui, &[&[("shield", "Change")]]));
     let name = format!("Current {what}");
     ui.add(TextInput::new(cur, &name).hint(&name).secret().width(full));
     let name = format!("New {what}");

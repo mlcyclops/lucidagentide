@@ -189,7 +189,10 @@ fn notifications_default_when_nothing_is_stored() {
 fn notifications_show_a_failed_read() {
     let e = engine().fail(Method::Get, "/api/ui/prefs", "boom");
     let h = harness(lucid_dark(), WIDE, e, open("appearance", "notifications"));
-    assert!(h.query_by_label("Could not load this card.").is_some());
+    assert!(
+        h.query_by_label_contains("Could not load this card.")
+            .is_some()
+    );
     assert!(h.query_by_label("Show system notifications").is_none());
 }
 

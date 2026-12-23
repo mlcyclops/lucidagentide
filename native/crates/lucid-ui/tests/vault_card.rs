@@ -123,6 +123,11 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
         .with_max_steps(8)
         .build_ui_state(
             |ui, w: &mut World| {
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 apply(ui.ctx(), w.palette);
                 let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
                 w.area.ui(ui, &actx);
@@ -315,7 +320,7 @@ fn remove_confirms_then_calls() {
     );
     engine.reply("/api/vault/list", LIST);
     click_button(&mut h, "Remove", 0);
-    h.get_by_label("Remove this secret?");
+    h.get_by_label_contains("Remove this secret?");
     assert_eq!(
         engine.paths(),
         ["/api/vault/list"],
@@ -335,7 +340,7 @@ fn remove_confirms_then_calls() {
         engine.calls()[1].body.as_deref(),
         Some(r#"{"ref":"key:openai"}"#)
     );
-    assert!(h.query_by_label("Remove this secret?").is_none());
+    assert!(h.query_by_label_contains("Remove this secret?").is_none());
 }
 
 #[test]
@@ -602,7 +607,7 @@ fn remove_cancel_sends_nothing() {
     let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
     click_button(&mut h, "Remove", 0);
     click_button(&mut h, "Cancel", 0);
-    assert!(h.query_by_label("Remove this secret?").is_none());
+    assert!(h.query_by_label_contains("Remove this secret?").is_none());
     assert_eq!(engine.paths(), ["/api/vault/list"]);
 }
 

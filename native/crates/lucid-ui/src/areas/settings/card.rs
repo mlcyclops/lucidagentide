@@ -179,6 +179,7 @@ fn header(ui: &mut Ui, s: &SettingsSection, sub: &str, fold: Fold, look_: Look) 
     let l = look(ui.ctx());
     let open = fold == Fold::Open;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::click());
+    lucid_ui_kit::clip::report_padded(ui.ctx(), rect);
     let enabled = resp.enabled();
     resp.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, enabled, s.title);

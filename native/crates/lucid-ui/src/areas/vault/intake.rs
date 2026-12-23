@@ -629,9 +629,11 @@ fn open_mark() -> Id {
     Id::unique("lucid-secret-intake-open")
 }
 
-/// Whether the dialog was drawn in this pass, so it covers the main area.
+/// Whether the dialog covers the window: drawn in this pass, or in the last one, for what is drawn
+/// before it.
 pub(crate) fn request_open(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<u64>(open_mark())) == Some(ctx.cumulative_pass_nr())
+    ctx.data(|d| d.get_temp::<u64>(open_mark()))
+        .is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr())
 }
 
 fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut Option<Act>) {

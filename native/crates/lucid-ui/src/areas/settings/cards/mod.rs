@@ -72,6 +72,11 @@ pub(in crate::areas::settings) trait Card: std::fmt::Debug {
         true
     }
 
+    /// Whether the card opens by itself, asked until it answers. `None` while that is not known.
+    fn starts_open(&self) -> Option<bool> {
+        None
+    }
+
     /// Runs every frame, drawn or not: lands a reply whose next call must not wait for the card
     /// to be on screen.
     fn background(&mut self, _ctx: &AreaCtx<'_>) {}

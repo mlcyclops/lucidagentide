@@ -564,7 +564,13 @@ fn scan_row(ui: &mut Ui, r: &EnvScanRow, tick: &mut bool, conf: &mut bool) {
                 ui.add_enabled_ui(r.blocked.is_none(), |ui| {
                     ui.horizontal(|ui| {
                         check(ui, tick, &r.name, "");
-                        ROW_LARGE.weight(600.0).line_label(ui, &r.name, l.txt);
+                        // Painted, not a label: the box already carries the name.
+                        let w = ui.available_width();
+                        let g = ROW_LARGE
+                            .weight(600.0)
+                            .one_line(ui.ctx(), &r.name, l.txt, w);
+                        let (at, _) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
+                        ui.painter().galley(at.min, g, l.txt);
                     });
                 });
             },

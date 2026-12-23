@@ -474,6 +474,8 @@ pub fn select<R>(
     let l = look(ui.ctx());
     let part = &l.input;
     ui.scope(|ui| {
+        // A long choice ends in an ellipsis, it does not widen the row.
+        ui.set_max_width(width);
         let height = part.outer_height(INPUT.line_px());
         ui.spacing_mut().button_padding = vec2(part.margin().leftf(), 0.0);
         ui.spacing_mut().interact_size.y = height;

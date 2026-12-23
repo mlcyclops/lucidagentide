@@ -51,6 +51,8 @@ pub struct SettingsArea {
     cat: &'static str,
     query: String,
     open: HashSet<&'static str>,
+    /// The cards that said whether they open by themselves; each is asked once per run.
+    greeted: HashSet<&'static str>,
     /// A card to scroll to and focus on the next frame (`openSettingsTo`).
     jump: Option<&'static str>,
     /// The card that flashes, and until when (egui time, seconds).
@@ -73,6 +75,7 @@ impl Default for SettingsArea {
             cat: "overview",
             query: String::new(),
             open: HashSet::new(),
+            greeted: HashSet::new(),
             jump: None,
             flash: None,
             last_pass: None,
@@ -234,6 +237,7 @@ impl SettingsArea {
                     SMALL.label(ui, &text, l.txt_3);
                 });
             }
+            let top = ui.cursor().min;
             for s in hits {
                 let cat = settings_category(s.cat).map_or("", |c| c.label);
                 if nav_hit(ui, s.title, cat).clicked() {
@@ -241,6 +245,8 @@ impl SettingsArea {
                     self.open_to(s.sec);
                 }
             }
+            let hits = egui::Rect::from_min_max(top, ui.min_rect().max);
+            lucid_ui_kit::clip::report_tight(ui.ctx(), hits, 2.0);
             return;
         }
         let mut draw = |ui: &mut Ui| {
@@ -265,9 +271,14 @@ impl SettingsArea {
         if row {
             ScrollArea::horizontal()
                 .id_salt("set-nav-row")
-                .show(ui, |ui| ui.horizontal(|ui| draw(ui)));
+                .show(ui, |ui| {
+                    lucid_ui_kit::clip::report_clip(ui);
+                    ui.horizontal(|ui| draw(ui));
+                    lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), 4.0);
+                });
         } else {
             draw(ui);
+            lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), 2.0);
         }
     }
 
@@ -295,6 +306,7 @@ impl SettingsArea {
         }
         ui.memory_mut(|m| m.data.insert_temp(drawn_key, self.cat));
         scroll.show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
             // `.set-body { padding: 12px 14px 20px }`.
             let pad = egui::Margin {
                 left: 14,
@@ -321,6 +333,14 @@ impl SettingsArea {
                         && !c.shown(ui, ctx)
                     {
                         continue;
+                    }
+                    if !self.greeted.contains(s.sec)
+                        && let Some(open) = ported.as_ref().and_then(|c| c.starts_open())
+                    {
+                        self.greeted.insert(s.sec);
+                        if open {
+                            self.open.insert(s.sec);
+                        }
                     }
                     if s.unlisted {
                         // A helper strip (the AskSage quota bar): no header, drawn only once ported.

@@ -112,7 +112,7 @@ fn browse_from_home_into_a_subfolder_up_and_confirm() {
     click(&mut h, "projects");
     h.get_by_label("/home/ada/projects");
     click(&mut h, "lucid-app, git");
-    h.get_by_label("Open lucid-app  git");
+    h.get_by_label("Open lucid-app");
     h.get_by_label("No subfolders here.");
     click(&mut h, "Up");
     h.get_by_label("/home/ada/projects");

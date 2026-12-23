@@ -423,8 +423,10 @@ pub(crate) fn pick<'a>(
             }
         }
     });
-    ui.ctx()
-        .accesskit_node_builder(out.response.id, |n| n.set_label(name));
+    ui.ctx().accesskit_node_builder(out.response.id, |n| {
+        n.set_label(name);
+        n.set_value(shown);
+    });
     (out.response, picked)
 }
 
