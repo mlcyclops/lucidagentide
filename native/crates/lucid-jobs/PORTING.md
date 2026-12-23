@@ -8,6 +8,7 @@
 | src/goal_verdict.rs | desktop/goal_verdict.ts | b70f0b0039764371856de965c639e1a93aea8b65 |
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
+| src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
 
 ## Test mapping
 
@@ -99,6 +100,10 @@ in JS (`"\u00e9passed"`), `-0` printing in `format_tokens`, `Math.max/min` NaN p
 `String()` of array, object and big-number reasons, `Number(" 2.5 ")` text coercion, nbsp in cron whitespace.
 Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin JS `toLowerCase` and `trim` behavior.
 
+### desktop/report_store.ts -> tests/report_store.rs
+
+The TS module has no tests. The `char_` tests cover the slug, the listing (title and file-name patterns, order, limit), traversal rejection, the size cap, a FIFO, and archive / restore / delete. Differential: `brief_save` (16), `brief_list` (24), `brief_ops` (15), unix only, over `diff_brief_save`, `diff_brief_list`, `diff_brief_ops`.
+
 ## Behavior notes
 
 - cron: time functions take `&jiff::Zoned`; its time zone stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `at` (jiff `compatible` disambiguation): a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
@@ -106,6 +111,10 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 - goal_verdict: the regex `\{[^{}]*"done"[\s\S]*?\}` is a hand-written equivalent (`find_json`, first `{` whose brace-free run holds `"done"`, ending at the first `}` after that run). `\b` is ASCII-word based like JS. `String(reason)` is emulated for null/missing (empty), bool, number (JS `Number#toString`), string, array (`join(",")`, null as empty), object (`[object Object]`).
 - loop_budget: `normalize_budget_str` accepts 0x/0o/0b integers like JS `Number()`. `normalize_budget` takes `f64`; the TS `unknown` coercion is a caller concern except strings, via `normalize_budget_str` (trim, empty is 0, decimal/exponent, 0x/0o/0b).
 - loop_estimate: `estimate_goal_tokens(max_iters: f64)` and `estimate_goal_cost` flatten the TS option objects into arguments. NaN `cache_rate` propagates like `Math.min/max`. `format_usd`/`format_tokens` use `js::to_fixed` (ties away from zero, as JS `toFixed`, not Rust's ties-to-even) and `js::round` (`Math.round`).
+
+- report_store: `BriefStore::under_home(home)` replaces the module constant built from `homedir()`; the caller resolves the home folder (`USERPROFILE` only on Windows). The `archived` boolean is the `Shelf` enum. Writes, moves and deletes return `io::Result` where the TS returns `null` / `false`.
+- report_store, stricter than TS: `save` writes a temp file and renames it (so the file is 0600 and a symlink at the target is replaced, not followed). `list` and `read` take regular files of at most `MAX_BRIEF_BYTES` (8 MiB) only, opened `O_NONBLOCK` on Linux and macOS so a FIFO cannot block them; Windows relies on the type check. Equal modification times list by name (TS: filesystem order). A non-UTF-8 file name is skipped (TS skips it too: the decoded name does not open).
+- report_store: root containment is kept as in the original. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
 
 ## Preserved quirks
 
