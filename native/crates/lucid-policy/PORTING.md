@@ -110,8 +110,7 @@ What the Rust code does:
 
 - **Limits** (`Limits`): 512 connections, then 503 (`one_connection_over_the_limit_is_answered_503`); 256 DNS queries waiting upstream, then REFUSED (`one_query_over_the_limit_is_refused`); 30 s for a request head (`a_client_that_does_not_send_its_head_in_time_is_closed`), 64 KiB of it, 8 KiB of a CONNECT line; 5 s to look a name up and to dial each address; 4 s for the upstream.
 - **A CONNECT head is read whole** before the tunnel opens, and only what follows it goes to the destination.
-- **The DNS relay** takes only an answer from the server it asked, with the id and question it sent (`an_answer_with_another_id_or_question_is_not_taken`), and reads no name longer than 255 bytes.
-- **The upstream** is the first nameserver of `/etc/resolv.conf`; with none an allowed query is refused. There is no public fallback. On Windows there is no such file: the DNS listener matters only where its `resolv.conf` is bound over a child's, which is Linux.
+- **The upstream** is the first nameserver of `/etc/resolv.conf`; with none an allowed query is refused. On Windows there is no such file: the DNS listener matters only where its `resolv.conf` is bound over a child's, which is Linux.
 
 Not ported: the process-wide instance (`ensureEgressProxy`, `runningEgressProxyUrl`, `stopEgressProxy`). The engine that starts sandboxes will own the value; nothing in the Rust app starts it yet. The audit sink of `desktop/egress_audit.ts` is not ported either.
 

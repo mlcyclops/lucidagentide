@@ -299,8 +299,8 @@ impl fmt::Debug for Options {
     }
 }
 
-/// The first DNS server of a `resolv.conf`, link-local ones left out. There is no public fallback: a name the child
-/// asks for goes to the machine's own resolver or nowhere.
+/// The first DNS server of a `resolv.conf`, link-local ones left out: a name the child asks for goes to the machine's
+/// own resolver, and with none it is refused.
 fn system_upstream(resolv_conf: &Path) -> Option<SocketAddr> {
     let text = fs::read_to_string(resolv_conf).ok()?;
     text.lines().find_map(|line| {
@@ -975,7 +975,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_dns_server_of_resolv_conf_is_the_upstream_and_there_is_no_public_fallback() {
+    fn the_upstream_is_the_first_dns_server_of_resolv_conf() {
         let dir = std::env::temp_dir().join(format!("lucid-resolvconf-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("resolv.conf");
