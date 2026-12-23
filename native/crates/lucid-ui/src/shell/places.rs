@@ -34,7 +34,11 @@ pub(super) fn form(id: AreaId) -> Form {
     match id {
         AreaId::Chat | AreaId::Shell => Form::Chat,
         AreaId::RepoGit => Form::Sidebar,
-        AreaId::KnowledgeFlat | AreaId::Preview | AreaId::Remote | AreaId::Creator => Form::Side,
+        AreaId::KnowledgeFlat
+        | AreaId::Preview
+        | AreaId::Remote
+        | AreaId::Meetings
+        | AreaId::Creator => Form::Side,
         AreaId::Fleet => Form::Dock,
         // ponytail: Ask Lucid docks inside the center; over the whole window it needs its area to
         // answer `floating_rect`. The Editor's page only says how a snippet gets there.
@@ -62,6 +66,8 @@ pub(super) fn side_width(id: AreaId, window: f32, room: f32) -> f32 {
         AreaId::Preview => (window * 0.5).min(760.0),
         AreaId::Remote => (window * 0.7).min(960.0).min((room - CHAT_KEEP).max(360.0)),
         AreaId::Creator => (window * 0.46).min(540.0),
+        // `min(520px, 40vw)`.
+        AreaId::Meetings => (window * 0.4).min(520.0),
         // `min(900px, 70vw)`, at most what leaves the chat its floor.
         _ => (window * 0.7).min(900.0).min((room - CHAT_KEEP).max(360.0)),
     }

@@ -77,7 +77,10 @@ impl Shell {
     /// `.kg`, `#preview`: a column beside the chat. Returns the rect of the area's content.
     pub(super) fn side_panel(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
         let window = ui.ctx().content_rect().width();
-        let width = places::side_width(id, window, ui.available_width());
+        let room = ui.available_width();
+        let width =
+            crate::areas::meetings::resize::chosen_width(ui.ctx(), self.prefs.as_ref(), id, room)
+                .unwrap_or_else(|| places::side_width(id, window, room));
         Panel::right("lucid-side")
             .frame(Frame::new().fill(color(p, "bg-1")))
             .exact_size(width.round())
@@ -90,10 +93,15 @@ impl Shell {
                     Stroke::new(1.0, color(p, "line-soft")),
                 );
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if head(ui, p, id) {
+                // These draw their own header (search, tabs, Close) and their own resize edge.
+                let own = id == AreaId::Meetings;
+                if !own && head(ui, p, id) {
                     self.nav = self.nav.to_chat();
                 }
-                let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
+                let mut body = ui.available_rect_before_wrap();
+                if !own {
+                    body = body.shrink2(vec2(14.0, 10.0));
+                }
                 ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
                     ui.reset_style();
                     self.draw_area(ui, p, id);
