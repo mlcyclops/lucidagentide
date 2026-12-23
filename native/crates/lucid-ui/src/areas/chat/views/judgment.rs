@@ -7,14 +7,18 @@
 
 use std::fmt::Write as _;
 
-use egui::{CollapsingHeader, Id, RichText, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::{Id, Role, Sense, Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::hairline;
+use lucid_ui_kit::parts::thread::{Fold, Lead, Open, Run, runs_line};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, SMALL, TypeStyle};
 use serde_json::Value as Json;
 
 use super::super::judgment::{
     JudgeSetting, JudgmentBackend, JudgmentReport, NO_QUESTIONS, TraceAnswer, TraceQuestion, Usage,
     answer_summary, failure_note, finish_summary, live_head, percent, report_head, state_note,
 };
+use super::common::{HEAD, flip, is_open, named, padded, text_width};
 
 fn num(v: &Json, k: &str) -> f64 {
     v.get(k).and_then(Json::as_f64).unwrap_or(0.0)
@@ -144,39 +148,146 @@ pub fn head(reports: &[JudgmentReport], phase: TurnPhase) -> String {
     }
 }
 
-/// Draws the window; nothing without reports. `id` must be unique to the turn.
+/// Draws the window; nothing without reports. `id` must be unique to the turn. Open while the turn
+/// runs, its summary after.
 pub fn judgment_ui(ui: &mut Ui, id: Id, reports: &[JudgmentReport], phase: TurnPhase) {
     if reports.is_empty() {
         return;
     }
-    CollapsingHeader::new(head(reports, phase))
-        .id_salt(id)
-        .default_open(false)
-        .show(ui, |ui| {
-            for r in reports {
-                let (purpose, who, ms, usage) = report_head(r);
-                let mut head_line = format!("{purpose} \u{b7} {who} \u{b7} {ms}");
-                if let Some(u) = usage {
-                    let _ = write!(head_line, " \u{b7} {u}");
+    let l = look(ui.ctx());
+    let live = phase == TurnPhase::Live;
+    let id = id.with(live);
+    let title = head(reports, phase);
+    let jev = reports
+        .iter()
+        .any(|r| r.backend == JudgmentBackend::Typesafe && r.error.is_none());
+    let tint = if live || jev { l.violet_ic } else { l.txt_4 };
+    let count = reports.len().to_string();
+    let lines: Vec<ReportLines> = reports.iter().map(ReportLines::new).collect();
+    let width = lines.iter().map(|r| r.width(ui)).fold(0.0, f32::max) + 24.0;
+    let open = is_open(ui, id, if live { Open::Yes } else { Open::No });
+    let pressed = Fold::new(
+        id,
+        &title,
+        Lead::Icon("scale"),
+        tint,
+        vec![Run {
+            text: &title,
+            style: HEAD,
+            color: if live { l.txt_2 } else { l.txt_3 },
+        }],
+    )
+    .count(live.then_some(count.as_str()))
+    .edge(l.violet)
+    .body_width(width)
+    .max_height(ui.ctx().content_rect().height() * 0.7)
+    .show(ui, open, |ui| {
+        for r in &lines {
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            hairline(ui.painter(), line, l.line_soft);
+            padded(ui, vec2(12.0, 8.0), |ui| r.show(ui));
+        }
+    });
+    if pressed {
+        flip(ui, id, open);
+    }
+}
+
+/// `.jd-head`.
+const PURPOSE: TypeStyle = LABEL.mono();
+
+/// One report as its lines of text.
+struct ReportLines {
+    purpose: String,
+    who: String,
+    /// Latency and tokens.
+    cost: String,
+    failed: Option<String>,
+    questions: Vec<String>,
+    state: String,
+}
+
+impl ReportLines {
+    fn new(r: &JudgmentReport) -> Self {
+        let (purpose, who, mut cost, usage) = report_head(r);
+        if let Some(u) = usage {
+            let _ = write!(cost, " \u{b7} {u}");
+        }
+        let mut questions: Vec<String> = r
+            .questions
+            .iter()
+            .map(|(qid, q)| {
+                let s = answer_summary(q, r.answer(qid));
+                let mut a = format!("{qid} ({}) \u{b7} {}", q.type_label(), s.headline);
+                if let Some(c) = s.confidence {
+                    let _ = write!(a, " \u{b7} {}%", percent(c));
                 }
-                ui.label(RichText::new(head_line).strong());
-                if let Some(err) = &r.error {
-                    one_line_label(ui, &failure_note(err));
-                }
-                if r.questions.is_empty() {
-                    one_line_label(ui, NO_QUESTIONS);
-                }
-                for (qid, q) in &r.questions {
-                    let s = answer_summary(q, r.answer(qid));
-                    let mut a = format!("{qid} ({}) \u{b7} {}", q.type_label(), s.headline);
-                    if let Some(c) = s.confidence {
-                        let _ = write!(a, " \u{b7} {}%", percent(c));
-                    }
-                    one_line_label(ui, &a);
-                }
-                one_line_label(ui, &state_note(r));
-            }
-        });
+                a
+            })
+            .collect();
+        if questions.is_empty() {
+            questions.push(NO_QUESTIONS.to_owned());
+        }
+        Self {
+            purpose: purpose.to_owned(),
+            who,
+            cost,
+            failed: r.error.as_deref().map(failure_note),
+            questions,
+            state: state_note(r),
+        }
+    }
+
+    fn head(&self) -> String {
+        format!("{} \u{b7} {} \u{b7} {}", self.purpose, self.who, self.cost)
+    }
+
+    fn width(&self, ui: &Ui) -> f32 {
+        self.questions
+            .iter()
+            .map(|q| text_width(ui, SMALL, q))
+            .fold(
+                text_width(ui, PURPOSE.weight(600.0), &self.head()),
+                f32::max,
+            )
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        let l = look(ui.ctx());
+        let run = |text, weight, color| Run {
+            text,
+            style: PURPOSE.weight(weight),
+            color,
+        };
+        let who = format!("  {}", self.who);
+        let cost = format!("  {}", self.cost);
+        let ink = if self.failed.is_some() {
+            l.red_txt
+        } else {
+            l.cyan
+        };
+        let g = runs_line(
+            ui.ctx(),
+            &[
+                run(&self.purpose, 600.0, l.violet_txt),
+                run(&who, 400.0, ink),
+                run(&cost, 400.0, l.txt_4),
+            ],
+            ui.available_width(),
+        );
+        let (rect, r) = ui.allocate_exact_size(g.size(), Sense::hover());
+        named(&r, Role::Label, &self.head());
+        ui.painter().galley(rect.min, g, l.txt_4);
+        ui.add_space(6.0);
+        if let Some(why) = &self.failed {
+            SMALL.line(1.45).label(ui, why, l.amber_txt);
+        }
+        for q in &self.questions {
+            SMALL.line_label(ui, q, l.txt_2);
+        }
+        ui.add_space(4.0);
+        CAPTION.mono().line_label(ui, &self.state, l.txt_4);
+    }
 }
 
 #[cfg(test)]

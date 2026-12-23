@@ -14,6 +14,7 @@ mod jsnum;
 pub mod judgment;
 pub(crate) mod parts;
 pub mod queue;
+mod report;
 mod session;
 pub mod stall;
 pub mod steps;
@@ -35,6 +36,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
+use lucid_ui_kit::look::{look, reduced_motion};
+use lucid_ui_kit::markdown::prose::PROSE;
+use lucid_ui_kit::paint::alpha;
+use lucid_ui_kit::parts::thread::THREAD_GAP;
+use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -47,6 +53,7 @@ use self::queue::{
     AddOpts, EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
     add_queued, edit_queued, next_hold, push_recovery,
 };
+use self::report::Report;
 use self::stall::{SlowPending, SnapshotView, StreamJoin, slow_toast_copy, snapshot_phase_label};
 use self::stop_guard::{StopClick, StopIntent, stop_click_intent};
 use self::subagent::delegation_settled;
@@ -85,6 +92,8 @@ enum Incoming {
     SteerRefused(String, usize, PushRefusalCode, String),
     /// A Steer landed.
     Steered(String),
+    /// The name in the user's profile.
+    Asker(String),
 }
 
 /// How often delegation cards poll their runs (app.ts `setInterval(..., 2500)`).
@@ -95,7 +104,11 @@ impl Incoming {
     fn outlives_turn(&self) -> bool {
         matches!(
             self,
-            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_) | Self::Page(..)
+            Self::Steered(_)
+                | Self::SteerRefused(..)
+                | Self::RecoveryChecked(_)
+                | Self::Page(..)
+                | Self::Asker(_)
         )
     }
 }
@@ -112,6 +125,27 @@ struct TurnView {
     notes: Vec<String>,
     /// Replaces the empty answer of a turn that was never sent.
     end_text: Option<String>,
+    /// The report offered under the settled turn, and what it is about.
+    report: Report,
+    run: String,
+    failures: Vec<report::Failure>,
+    agents: usize,
+}
+
+impl TurnView {
+    fn new(hud: Hud) -> Self {
+        Self {
+            hud,
+            reasoning: Reasoning::default(),
+            no_response: None,
+            notes: Vec::new(),
+            end_text: None,
+            report: Report::default(),
+            run: format!("run-{:.0}", epoch_ms()),
+            failures: Vec::new(),
+            agents: 0,
+        }
+    }
 }
 
 /// The conversation area.
@@ -181,6 +215,10 @@ pub struct ChatArea {
     turn_ended_at: Option<f64>,
     /// The session opened from the list.
     opened: session::Opened,
+    /// The model the last turn ran on.
+    model: String,
+    /// The profile was asked for the name that signs the user's messages.
+    asked_name: bool,
 }
 
 impl Default for ChatArea {
@@ -223,6 +261,8 @@ impl Default for ChatArea {
             restage_before: None,
             turn_ended_at: None,
             opened: session::Opened::default(),
+            model: String::new(),
+            asked_name: false,
         }
     }
 }
@@ -420,6 +460,7 @@ impl ChatArea {
                 Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
                 Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
+                Incoming::Asker(name) => self.transcript.set_asker(&name),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
                 Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
                     NoticeKind::Note,
@@ -441,6 +482,7 @@ impl ChatArea {
         self.settle_files(false);
         self.composer.resume();
         self.transcript = Transcript::new();
+        self.asked_name = false;
         self.turns.clear();
         self.approvals = Approvals::default();
         self.banner = None;
@@ -539,6 +581,28 @@ impl ChatArea {
             ChatEvent::Block {
                 tool,
                 reason,
+                command,
+                quarantined: Some(false),
+                ..
+            } => {
+                let f = report::Failure {
+                    tool: tool.clone(),
+                    reason: reason.clone(),
+                    command: command.clone(),
+                };
+                if let Some(v) = self.live_view() {
+                    v.failures.push(f);
+                }
+            }
+            ChatEvent::Subagent { .. } => {
+                if let Some(v) = self.live_view() {
+                    v.agents += 1;
+                }
+            }
+            ChatEvent::Done { model: Some(m), .. } => self.model.clone_from(m),
+            ChatEvent::Block {
+                tool,
+                reason,
                 severity,
                 findings,
                 quarantined,
@@ -618,6 +682,7 @@ impl ChatArea {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);
             v.reasoning.finish(Some(ms));
+            self.transcript.set_took(i, ms);
         }
         for a in self.approvals.finalize(i) {
             respond(ctx, a);
@@ -814,13 +879,7 @@ impl ChatArea {
         let seed = usize::try_from(self.seq).unwrap_or_default();
         self.turns.insert(
             self.transcript.entries().len() + 1,
-            TurnView {
-                hud: Hud::new(&text, seed, now),
-                reasoning: Reasoning::default(),
-                no_response: None,
-                notes: Vec::new(),
-                end_text: None,
-            },
+            TurnView::new(Hud::new(&text, seed, now)),
         );
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
@@ -834,6 +893,22 @@ impl ChatArea {
             self.stopping = true;
             s.cancel();
         }
+    }
+
+    /// Asks the profile once for the name that signs the user's messages (app.ts `state.username`).
+    fn ask_name(&mut self, ctx: &AreaCtx<'_>) {
+        if self.asked_name || self.transcript.entries().is_empty() {
+            return;
+        }
+        self.asked_name = true;
+        self.call(ctx, EngineCall::get("/api/settings"), |r| {
+            let name = r
+                .ok()
+                .and_then(|b| serde_json::from_str::<Json>(&b).ok())
+                .and_then(|v| v["data"]["username"].as_str().map(str::to_owned))
+                .filter(|n| !n.is_empty());
+            name.map(Incoming::Asker).into_iter().collect()
+        });
     }
 
     /// Fires a due status check; keeps a frame coming until it is.
@@ -878,14 +953,59 @@ fn session_state_ui(ui: &mut Ui, opened: &session::Opened) -> bool {
     .inner
 }
 
-/// A blinking stream cursor (app.ts `.cursor`).
-fn cursor(ui: &mut Ui, now: f64) {
-    ui.ctx().request_repaint_after(Duration::from_millis(500));
-    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), egui::Sense::hover());
-    if (now * 2.0).floor() % 2.0 == 0.0 {
-        ui.painter()
-            .rect_filled(rect, 1.0, ui.visuals().text_color());
+/// The caret after the text that streams in (`.cursor`): it fades slowly, on a line of its own.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether text stands above it"
+)]
+fn cursor(ui: &mut Ui, now: f64, below_text: bool) {
+    let l = look(ui.ctx());
+    if below_text {
+        ui.add_space(12.0);
     }
+    let line = PROSE.line_px();
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), line), egui::Sense::hover());
+    let share = if reduced_motion(ui.ctx()) {
+        1.0
+    } else {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+        // `caret`: full for 42% of the 1.05 s, down to .18 at 70%.
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a share of the blink, 0 to 1"
+        )]
+        let t = (now / 1.05).fract() as f32;
+        (1.0 - (t - 0.42) / 0.28).clamp(0.0, 1.0) * 0.82 + 0.18
+    };
+    let at = egui::Rect::from_min_size(
+        egui::pos2(row.left() + 1.0, row.center().y - 7.9),
+        vec2(7.0, 16.8),
+    );
+    ui.painter().rect_filled(at, 2.0, alpha(l.accent_2, share));
+}
+
+/// `.thread-tail-note`: a small centered line with Reconnect after it; true when pressed.
+fn tail_note(ui: &mut Ui, msg: &str) -> bool {
+    let l = look(ui.ctx());
+    let style = CAPTION.spacing(0.22);
+    let button_w = 92.0;
+    let all = ui.available_width();
+    let text = style.one_line(ui.ctx(), msg, l.txt_4, (all - button_w).max(60.0));
+    let left = ((all - button_w - text.size().x) / 2.0).max(0.0);
+    ui.add_space(6.0);
+    let pressed = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(left);
+            ui.allocate_ui(vec2(text.size().x + 1.0, 24.0), |ui| {
+                style.line_label(ui, msg, l.txt_4);
+            });
+            button(ui, "Reconnect").clicked()
+        })
+        .inner;
+    ui.add_space(10.0);
+    pressed
 }
 
 impl Area for ChatArea {
@@ -911,6 +1031,7 @@ impl Area for ChatArea {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         self.tick(ui, ctx, now);
+        self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
         // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
         // draw and hand each to the shell's checked opener instead.
@@ -928,44 +1049,76 @@ impl Area for ChatArea {
             let (turns, approvals) = (&mut self.turns, &self.approvals);
             let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
-            download = self
-                .transcript
-                .ui_with(ui, epoch_ms(), &mut |ui, slot| match slot {
-                    Slot::BeforeAnswer(i, t) => {
-                        if let Some(v) = turns.get_mut(&i)
-                            && !t.thinking().is_empty()
-                        {
-                            v.reasoning.ui(ui, t.thinking(), i);
-                        }
+            let model = self.model.as_str();
+            let transcript = &mut self.transcript;
+            let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
+                Slot::BeforeAnswer(i, t) => {
+                    if let Some(v) = turns.get_mut(&i)
+                        && !t.thinking().is_empty()
+                    {
+                        v.reasoning.ui(ui, t.thinking(), i);
+                        ui.add_space(8.0);
                     }
-                    Slot::AfterAnswer(i, t) => {
-                        if t.is_live() && !t.text().is_empty() {
-                            cursor(ui, now);
-                        }
-                        let Some(v) = turns.get_mut(&i) else { return };
-                        if let Some(text) = &v.end_text {
-                            ui.label(text.as_str());
-                        }
-                        if let Some((head, body)) = &v.no_response {
-                            turn_end::no_response_ui(ui, head, body);
-                        }
-                        if let Some(p) = approvals.inline_ui(ui, i) {
-                            picked = Some(p);
-                        }
-                        if v.hud.ui(ui, staged) == Some(HudAction::AskStatus) {
-                            ask = true;
-                        }
-                        v.notes.retain(|n| !turn_end::note_chip_ui(ui, n));
+                }
+                Slot::AfterText(i, t) => {
+                    if t.is_live() {
+                        cursor(ui, now, !t.text().is_empty());
                     }
-                    Slot::Tail => {
-                        if let Some(msg) = banner {
-                            ui.horizontal(|ui| {
-                                reconnect = button(ui, "Reconnect").clicked();
-                                one_line_label(ui, msg);
-                            });
-                        }
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    let l = look(ui.ctx());
+                    if let Some(text) = &v.end_text {
+                        PROSE.label(ui, text, l.txt);
                     }
-                });
+                    if let Some((head, body)) = &v.no_response {
+                        turn_end::no_response_ui(ui, head, body);
+                    }
+                }
+                Slot::AfterAnswer(i, t) => {
+                    if let Some(p) = approvals.inline_ui(ui, i) {
+                        picked = Some(p);
+                    }
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    ui.add_space(9.0);
+                    if v.hud.ui(ui, staged) == Some(HudAction::AskStatus) {
+                        ask = true;
+                    }
+                    if !t.is_live() && !t.tools().is_empty() {
+                        let run = report::Run {
+                            id: v.run.clone(),
+                            model,
+                            failures: &v.failures,
+                            agents: v.agents,
+                            hud: &v.hud,
+                        };
+                        v.report.ui(ui, t, &run, ctx);
+                    }
+                }
+                Slot::AfterMessage(i) => {
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    v.notes.retain(|n| {
+                        ui.add_space(THREAD_GAP);
+                        !turn_end::note_chip_ui(ui, n)
+                    });
+                }
+                Slot::Tail => {
+                    if let Some(msg) = banner {
+                        ui.add_space(THREAD_GAP);
+                        reconnect = tail_note(ui, msg);
+                    }
+                }
+            };
+            if transcript.entries().is_empty() {
+                download = transcript.ui_with(ui, epoch_ms(), &mut hook);
+            } else {
+                // The thread reaches the column's edges (`.chat` has no side padding); the shell keeps
+                // 26 by 8 free around every area.
+                let all = ui.max_rect().expand2(vec2(26.0, 8.0));
+                download = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(all), |ui| {
+                        transcript.ui_with(ui, epoch_ms(), &mut hook)
+                    })
+                    .inner;
+            }
         }
         if let Some((id, oid)) = picked
             && let Some(a) = self.approvals.pick(&id, Some(&oid))

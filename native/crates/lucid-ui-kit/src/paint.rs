@@ -552,6 +552,19 @@ fn box_blur(
     }
 }
 
+/// A straight line along the top of `rect`, as thick as `rect` is high and, like a CSS border, a whole
+/// number of screen pixels (at least one), so it stays sharp at any scale.
+pub fn hairline(painter: &Painter, rect: Rect, color: Color32) {
+    let ppp = painter.pixels_per_point();
+    let thick = (rect.height() * ppp + 0.01).floor().max(1.0) / ppp;
+    let top = (rect.top() * ppp).round() / ppp;
+    let line = Rect::from_min_size(
+        egui::pos2(rect.left(), top),
+        egui::vec2(rect.width(), thick),
+    );
+    painter.rect_filled(line, 0.0, color);
+}
+
 // ------------------------------------------------------------------------------------------- icons
 
 /// Draws the `icons.ts` glyph `name` in the square `rect` with `color` as its `currentColor`. An unknown

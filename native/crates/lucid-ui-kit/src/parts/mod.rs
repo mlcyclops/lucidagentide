@@ -16,6 +16,7 @@ mod menu;
 mod row;
 mod segmented;
 mod surface;
+pub mod thread;
 pub(crate) mod toast;
 
 pub use button::{Button, ButtonKind};

@@ -774,6 +774,64 @@ look! {
         sidebar: Text [".sidebar"];
         /// `.statusbar`.
         statusbar: Text [".statusbar"];
+
+        // The conversation (`parts/thread.rs`, `markdown/prose.rs`).
+        /// `.tchip`: one tool call in an answer.
+        tool_chip: Control [".tchip"] { hover: [".tchip:hover"] };
+        /// `.tchip.fail`.
+        tool_chip_fail: Control [".tchip", ".tchip.fail"] { hover: [".tchip:hover"] };
+        /// `.subagent`, `.thoughts` and `.reasoning`: a window of the turn that folds.
+        fold: Text [".subagent"];
+        /// Its head.
+        fold_head: Control [".subagent-head"] { hover: [".subagent-head:hover"] };
+        /// `.sa-run`: one run of a delegation.
+        run: Text [".sa-run"];
+        /// `.sa-run-head`.
+        run_head: Control [".sa-run-head"] { hover: [".sa-run-head:hover"] };
+        /// `.perm`: a question inside the answer.
+        ask: Text [".perm"];
+        /// `.perm-egress`: a question docked above the prompt box.
+        ask_dock: Text [".perm", ".perm-egress"];
+        /// `.perm-egress-target`: what it asks about.
+        ask_target: Text [".perm-egress-target"];
+        /// `.perm-copy`.
+        ask_copy: Control [".perm-copy"] { hover: [".perm-copy:hover"] };
+        /// `.perm-egress .eg-allow`.
+        ask_allow: Control [".perm-btn", ".perm-egress .perm-btn"] { hover: [".perm-egress .eg-allow:hover"] };
+        /// `.perm-egress .eg-danger`: allow for good.
+        ask_always: Control [".perm-btn", ".perm-egress .perm-btn", ".perm-egress .eg-danger"]
+            { hover: [".perm-egress .eg-danger:hover"] };
+        /// `.perm-egress .eg-block`.
+        ask_block: Control [".perm-btn", ".perm-egress .perm-btn", ".perm-egress .eg-block"]
+            { hover: [".perm-egress .eg-block:hover"] };
+        /// `.perm-radar`.
+        ask_radar: Control [".perm-radar"] { hover: [".perm-radar:hover"] };
+        /// `.evt`: an event between the messages.
+        event: Text [".evt"];
+        /// `.evt.block`: the gate quarantined a call.
+        event_block: Text [".evt", ".evt.block"] { hover: [".evt.block:hover"] };
+        /// `.toolfail .tf-head`.
+        fail_badge: Control [".toolfail .tf-head"] { hover: [".toolfail .tf-head:hover"] };
+        /// `.report-cta`.
+        report: Control [".report-cta"] { hover: [".report-cta:hover"], pressed: [".report-cta:active"] };
+        /// `.q-pill`: a staged prompt.
+        queued: Text [".q-pill"];
+        /// `.q-pill .q-push`.
+        queued_push: Control [".q-pill .q-push"] { hover: [".q-pill .q-push:hover"] };
+        /// `.checkin-card`.
+        checkin: Text [".checkin-card"];
+        /// `.hud-dead`: the line of a run that needs help.
+        run_alert: Text [".hud-dead"];
+        /// `.noresp-card`.
+        no_response: Text [".noresp-card"];
+        /// `.msg .text pre`: a code block.
+        code_block: Text [".msg .text pre"];
+        /// `.msg .text code`: code inside a line.
+        code_inline: Text [".msg .text code"];
+        /// `.code-copy-btn`.
+        code_copy: Control [".code-copy-btn"] { hover: [".code-copy-btn:hover"] };
+        /// `.code-ide-btn`.
+        code_ide: Control [".code-ide-btn"] { hover: [".code-ide-btn:hover"] };
     }
 }
 

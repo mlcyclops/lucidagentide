@@ -94,6 +94,13 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .modal-ov | .modal | .modal-icon | .modal-title | .modal-desc | .modal-err | .modal-actions | .modal-actions .btn-mini
 #settings | #settings[data-layout="window"] | #settings[data-layout="panel"] | .set-head | .set-title
 .titlebar | .rail | .sidebar | .side-head | .statusbar | .brand
+.tchip | .tchip:hover | .tchip.fail | .subagent | .subagent-head | .subagent-head:hover | .sa-run | .sa-run-head | .sa-run-head:hover
+.perm | .perm-egress | .perm-egress-target | .perm-copy | .perm-copy:hover | .perm-egress .perm-btn
+.perm-egress .eg-allow:hover | .perm-egress .eg-danger | .perm-egress .eg-danger:hover | .perm-egress .eg-block | .perm-egress .eg-block:hover
+.perm-radar | .perm-radar:hover | .evt | .evt.block | .evt.block:hover | .toolfail .tf-head | .toolfail .tf-head:hover
+.report-cta | .report-cta:hover | .report-cta:active | .q-pill | .q-pill .q-push | .q-pill .q-push:hover
+.checkin-card | .hud-dead | .noresp-card
+.msg .text pre | .msg .text code | .code-copy-btn | .code-copy-btn:hover | .code-ide-btn | .code-ide-btn:hover
 `.split(/[|\n]/).map((x) => x.trim()).filter(Boolean);
 
 // Mirrors `rules` in src/theme/css.rs: top-level rules only (at-rules are skipped whole).

@@ -249,7 +249,12 @@ fn markdown_parse_blocks() {
             text: "fn main() {}\n".into()
         }
     );
-    let Block::List { start: None, items } = &b[3] else {
+    let Block::List {
+        start: None,
+        items,
+        loose: false,
+    } = &b[3]
+    else {
         panic!("{:?}", b[3])
     };
     // The task checkbox is stripped (FORBID_TAGS input), its text stays.

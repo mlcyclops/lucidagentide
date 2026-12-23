@@ -1,0 +1,106 @@
+{
+ "id": "C04",
+ "title": "Conversation with a failed call",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-TOOLFAIL"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Sessions panel"
+    }
+   },
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "Write the release notes and changelog"
+   },
+   {
+    "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Tool Call Actions"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "badge",
+   "old": {
+    "css": ".tf-head"
+   },
+   "new": {
+    "label": "Tool Call Actions",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "badge.count",
+   "old": {
+    "css": ".tf-count"
+   },
+   "new": null
+  },
+  {
+   "name": "list",
+   "old": {
+    "css": ".tf-body"
+   },
+   "new": {
+    "label": "Tool Call Actions",
+    "role": "Label",
+    "frame": 1
+   }
+  },
+  {
+   "name": "list.title",
+   "old": {
+    "css": ".tf-title"
+   },
+   "new": {
+    "label": "Tool Call Actions",
+    "role": "Label"
+   }
+  },
+  {
+   "name": "list.row",
+   "old": {
+    "css": ".tf-row-head"
+   },
+   "new": null
+  },
+  {
+   "name": "list.cmd",
+   "old": {
+    "css": ".tf-cmd"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.head",
+   "old": {
+    "css": ".thoughts-head"
+   },
+   "new": null
+  },
+  {
+   "name": "hud",
+   "old": {
+    "css": ".hud"
+   },
+   "new": null
+  },
+  {
+   "name": "runfoot.meta",
+   "old": {
+    "css": ".runmeta"
+   },
+   "new": null
+  }
+ ]
+}

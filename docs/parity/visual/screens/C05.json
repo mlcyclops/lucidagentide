@@ -1,0 +1,279 @@
+{
+ "id": "C05",
+ "title": "Conversation waiting for an approval",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-TURN-SETTLED",
+  "upto": 5
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Sessions panel"
+    }
+   },
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "Write the release notes and changelog"
+   },
+   {
+    "key": "Enter"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "who.user",
+   "old": {
+    "css": ".msg.user .who"
+   },
+   "new": {
+    "label": "You"
+   }
+  },
+  {
+   "name": "av.user",
+   "old": {
+    "css": ".msg.user .av"
+   },
+   "new": null
+  },
+  {
+   "name": "user.text",
+   "old": {
+    "css": ".msg.user .text p"
+   },
+   "new": {
+    "label": "Write the release notes and changelog"
+   }
+  },
+  {
+   "name": "who.agent",
+   "old": {
+    "css": ".msg.assistant .who"
+   },
+   "new": {
+    "label": "LucidAgent"
+   }
+  },
+  {
+   "name": "av.agent",
+   "old": {
+    "css": ".msg.assistant .av"
+   },
+   "new": null
+  },
+  {
+   "name": "reasoning",
+   "old": {
+    "css": ".reasoning"
+   },
+   "new": null
+  },
+  {
+   "name": "reasoning.head",
+   "old": {
+    "css": ".reasoning-head"
+   },
+   "new": {
+    "contains": "Thought",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "answer.p1",
+   "old": {
+    "css": ".msg.assistant .stream p"
+   },
+   "new": null
+  },
+  {
+   "name": "steps",
+   "old": {
+    "css": ".thoughts"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.head",
+   "old": {
+    "css": ".thoughts-head"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.count",
+   "old": {
+    "css": ".thoughts-count"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.row",
+   "old": {
+    "css": ".ts-row"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.row.k",
+   "old": {
+    "css": ".ts-row .ts-k"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.row.d",
+   "old": {
+    "css": ".ts-row .ts-d"
+   },
+   "new": null
+  },
+  {
+   "name": "steps.row.state",
+   "old": {
+    "css": ".ts-row .ts-state"
+   },
+   "new": null
+  },
+  {
+   "name": "delegation",
+   "old": {
+    "css": ".subagent"
+   },
+   "new": null
+  },
+  {
+   "name": "hud",
+   "old": {
+    "css": ".hud"
+   },
+   "new": null
+  },
+  {
+   "name": "hud.phase",
+   "old": {
+    "css": ".hud-phase"
+   },
+   "new": null
+  },
+  {
+   "name": "hud.details",
+   "old": {
+    "css": ".hud-more"
+   },
+   "new": {
+    "label": "Details"
+   }
+  },
+  {
+   "name": "hud.checkin",
+   "old": {
+    "css": ".hud-checkin"
+   },
+   "new": {
+    "label": "Check in"
+   }
+  },
+  {
+   "name": "ask",
+   "old": {
+    "css": ".perm-egress"
+   },
+   "new": null
+  },
+  {
+   "name": "ask.head",
+   "old": {
+    "css": ".perm-eg-head"
+   },
+   "new": {
+    "contains": "The agent wants to run"
+   }
+  },
+  {
+   "name": "ask.target",
+   "old": {
+    "css": ".perm-egress-target"
+   },
+   "new": null
+  },
+  {
+   "name": "ask.cmd",
+   "old": {
+    "css": ".perm-url"
+   },
+   "new": null
+  },
+  {
+   "name": "ask.why",
+   "old": {
+    "css": ".perm-exec-why"
+   },
+   "new": null
+  },
+  {
+   "name": "ask.copy",
+   "old": {
+    "css": ".perm-copy"
+   },
+   "new": {
+    "label": "Copy"
+   }
+  },
+  {
+   "name": "ask.tldr",
+   "old": {
+    "css": ".perm-tldr"
+   },
+   "new": null
+  },
+  {
+   "name": "ask.opt1",
+   "old": {
+    "css": ".perm-egress .perm-btn",
+    "nth": 0
+   },
+   "new": {
+    "label": "Allow once"
+   }
+  },
+  {
+   "name": "ask.opt2",
+   "old": {
+    "css": ".perm-egress .perm-btn",
+    "nth": 1
+   },
+   "new": null
+  },
+  {
+   "name": "ask.opt3",
+   "old": {
+    "css": ".perm-egress .perm-btn",
+    "nth": 2
+   },
+   "new": {
+    "label": "Block"
+   }
+  },
+  {
+   "name": "ask.block",
+   "old": {
+    "css": ".perm-egress .eg-block"
+   },
+   "new": null
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  }
+ ]
+}

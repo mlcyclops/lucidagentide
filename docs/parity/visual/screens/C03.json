@@ -1,0 +1,222 @@
+{
+ "id": "C03",
+ "title": "Conversation with code and a table",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-MD-RENDER",
+  "upto": 0,
+  "extra": [
+   {
+    "do": "paste",
+    "target": {
+     "role": "textbox",
+     "name": "Message the agent"
+    },
+    "text": "## Upgrade guide\n\nRun the migration first, then **restart** the service. The new `session.cookie` setting is described in [the docs](https://example.com/docs).\n\n```sh\nbun run db:migrate --to 0009\nbun run release:sbom -- --version 2.4.0\n```\n\n| Change | Control | Tests | Evidence |\n|---|---|---:|---|\n| Session cookie rename | AC-12 session termination | 42 | docs/releases/2.4.0.md |\n| Audit log rotation | AU-11 record retention | 118 | db/migrations/0008_audit.sql |\n\n1. Back up the database\n2. Apply migrations 0007 to 0009\n   - each one can run twice\n3. Check the release gate\n\n> The cookie rename signs every user out once.\n\n---\n\nDone."
+   },
+   {
+    "do": "settle",
+    "seconds": 0.5
+   },
+   {
+    "do": "key",
+    "keys": "Enter"
+   },
+   {
+    "do": "settle",
+    "seconds": 2.5
+   }
+  ]
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Sessions panel"
+    }
+   },
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "## Upgrade guide\n\nRun the migration first, then **restart** the service. The new `session.cookie` setting is described in [the docs](https://example.com/docs).\n\n```sh\nbun run db:migrate --to 0009\nbun run release:sbom -- --version 2.4.0\n```\n\n| Change | Control | Tests | Evidence |\n|---|---|---:|---|\n| Session cookie rename | AC-12 session termination | 42 | docs/releases/2.4.0.md |\n| Audit log rotation | AU-11 record retention | 118 | db/migrations/0008_audit.sql |\n\n1. Back up the database\n2. Apply migrations 0007 to 0009\n   - each one can run twice\n3. Check the release gate\n\n> The cookie rename signs every user out once.\n\n---\n\nDone."
+   },
+   {
+    "key": "Enter"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "h2",
+   "old": {
+    "css": ".msg.user .text h2"
+   },
+   "new": {
+    "label": "Upgrade guide"
+   }
+  },
+  {
+   "name": "p1",
+   "old": {
+    "css": ".msg.user .text p"
+   },
+   "new": {
+    "contains": "Run the migration first"
+   }
+  },
+  {
+   "name": "code.inline",
+   "old": {
+    "css": ".msg.user .text p code"
+   },
+   "new": null
+  },
+  {
+   "name": "link",
+   "old": {
+    "css": ".msg.user .text p a"
+   },
+   "new": {
+    "label": "the docs",
+    "role": "Link"
+   }
+  },
+  {
+   "name": "pre",
+   "old": {
+    "css": ".msg.user .text pre"
+   },
+   "new": {
+    "contains": "bun run db:migrate",
+    "frame": 1
+   }
+  },
+  {
+   "name": "pre.code",
+   "old": {
+    "css": ".msg.user .text pre code"
+   },
+   "new": {
+    "contains": "bun run db:migrate"
+   }
+  },
+  {
+   "name": "table",
+   "old": {
+    "css": ".msg.user .text table"
+   },
+   "new": null
+  },
+  {
+   "name": "th1",
+   "old": {
+    "css": ".msg.user .text th",
+    "nth": 0
+   },
+   "new": {
+    "label": "Change"
+   }
+  },
+  {
+   "name": "th3",
+   "old": {
+    "css": ".msg.user .text th",
+    "nth": 2
+   },
+   "new": {
+    "label": "Tests"
+   }
+  },
+  {
+   "name": "td1",
+   "old": {
+    "css": ".msg.user .text td",
+    "nth": 0
+   },
+   "new": {
+    "label": "Session cookie rename"
+   }
+  },
+  {
+   "name": "td3",
+   "old": {
+    "css": ".msg.user .text td",
+    "nth": 2
+   },
+   "new": {
+    "label": "42"
+   }
+  },
+  {
+   "name": "td8",
+   "old": {
+    "css": ".msg.user .text td",
+    "nth": 7
+   },
+   "new": {
+    "contains": "0008_audit"
+   }
+  },
+  {
+   "name": "ol1",
+   "old": {
+    "css": ".msg.user .text ol > li",
+    "nth": 0
+   },
+   "new": {
+    "label": "Back up the database"
+   }
+  },
+  {
+   "name": "ol2",
+   "old": {
+    "css": ".msg.user .text ol > li",
+    "nth": 1
+   },
+   "new": null
+  },
+  {
+   "name": "sub",
+   "old": {
+    "css": ".msg.user .text ul > li"
+   },
+   "new": {
+    "label": "each one can run twice"
+   }
+  },
+  {
+   "name": "quote",
+   "old": {
+    "css": ".msg.user .text blockquote"
+   },
+   "new": null
+  },
+  {
+   "name": "quote.p",
+   "old": {
+    "css": ".msg.user .text blockquote p"
+   },
+   "new": {
+    "contains": "The cookie rename signs"
+   }
+  },
+  {
+   "name": "hr",
+   "old": {
+    "css": ".msg.user .text hr"
+   },
+   "new": null
+  },
+  {
+   "name": "last",
+   "old": {
+    "css": ".msg.user .text p",
+    "text": "Done."
+   },
+   "new": {
+    "label": "Done."
+   }
+  }
+ ]
+}

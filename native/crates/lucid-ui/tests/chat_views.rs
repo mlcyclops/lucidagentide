@@ -19,7 +19,6 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::views::stall::stall_ui;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests, StreamCall,
 };
@@ -582,24 +581,10 @@ fn slow_notice_and_one_toast() {
         toasts[0].desc.lines().nth(1),
         Some("Waiting on: bash cargo build (12m) \u{b7} task ParserFix (3m)")
     );
-
-    let mut v = Harness::builder()
-        .with_size(Vec2::new(480.0, 120.0))
-        .build_ui(|ui| {
-            let pending = lucid_ui::areas::chat::stall::SlowPending {
-                label: "bash cargo build".into(),
-                elapsed_ms: 720_000.0,
-            };
-            stall_ui(ui, 180_000.0, &[pending]);
-        });
-    v.run();
+    // The status line names the wait; the thread itself stays quiet, as in the original.
     assert!(
-        v.query_by_label("Working \u{b7} waiting on 1 task \u{b7} quiet for 3 min")
-            .is_some()
-    );
-    assert!(
-        v.query_by_label("Waiting on: bash cargo build (12m)")
-            .is_some()
+        h.query_by_label_contains("waiting on 2 tasks").is_some(),
+        "phase line"
     );
 }
 
