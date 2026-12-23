@@ -1239,8 +1239,8 @@ pub fn doc_from_source(
     }
 }
 
-/// A WAV with its measured length.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A WAV with its measured length. `Debug` shows the data's length, not the audio.
+#[derive(Clone, Copy, PartialEq)]
 pub struct WavDuration<'a> {
     /// Format.
     pub fmt: WavFormat,
@@ -1248,6 +1248,16 @@ pub struct WavDuration<'a> {
     pub duration_ms: f64,
     /// Sample bytes.
     pub data: &'a [u8],
+}
+
+impl fmt::Debug for WavDuration<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WavDuration")
+            .field("fmt", &self.fmt)
+            .field("duration_ms", &self.duration_ms)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
 }
 
 /// Parse a WAV and measure it.

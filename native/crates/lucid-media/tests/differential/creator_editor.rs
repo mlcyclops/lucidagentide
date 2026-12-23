@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::timeline::{check, unhex};
 
-const BASE: &str = "/data";
+pub(crate) const BASE: &str = "/data";
 
 fn cases<'a>(f: &'a Value, name: &str) -> &'a Vec<Value> {
     f["creator_editor"][name]
@@ -28,10 +28,10 @@ fn text(v: &Value, key: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-struct FakeIo {
+pub(crate) struct FakeIo {
     seq: u32,
     clock: i64,
-    files: BTreeMap<String, Vec<u8>>,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
 }
 
 impl LibraryIo for FakeIo {
@@ -99,7 +99,7 @@ fn seeded(fixture: &Value) -> FakeIo {
 }
 
 /// The TS `{ ok, ... }` shape of a result.
-fn shape<T: serde::Serialize>(r: Result<T, String>, key: &str) -> Value {
+pub(crate) fn shape<T: serde::Serialize>(r: Result<T, String>, key: &str) -> Value {
     match r {
         Ok(v) => json!({ "ok": true, key: v }),
         Err(error) => json!({ "ok": false, "error": error }),
@@ -131,7 +131,7 @@ impl WhistleTranscriber for Heard {
 }
 
 /// `{ ok, ...fields }`, the TS shape where the fields sit beside `ok`.
-fn flat<T: serde::Serialize>(r: Result<T, String>) -> Value {
+pub(crate) fn flat<T: serde::Serialize>(r: Result<T, String>) -> Value {
     match r {
         Ok(v) => {
             let mut out = json!(v);

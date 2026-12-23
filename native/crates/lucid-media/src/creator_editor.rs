@@ -141,12 +141,26 @@ impl TrackWav {
     }
 }
 
-/// Read and decode one library file; the error says what is wrong with it.
+const UNREADABLE: &str = "not a readable RIFF/WAVE file";
+
+/// A library file's base64 and bytes; the error says what is wrong with it.
+fn read_library_file(io: &mut impl LibraryIo, path: &str) -> Result<(String, Vec<u8>), String> {
+    let b64 = io
+        .read_base64(path)
+        .map_err(|_| "a file LUCID could not read".to_owned())?;
+    let bytes = STANDARD.decode(&b64).map_err(|_| UNREADABLE.to_owned())?;
+    Ok((b64, bytes))
+}
+
+/// The bytes alone, for the mixer.
+pub(crate) fn read_wav_bytes(io: &mut impl LibraryIo, path: &str) -> Result<Vec<u8>, String> {
+    read_library_file(io, path).map(|(_, bytes)| bytes)
+}
+
+/// Read and decode one library file.
 fn read_track_wav(io: &mut impl LibraryIo, path: &str) -> Result<TrackWav, String> {
-    let unread = |_| "a file LUCID could not read".to_owned();
-    let unreadable = || "not a readable RIFF/WAVE file".to_owned();
-    let b64 = io.read_base64(path).map_err(unread)?;
-    let bytes = STANDARD.decode(&b64).map_err(|_| unreadable())?;
+    let unreadable = || UNREADABLE.to_owned();
+    let (b64, bytes) = read_library_file(io, path)?;
     let bits = parse_wav(&bytes)
         .map_err(|_| unreadable())?
         .fmt
@@ -591,23 +605,23 @@ pub fn save_edit(
 
 // ── the document on the wire ────────────────────────────────────────────────
 
-fn number(o: &Map<String, Value>, key: &str) -> Option<f64> {
+pub(crate) fn number(o: &Map<String, Value>, key: &str) -> Option<f64> {
     o.get(key).and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-fn text(o: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
+pub(crate) fn text(o: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
     o.get(key)
         .and_then(Value::as_str)
         .map(|s| slice_utf16(s, max))
 }
 
 /// A string that is present and not empty.
-fn name(o: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
+pub(crate) fn name(o: &Map<String, Value>, key: &str, max: usize) -> Option<String> {
     text(o, key, max).filter(|s| !s.is_empty())
 }
 
 /// A whole number that fits `T`.
-fn whole<T: TryFrom<u64>>(o: &Map<String, Value>, key: &str) -> Option<T> {
+pub(crate) fn whole<T: TryFrom<u64>>(o: &Map<String, Value>, key: &str) -> Option<T> {
     let n = number(o, key)?;
     #[expect(
         clippy::as_conversions,

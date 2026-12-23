@@ -20,8 +20,8 @@ pub struct WavFormat {
     pub bits_per_sample: u16,
 }
 
-/// A parsed WAV, borrowing its sample bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A parsed WAV, borrowing its sample bytes. `Debug` shows their length, not the audio.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Wav<'a> {
     /// Format from the `fmt ` chunk.
     pub fmt: WavFormat,
@@ -29,6 +29,15 @@ pub struct Wav<'a> {
     pub data: &'a [u8],
     /// Where `data` starts in that buffer.
     pub data_offset: usize,
+}
+
+impl fmt::Debug for Wav<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Wav")
+            .field("fmt", &self.fmt)
+            .field("bytes", &self.data.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a buffer is not a usable WAV, or segments cannot be joined.

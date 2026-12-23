@@ -649,7 +649,7 @@ TS: `harness/creator/timeline.ts`, sha `95a6214e48638b18b0f330e4670507f23b4f6122
 
 Times are `f64` milliseconds (the JS number on the wire; Rust writes `100.0` where TS writes `100`, same value). `OpResult` is `Result<TimelineDoc, String>` with the TS messages. Every export is ported under their snake_case names; differences in shape: `trim_clip(doc, id, head_ms, tail_ms)` takes 0 for an absent trim, `aligned_by` in `doc_from_source` is an `Option`, `span_of`/`delete_span`/`replace_span`/`move_span` take `&[&str]`, `EditHistory` functions take the history by value, and `SourceAudio` owns its bytes.
 
-TS tests: all 50 are `ts_timeline_*`; 5 `char_` tests cover zero-size frames, the render limit, 8-bit reads, `toFixed` ties and a split inside an emoji. Differential: deriveAlignment 28 (with frameEnergy and speechRuns), alignFromMeasured 30, alignFromVendor 10 (with tokenizeWords), 6 random edit sequences (every op, then validateDoc and renderTimeline bytes), waveformPeaks 25, durationOfWav 5.
+TS tests: all 50 are `ts_timeline_*`; 5 `char_` tests cover zero-size frames, the render limit, 8-bit reads, `toFixed` ties and a split inside an emoji. Differential: deriveAlignment 28 (with frameEnergy and speechRuns), alignFromMeasured 30, alignFromVendor 11 (with tokenizeWords), 6 random edit sequences (every op, then validateDoc and renderTimeline bytes), waveformPeaks 25, durationOfWav 5.
 
 Differences:
 - `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
@@ -682,6 +682,37 @@ Differences:
 - A rate ratio `resample_linear_pcm` refuses comes back as its message.
 
 New dep: `base64` 0.22 (already used by `lucid-ui` and `lucid-relay-client`).
+
+## mix
+
+TS: `harness/creator/mix.ts`, sha `83f30adfc8251d72328c650a83897710b705b201`.
+
+Every export is ported under its snake_case name. `renderMix` is `render_mix(&MixGraph, &HashMap<String, SourceAudio>) -> Result<MixRenderOk, String>` (`bytes` is `wav.len()`), `NewTrackInput` is a `Default` struct with `gain`/`pan` as `Option`.
+
+TS tests: all 35 are `ts_mix_*`; 1 `char_` test. Differential: renderMix 50 random graphs (file bytes, peak, clipped, silent tracks, errors, mixSourceIds, validateMix), validateMix 2, envelope 15 (normalize + gain).
+
+Differences:
+- `sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`.
+- `render_mix` refuses over `MAX_MIX_RENDER_BYTES` (256 MiB of output; the sum takes four times that) with `that mix is too long to render`, before allocating.
+- A NaN clip time is refused by `validate_mix` (TS renders nothing for it).
+
+## creator_mixer
+
+TS: `desktop/creator_mixer.ts`, sha `7e658cd5ed848d8a129f8d4f8acb2e43083957ce`.
+
+| TS | Rust |
+|---|---|
+| `mixerTracks` | `mixer_tracks(&mut impl LibraryIo, base) -> MixerTracks` (the TS result is never a failure, so no `ok`) |
+| `renderAndSaveMix` | `render_and_save_mix(&mut impl EditorIo, base, &RenderMixInput) -> Result<SavedMix, String>` |
+| `mixProvenance`, `mixerStageDir` | `mix_provenance`, `mixer_stage_dir` |
+| `decodeMixGraph` | `decode_mix_graph(&Value) -> Result<MixGraph, String>` |
+
+TS tests: all 34 are `ts_creator_mixer_*`; 1 `char_` test. Differential: mixerTracks 2, renderAndSaveMix 16 (result, ledger row, file bytes, provenance), decodeMixGraph 24.
+
+Differences:
+- The over-limit refusal is computed from the graph before rendering (TS renders first); same message.
+- `decode_mix_graph` refuses a format that is not whole numbers in `u32`/`u16`, as the editor's gate does.
+- A source declaring 0 Hz or no channels is `not a readable RIFF/WAVE file`; TS names the rate or channel count.
 
 ## Implementation notes
 

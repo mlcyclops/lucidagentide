@@ -9,10 +9,14 @@ mod creator_editor;
 mod creator_jobs;
 #[path = "differential/creator_library.rs"]
 mod creator_library;
+#[path = "differential/creator_mixer.rs"]
+mod creator_mixer;
 #[path = "differential/creator_preamble.rs"]
 mod creator_preamble;
 #[path = "differential/figma_client.rs"]
 mod figma_client;
+#[path = "differential/mix.rs"]
+mod mix;
 #[path = "differential/resample.rs"]
 mod resample;
 #[path = "differential/timeline.rs"]
@@ -103,4 +107,12 @@ fn differential_timeline() {
 #[test]
 fn differential_creator_editor() {
     creator_editor::run(&load());
+}
+#[test]
+fn differential_creator_mixer() {
+    creator_mixer::run(&load());
+}
+#[test]
+fn differential_mix() {
+    mix::run(&load());
 }
