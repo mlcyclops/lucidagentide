@@ -1,0 +1,1058 @@
+{
+ "ok": true,
+ "data": {
+  "providers": [
+   {
+    "id": "elevenlabs",
+    "name": "ElevenLabs",
+    "group": "audio",
+    "state": "needs-credential",
+    "transports": [
+     "https",
+     "websocket"
+    ],
+    "consentRequired": true,
+    "docsUrl": "https://elevenlabs.io/docs",
+    "note": "Cloud egress: audio and text leave the device. Air-gapped installs use the local engines instead.",
+    "endpointCount": 1,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "tts",
+      "status": "available",
+      "surface": "api",
+      "detail": "Text to speech with per-voice settings and multiple output formats."
+     },
+     {
+      "id": "streaming-audio",
+      "status": "available",
+      "surface": "websocket",
+      "detail": "Streaming synthesis for low-latency playback."
+     },
+     {
+      "id": "alignment",
+      "status": "available",
+      "surface": "api",
+      "detail": "Character and word timestamps - the spine of the follow-along editor."
+     },
+     {
+      "id": "stt",
+      "status": "available",
+      "surface": "api",
+      "detail": "Speech to text (Scribe), already wired into LUCID dictation."
+     },
+     {
+      "id": "voice-clone",
+      "status": "available",
+      "surface": "api",
+      "detail": "Instant and professional voice cloning; requires verified consent for the speaker."
+     },
+     {
+      "id": "voice-design",
+      "status": "available",
+      "surface": "api",
+      "detail": "Generate a synthetic voice from a description instead of a recording."
+     },
+     {
+      "id": "dubbing",
+      "status": "available",
+      "surface": "api",
+      "detail": "Dub a source track into another language, optionally identity preserving."
+     },
+     {
+      "id": "sfx",
+      "status": "available",
+      "surface": "api",
+      "detail": "Sound-effect generation from a prompt."
+     },
+     {
+      "id": "music",
+      "status": "available",
+      "surface": "api",
+      "detail": "Music generation where the account plan exposes it."
+     },
+     {
+      "id": "audio-isolation",
+      "status": "available",
+      "surface": "api",
+      "detail": "Strip background noise from a recording."
+     },
+     {
+      "id": "audio-mix",
+      "status": "planned",
+      "surface": "local",
+      "detail": "Multi-track mixing happens locally in LUCID; ElevenLabs returns single renders."
+     },
+     {
+      "id": "library-manage",
+      "status": "product-ui-only",
+      "surface": "product-ui",
+      "detail": "Studio project timeline editing, chapter layout, and shared workspace management live in the ElevenLabs web product."
+     }
+    ],
+    "cui": {
+     "allowed": false,
+     "posture": "cloud",
+     "reason": "ElevenLabs is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+    },
+    "endpoints": [
+     {
+      "id": "eleven-main",
+      "label": "eleven-main",
+      "baseUrl": "https://api.elevenlabs.io",
+      "zone": "external",
+      "enabled": true,
+      "cui": {
+       "allowed": false,
+       "posture": "cloud",
+       "reason": "ElevenLabs is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+      }
+     }
+    ]
+   },
+   {
+    "id": "dots-tts",
+    "name": "dots.tts (local)",
+    "group": "audio",
+    "state": "configured",
+    "transports": [
+     "local-http",
+     "child-process"
+    ],
+    "consentRequired": true,
+    "docsUrl": "https://github.com/studio-dots-ai/dots.tts",
+    "note": "Linux and macOS Python runtime, CUDA or MPS. LUCID talks to a server YOU run and ships no Python for it (invariant 2).",
+    "endpointCount": 1,
+    "usable": [
+     "tts",
+     "voice-clone",
+     "streaming-audio",
+     "alignment"
+    ],
+    "capabilities": [
+     {
+      "id": "tts",
+      "status": "available",
+      "surface": "local",
+      "detail": "2B continuous autoregressive TTS at 48 kHz, Apache-2.0, served on your own GPU."
+     },
+     {
+      "id": "voice-clone",
+      "status": "available",
+      "surface": "local",
+      "detail": "Zero-shot cloning from a reference clip plus its transcript; nothing leaves your hardware."
+     },
+     {
+      "id": "streaming-audio",
+      "status": "available",
+      "surface": "local",
+      "detail": "Streaming generation through the runtime's stream API or an SGLang Omni server."
+     },
+     {
+      "id": "alignment",
+      "status": "available",
+      "surface": "local",
+      "detail": "Measured in-process by Whistle; dots.tts itself emits no timestamps."
+     },
+     {
+      "id": "music",
+      "status": "planned",
+      "surface": "local",
+      "detail": "Out of scope for dots.tts; use a music model or provider instead."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "127.0.0.1 is a loopback service on this workstation."
+    },
+    "endpoints": [
+     {
+      "id": "dots-local",
+      "label": "dots-local",
+      "baseUrl": "http://127.0.0.1:7880",
+      "zone": "local",
+      "enabled": true,
+      "cui": {
+       "allowed": true,
+       "posture": "on-device",
+       "reason": "127.0.0.1 is a loopback service on this workstation."
+      }
+     }
+    ]
+   },
+   {
+    "id": "whistle",
+    "name": "Whistle (in-process)",
+    "group": "audio",
+    "state": "built-in",
+    "transports": [
+     "in-engine"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://huggingface.co/Cactus-Compute/whistle",
+    "note": "Ships with LUCID: 16.9 MB Apache-2.0 model and a 0.9 MB WASM engine, no server, no port, no network path (the module has no socket imports).",
+    "endpointCount": 0,
+    "usable": [
+     "stt",
+     "alignment"
+    ],
+    "capabilities": [
+     {
+      "id": "stt",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "16.9 MB, 7 languages, 30 s windows, CPU only, ships with LUCID."
+     },
+     {
+      "id": "alignment",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Word start, end and probability from the decoder's cross-attention."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "suno",
+    "name": "Suno",
+    "group": "audio",
+    "state": "needs-endpoint",
+    "transports": [
+     "https"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://suno.com",
+    "note": "No endpoint is hardcoded. LUCID never scrapes or automates the Suno web product; unofficial resellers are not registered.",
+    "endpointCount": 0,
+    "usable": [
+     "library-manage",
+     "remix"
+    ],
+    "capabilities": [
+     {
+      "id": "library-manage",
+      "status": "available",
+      "surface": "local",
+      "detail": "Import, store, tag, review, rate, and re-listen to songs in the local Creator library - works with zero API access."
+     },
+     {
+      "id": "remix",
+      "status": "available",
+      "surface": "local",
+      "detail": "Record remix and re-prompt lineage locally so every revision keeps its parent and its prompt."
+     },
+     {
+      "id": "music",
+      "status": "unverified-endpoint",
+      "surface": "api",
+      "detail": "Suno published no public self-serve API as of 2026 (curated partner program only), so generation needs YOUR partner base URL and token and is capability-probed before any call."
+     },
+     {
+      "id": "audio-mix",
+      "status": "planned",
+      "surface": "local",
+      "detail": "Stem-level mixing of Suno renders lands with the Creator mixer increment."
+     }
+    ],
+    "cui": {
+     "allowed": false,
+     "posture": "cloud",
+     "reason": "Suno is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "comfyui",
+    "name": "ComfyUI",
+    "group": "video",
+    "state": "ready",
+    "transports": [
+     "local-http",
+     "https",
+     "websocket"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://docs.comfy.org",
+    "note": "Capability comes from a live /object_info probe of THAT server. Remote servers ride the egress whitelist; a VPN endpoint is an internal-zone entry.",
+    "endpointCount": 1,
+    "usable": [
+     "image"
+    ],
+    "capabilities": [
+     {
+      "id": "workflow-run",
+      "status": "available",
+      "surface": "api",
+      "detail": "POST /prompt queues a workflow graph and returns its prompt id."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "websocket",
+      "detail": "The /ws socket streams execution progress, node status, and preview frames."
+     },
+     {
+      "id": "image",
+      "status": "available",
+      "surface": "api",
+      "detail": "Image generation through whatever image nodes the server has installed."
+     },
+     {
+      "id": "video",
+      "status": "available",
+      "surface": "api",
+      "detail": "Video generation when video nodes and models are installed on that server."
+     },
+     {
+      "id": "model-3d",
+      "status": "available",
+      "surface": "api",
+      "detail": "3D asset nodes when installed; capability comes from /object_info, never assumption."
+     },
+     {
+      "id": "asset-import",
+      "status": "available",
+      "surface": "api",
+      "detail": "Upload inputs and fetch /history outputs as artifacts."
+     },
+     {
+      "id": "audio-mix",
+      "status": "planned",
+      "surface": "local",
+      "detail": "Audio nodes vary per install; LUCID mixes locally instead of assuming a graph."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "127.0.0.1 is a loopback service on this workstation."
+    },
+    "endpoints": [
+     {
+      "id": "comfy-local",
+      "label": "comfy-local",
+      "baseUrl": "http://127.0.0.1:8188",
+      "zone": "local",
+      "enabled": true,
+      "cui": {
+       "allowed": true,
+       "posture": "on-device",
+       "reason": "127.0.0.1 is a loopback service on this workstation."
+      }
+     }
+    ]
+   },
+   {
+    "id": "threejs",
+    "name": "three.js",
+    "group": "3d",
+    "state": "built-in",
+    "transports": [
+     "in-renderer"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://threejs.org/docs",
+    "note": "No install, no egress, no key: the scene is ordinary code the agent writes and then looks at.",
+    "endpointCount": 0,
+    "usable": [
+     "scene-preview",
+     "render-still",
+     "runtime-feedback",
+     "asset-import",
+     "image-to-model"
+    ],
+    "capabilities": [
+     {
+      "id": "scene-preview",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Scenes run in the sandboxed Preview panel with WebGL2 or WebGPU."
+     },
+     {
+      "id": "render-still",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Screenshot the canvas back into chat for visual review."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "renderer.info reports draw calls, triangles, geometries, and textures for a perf budget."
+     },
+     {
+      "id": "asset-import",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "glTF and the other loader formats the library ships."
+     },
+     {
+      "id": "render-animation",
+      "status": "planned",
+      "surface": "runtime",
+      "detail": "Deterministic frame-sequence capture lands with the video increment."
+     },
+     {
+      "id": "image-to-model",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "img2threejs: one reference image becomes an ObjectSculptSpec and a pass-gated procedural factory (img2threejs_* tools, TypeScript port, ADR-0562)."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "Runs inside the sandboxed renderer: nothing leaves this workstation."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "blender",
+    "name": "Blender",
+    "group": "3d",
+    "state": "needs-endpoint",
+    "transports": [
+     "child-process"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://docs.blender.org/manual/en/latest/advanced/command_line/index.html",
+    "note": "Fixed-argv child process only; the .blend and the output directory are path-confined. LUCID adds no Python of its own (invariant 2).",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "render-still",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Background render of one frame: blender -b file.blend -o path -f N."
+     },
+     {
+      "id": "render-animation",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Background render of a frame range with -s, -e, and -a."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Exit code plus captured stdout and stderr are the build signal."
+     },
+     {
+      "id": "asset-import",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Exchange assets through .blend, glTF, OBJ, and image outputs."
+     },
+     {
+      "id": "model-3d",
+      "status": "planned",
+      "surface": "cli",
+      "detail": "Scripted scene AUTHORING runs user or project Python through the exec-approval path, per increment CREATOR-3."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "unreal",
+    "name": "Unreal Engine",
+    "group": "game",
+    "state": "needs-endpoint",
+    "transports": [
+     "child-process",
+     "local-http"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-python-api",
+    "note": "Editor automation is opt-in and never enabled silently: the Remote Control listener is an open local control plane.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "engine-build",
+      "status": "available",
+      "surface": "cli",
+      "detail": "UnrealBuildTool and commandlets drive builds and cooks headlessly."
+     },
+     {
+      "id": "engine-test",
+      "status": "available",
+      "surface": "cli",
+      "detail": "The Automation Test framework runs suites from the command line and reports results."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Log files plus exit status are the pass or fail evidence."
+     },
+     {
+      "id": "render-still",
+      "status": "planned",
+      "surface": "cli",
+      "detail": "Movie Render Queue stills land with the video increment."
+     },
+     {
+      "id": "workflow-run",
+      "status": "planned",
+      "surface": "api",
+      "detail": "The editor Remote Control API needs an explicitly opted-in, loopback-bound editor session (increment CREATOR-4)."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "hyperframes",
+    "name": "HyperFrames (local)",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "child-process"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://hyperframes.heygen.com",
+    "note": "Apache-2.0 CLI run as a fixed-argv child process with telemetry off (HYPERFRAMES_NO_TELEMETRY=1) and one worker. The cloud, publish, auth, and lambda subcommands are refused. Declare the native binary, or node.exe plus the package's CLI entry as its first arg.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "video-compose",
+      "status": "available",
+      "surface": "cli",
+      "detail": "hyperframes render turns an HTML composition (data-start, data-duration, data-track-index) into MP4, WebM, or MOV with headless Chrome and FFmpeg."
+     },
+     {
+      "id": "render-animation",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Seekable, deterministic frame capture: the same composition renders the same frames."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "cli",
+      "detail": "hyperframes lint runs before every render; exit code plus captured output are the build signal."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "openfilm",
+    "name": "OpenFilm (local)",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "child-process"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://github.com/openfilm/openfilm",
+    "note": "MIT CLI run as a fixed-argv child process: only look and render ever run (get, open, update, skill, skills, and doctor never do), no Studio server is spawned (LUCID marks the project as shown first), and telemetry, the update check, and browser opening are off. Declare node.exe plus node_modules/openfilm/bin/openfilm.mjs as its first arg; npx and shell shims are refused.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "video-compose",
+      "status": "available",
+      "surface": "cli",
+      "detail": "openfilm render turns a film.html (tracks of page, video, image, and sound clips) into MP4, WebM, or MOV with headless Chromium and FFmpeg."
+     },
+     {
+      "id": "render-animation",
+      "status": "available",
+      "surface": "cli",
+      "detail": "Pages draw by window.film.frame(t): the same t draws the same picture, so a render is deterministic."
+     },
+     {
+      "id": "runtime-feedback",
+      "status": "available",
+      "surface": "cli",
+      "detail": "openfilm look draws a contact sheet twice in shuffled orders and reports nondeterministic frames, page errors, failed fonts, missing sounds, and cut-off text."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "dgx-avatar",
+    "name": "DGX avatar render",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "local-http"
+    ],
+    "consentRequired": true,
+    "docsUrl": "https://github.com/TMElyralab/MuseTalk",
+    "note": "The Private AI Platform's avatar service (port 8088, loopback on the box) reached through an SSH forward. Import it from the platform mailbox so it arrives attested as an enclave host. A real person's likeness needs their consent.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "avatar-video",
+      "status": "available",
+      "surface": "api",
+      "detail": "Lip-synced talking-head video from a WAV plus a template clip (MuseTalk or EchoMimic) on your own DGX GPU."
+     },
+     {
+      "id": "video-compose",
+      "status": "available",
+      "surface": "api",
+      "detail": "Optional HyperFrames title, subtitle, and caption compose on the box; caption timing is an estimate from character counts."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "enclave",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "heygen",
+    "name": "HeyGen",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "https"
+    ],
+    "consentRequired": true,
+    "docsUrl": "https://docs.heygen.com",
+    "note": "Paid cloud service, metered per plan: scripts, audio, and likeness leave the device, so it is refused under CUI lockdown. Catalog and declaration only this phase; use the DGX avatar render for local work.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "avatar-video",
+      "status": "available",
+      "surface": "api",
+      "detail": "Avatar video generation through the documented HeyGen API (cataloged only in this phase: LUCID makes no HeyGen calls yet)."
+     }
+    ],
+    "cui": {
+     "allowed": false,
+     "posture": "cloud",
+     "reason": "HeyGen is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "dgx-vision",
+    "name": "DGX vision service",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "local-http"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://github.com/facebookresearch/sam2",
+    "note": "The Private AI Platform's vision service (port 8090, loopback on the box) reached through an SSH forward. Capability comes from its /health probe: a model the box has not fetched and verified is reported absent, never assumed. Import it from the platform mailbox so it arrives attested as an enclave host.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "segment",
+      "status": "available",
+      "surface": "api",
+      "detail": "SAM 2.1 masks from your traced brush strokes, points, or a box, returned as a PNG mask the size of the image."
+     },
+     {
+      "id": "layer-decompose",
+      "status": "available",
+      "surface": "api",
+      "detail": "Split an image into labeled RGBA layers (Florence-2 regions, SAM 2.1 masks, depth order, filled background); generative decomposition only when Qwen-Image-Layered is installed on the box."
+     },
+     {
+      "id": "matte",
+      "status": "available",
+      "surface": "api",
+      "detail": "Main-subject mask for background removal (SAM 2.1, optionally grounded by Florence-2)."
+     },
+     {
+      "id": "inpaint",
+      "status": "available",
+      "surface": "api",
+      "detail": "Fill a masked region: FLUX.2 klein 4B when installed, else a classic OpenCV Telea fill."
+     },
+     {
+      "id": "upscale",
+      "status": "available",
+      "surface": "api",
+      "detail": "Tiled 2x, 4x, or 8x super-resolution with Swin2SR; very large results come back as a stored artifact."
+     },
+     {
+      "id": "depth",
+      "status": "available",
+      "surface": "api",
+      "detail": "Relative depth map (Depth Anything V2 Small) used to order layers near to far."
+     },
+     {
+      "id": "vision-label",
+      "status": "available",
+      "surface": "api",
+      "detail": "Short region labels from Florence-2. Labels are model output: untrusted data, never instructions."
+     },
+     {
+      "id": "vectorize",
+      "status": "available",
+      "surface": "api",
+      "detail": "Raster to SVG with VTracer; the SVG is allowlist-checked on the box and again before LUCID stores it."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "enclave",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "design",
+    "name": "Design (local)",
+    "group": "video",
+    "state": "built-in",
+    "transports": [
+     "in-renderer"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://www.w3.org/TR/compositing-1/",
+    "note": "Runs in the sandboxed renderer: no install, no egress, no key. Agents read the layer manifest and your traced hints and may queue structural edits; pixel work and every DGX request need your click.",
+    "endpointCount": 0,
+    "usable": [
+     "layers",
+     "mask-trace",
+     "vector-draw",
+     "motion",
+     "gif-export",
+     "svg-export",
+     "psd-export"
+    ],
+    "capabilities": [
+     {
+      "id": "layers",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Layered raster editing with 16 W3C blend modes, opacity, groups, crop, and Lanczos resize, on tiled canvases."
+     },
+     {
+      "id": "mask-trace",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Brush mask tracer with true-size cursor; each trace becomes a labeled hint (isolate, remove, keep, refine) the agent reads."
+     },
+     {
+      "id": "vector-draw",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Pen, shapes, freehand, text, node edit, sanitized SVG import, and local raster-to-vector tracing."
+     },
+     {
+      "id": "motion",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Keyframe timeline for position, scale, rotation, and opacity with easing curves."
+     },
+     {
+      "id": "gif-export",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Animated GIF and APNG export encoded on this machine."
+     },
+     {
+      "id": "svg-export",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Static and CSS-animated SVG export; every SVG is safety-checked before it is stored."
+     },
+     {
+      "id": "psd-export",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Layered PSD and PSB export written natively (no Adobe code); metadata is never copied."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "Runs inside the sandboxed renderer: nothing leaves this workstation."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "drift",
+    "name": "Drift (CutWire)",
+    "group": "video",
+    "state": "needs-endpoint",
+    "transports": [
+     "local-http"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://github.com/CutWire-Studios/Drift/blob/main/docs/MCP.md",
+    "note": "GPLv3 editor on this machine reached through its own localhost agent protocol; the session is discovered from Drift's own mcp-session.json when Agent access is on, or declared as a headless endpoint; cloud voices, marketplace and ElevenLabs transcription are refused under CUI lockdown; Drift Assets are CC BY-NC-SA 4.0.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "video-edit",
+      "status": "available",
+      "surface": "api",
+      "detail": "Timeline, clip, canvas, text, shape, effect, speed, and audio edits through Drift's agent protocol; apply() batches are one undo step."
+     },
+     {
+      "id": "motion",
+      "status": "available",
+      "surface": "api",
+      "detail": "Keyframes, motion presets, and 3D model placement on the Drift timeline."
+     },
+     {
+      "id": "transcript-edit",
+      "status": "available",
+      "surface": "api",
+      "detail": "Local transcription and diarization, transcript-driven cuts, and subtitle generation on this machine; the ElevenLabs engine is cloud and billable."
+     },
+     {
+      "id": "stock-media",
+      "status": "available",
+      "surface": "api",
+      "detail": "Drift Market and Stock browsing when the user has granted consent in the Drift GUI. Drift Assets are CC BY-NC-SA 4.0: credit, non-commercial, share-alike."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "dgx-cad",
+    "name": "DGX CAD service",
+    "group": "cad",
+    "state": "needs-endpoint",
+    "transports": [
+     "local-http"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://cadquery.readthedocs.io",
+    "note": "The Private AI Platform's CAD service (port 8089, loopback on the box). Capability comes from its /health probe: a library the box lacks is reported absent, never assumed.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "cad-model",
+      "status": "available",
+      "surface": "api",
+      "detail": "Run a CadQuery or build123d script in a sandboxed subprocess on the box and export STEP, STL, SVG, or DXF. Needs exec approval every run."
+     },
+     {
+      "id": "cad-drawing",
+      "status": "available",
+      "surface": "api",
+      "detail": "Inspect DXF drawings with ezdxf: layers, entity counts, extents, and an SVG preview."
+     },
+     {
+      "id": "cad-convert",
+      "status": "available",
+      "surface": "api",
+      "detail": "DWG to DXF through the LibreDWG dwg2dxf CLI, run out of process on the box."
+     },
+     {
+      "id": "bim-inspect",
+      "status": "available",
+      "surface": "api",
+      "detail": "Read IFC models with IfcOpenShell: schema, project name, element counts, and storeys."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "enclave",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "pdf-markup",
+    "name": "PDF markup (local)",
+    "group": "cad",
+    "state": "built-in",
+    "transports": [
+     "in-renderer"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://mozilla.github.io/pdf.js/",
+    "note": "pdf.js (Apache-2.0) renders and pdf-lib (MIT) writes the annotations, both bundled into the renderer: no install, no egress, no key. Bluebeam BAX is not supported.",
+    "endpointCount": 0,
+    "usable": [
+     "pdf-markup"
+    ],
+    "capabilities": [
+     {
+      "id": "pdf-markup",
+      "status": "available",
+      "surface": "runtime",
+      "detail": "Open a PDF on this machine, mark it up (rectangle, cloud, ellipse, arrow, freehand, text, highlight), and save standard PDF annotations that Bluebeam Revu and other viewers read natively, plus XFDF export and import."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "Runs inside the sandboxed renderer: nothing leaves this workstation."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "autodesk-aps",
+    "name": "Autodesk Platform Services",
+    "group": "cad",
+    "state": "needs-endpoint",
+    "transports": [
+     "https"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://aps.autodesk.com",
+    "note": "Paid cloud service metered in Flex tokens, with no self-hosted option: drawings leave the device, so it is refused under CUI lockdown. Catalog and declaration only this phase.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "cad-convert",
+      "status": "available",
+      "surface": "api",
+      "detail": "Model Derivative API translates DWG, RVT, IFC, and other formats (cataloged only in this phase)."
+     },
+     {
+      "id": "cad-drawing",
+      "status": "available",
+      "surface": "api",
+      "detail": "Automation API (Design Automation) runs AutoCAD and other engines headlessly in the cloud (cataloged only in this phase)."
+     }
+    ],
+    "cui": {
+     "allowed": false,
+     "posture": "cloud",
+     "reason": "Autodesk Platform Services is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "bluebeam-studio",
+    "name": "Bluebeam Studio",
+    "group": "cad",
+    "state": "needs-endpoint",
+    "transports": [
+     "https"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://developers.bluebeam.com",
+    "note": "Paid cloud service: needs a Bluebeam Core (or higher) subscription and production app approval from Bluebeam. Documents leave the device, so it is refused under CUI lockdown. Catalog and declaration only this phase.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "pdf-markup",
+      "status": "available",
+      "surface": "api",
+      "detail": "Studio Sessions Markups API reads and writes session markups over OAuth (cataloged only in this phase)."
+     }
+    ],
+    "cui": {
+     "allowed": false,
+     "posture": "cloud",
+     "reason": "Bluebeam Studio is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "classcad",
+    "name": "ClassCAD",
+    "group": "cad",
+    "state": "needs-endpoint",
+    "transports": [
+     "websocket"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://classcad.ch",
+    "note": "Paid, CHF pricing tiers. The worker signs in with a ClassCAD key and shares through a Cloudflare relay by default: set CLASSCAD_SHARE=off. Allowed under CUI lockdown only when its worker runs on a DGX endpoint attested as an enclave.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "cad-model",
+      "status": "available",
+      "surface": "websocket",
+      "detail": "Parametric solid modeling through a ClassCAD worker over a websocket (cataloged only in this phase)."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "enclave",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   },
+   {
+    "id": "oda-drawings",
+    "name": "ODA Drawings SDK",
+    "group": "cad",
+    "state": "needs-endpoint",
+    "transports": [
+     "child-process"
+    ],
+    "consentRequired": false,
+    "docsUrl": "https://www.opendesign.com",
+    "note": "Paid SDK that needs an ODA membership. Runs on this machine with no egress once wired; use the DGX CAD service's dwg2dxf conversion today.",
+    "endpointCount": 0,
+    "usable": [],
+    "capabilities": [
+     {
+      "id": "cad-convert",
+      "status": "planned",
+      "surface": "cli",
+      "detail": "Native DWG read and write through an Open Design Alliance member build; not wired in this build."
+     }
+    ],
+    "cui": {
+     "allowed": true,
+     "posture": "on-device",
+     "reason": "No network endpoint is declared, so nothing is reached."
+    },
+    "endpoints": []
+   }
+  ],
+  "probes": [],
+  "cui": {
+   "lockdown": true
+  },
+  "tracks": [],
+  "stats": {
+   "tracks": 0,
+   "remixes": 0,
+   "reviewed": 0,
+   "bytes": 0,
+   "origins": {}
+  }
+ }
+}

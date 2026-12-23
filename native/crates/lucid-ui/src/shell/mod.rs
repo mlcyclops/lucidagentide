@@ -104,6 +104,8 @@ pub struct Shell {
     last_nav: Nav,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    /// Creator Studio and the Design editor show only in the Creator build.
+    creator: areas::creator::BuildGate,
 }
 
 impl Shell {
@@ -125,6 +127,7 @@ impl Shell {
             last_nav: Nav::default(),
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            creator: areas::creator::BuildGate::default(),
         }
     }
 
@@ -230,6 +233,7 @@ impl Shell {
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(palette, time);
+        self.creator.poll(self.engine.as_ref());
         for s in SHORTCUTS {
             if ui.ctx().input_mut(|i| i.consume_shortcut(&s.keys)) {
                 match s.action {
@@ -360,7 +364,11 @@ impl Shell {
         if self.requests.needs_frame() {
             ui.ctx().request_repaint();
         }
-        if let Some(id) = self.requests.take_open() {
+        if let Some(id) = self
+            .requests
+            .take_open()
+            .filter(|id| self.creator.shows(*id))
+        {
             self.nav = self.nav.open(id);
         }
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
@@ -571,7 +579,8 @@ impl Shell {
             lucid_ui_kit::clip::report_clip(ui);
             ui.spacing_mut().item_spacing.y = RAIL_GAP;
             let w = ui.available_width();
-            for id in AreaId::ALL.into_iter().filter(|a| a.on_rail()) {
+            let listed = AreaId::ALL.into_iter().filter(|a| a.on_rail());
+            for id in listed.filter(|a| self.creator.shows(*a)) {
                 let selected = self.nav.main() == id || self.nav.overlay() == Some(id);
                 let resp = ui
                     .add(
