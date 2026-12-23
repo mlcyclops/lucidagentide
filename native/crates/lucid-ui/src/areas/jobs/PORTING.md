@@ -4,6 +4,22 @@ Source: `desktop/renderer/` files `jobs_*`, `attention_*`, `incident_*`, `recove
 `release_*`, `whats_*`, `about` (1,895 lines) and the lines of `app.ts` that wire them. Inventory:
 `origin/parity/inventory:docs/parity/inventory.md` at PR #921.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/attention.ts` | `f9e1ad38980b23b7015dd27ff0a98bf13113a87f` | `2a93812bef` |
+| `desktop/renderer/about.ts` | `b006b301d9d505cf6566ba2aa499492ff168ca12` | `b2458fc024` |
+| `desktop/renderer/attention_bell.ts` | `71675af6f4b7dda22a83308963cd27d6ddf8e047` | `2fde8987a5` |
+| `desktop/renderer/incident_notice.ts` | `388ad15fb8484bb9c148968fd3ae4b7cbdd555b6` | `0b8d29d825` |
+| `desktop/renderer/recovery_supervisor.ts` | `e526ad9580cc5ddd4b348b523bc86e00a8fb9fc2` | `0b8d29d825` |
+| `desktop/renderer/release_notes.ts` | `faed2c5e1a334f12b0e4efe4d7ee907ac682d33d` | `b2458fc024` |
+| `desktop/renderer/update_card.ts` | `32f032ad307b0a58e6c58af3cc5c79484199dfd4` | `b2458fc024` |
+| `desktop/renderer/whats_new.ts` | `a94c25bc2f02cdeb034678fa1834f6ae7710be40` | `b2458fc024` |
+
 ## Rows taken (87 of the 89 that name these files), by PR of the chain
 
 Most used screen first.
