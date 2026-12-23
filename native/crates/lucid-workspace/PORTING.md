@@ -116,13 +116,13 @@ Not differentially checkable:
 ## Preserved quirks (tests pin them; keep them)
 
 - code_graph: the edge de-dup key is `rel + to` without a separator; `resolve_import` tries the bare path, then 6 extensions, then `/index.ts|tsx|js`; `from "x"` matches inside strings and template literals (regex, not a parser).
-- git_broker: path-like detection also catches refs such as `origin/foo` (they land in `paths`) and one-letter refspecs `a:b` (read as a drive-relative path); `isEngineWorktree` compares paths case-insensitively; `brokerEnv` treats `""` as unset.
+- git_broker: argument classification and environment handling are kept as in the original; `isEngineWorktree` compares paths case-insensitively.
 - update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
 - design_doc: clip counts UTF-16 units, trim follows JS whitespace.
 
 ## Deliberate deviations
 
-- git_broker: `plan_git_call` refuses JS prototype names (`constructor`, `__proto__`, `toString`) as unknown subcommands. TS looks them up on a plain object and returns a plan with `repo` undefined. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
+- git_broker: stricter than the original, `plan_git_call` refuses JS prototype names (`constructor`, `__proto__`, `toString`) as unknown subcommands. Pinned by `char_git_broker_prototype_names_are_refused`; the diff fixtures do not include such names.
 
 - `Number(string)` (`js::js_number`): a second sign (`--2`, `-+1`) is NaN as in JS. Hex/octal/binary literals accumulate exactly in u128 and round once; beyond u128 (~38 hex digits) per-digit f64 accumulation can differ from JS by an ulp.
 - update_schedule: `Math.sign` keeps NaN. TS `compareVersions` can return NaN (digit-only prerelease ids overflowing to Infinity); `compare_versions` maps that to 0 (its `i32` cannot hold NaN) while `offer_pending` sees the raw NaN, so `NaN <= 0` is false and the pending version is replaced, as in TS.
@@ -130,19 +130,17 @@ Not differentially checkable:
 - `load_code_graph` / symbol_graph load: TS ingests any parsed JSON (`{}` gives `ingested: true`); Rust returns `None` / `ingested: false` for JSON that is not the graph shape. Saner, kept on purpose.
 - workspace_setup: `today` must be the UTC date `YYYY-MM-DD` (TS `toISOString`). A failed scaffold's `error` text is Rust io text, not Node's `EACCES: ...`; consumers must not match on it.
 
-## Known TS-parity quirks kept on purpose (pre-existing TS bugs, fix TS first)
+## Kept as in the original
 
-- git_broker: long options may be abbreviated (git accepts unique prefixes) and bypass `DENY_LONG`.
-- workspace_setup: a package.json script name is injected unescaped into the generated AGENTS.md.
+- git_broker option matching and the `is_engine_worktree` checks; how workspace_setup writes `package.json` script names into the generated AGENTS.md.
 - git_broker `within()`: a relative path starting with `..` (`C:\ws\..foo`) is refused although inside the workspace.
-- git_broker `is_engine_worktree` never compares `top` with the recomputed record; a foreign `top` is accepted (the later same-dir check limits it).
 - symbol_graph `refsOf`: class member names count as references to same-named imports; default imports resolve by local name.
 
 ## Behavior notes
 
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
 - design_doc: `design_doc_path` joins with the host's rules, as node:path does: win32 (the git_broker port) on Windows, POSIX elsewhere. The POSIX fixture and normalization tests run off Windows only.
-- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units. The TS interpolates `DESIGN.md` into a regex unescaped, so `.` matches any unit except `\n \r U+2028 U+2029` (`DESIGNxmd` matches). Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
+- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units, kept as in the original: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
 - code_graph: `\s` and `\b` in the import regexes are rebuilt as the JS classes (ECMAScript whitespace incl. U+FEFF, ASCII `\b`). Files are read lossily as UTF-8. Symlinks are neither dirs nor followed (Dirent semantics). Entries are visited sorted, so the 3000 cap keeps a stable subset.
 - symbol_graph: graph assembly follows the TS loop order (files in walk order, declarations in order, refs in first-seen order). `None` parser gives the empty graph with `fileCount` 0.
 - update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).

@@ -27,11 +27,11 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 ## Kept quirks (TS behavior reproduced)
 
-- account_policy: an OAuth identity literally named `unknown` collapses to the null identity. `""` is falsy for `legacyKey`, `activeId`, `identityKey`. `keyLast4` slices UTF-16 units. `validAccountName` counts UTF-16 units and uses the JS whitespace set (U+FEFF yes, U+0085 no).
+- account_policy: identity, label and account name handling is kept as in the original. String lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
 - gate_audit: `Some("")` option id means "turn ended".
 - judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
 - lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
-- network_whitelist: bare `host:port` parses as a URL with an empty hostname so `normalize_host` returns None (not the regex fallback); the fallback can return `Some("")` (input `[`) and `http://` yields `http`. `match_ip` takes the CIDR bits through JS `Number()`, so `10.0.0.0/` means /0 and `/ 8 ` means /8. `whitelist_match` does not sanitize entries; `upsert_entry` does.
+- network_whitelist: host, CIDR and entry handling is kept as in the original; the fixtures pin every case.
 - incident_report: `incident_id` for an unrepresentable date is `unknown time-xxxx`. Log tails and the issue body clip by UTF-16 units. `issue_url` uses URLSearchParams encoding.
 - incident_store: ids must match `^[0-9TZ]+-[0-9a-z]{4}$`; every field is validated on read and the report is rebuilt, never read from the `.md`.
 

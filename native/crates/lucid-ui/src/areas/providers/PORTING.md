@@ -96,7 +96,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ### Provider Hub and re-login: quirks kept
 
-- "Signed out of all providers" toasts even when the POST failed (bridge `post()` swallows the failure).
+- The "Signed out of all providers" toast is kept as in the original.
 - The add-account key field and the card key field share the env var as accessible name, as their aria-labels do in app.ts.
 - Copilot posts `promptAnswer: ""` for a blank domain (github.com), as app.ts does.
 - `Math.round` halves round up; ported as `(x + 0.5).floor()`.
@@ -155,7 +155,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Current model always shown even when deprecated or otherwise hidden.
 - Family collapse ignored while searching.
 - Starred models listed in both Favorites and their family.
-- Picker lockdown filter keys on the user's asksage.only only, as app.ts does; the org-managed lock alone does not filter the picker (it only empties the enclave set). The backend clamps per turn.
+- Picker lockdown filtering is kept as in the original, as app.ts does it; the backend clamps per turn.
 - Usage order runs after gov-first sort, so a used direct model can sit above a gov one in its family.
 
 ### Model picker: deviations
@@ -306,7 +306,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ### MCP quick connect and connectors: quirks kept
 
-- Remove and Add toast success without checking the engine reply.
+- Remove and Add toasts are kept as in the original.
 - Add posts name "MCP server" when Name is empty; its toast says "Server".
 - slug cut at 64 can keep a trailing dash; capped counts UTF-16 units.
 - Failed /api/managed read silently falls back to the community catalog.

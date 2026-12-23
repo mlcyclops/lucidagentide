@@ -594,7 +594,7 @@ fn fence_run(s: &str) -> Option<&str> {
 /// (^|\n)[ \t]*(`{3,}|~{3,})[ \t]*TAG[ \t]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)
 /// ```
 ///
-/// Closers are indexed first, so a reply full of unclosed openers stays linear.
+/// Closers are indexed first, so the scan is linear.
 pub(crate) fn split_fenced(reply: &str, tag: &str) -> (String, Vec<String>) {
     let mut lines = Vec::new();
     let mut at = 0;

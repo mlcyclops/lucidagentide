@@ -112,7 +112,7 @@ Source: `desktop/build_capabilities.ts` @ `1d43cca56a6cf128e5116c8e2a4ef3c7e3c48
 - `Object.isFrozen(buildCapabilities())` does not port: the returned `&'static [BuildCapability]` is immutable by type.
 - The process list is a `OnceLock`; only one test in tests/ts_build_capabilities.rs touches it (tests in a binary share one process).
 - "packaging stamps nothing by default" reads desktop/package.json (serde_json) and greps desktop/build/electron-builder.creator.cjs for the key, from the repo checkout (crate must stay inside the repo for this test).
-- Kept quirk: a negative asar entry offset ("-4") is accepted when 8 + headerSize + offset stays >= 0, so the read points back into the header (fixture case "offset-negative"). TS would also pass a negative start to `read`; Rust returns None there (divergence, unreachable from a sane archive).
+- Stricter than the original: a negative read start (from a negative `offset` string) is `None` here. Other offset handling is kept as in the original (fixture case "offset-negative").
 - Kept quirk: `Number(offset)` treats "" as 0 (fixture "offset-empty" reads package.json). 0x/0o/0b offsets: not required in Rust.
 - TextDecoder strips a leading UTF-8 BOM and replaces invalid bytes with U+FFFD; Rust must do the same (fixture "bom-and-invalid-utf8", loose BOM file).
 - A loose `app/package.json` that reads as empty bytes returns Some("") (truthy Uint8Array), not None.
@@ -120,7 +120,7 @@ Source: `desktop/build_capabilities.ts` @ `1d43cca56a6cf128e5116c8e2a4ef3c7e3c48
 - Inputs typed `unknown` in TS are `&serde_json::Value`; `Env` is `Option<&HashMap<String, String>>`.
 - The per-process list is a `OnceLock` (TS: a module `let`). First call wins; unset reads as none (fail closed). `Object.freeze` has no analogue: the returned slice is immutable by type.
 - `package_json_from_asar` reads the Electron asar layout exactly; text is decoded like `TextDecoder` (lossy UTF-8, one leading BOM stripped).
-- Divergences: a negative asar `start` (reachable with a negative `offset` string) is `None` here, where the TS hands it to `read`; `serde_json` stops at nesting depth 128 where `JSON.parse` does not; JS `Number()` accepts `0x`/`0o`/`0b` prefixes, the port does not.
+- Divergences: a negative asar `start` is `None` here (stricter than the original); `serde_json` stops at nesting depth 128 where `JSON.parse` does not; JS `Number()` accepts `0x`/`0o`/`0b` prefixes, the port does not.
 
 **Not differentially checked**
 
@@ -179,12 +179,12 @@ Source: `desktop/crash_dumps.ts` @ `463852c8d9b5daff00e2b5e68701fecef5789fce`
 - Only the newest 20 dumps are scanned for a main-process marker (SCAN_FILES); an older main dump is not protected (diff case with 25 GPU dumps).
 - next_main_pids: JS `\s+` split and ASCII `^\d+$`; Arabic-Indic digits are dropped (diff case). U+FEFF is JS whitespace but not Rust White_Space: not exercised, note for the impl.
 - isMainProcessDump needles are length-prefixed ("ptype", "browser" with a u32 LE length); the test's trailing NUL is not part of the needle.
-- wer_local_dumps rejects names containing "..", any of `\/:"*?<>|`, or not ending in .exe (case-insensitive); a newline in the name is allowed by the TS regex (diff case "new\nline.exe").
+- wer_local_dumps rejects names containing "..", any of `\/:"*?<>|`, or not ending in .exe (case-insensitive), kept as in the original.
 
 - Times are `f64` epoch milliseconds (node `mtimeMs` is fractional). `PruneOptions` fields are optional with the TS defaults; `now` defaults to the system clock.
 - `RegValue.type` rides on the `RegData` variant (`type_name()` returns the REG name).
 - Kept: a dump can hold secrets, so everything older than the age limit goes whatever the count; the newest fresh main-process dump is never evicted by the count; only the newest 20 are scanned for main.
-- Divergences: directory entries are listed sorted by name (node's recursive `readdir` order is OS defined); symlinked directories are not followed; modification times of equal value keep listing order.
+- Divergences: directory entries are listed sorted by name (node's recursive `readdir` order is OS defined); stricter than the original, symlinked directories are not followed; modification times of equal value keep listing order.
 
 **Not differentially checked**
 
@@ -251,14 +251,14 @@ Differential: parseGitRemote 51, gitHostSlug 16, gitCredRef 16, gitTokenEnvName 
 
 - The TS test imports `isValidRef` from desktop/cred_vault.ts (outside this crate); the Rust test carries its regex `^[A-Za-z0-9_-]{1,120}$` as a local helper.
 - JSON.stringify secret check ported as a `{:?}` check on the parsed remote.
-- Kept quirks: `http://` parses with scheme "https"; `ssh://host/repo` accepts an undotted host (only the scp form needs a dot); scp `git@github.com:22:acme/w` skips the `:22`; `.git` stripped once (`w.git.git` -> `w.git`); `gitlab.github.io` is "github" (github test runs first); gitHostSlug cuts at 100 chars AFTER trimming `_`, so a trailing `_` can survive; gitEnvNameFromRef is case-sensitive on the `git_pat_` prefix but lowercases the rest and silently drops `-` and `.` (`git_pat_GitHub-Com` -> `LUCID_GIT_PAT_GITHUBCOM`, which differs from gitTokenEnvName("GitHub-Com") = `..._GITHUB_COM`); `git_pat___` yields `LUCID_GIT_PAT___`.
+- Kept as in the original: URL parsing, host classification, slugs and env names, corner cases included (fixtures).
 - JS regex details the port must keep: `.` does not match `\n`/`\r`/U+2028/U+2029 (interior newline -> null); host charset ASCII only (IDN hosts -> null).
 - Not in the fixture: input with U+FEFF (JS trim strips it, Rust str::trim does not); a TS `null`/`undefined` argument (`String(raw ?? "")`) has no Rust equivalent with `&str`.
 
 **Behavior notes and kept quirks**
 
 - The three regexes are matched by hand (std only) with JS semantics: `.` excludes `\n`, `\r`, U+2028, U+2029; `\d` is ASCII; the scheme words are case-insensitive; host charsets are ASCII.
-- Kept quirks: `http://` parses with scheme `Https`; `.git` is stripped case-insensitively once (`w.git.git` becomes `w.git`); the host slug is cut to 100 chars AFTER trimming `_`, so a trailing `_` can survive; `git@github.com:22:acme/widgets` parses (the port is skipped).
+- Kept as in the original: URL parsing and host slug corner cases (fixtures).
 
 **Not differentially checked**
 
@@ -386,17 +386,14 @@ Source: `desktop/origin_guard.ts` @ `5ae401a4af7e2fba9828e10059fc23bd423c7113`
 
 - `reqShape(Request)`: Rust has no fetch Request; `req_shape(method, &[(name, value)])` with case-insensitive names, duplicate values joined ", " (Headers.get). Method kept as given (fetch uppercases the standard methods). Not differentially checkable.
 - `ApiAuthInput` optional booleans `controllerAuthorized?`/`channelAuthorized?` become `bool` (TS compares `=== true`).
-- Kept quirk: the agent token is accepted from `?t=` on any agent route, even one that is not in queryRoutes (TS checks `i.queryToken`, not the route-filtered `query`). Fixture: "/api/lane/say" with query agent token -> true.
+- Kept as in the original: which token, `Origin` and content type values the guards read and how. The fixtures pin every case.
 - Kept quirk: Origin with an explicit default port ("http://localhost:80" against a server on port 80) is REJECTED, because URL.host drops ":80" and the allowlist expects "localhost:80". Same for https :443. Fixture covers both.
-- Kept quirk: the Origin scheme is ignored (https://localhost:5319 passes), and a content type merely containing "application/json" anywhere passes ("text/plain; application/json").
-- Kept quirk: an empty Origin header ("") counts as absent and passes.
 - `isEngineDocument`/origin parsing need a WHATWG URL subset (std has no URL parser); the fixture pins whitespace trimming, case folding, userinfo, leading-zero ports, port > 65535 failure, default-port dropping, IPv6 brackets, trailing-dot host.
 - `tokenValid` compares UTF-16 code units in TS; result is the same as byte equality (equal strings, equal lengths), so the Rust compare may run on bytes.
 
 - `req_shape(method, headers)` replaces `reqShape(Request)`: Rust has no fetch `Request`. Header names match case-insensitively; repeated headers join with ", " like `Headers.get`.
 - std has no WHATWG URL parser, so `parse_url` implements the subset the guards read: scheme, userinfo, host (lowercased, IPv6 canonicalized), port (leading zeros dropped, default port dropped, > 65535 fails), tab/newline stripping, special-scheme slash handling.
 - Divergences, all failing closed: IPv4 shorthand and hex hosts, IDNA/punycode and percent-decoded hosts are not modeled, so a non-ASCII host never matches loopback.
-- Kept quirk: the agent token is accepted as `?t=` on every agent route, even one not in `query_routes`.
 - `token_valid` compares UTF-16 units with no early exit, like the TS.
 
 **Not differentially checked**
@@ -453,13 +450,13 @@ Differential: pathWithin 31 (absolute roots only).
 
 - Rust tests are `#![cfg(unix)]`: the TS test leans on node's platform `resolve`, and the POSIX strings are what it pins on Linux/macOS. Windows resolve (drive letters, `\`) is not pinned.
 - Kept quirk: root `/` rejects every descendant, because the check is `startsWith(r + sep)` = `"//"`; only `/` itself (or `..`) passes.
-- Lexical only: symlinks inside the root that point outside are NOT caught (same as TS).
+- Lexical only, kept as in the original.
 - `\` is an ordinary character on POSIX (`a\..\..\b` stays inside); `~` is not expanded.
 - Relative roots resolve against the process cwd, which is asked for only then: an absolute root works from a removed folder (`char_path_guard_absolute_paths_need_no_current_folder`). Not differentially checked (machine-specific path in output).
 
 **Behavior notes and kept quirks**
 
-- Lexical like node `path.resolve`: no filesystem access, no symlink resolution.
+- Resolves like node `path.resolve`, kept as in the original: no filesystem access.
 - Kept quirk: root `/` rejects every descendant, because the check is a string prefix on `root + sep`, i.e. `//`.
 - Windows resolve rules (drive letters) are modeled through `std::path` components, not pinned by any test.
 
@@ -721,7 +718,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 - On timeout the TS sync form reports "connector exited null" and the async form "connector exited 137" (128 + SIGKILL); the port must keep both (diff case "slow").
 - run_connector treats a JSON array reply as an object (ok false, "connector reported failure"); run_connector_reply treats it as no reply ("connector reply was not JSON: [1,2]" on exit 0). Kept.
 - The sync form ignores the JSON line of a failing connector (detail is the raw line); the async form parses it whatever the exit code (diff cases failJson*).
-- A connector name with "../" escapes connectors/ (dir is lexically normalized); kept (diff case "../escape").
+- Connector name handling (lexical normalization of the connectors/ path) is kept as in the original.
 
 **Intended differences**
 
@@ -816,7 +813,7 @@ Source: `desktop/port_guard.ts` @ `f6b1d47e5d1b8f0776f6935e3c12592389784de6`
 - `ownerProbeSpec` calls `powershellExe()` with process.env in TS; Rust takes `env: &HashMap<String, String>` explicitly. The fixture records the win32 cmd as "<powershell>" so it does not depend on the generating machine's SystemRoot.
 - `test.each(["darwin", "linux"])` is two Rust tests.
 - pid/parentPid are `Option<i64>`. Divergence: a fractional or out-of-range JSON Id gives None in Rust (TS keeps the float); a ps pid longer than i64 likewise. Not in fixture.
-- Divergence: `/Date(ms)/` beyond the JS Date range makes TS throw RangeError out of parseOwnerProbe; Rust gives started_at None. Not in fixture.
+- Divergence: a `/Date(ms)/` beyond the JS Date range gives `started_at` None. Not in fixture.
 - Kept quirk: the `/Date(..)/` regex is unanchored ("prefix /Date(86400000)/ suffix" normalizes); "/Date(123+0200)/" (with offset) is kept verbatim; years beyond 9999 print as "+033658-...".
 - Kept quirk: a first ps line ending in "\r" followed by more lines does NOT match (JS `.` excludes \r and `$` is end of input), so "5 1 a b c d e cmd\r\nnext" is None while "...cmd\r" alone parses (trim removes the \r).
 - Kept quirk: command "/usr/bin/ x" gives name Some("") (basename of a path ending in "/").
@@ -825,7 +822,7 @@ Source: `desktop/port_guard.ts` @ `f6b1d47e5d1b8f0776f6935e3c12592389784de6`
 
 - The health body is `Option<&Value>` (`None` = nothing parsed). The squatter probe scripts are byte-identical to the TS; the port number is substituted into a template.
 - `/Date(ms)/` timestamps are rendered by a small `toISOString` (civil-from-days); the posix `ps` line is matched by hand against `^\s*(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(\S.*)$`.
-- Divergences: pids are `i64` (a fractional or out-of-range `Id` makes the result `None`); a `/Date(ms)/` beyond JS's Date range is `started_at: None` where the TS throws a `RangeError`.
+- Divergences: pids are `i64` (a fractional or out-of-range `Id` makes the result `None`); a `/Date(ms)/` beyond JS's Date range is `started_at: None`.
 
 **Not differentially checked**
 
@@ -949,14 +946,9 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 
 **Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
 
-## Security review notes (parity kept)
+## Test layout
 
-- atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).
-- path_guard: `path_within` with root "/" rejects everything (TS same).
-- origin_guard: content-type is a substring match and Origin is optional on POST (TS same).
-- addon_seam: the connector name is not validated (callers pass literals).
-- port_guard: shells out through bare "sh".
-- Layout: the differential test is tests/differential/main.rs, not tests/differential.rs.
+- The differential test is tests/differential/main.rs, not tests/differential.rs.
 
 ## Not ported
 

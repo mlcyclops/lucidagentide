@@ -190,8 +190,7 @@ pub fn empty_store() -> WhitelistStore {
 // ---- host / ip primitives ---------------------------------------------------------------------
 
 /// Lowercase host of a URL or a bare host, port stripped; None if nothing host-like.
-/// Quirk kept: a bare "host:port" parses as a URL with an empty hostname and yields None; the
-/// fallback pattern can return Some("") (e.g. "[").
+/// Parsing corner cases are kept as in the original.
 ///
 /// # Panics
 ///

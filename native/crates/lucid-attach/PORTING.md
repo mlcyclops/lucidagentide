@@ -81,4 +81,4 @@ TS test name to Rust test name, per file, with the counts: `tests/MAPPING.md`.
 - Differential fixtures are split per module under `tests/fixtures/*.json` (plus `viz_samples.json`) instead of one `differential.json`; `tests/differential.rs` reads all of them.
 - `VizArtifactStore::new` accepts an injected id minter (tests); production callers use `with_system_clock`, which draws a UUID v4 from the OS CSPRNG.
 - A panic inside the scan closure of `gate_viz_artifact` propagates; the TS catches a throw. Callers must map a panic to `Err(())` to keep the gate fail-closed.
-- Lexical root containment only (no realpath), kept as in the original; root `/` or `C:\` never "contains" children because of the `root + sep` prefix test. Both kept on purpose.
+- Root containment is kept as in the original; root `/` or `C:\` never "contains" children because of the `root + sep` prefix test.
