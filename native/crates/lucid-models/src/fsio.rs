@@ -11,9 +11,9 @@ use std::path::Path;
 /// `O_NONBLOCK`, so opening a planted FIFO returns at once instead of waiting for a writer. It has
 /// no effect on a regular file. std does not export the constant.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-const NONBLOCK: i32 = 0o4000;
+pub(crate) const NONBLOCK: i32 = 0o4000;
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-const NONBLOCK: i32 = 0x4;
+pub(crate) const NONBLOCK: i32 = 0x4;
 
 /// Open `path` for reading, refusing anything that is not a regular file. The metadata is the
 /// handle's own, for an ownership check by the caller.

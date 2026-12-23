@@ -3,6 +3,8 @@
 
 //! `lucid-models`: model and provider records, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
+/// Agent Client Protocol client over an `omp acp` child or a holder (port of `desktop/acp.ts`).
+pub mod acp;
 /// ACP client capability constants (port of `desktop/acp_client_caps.ts`).
 pub mod acp_client_caps;
 /// Claude releases LUCID has reviewed: price and context window (port of `desktop/claude_releases.ts`).

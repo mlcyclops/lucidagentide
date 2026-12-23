@@ -113,6 +113,7 @@ fn ts_local_providers_runtime_preserves_a_non_lucid_provider_replaces_a_managed_
         "old-lucid":{"baseUrl":"STALE","api":"openai-completions","models":[]}}}"#;
     let managed = ["dgx-vienna".to_owned(), "old-lucid".to_owned()];
     let r = merge_models_yaml(existing, &overlay(&[open_def()], &[]), &managed).expect("merge");
+    assert!(!format!("{r:?}").contains("hand-authored"), "{r:?}");
     let p = providers(&r.content);
     assert!(p.get("hand-authored").is_some());
     assert_eq!(p.get("old-lucid"), None);

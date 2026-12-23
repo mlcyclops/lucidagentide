@@ -44,16 +44,26 @@ fn managed_ids_path(models_yaml: &Path) -> PathBuf {
     models_yaml.with_file_name(".lucid-local-managed.json")
 }
 
-/// The merged file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The merged file. `Debug` omits the text: the user's own entries in it may hold keys.
+#[derive(Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "a plain result the caller reads")]
 pub struct Merged {
-    /// The new file text. It names env vars and may hold the user's own entries: do not log it.
+    /// The new file text. It may hold the user's own keys: do not log it.
     pub content: String,
     /// The ids LUCID now manages.
     pub managed_ids: Vec<String>,
     /// How many providers that are not LUCID's were kept.
     pub preserved: usize,
+}
+
+impl fmt::Debug for Merged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Merged")
+            .field("content", &"<redacted>")
+            .field("managed_ids", &self.managed_ids)
+            .field("preserved", &self.preserved)
+            .finish()
+    }
 }
 
 /// Why the existing `models.yml` must not be overwritten.

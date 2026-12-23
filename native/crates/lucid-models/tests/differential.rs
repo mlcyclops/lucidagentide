@@ -5,6 +5,8 @@
 //! Fixture shape: { <module>: { <fn>: [ { "in": ..., "out": ... } ] } }. Each module has `run(&Value)` in tests/differential/<module>.rs.
 use serde_json::Value;
 
+#[path = "differential/acp.rs"]
+mod acp;
 #[path = "differential/acp_client_caps.rs"]
 mod acp_client_caps;
 #[path = "differential/claude_releases.rs"]
@@ -114,4 +116,9 @@ fn diff_result_window() {
 #[test]
 fn diff_usage_meter() {
     usage_meter::run(&fixture()["usage_meter"]);
+}
+
+#[test]
+fn diff_acp() {
+    acp::run(&fixture()["acp"]);
 }

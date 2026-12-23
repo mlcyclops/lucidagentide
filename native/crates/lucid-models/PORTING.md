@@ -1,9 +1,13 @@
 # lucid-models porting notes
 
-Rust port of eight `desktop/*.ts` modules: acp_client_caps, claude_releases, engine_launch, lane_review_model,
-local_providers, market_config, model_pricing, model_roles. Library only, no async. Regenerate the differential fixture
+Rust port of `desktop/*.ts` modules: acp, acp_client_caps, claude_releases, engine_discovery, engine_launch,
+lane_review_model, local_providers, local_providers_runtime, market_config, model_pricing, model_roles, omp_bin,
+result_window (with result_window_overlay), usage_meter. Library only, no async. Regenerate the differential fixture
 from the repo root with `bun native/crates/lucid-models/diff/gen.ts` (deterministic; on Linux or macOS, because
 engine_launch records POSIX paths). Checks: `from native/: cargo fmt -p lucid-models --check && cargo clippy -p lucid-models --all-targets -- -D warnings && cargo test -p lucid-models`, then regenerate and `git diff --exit-code tests/fixtures`.
+
+On a branch without P-MODEL.13 (`desktop/claude_releases.ts`, commit d56159d3, not yet in staging) the generator
+cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3 for the run, then restore them.
 
 ## Source modules
 
@@ -17,12 +21,22 @@ engine_launch records POSIX paths). Checks: `from native/: cargo fmt -p lucid-mo
 | market_config | desktop/market_config.ts | 457fb82ae3f7b080039805259279da5b2135450e |
 | model_pricing | desktop/model_pricing.ts | 501365dd552a9a11d0a6ed6d554956c353da8504 |
 | model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
+| acp | desktop/acp.ts | 4289e6ee1ec6b2fc6332e674e16313a93cd63899 |
+| engine_discovery | desktop/engine_discovery.ts | d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220 |
+| local_providers_runtime | desktop/local_providers_runtime.ts | 16d40363bff4139c30cdb06fe35c12773dae24ab |
+| omp_bin | desktop/omp_bin.ts | 0fff62d17072b1a49e4463de05d98d67b0b1c456 |
+| result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
+| result_window_overlay | desktop/result_window_overlay.ts | e33970d78339a8475929ca93605e4d955fe860e0 |
+| usage_meter | desktop/usage_meter.ts | c56e856d27a4003ef7a842a818a2a372a499ff7d |
 
 ## Dependencies
 
 - `serde_json` (feature `float_roundtrip`): acp_client_caps takes an untrusted wire object (TS `unknown`), local_providers parses an untrusted `/models` body, model_roles quotes ids with JSON.stringify rules. `float_roundtrip` keeps parsed numbers bit-exact, as JS parses them.
 - `url`: WHATWG URL parsing for hostFromBaseUrl, baseUrlOrigin, providerModelsUrl and egressProposal (IDNA, IPv4 shorthand and hex forms, default-port elision). Hand parsing would diverge from `new URL`.
 - `regex`: the model_pricing table, the inline-secret shapes, the hunk header and `\p{C}`. JS `\b` is ASCII, so patterns use `(?-u:\b)`; JS `\d` is written `[0-9]`; JS `\s` in the bearer pattern is spelled out.
+
+- `jiff`: RFC 3339 reset times (usage_meter) and the ACP log's timestamps. Already in the workspace lock.
+- `serde_json` also enables `preserve_order` (local_providers_runtime rewrites the user's file).
 
 ## src/js.rs (private)
 
@@ -72,6 +86,12 @@ Fixture: `tests/fixtures/differential.json`, cases in `diff/cases_<module>.ts` k
 | market_config | market_boot_config 33 |
 | model_pricing | list_price 186, price_for 20, assumed_cache_rate 13 |
 | model_roles | heavy_role_model 23, model_roles_overlay_yaml 14 |
+| acp | rpc_error 715 |
+| engine_discovery | parse_discovery 350, parse_nonce_record 350, resolve_nonce_group 19, dirs 4, written 2 |
+| local_providers_runtime | merge_models_yaml 192, materialize 24, egress_entry 8 |
+| omp_bin | omp_candidates 7, resolve_omp_bin 49, probe_verdict 16, is_omp_spawn_failure 18, omp_unavailable_report 8 |
+| result_window | threshold_kb_for_context 19, window_for_threshold 18, resolve_result_window 120, parse_result_window_setting 16, human_bytes 23, chat_model_context_window 12, spill_from_raw_output 55 |
+| usage_meter | parse_usage_headers 26, parse_duration 18, used_percent 14, usage_level 102, reset_in 13, seen_ago 9, provider_name 5, record 9, view 5 |
 
 Not differentially checkable: `write_model_roles_overlay` (file write, covered by temp-dir tests), the constants and the `HostConfirmRequired` Display only via its fixture entry, `acp_interactive_client_caps` (nullary, one case), and anything with lone surrogates (JSON cannot carry them).
 
@@ -419,7 +439,7 @@ Differences in order only: LUCID's own providers and the id list are sorted by i
 
 Rust: `src/result_window.rs` (policy and the overlay writer in one module: the TS split only keeps Node imports out of the renderer bundle), `tests/ts_result_window.rs` (19 TS cases in 18 tests), differential `diff/cases_result_window.ts`.
 
-`chatModelContextWindow` takes `&[LocalProviderDef]` in place of the structural `WindowProvider`. `writeResultWindowOverlay` writes in place through one descriptor, as the TS.
+`chatModelContextWindow` takes `&[LocalProviderDef]` in place of the structural `WindowProvider`. `writeResultWindowOverlay` writes through a temp file and a rename, mode 0600 (TS writes in place).
 
 Not ported (10 of the 29 TS cases), each needing a module or runtime this crate does not have: the two `Settings.isolated` cases (omp), the chip line, summary and control cases and the two card cases (`renderer/local_providers_ui.ts`, `renderer/result_window_view.ts`), and the two `renderer/app.ts` source cases. `Bun.YAML.parse` assertions compare the exact text instead; the differential pins the bytes against the TS.
 
@@ -434,3 +454,33 @@ Rust: `src/usage_meter.rs`, `tests/ts_usage_meter.rs` (all 20 TS cases, plus 1 c
 Differences, exotic input only: header numbers do not accept JS's `0x`/`0o`/`0b` forms; a reset time without a UTC offset is "not reported" (`Date.parse` reads it as local time); `providerName("constructor")` returns the id (TS returns `Object.prototype.constructor`).
 
 Duplicate: `lucid-api/src/providers.rs` has the client's `UsageMeterView`, `UsageProviderView` and `UsageWindowView` wire types.
+
+## acp (desktop/acp.ts 4289e6ee1ec6b2fc6332e674e16313a93cd63899)
+
+Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` holder, `pipe.rs` bounded IO, `log.rs`, `error.rs`), `tests/ts_acp.rs`, differential `diff/cases_acp.ts` (`rpcError`). Tests of the process half run on unix and use `/bin/sh` where TS used `bun -e`.
+
+| TS | Rust |
+| --- | --- |
+| `new ACPClient(cmd, args, cwd, env, {windowsHide})` + callback fields | `AcpClient::new(AcpSpawn, Handlers, log)`, a cloneable handle |
+| `request()` promise, `{timeoutMs, signal}` | `request() -> Pending`, `Pending::wait`; `RequestOpts { timeout, signal: AbortSignal }` |
+| `onRequest` async result or throw | `on_request(method, params, Responder)`; answer now or later |
+| `stop()` promise | blocking `stop() -> bool`, shared by concurrent callers |
+| `HeldIO` callbacks + `resume()` | `HeldIo` trait, `resume(HeldSink)` |
+| `holdFor(ms, trim)` | `hold_for(Duration, Trim)` |
+| `setDefaultWindowsHide` | `AcpSpawn::windows_hide` (no global: console_host is not ported) |
+
+TS tests: all 9 of `acp.test.ts` and the 2 "a held connection the holder drops" cases of `lane_holder.test.ts`. The other suites modules.md lists for this module are elsewhere: `acp_client_caps.test.ts` (section acp_client_caps) and `acp_backend_recovery.test.ts`, which drives `acp_backend.ts` (not ported) except one Windows-only `stop()` tree case that needs a Windows host.
+
+Threads, not an event loop: handlers run on the reading thread in wire order and must not wait for a reply from the same client. Per child: a reader for stdout and one for stderr, a writer, and an exit watcher. On unix the pipe ends are non-blocking (polled, 1 to 20 ms), so every thread ends with the client even when a process the agent started keeps a pipe open; on Windows a reader or writer blocked on such a pipe lives until it closes.
+
+Deliberate differences:
+
+- Bounds TS does not have: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole (TS decodes each chunk, which corrupts a character split across two).
+- Unanswered is refused: the default `on_request` replies with an error (TS replies `{}`), and so does a dropped `Responder`.
+- `start()` after the client ended does nothing (TS spawns a child that nothing can reach).
+- A detached client fails its waiting requests with "detached"; TS never settles them, which a blocking wait cannot do.
+- No `NODE_ENV=test` log redirect: `new` takes the log path, and no path means no log.
+
+Preserved quirks: stderr goes to the log as sent (a secret the agent prints is in it), and the exit message quotes its last line. On POSIX `stop()` ends the agent process only, not what it started.
+
+Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holder link itself (`lane_holder.ts` is not ported; a double stands in).

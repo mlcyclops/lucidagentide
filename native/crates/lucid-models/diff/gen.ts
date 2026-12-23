@@ -7,6 +7,7 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { cases as acp } from "./cases_acp.ts";
 import { cases as acp_client_caps } from "./cases_acp_client_caps.ts";
 import { cases as claude_releases } from "./cases_claude_releases.ts";
 import { cases as engine_discovery } from "./cases_engine_discovery.ts";
@@ -22,6 +23,7 @@ import { cases as result_window } from "./cases_result_window.ts";
 import { cases as usage_meter } from "./cases_usage_meter.ts";
 
 const fixture = {
+  acp: acp(),
   acp_client_caps: acp_client_caps(),
   claude_releases: claude_releases(),
   engine_discovery: engine_discovery(),

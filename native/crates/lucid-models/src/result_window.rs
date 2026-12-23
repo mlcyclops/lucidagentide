@@ -13,6 +13,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::fsio;
 use crate::js::round;
 use crate::local_providers::LocalProviderDef;
 
@@ -130,12 +131,13 @@ pub fn result_window_overlay_yaml(win: Option<&ResultWindow>) -> String {
     }
 }
 
-/// Write the overlay through one descriptor (`result_window_overlay.ts`).
+/// Write the overlay (`result_window_overlay.ts`) through a temp file and a rename, mode 0600, so
+/// omp never reads half of it.
 ///
 /// # Errors
 /// Any I/O error; the caller must then refuse the spawn.
 pub fn write_result_window_overlay(path: &Path, win: Option<&ResultWindow>) -> io::Result<()> {
-    std::fs::write(path, result_window_overlay_yaml(win))
+    fsio::replace_file(path, result_window_overlay_yaml(win).as_bytes(), |_| Ok(()))
 }
 
 /// `toFixed(1)`: an exact tie (`x.25`, `x.75`) goes up, where `{:.1}` would round to even.
