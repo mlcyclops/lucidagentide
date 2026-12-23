@@ -215,12 +215,11 @@ const END = "<!-- engine-boundary:end -->";
 
 export function lastSection(a: Analysis): string {
   const rows = [...a.last].sort(([x], [y]) => x.localeCompare(y)).map(([m, why]) => `| \`${m}\` | ${why} |`);
-  const harnessLast = a.harness.filter((f) => a.last.has(f)).length;
   return [
     START,
     "## Moves last: depends on omp, the gate or prompt assembly",
     "",
-    `ADR-R001 amendment 3. ${a.last.size - harnessLast} of ${a.modules.length} \`desktop/\` modules and ${harnessLast} of ${a.harness.length} \`harness/\` source files depend on omp, the gate or prompt assembly and move to Rust last, unless ADR-R010 keeps them in TypeScript ([Kept in TypeScript](#kept-in-typescript-adr-r010)); every other one has a crate. ` +
+    `ADR-R001 amendment 3. The \`desktop/\` modules and \`harness/\` source files listed here depend on omp, the gate or prompt assembly and move to Rust last, unless ADR-R010 keeps them in TypeScript ([Kept in TypeScript](#kept-in-typescript-adr-r010)); every other one has a crate. ` +
       "\"Moves last, reason\" names the first omp import or boundary harness file found on the source's value-import path, or the router or gate-decision reason (the gate decision rows are kept by review in `GATE_DECIDERS`).",
     "",
     "Harness files that the other desktop modules import (the allowlist; none reaches omp, a hook, a tool, the gate, the scanner client, prompt assembly or the event log): " +
