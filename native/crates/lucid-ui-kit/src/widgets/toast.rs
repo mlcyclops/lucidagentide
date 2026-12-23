@@ -16,6 +16,8 @@ use egui::{
 
 use super::controls::{CONTROL_H, icon_button};
 use super::toast_stack::{CLOSE_MS, Life, Phase, collapsed_slots, expanded_slots, overflow};
+use crate::look::enabled;
+use crate::parts::toast as kit;
 use crate::theme::Palette;
 
 /// Width of a toast card.
@@ -87,6 +89,11 @@ impl ToastAction {
     /// Whether it was pressed since the last ask.
     pub fn take_press(&self) -> bool {
         self.pressed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether [`ToastAction::danger`] marked it.
+    pub(crate) fn is_danger(&self) -> bool {
+        self.danger
     }
 
     /// Whether a toast, queued or on screen, still holds a clone of this action.
@@ -261,7 +268,15 @@ impl ToastStack {
             .retain(|t| t.life.phase != Phase::Gone && t.closing_left > 0.0);
 
         let screen = ctx.content_rect();
-        let origin = pos2(screen.right() - WIDTH - EDGE, screen.top() + EDGE);
+        let on = enabled(ctx);
+        let origin = if on {
+            pos2(
+                screen.right() - kit::WIDTH - kit::RIGHT,
+                screen.top() + kit::TOP,
+            )
+        } else {
+            pos2(screen.right() - WIDTH - EDGE, screen.top() + EDGE)
+        };
         let open: Vec<usize> = (0..self.toasts.len())
             .rev()
             .filter(|&i| self.toasts[i].life.phase != Phase::Closing)
@@ -296,6 +311,12 @@ impl ToastStack {
                     at + vec2((size.x - w) / 2.0, 0.0),
                     vec2(w, (size.y - slot.clip.max(0.0)) * slot.scale),
                 );
+                if on {
+                    let p = ctx.layer_painter(LayerId::new(Order::Tooltip, toast_id(t.id)));
+                    kit::tucked(&p, card, t.opts.tone, opacity);
+                    t.rect = Rect::from_min_size(at, size);
+                    continue;
+                }
                 let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
                 let visuals = &ctx.global_style().visuals;
                 ctx.layer_painter(LayerId::new(Order::Tooltip, toast_id(t.id)))
@@ -342,8 +363,37 @@ fn toast_id(id: u64) -> Id {
     Id::unique(("lucid-toast", id))
 }
 
+/// The accesskit side of a toast: warn and danger are alerts, the rest polite status updates (ui.ts:546).
+fn announce(ui: &egui::Ui, opts: &ToastOpts) {
+    let alert = matches!(opts.tone, ToastTone::Warn | ToastTone::Danger);
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
+        if alert {
+            n.set_role(egui::accesskit::Role::Alert);
+            n.set_live(egui::accesskit::Live::Assertive);
+        } else {
+            n.set_role(egui::accesskit::Role::Status);
+            n.set_live(egui::accesskit::Live::Polite);
+        }
+        n.set_label(opts.title.as_str());
+    });
+}
+
 /// Draw one toast; returns its rect and whether its dismiss button was clicked.
 fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> (Rect, bool) {
+    if enabled(ctx) {
+        let left =
+            (t.life.ticking() && t.life.phase == Phase::Live).then(|| as_f32(t.life.fraction()));
+        return Area::new(toast_id(t.id))
+            .order(Order::Tooltip)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(opacity);
+                announce(ui, &t.opts);
+                let (rect, pressed) = kit::draw(ui, &t.opts, left);
+                (rect, pressed.closed)
+            })
+            .inner;
+    }
     let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
     let mut closed = false;
     let area = Area::new(toast_id(t.id))
@@ -356,18 +406,7 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
             let inner_w = WIDTH - frame.total_margin().sum().x;
             frame.show(ui, |ui| {
                 ui.set_width(inner_w);
-                // ui.ts:546: warn and danger are alerts, the rest polite status updates.
-                let alert = matches!(t.opts.tone, ToastTone::Warn | ToastTone::Danger);
-                ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
-                    if alert {
-                        n.set_role(egui::accesskit::Role::Alert);
-                        n.set_live(egui::accesskit::Live::Assertive);
-                    } else {
-                        n.set_role(egui::accesskit::Role::Status);
-                        n.set_live(egui::accesskit::Live::Polite);
-                    }
-                    n.set_label(t.opts.title.as_str());
-                });
+                announce(ui, &t.opts);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&t.opts.title).strong().color(accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -58,6 +58,70 @@ for (const m of css.matchAll(/\/\* @(derived|shape)\b[\s\S]*?\*\/\s*:root\s*\{([
 }
 if (!shared.derived || !shared.shape) throw new Error("missing @derived or @shape block");
 
+// The component rules the kit draws from (src/look.rs, src/type_scale.rs). A selector must appear in styles.css
+// exactly as written here; its declarations are copied verbatim, in file order.
+const RULE_SELECTORS = `
+body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .btn-mini.danger:hover
+.btn-mini.warn | .btn-mini.warn:hover | .btn-mini.armed | .btn-mini.btn-icon
+.perm-btn | .perm-btn:hover | .perm-btn.ok | .perm-btn.ok:hover | .perm-btn.no:hover
+.coach-btn | .coach-btn:hover | .btn-link
+.share-hosted-cta | .share-hosted-cta:hover | .share-hosted-cta:active | .share-hosted-cta:focus-visible
+.send-btn | .send-btn:hover | .send-btn:active | .send-btn:disabled | .send-btn.stop | .send-btn.stop:hover
+.fb-x | .fb-x:hover | .side-new | .side-new:hover | .side-new:active | .side-new:focus-visible
+.win-ctrls button | .win-ctrls button:hover | .win-ctrls button:active | .win-ctrls button.close:hover
+.rail-btn | .rail-btn:hover | .rail-btn:active | .rail-btn:focus-visible | .rail-btn.active | .rail-btn.active:hover
+.rail-btn.active::before | .rail-btn .badge | .rail-btn .badge.med
+.titlebar .tb-chip | .titlebar .tb-chip:hover | .model-badge | .titlebar .model-badge | .titlebar .model-badge:hover
+.titlebar .model-badge:active | .titlebar .model-badge .dot
+.chip | .chip::before | .chip .n | .chip .l | .chip.q .n | .chip.a .n | .chip.f .n | .chip.g .n | .chip.alert | .kv
+.pill | .pill.quarantined | .pill.suspicious | .pill.trusted | .pill.untrusted | .pill.low
+.abadge | .abadge.ok | .abadge.set | .abadge.none | .abadge.warn | .abadge.danger | .abadge.acct | .acc-head .count
+.seg | .seg button | .seg button:hover | .seg button.on | .seg button.on.acc
+.insp-tabs | .insp-tab | .insp-tab:hover | .insp-tab:active | .insp-tab.active | .insp-tab.active.sec
+.insp-tab.active.mem | .insp-tab.active::after
+.prov-key | .prov-key:hover | .prov-key:focus | .prov-key::placeholder
+.cfg-search | .cfg-search input | .cfg-search .ic
+.tb-search | .tb-search:hover | .tb-search kbd | .composer | .composer:focus-within | .composer textarea
+.sess | .sess:hover | .sess.active | .sess.active::before | .sess .t | .sess .m
+.cfg-opt | .cfg-opt:hover | .cfg-opt.on | .cfg-opt .id | .fb-item | .fb-item:hover
+.pal-item | .pal-item .t | .pal-item .hint | .pal-item.sel | .pal-item.sel::before | .pal-input | .pal-input input | .pal-foot
+.prov | .prov:hover | .prov:focus-within | .prov-name | .acc | .acc.open | .acc-head | .acc-head:hover | .acc-head .ttl
+.set-coll | .set-coll.open | .set-lbl | .set-sub | .set-note | .set-note.ok | .set-note.warn | .empty | .jobs-card
+.toast-card | .toast-art | .toast-prog | .toast .h | .toast .h button | .toast .h button:hover | .toast .d | .toast .meta
+#tip | #tip.show | #tip .tt | #tip .d | .ctx-menu | .ctx-it | .ctx-it:hover | .ctx-it:disabled | .ctx-it .kbd
+.popover | .popover.show | .cfg-lbl | .share-dock | .share-dock.dragging | .share-dock-head | .set-scrim | #scrim | #scrim.show | .palette | .palette.show
+.modal-ov | .modal | .modal-icon | .modal-title | .modal-desc | .modal-err | .modal-actions | .modal-actions .btn-mini
+#settings | #settings[data-layout="window"] | #settings[data-layout="panel"] | .set-head | .set-title
+.titlebar | .rail | .sidebar | .side-head | .statusbar | .brand
+`.split(/[|\n]/).map((x) => x.trim()).filter(Boolean);
+
+// Mirrors `rules` in src/theme/css.rs: top-level rules only (at-rules are skipped whole).
+function topRules(src: string): { selectors: string[]; decls: Decl[] }[] {
+  const t = src.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: { selectors: string[]; decls: Decl[] }[] = [];
+  let i = 0;
+  for (let open = t.indexOf("{", i); open >= 0; open = t.indexOf("{", i)) {
+    const head = t.slice(i, open).trim();
+    let end = open + 1;
+    for (let depth = 1; end < t.length && depth > 0; end++) depth += t[end] === "{" ? 1 : t[end] === "}" ? -1 : 0;
+    if (!head.startsWith("@")) {
+      const decls = t.slice(open + 1, end - 1).split(";").flatMap((d): Decl[] => {
+        const at = d.indexOf(":");
+        return at < 0 ? [] : [[d.slice(0, at).trim(), d.slice(at + 1).trim().replace(/\s+/g, " ")]];
+      });
+      out.push({ selectors: head.split(",").map((x) => x.trim()), decls });
+    }
+    i = end;
+  }
+  return out;
+}
+const top = topRules(css);
+const rules = RULE_SELECTORS.map((sel): [string, Decl[]] => {
+  const ds = top.filter((r) => r.selectors.includes(sel)).flatMap((r) => r.decls);
+  if (ds.length === 0) throw new Error(`no rule for ${sel}`);
+  return [sel, ds];
+});
+
 const s = (v: string) => JSON.stringify(v);
 const pairs = (ts: Decl[], indent: string) => ts.map(([k, v]) => `${indent}(${s(k)}, ${s(v)}),\n`).join("");
 
@@ -86,6 +150,10 @@ ${pairs(shared.derived, "    ")}];
 /// The \`@shape\` :root block: theme-invariant geometry, motion and type.
 pub(crate) static SHAPE: &[(&str, &str)] = &[
 ${pairs(shared.shape, "    ")}];
+
+/// The component rules the kit draws from: selector and its declarations, verbatim, in file order.
+pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
+${rules.map(([sel, ds]) => `    (${s(sel)}, &[\n${pairs(ds, "        ")}    ]),\n`).join("")}];
 
 /// The theme.ts \`THEMES\` registry, in its curated order.
 pub static THEMES: &[ThemeDef] = &[

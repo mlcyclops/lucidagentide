@@ -11,8 +11,11 @@ mod color;
 #[cfg(test)]
 mod css;
 mod tokens;
+pub(crate) mod value;
 
 use egui::{Color32, CornerRadius, Stroke};
+
+use crate::look;
 
 pub use color::parse_color;
 pub use tokens::THEMES;
@@ -149,7 +152,10 @@ pub fn lucid_light() -> &'static Palette {
 /// `bg-3`/`bg-4`/`accent-deep` widget idle/hover/press, `line*` borders, `cyan` links,
 /// `amber`/`red` warn/error, `r-sm`/`r-md`/`r-lg` radii. A token that fails to parse
 /// keeps egui's default for that slot.
+///
+/// With the kit's look on ([`look::enable`]) it also sets text sizes, spacing and scrollbars.
 pub fn apply(ctx: &egui::Context, p: &Palette) {
+    look::set_current(ctx, p);
     let theme = if p.dark {
         egui::Theme::Dark
     } else {
@@ -203,6 +209,10 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     if vis.widgets.noninteractive.bg_stroke.width <= 0.0 {
         vis.widgets.noninteractive.bg_stroke =
             Stroke::new(1.0, vis.widgets.noninteractive.bg_stroke.color);
+    }
+    if look::enabled(ctx) {
+        look::restyle(look::look(ctx), &mut vis);
+        ctx.style_mut_of(theme, look::respace);
     }
     ctx.set_visuals_of(theme, vis);
     ctx.set_theme(theme);
