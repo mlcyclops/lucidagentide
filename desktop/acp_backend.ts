@@ -108,7 +108,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -1529,7 +1529,7 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = !!cls.key && (execStore().denyPrograms ?? []).includes(cls.key);
+                const managedDenied = denies(execStore(), cls.key);
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).

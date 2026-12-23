@@ -905,8 +905,16 @@ export interface ManagedPolicy {
   /** ADR-0068 (P-ENT.1): which controls the managed policy locks (UI disables them + "Managed by <org>"). */
   locks?: { exec: boolean; egress: boolean; loop: boolean; models: boolean };
   /** ADR-0616 (P-SETUX.1): org-authorized MCP servers for Settings "Quick connect", normalized server side
-   *  (normalizeOrgCatalog, `source: "org"`). Empty = unmanaged or none set: show MCP_COMMUNITY_CATALOG. */
+   *  (normalizeOrgCatalog, `source: "org"`). */
   mcpCatalog: McpCatalogEntry[];
+  /** The policy lists its own servers: show `mcpCatalog` only, also when it is empty. False: MCP_COMMUNITY_CATALOG. */
+  mcpListed?: boolean;
+  /** ADR-0844: the policy source that cannot be read; the strictest settings are then in force. */
+  damaged?: string | null;
+  /** Why it cannot be read, as a clause ("it is not valid JSON"). */
+  reason?: string;
+  /** ADR-0844: the LUCID_MANAGED_CONFIG file that is not used, because an administrator's policy exists. */
+  ignoredVariablePath?: string | null;
 }
 // P-COLLAB.3 (ADR-0192): the live-share surface. `CollabParticipantView` mirrors the host's roster entry;
 // `CollabShareStatus` is what the Share panel polls; `CollabRelay` is the authorized relay (null = none).

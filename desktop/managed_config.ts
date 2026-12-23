@@ -12,15 +12,20 @@
 // SECURITY MODEL (this is policy, not a security-gate decision):
 //   - The file must live in an admin-only-writable path so a non-admin user cannot forge policy.
 //     Canonical machine paths below; an MDM may instead set LUCID_MANAGED_CONFIG to an explicit path.
-//   - On POSIX we ignore a group/world-writable file (tamper guard). On Windows the directory ACL is
-//     the control (admins lock %ProgramData%\LucidAgentIDE — documented in the deployment runbook).
-//   - We NEVER write this file. Absent/malformed ⇒ run unmanaged (the safe default); a present file
-//     only ever ADDS constraints, never relaxes the security gate (invariants #3/#4 are untouched).
+//   - The machine file and Group Policy are the administrator's sources. LUCID_MANAGED_CONFIG names the
+//     policy only when neither exists; beside them its file is not used (ADR-0844).
+//   - Absent ⇒ run unmanaged. A source that is present and cannot be used (unreadable, not a JSON object, over
+//     64 MiB, nested over 512 levels, writable by group or others on POSIX) ⇒ STRICTEST_POLICY until it is
+//     repaired. On Windows the directory ACL is the tamper control (admins lock C:\ProgramData\LucidAgentIDE,
+//     documented in the deployment runbook).
+//   - A known setting of the wrong type gets its strictest value where the policy is loaded (RULES).
+//   - We NEVER write this file. A present file only ever ADDS constraints, never relaxes the security gate
+//     (invariants #3/#4 are untouched).
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { isAbsolute, join } from "node:path";
-import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { powershellExe, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { ATTACH_LIMITS, type AttachPolicyView } from "./attach_kinds.ts"; // P-ATTACH.1 (ADR-0598)
 import { normalizeOrgCatalog, type McpCatalogEntry } from "./renderer/mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): pure, DOM-free
 
@@ -256,84 +261,312 @@ export interface UpdatePolicy {
   feedUrl?: string;
 }
 
+// ── The type and the strictest value of every setting (P-POLICY.5, ADR-0844) ─────────────────────
+
+/** Matches no program, host, relay, model or email domain (RFC 2606 reserves .invalid). */
+const NO_MATCH = "policy-unreadable.invalid";
+/** The `denylist` entry that stands for every program (exec_policy.ts). */
+export const EVERY_PROGRAM = "*";
+
+/** `read` gives the setting's value, or undefined for a value of the wrong type. That becomes `strict`; without one the
+ *  setting is dropped (it restricts nothing). */
+interface Rule<V> { read: (v: unknown) => V | undefined; strict?: V }
+type Named<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]-?: NonNullable<T[K]> };
+type RuleFor<V> = [V] extends [string | number | boolean | readonly unknown[]] ? Rule<V> : RulesFor<V>;
+/** One rule per named setting: a setting added to the interface without a rule here fails the typecheck. */
+type RulesFor<T> = { [K in keyof Named<T>]: RuleFor<Named<T>[K]> };
+interface RuleTree { [k: string]: Rule<unknown> | RuleTree }
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** A list of strings without its entries of empty text. Undefined when it is not one, or when nothing else was in it:
+ *  only a list written as `[]` is an empty list. */
+function readStrings(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) return undefined;
+  const kept = v.filter((x) => x.trim());
+  return kept.length || !v.length ? kept : undefined;
+}
+const readText = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const onOff = (strict: boolean): Rule<boolean> => ({ read: (v) => (typeof v === "boolean" ? v : undefined), strict });
+const count = (strict: number): Rule<number> => ({ read: (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined), strict });
+const strings = (strict: string[]): Rule<string[]> => ({ read: readStrings, strict });
+const text: Rule<string> = { read: readText };
+const oneOf = <V extends string>(values: readonly V[], strict?: V): Rule<V> => ({ read: (v) => values.find((x) => x === v), strict });
+const tier: Rule<RiskTier> = { read: (v) => (isRiskTier(v) ? v : undefined), strict: "T0" };
+
+const RULES: RulesFor<ManagedConfig> = {
+  orgName: text,
+  attribution: { requireEmail: onOff(true), allowSkip: onOff(false), allowedEmailDomains: strings([NO_MATCH]) },
+  asksageOnly: onOff(true),
+  updateChannel: oneOf<UpdateChannel>(["github", "feed", "managed"], "managed"),
+  updateFeedUrl: text, // "feed" without a URL is "managed" (resolveUpdatePolicy)
+  security: {
+    exec: { maxAutoTier: tier, disableDangerMode: onOff(true), denylist: strings([EVERY_PROGRAM]), requireIsolation: onOff(true), lock: onOff(true) },
+    egress: { allowedHosts: strings([NO_MATCH]), deniedHosts: strings([NO_MATCH]), disableDangerMode: onOff(true), lock: onOff(true) }, // deniedHosts: see closeEgress
+    loop: { maxAutoTier: tier, lock: onOff(true) },
+    sandbox: { allowUserOff: onOff(false), readFolders: strings([]), readWriteFolders: strings([]), lockUserFolders: onOff(true) },
+    crypto: { requireFips: onOff(true) },
+    attachments: { enabled: onOff(false), maxFiles: count(1), maxBytes: count(1), retentionDays: count(ATTACH_LIMITS.retentionDays) }, // a short retention deletes, so the normal time is the safe value
+  },
+  logging: {
+    enabled: onOff(true),
+    sink: oneOf<NonNullable<ManagedLogging["sink"]>>(["file", "splunk", "syslog", "elastic", "aws", "azure", "gcp", "tenable"], "file"),
+    endpoint: text,
+    format: oneOf<NonNullable<ManagedLogging["format"]>>(["ocsf", "cef", "json"]),
+  },
+  models: { asksageOnly: onOff(true), allowed: strings([NO_MATCH]), denied: strings([NO_MATCH]), lock: onOff(true) }, // denied: see closeModels
+  skillRegistry: {
+    enabled: onOff(false),
+    localRoot: text,
+    remotes: { read: (v) => (Array.isArray(v) && v.every((r) => isObject(r) && typeof r.name === "string" && typeof r.kind === "string") ? v : undefined), strict: [] },
+  },
+  collab: { allowServe: onOff(false), allowedBinds: strings([]), allowedRelays: strings([NO_MATCH]), lock: onOff(true) }, // no binds listed = this machine only
+  workspaceRoots: strings(["/lucid-policy-unusable"]),
+  mcpCatalog: { read: (v) => (Array.isArray(v) ? v : undefined), strict: [NO_MATCH] }, // no usable entry: Quick connect offers nothing (managedMcpListed)
+  browserRelay: { read: readText, strict: "off" }, // managedBrowserRelay reads an unknown word as "off"
+  browserRelayExtensionDir: text,
+  jobs: { enabled: onOff(false), allowExternalWake: onOff(false), maxAutoTier: tier, maxArmed: count(0), lock: onOff(true) },
+  fleet: { maxLanes: count(0) },
+  features: { agentNames: onOff(false) },
+};
+
+const isRule = (r: Rule<unknown> | RuleTree): r is Rule<unknown> => typeof r.read === "function";
+
+function strictestOf(rules: RuleTree): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, r] of Object.entries(rules)) {
+    const v = isRule(r) ? r.strict : strictestOf(r);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+/** A copy of `raw` in which every setting `rules` names has its type or its strictest value. Null means absent;
+ *  a setting `rules` does not name is kept as it is. */
+function conform(rules: RuleTree, raw: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...raw };
+  for (const [k, r] of Object.entries(rules)) {
+    const v = out[k];
+    if (v === undefined) continue;
+    let next: unknown;
+    if (v === null) next = undefined;
+    else if (isRule(r)) next = r.read(v) ?? r.strict;
+    else next = isObject(v) ? conform(r, v) : strictestOf(r);
+    if (next === undefined) delete out[k]; else out[k] = next;
+  }
+  return out;
+}
+
+const conformPolicy = (raw: Record<string, unknown>): ManagedConfig => conform(RULES as unknown as RuleTree, raw) as ManagedConfig;
+
+/** What applies while a policy source is present and cannot be used: every restriction on, every list closed. */
+export const STRICTEST_POLICY: ManagedConfig = strictestOf(RULES as unknown as RuleTree) as ManagedConfig;
+
+/** A deny list cannot say "everything", so one that could not be read closes the allow list beside it. */
+const closeEgress = (e: ManagedEgressPolicy): ManagedEgressPolicy => (e.deniedHosts?.includes(NO_MATCH) ? { ...e, allowedHosts: [NO_MATCH] } : e);
+const closeModels = (m: ManagedModels): ManagedModels => (m.denied?.includes(NO_MATCH) ? { ...m, allowed: [NO_MATCH] } : m);
+
+/** The egress policy with every list readable: a list of the wrong type leaves no host that may auto-allow. Pure. */
+export function readableEgress(managed: ManagedEgressPolicy | undefined): ManagedEgressPolicy | undefined {
+  return managed && closeEgress(conform(RULES.security.egress as unknown as RuleTree, { ...managed }) as ManagedEgressPolicy);
+}
+
+/** A list setting: undefined when absent, `strict` when it is not a list of strings. Pure. */
+export function policyList(v: unknown, strict: string[]): string[] | undefined {
+  return v === undefined || v === null ? undefined : readStrings(v) ?? strict;
+}
+
+/** The Windows folders the machine file and the registry tools are read from. */
+const WINDOWS_FOLDERS = { programData: "C:\\ProgramData", windows: "C:\\Windows" };
+let windowsFolders = WINDOWS_FOLDERS;
+const windowsFolder = (fixed: string, named: string | undefined): string => (named && !existsSync(fixed) ? named : fixed);
+
+/** The environment the registry tools are found with (system32Exe, powershellExe). */
+export const registryToolEnv = (): Record<string, string> => ({ SystemRoot: windowsFolder(windowsFolders.windows, process.env.SystemRoot) });
+
 /** The canonical admin-only machine policy path for this platform. */
 function machinePolicyPath(): string {
-  if (process.platform === "win32") return join(process.env.ProgramData || "C:\\ProgramData", "LucidAgentIDE", "managed-config.json");
+  if (process.platform === "win32") return join(windowsFolder(windowsFolders.programData, process.env.ProgramData), "LucidAgentIDE", "managed-config.json");
   if (process.platform === "darwin") return "/Library/Application Support/LucidAgentIDE/managed-config.json";
   return "/etc/lucidagentide/managed-config.json";
 }
 
-function candidatePaths(): string[] {
-  const list: string[] = [];
-  const envPath = process.env.LUCID_MANAGED_CONFIG; // MDM may point us at an explicit path
-  if (envPath) list.push(envPath);
-  list.push(machinePolicyPath());
-  return list;
-}
+const POLICY_MAX_BYTES = 64 * 1024 * 1024;
+const POLICY_MAX_DEPTH = 512;
 
-/** POSIX tamper guard: a policy file a non-admin could write (group/world-writable) is not trusted. */
-function trustworthy(path: string): boolean {
-  if (process.platform === "win32") return true; // directory ACL is the control (deployment runbook)
-  try { return (statSync(path).mode & 0o022) === 0; } catch { return false; }
-}
-
-let cached: { config: ManagedConfig | null; path: string | null } | undefined;
-/** The GPO registry policy, read (reg.exe spawned) once per process and shared by both readers. */
-let cachedRegistry: { config: ManagedConfig | null; path: string | null; damaged?: string } | undefined;
-
-/** First trustworthy policy FILE candidate (the canonical MDM channel). Null ⇒ no file policy. */
-function fileConfig(): { config: ManagedConfig | null; path: string | null } {
-  for (const p of candidatePaths()) {
-    if (!existsSync(p) || !trustworthy(p)) continue;
-    try {
-      const c = JSON.parse(readFileSync(p, "utf8"));
-      if (c && typeof c === "object") return { config: c as ManagedConfig, path: p };
-    } catch { /* malformed admin file → run unmanaged rather than lock users out */ }
-  }
-  return { config: null, path: null };
-}
-
-/** ADR-0783 amendment (F5, PR #868 review item 5): the policy source that is present but cannot be used, or null.
- *  managedConfig() runs unmanaged past such a file so users are not locked out, but a caller that refuses under a
- *  managed policy (Commit, which runs repository hooks on the host) must not read "damaged" as "unmanaged": it
- *  refuses while this names a source. A policy file candidate that exists but is unreadable, not a JSON object, or
- *  writable by non-admins (POSIX), and a GPO `Json` blob that does not parse, are damaged. The files are read on
- *  every call (a repaired file takes effect at once); the registry is read once per process, as managedConfig reads it. */
-export function managedPolicyDamaged(): string | null {
-  for (const p of candidatePaths()) {
-    if (!existsSync(p)) continue;
-    if (!trustworthy(p) || !policyFileAt(p)) return p;
-  }
-  const reg = (cachedRegistry ??= registryConfig());
-  return reg.damaged ?? null;
-}
-
-/** PURE: the GPO `Json` value in `reg query` output is present and is not a JSON object. */
-export function registryJsonDamaged(regOutput: string): boolean {
-  for (const line of regOutput.split(/\r?\n/)) {
-    const m = /^\s+Json\s{4,}REG_\w+\s{4,}(.*)$/.exec(line);
-    if (!m || !m[1]!.trim()) continue;
-    try { const o: unknown = JSON.parse(m[1]!.trim()); return !(o && typeof o === "object" && !Array.isArray(o)); } catch { return true; }
+/** Is `json` nested more than POLICY_MAX_DEPTH levels deep? Counts brackets outside strings, without recursion. */
+function tooDeep(json: string): boolean {
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (quoted) { if (c === "\\") i++; else if (c === '"') quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[") { if (++depth > POLICY_MAX_DEPTH) return true; }
+    else if (c === "}" || c === "]") depth--;
   }
   return false;
 }
 
-/** Load + cache the effective managed config: the Windows Group-Policy registry (admin-only HKLM)
- *  merged UNDER the policy file (the file wins per leaf), per ADR-0068. Null config ⇒ unmanaged. */
-export function managedConfig(): { config: ManagedConfig | null; path: string | null } {
-  if (cached) return cached;
-  const file = fileConfig();
-  const reg = (cachedRegistry ??= registryConfig()); // win32-only; null elsewhere
-  const config = mergeManaged(reg.config, file.config); // file overlays registry
-  return (cached = { config, path: file.path ?? reg.path });
+/** A source that is present and cannot be used, and why, as a clause: "it is not valid JSON". */
+class Unusable { constructor(readonly reason: string) {} }
+
+/** Policy text as a policy with every setting conformed. */
+function parsePolicy(json: string): ManagedConfig | Unusable {
+  if (!json.trim()) return new Unusable("it is empty");
+  if (tooDeep(json)) return new Unusable(`it is nested more than ${POLICY_MAX_DEPTH} levels deep`);
+  let o: unknown;
+  try { o = JSON.parse(json); } catch { return new Unusable("it is not valid JSON"); }
+  return isObject(o) ? conformPolicy(o) : new Unusable("it is not a JSON object");
 }
 
-/** One policy file parsed on its own (no trust or precedence rule: see managedRequireFipsBy). */
-function policyFileAt(path: string): ManagedConfig | null {
+/** One policy source: its policy, null when it is absent, or why it cannot be used. */
+type PolicySource = ManagedConfig | Unusable | null;
+
+/** Is `path` a link that leads nowhere? */
+function brokenLink(path: string): boolean {
+  try { return lstatSync(path).isSymbolicLink() && !existsSync(path); } catch { return false; }
+}
+
+const TOO_LARGE = new Unusable("it is larger than 64 MiB");
+
+/** Read one policy file through a single handle. O_NONBLOCK: opening a named pipe returns at once. */
+function readPolicyFile(path: string): PolicySource {
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    return new Unusable(code === "EACCES" || code === "EPERM" ? "LUCID has no permission to read it" : `it cannot be opened (${code ?? "unknown error"})`);
+  }
   try {
-    const c: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return c && typeof c === "object" && !Array.isArray(c) ? (c as ManagedConfig) : null;
-  } catch { return null; }
+    const st = fstatSync(fd);
+    if (!st.isFile()) return new Unusable("it is not a regular file");
+    if (st.size > POLICY_MAX_BYTES) return TOO_LARGE;
+    if (process.platform !== "win32" && (st.mode & 0o022) !== 0) return new Unusable("group or others can write to it");
+    const bytes = readFileSync(fd);
+    if (bytes.length > POLICY_MAX_BYTES) return TOO_LARGE;
+    const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null;
+    return parsePolicy(new TextDecoder((utf16 ?? "utf-8") as ConstructorParameters<typeof TextDecoder>[0]).decode(bytes)); // drops the mark
+  } catch (e) { return new Unusable(`it cannot be read (${(e as NodeJS.ErrnoException).code ?? "unknown error"})`); } finally { closeSync(fd); }
+}
+
+/** The machine file. A link there that leads nowhere is an administrator's file that is missing, not "no policy". */
+function readMachineFile(path: string): PolicySource {
+  return readPolicyFile(path) ?? (brokenLink(path) || brokenLink(dirname(path)) ? new Unusable("it is a link to a missing file") : null);
+}
+
+/** Do both paths name one file by their spelling? */
+function samePath(a: string, b: string): boolean {
+  const [x, y] = [resolve(a), resolve(b)];
+  return x === y || (process.platform === "win32" && x.toLowerCase() === y.toLowerCase());
+}
+
+/** What `reg query` said: null = no policy, `unusable` = no clean answer. */
+export type GroupPolicyText = { text: string } | { unusable: true } | null;
+export interface PolicySources { machinePath: string; variablePath: string | null; registry: GroupPolicyText }
+export interface LoadedPolicy {
+  config: ManagedConfig | null;
+  /** Where the policy came from. */
+  path: string | null;
+  /** The source in force that is present and cannot be used; `config` is then STRICTEST_POLICY. */
+  damaged: string | null;
+  /** Why `damaged` cannot be used, as a clause ("it is not valid JSON"). */
+  reason?: string;
+  /** The LUCID_MANAGED_CONFIG file that is not used because an administrator's source exists. */
+  ignoredVariablePath: string | null;
+}
+
+/** The effective policy, and the sources that require FIPS (requireFipsFrom). */
+interface EvaluatedPolicy extends LoadedPolicy { fipsBy: string[] }
+
+/** Precedence: the machine file and Group Policy win over the variable's file, which is never merged with them; the
+ *  machine file wins over Group Policy per leaf (ADR-0068). */
+function evaluatePolicy(s: PolicySources): EvaluatedPolicy {
+  const machine = readMachineFile(s.machinePath);
+  const variable = s.variablePath && !samePath(s.variablePath, s.machinePath) ? readPolicyFile(s.variablePath) : null;
+  const regText = s.registry && "text" in s.registry ? s.registry.text : null;
+  const json = regText === null ? null : registryJsonProblem(regText);
+  const group: PolicySource = !s.registry ? null
+    : regText === null ? new Unusable("Group Policy gave no usable answer: the registry tools are refused or too slow, or it is larger than 64 MiB")
+    : json ?? parseRegistryPolicy(regText);
+
+  const admin = machine !== null || group !== null;
+  const file = admin ? machine : variable;
+  const filePath = admin ? s.machinePath : s.variablePath;
+  const ignoredVariablePath = admin && variable !== null ? s.variablePath : null;
+  const readable = (p: PolicySource): ManagedConfig | null => (p instanceof Unusable ? null : p);
+  const fipsBy = requireFipsFrom({ registry: readable(group), machineFile: readable(machine), envFile: readable(variable) });
+  // A source in force that cannot be read may be one that requires FIPS; one that is not in force says nothing.
+  if (group instanceof Unusable) fipsBy.push("Group Policy, which cannot be read");
+  if (machine instanceof Unusable) fipsBy.push("the machine policy file, which cannot be read");
+  if (!admin && variable instanceof Unusable) fipsBy.push("the LUCID_MANAGED_CONFIG policy file, which cannot be read");
+  if (file instanceof Unusable || group instanceof Unusable) {
+    const damaged = file instanceof Unusable ? filePath : json ? `${GPO_KEY}\\Json` : GPO_KEY;
+    const { reason } = file instanceof Unusable ? file : group as Unusable;
+    return { config: STRICTEST_POLICY, path: damaged, damaged, reason, ignoredVariablePath, fipsBy };
+  }
+  const config = mergeManaged(group, file);
+  if (config?.security?.egress) config.security = { ...config.security, egress: closeEgress(config.security.egress) };
+  if (config?.models) config.models = closeModels(config.models);
+  return { config, path: file ? filePath : group ? GPO_KEY : null, damaged: null, ignoredVariablePath, fipsBy };
+}
+
+/** The effective policy of the given sources (the shared cases in fixtures/policy_cases/policy_file.json). */
+export function loadPolicy(sources: PolicySources): LoadedPolicy {
+  const { fipsBy: _, ...loaded } = evaluatePolicy(sources);
+  return loaded;
+}
+
+let cached: EvaluatedPolicy | undefined;
+/** The Group Policy text, read (reg.exe spawned) once per process. Undefined = not read yet. */
+let cachedRegistry: GroupPolicyText | undefined;
+
+function evaluateThisMachine(): EvaluatedPolicy {
+  if (cachedRegistry === undefined) cachedRegistry = registryText();
+  return evaluatePolicy({ machinePath: machinePolicyPath(), variablePath: process.env.LUCID_MANAGED_CONFIG || null, registry: cachedRegistry });
+}
+
+/** ADR-0783 amendment: the policy source in force that is present and cannot be used, or null. The files are read on
+ *  every call, the registry once per process. managedConfig() already answers with the strictest policy then; this
+ *  names the source, for a refusal that says what to repair (git_ai). */
+export function managedPolicyDamaged(): string | null {
+  return evaluateThisMachine().damaged;
+}
+
+/** One value in `reg query` output. */
+interface RegistryValue { name: string; type: string; text: string; whole: boolean }
+
+/** The values in `reg query` output, names in lower case (Windows does not distinguish their case). A line that is no
+ *  value, no key name and not empty belongs to the value before it, which is then not `whole`: it holds a line break. */
+function registryValues(regOutput: string): RegistryValue[] {
+  const out: RegistryValue[] = [];
+  let last: RegistryValue | null = null;
+  for (const line of regOutput.split(/\r\n|[\n\r\u2028\u2029]/)) {
+    const m = /^\s+(.+?)\s{4,}(REG_\w+)(?:\s{4,}(.*))?$/.exec(line);
+    if (m) out.push((last = { name: m[1]!.trim().toLowerCase(), type: m[2]!, text: (m[3] ?? "").trim(), whole: true }));
+    else if (/^HKEY_/i.test(line)) last = null;
+    else if (last && line.trim() && line !== PS_PRESENT) last.whole = false;
+  }
+  return out;
+}
+
+/** Why a GPO `Json` value in `reg query` output cannot be used, or null. One that is there and empty cannot. */
+function registryJsonProblem(regOutput: string): Unusable | null {
+  for (const v of registryValues(regOutput)) {
+    if (v.name !== "json") continue;
+    const parsed = v.whole ? parsePolicy(v.text) : new Unusable("it holds a line break");
+    if (parsed instanceof Unusable) return parsed;
+  }
+  return null;
+}
+
+/** PURE: a GPO `Json` value in `reg query` output is present and is not a usable JSON object. */
+export function registryJsonDamaged(regOutput: string): boolean {
+  return registryJsonProblem(regOutput) !== null;
+}
+
+/** The effective managed policy of this machine, read once per process. Null config ⇒ unmanaged. */
+export function managedConfig(): LoadedPolicy {
+  return (cached ??= evaluateThisMachine());
 }
 
 /** The policy sources requireFips is read from, each on its own. */
@@ -347,7 +580,8 @@ export interface FipsPolicySources {
  *  140-validated module. Monotonic by construction: requireFips is the OR of the GPO registry
  *  (`CryptoRequireFips`), the canonical machine policy file and the LUCID_MANAGED_CONFIG file, each read
  *  independently, so no single source (in particular a user-chosen LUCID_MANAGED_CONFIG file saying
- *  `requireFips: false`) can turn off a mandate another source sets. Pure. */
+ *  `requireFips: false`) can turn off a mandate another source sets. The variable's file adds the requirement even
+ *  where an administrator's source replaces it as the policy. Pure. */
 export function requireFipsFrom(s: FipsPolicySources): string[] {
   const by: string[] = [];
   if (managedRequireFips(s.registry)) by.push(`GPO ${GPO_KEY}\\CryptoRequireFips`);
@@ -356,23 +590,16 @@ export function requireFipsFrom(s: FipsPolicySources): string[] {
   return by;
 }
 
-let cachedFipsBy: string[] | undefined;
-/** requireFipsFrom over the live sources (cached like managedConfig; __resetManagedCache re-reads). A
- *  source can only ADD the requirement, so no trust check is needed to honor it: the most a forged file
- *  can do is make this host stricter. */
+/** requireFipsFrom over the live sources (cached with managedConfig; __resetManagedCache re-reads). A source in
+ *  force that cannot be used requires FIPS; a variable's file that is not in force and cannot be read adds nothing. */
 export function managedRequireFipsBy(): string[] {
-  if (cachedFipsBy) return cachedFipsBy;
-  const machine = machinePolicyPath();
-  const envPath = process.env.LUCID_MANAGED_CONFIG;
-  return (cachedFipsBy = requireFipsFrom({
-    registry: (cachedRegistry ??= registryConfig()).config,
-    machineFile: existsSync(machine) ? policyFileAt(machine) : null,
-    envFile: envPath && existsSync(envPath) ? policyFileAt(envPath) : null,
-  }));
+  return (cached ??= evaluateThisMachine()).fipsBy;
 }
 
 /** Test-only: drop the cache so a freshly-written policy file is re-read. */
-export function __resetManagedCache(): void { cached = undefined; cachedRegistry = undefined; cachedFipsBy = undefined; }
+export function __resetManagedCache(): void { cached = undefined; cachedRegistry = undefined; }
+/** Test-only: read the machine file and the registry tools from these folders; null = the real ones. */
+export function __setWindowsFoldersForTest(folders: typeof WINDOWS_FOLDERS | null): void { windowsFolders = folders ?? WINDOWS_FOLDERS; }
 
 /** Does `email` satisfy the managed allowed-domains policy? (true when no policy / no email check.) */
 export function emailDomainAllowed(email: string): boolean {
@@ -392,7 +619,7 @@ export function skipAllowed(): boolean {
 
 /** ADR-A009 (#74): resolve the effective update policy from a (possibly null) managed config. PURE so it
  *  is unit-testable without files. Fail-safe defaults:
- *   - unmanaged / unset / unknown value ⇒ "github" (today's behavior — never silently disable updates),
+ *   - unmanaged / unset ⇒ "github" (a loaded policy never holds an unknown value: it loads as "managed"),
  *   - "feed" with a non-blank URL ⇒ feed against that URL,
  *   - "feed" with NO usable URL ⇒ "managed" (disable the check rather than hit a wrong/empty feed); usable means
  *     https, or http only on a loopback host (a local test feed), so update bytes never travel in the clear,
@@ -422,53 +649,56 @@ export function updatePolicy(): UpdatePolicy { return resolveUpdatePolicy(manage
 // ADMX/Intune push to HKLM\Software\Policies\LucidAgentIDE; that hive is admin-only by ACL, the same
 // tamper model as the file. The READER (spawns reg.exe) is thin; the pure PARSER + MERGE are tested.
 
-const GPO_KEY = "HKLM\\Software\\Policies\\LucidAgentIDE";
+const GPO_PARENT = "HKLM\\Software\\Policies";
+const GPO_KEY = `${GPO_PARENT}\\LucidAgentIDE`;
 
-/** A REG_DWORD prints as hex ("0x1"); treat any nonzero as true. */
-function dwordTrue(v?: string): boolean {
-  const n = v ? parseInt(v.trim(), 16) : 0;
-  return Number.isFinite(n) && n !== 0;
-}
+// A flat value that is not what its setting needs is handed on as its text: conformPolicy then gives the setting its
+// strictest value, as it does for a wrong type in a file.
 
-/** A REG_DWORD's number ("0x19" -> 25); absent or unparsable = undefined. */
-function dwordNum(v?: string): number | undefined {
-  if (!v || !/^\s*0x[0-9a-f]+\s*$/i.test(v)) return undefined;
-  return parseInt(v.trim(), 16);
-}
+/** A REG_DWORD prints as hex ("0x1"), and a number may be written as text ("1"); any nonzero is true. */
+const dwordTrue = (v: string): boolean => (/^(0x[0-9a-f]+|\d+)$/i.test(v) ? Number(v) !== 0 : (v as unknown as boolean));
+
+/** A REG_DWORD's number ("0x19" -> 25); absent = undefined. */
+const dwordNum = (v?: string): number | undefined => (v === undefined ? undefined : /^\s*0x[0-9a-f]+\s*$/i.test(v) ? parseInt(v.trim(), 16) : (v as unknown as number));
 
 /** Split a list value: REG_MULTI_SZ (reg.exe prints `\0` between entries) or a CSV REG_SZ. */
 function regList(v?: string): string[] | undefined {
   if (v == null) return undefined;
+  if (!v.trim()) return undefined;
   const parts = (v.includes("\\0") ? v.split("\\0") : v.split(/[,;]/)).map((s) => s.trim()).filter(Boolean);
-  return parts.length ? parts : undefined;
+  return parts.length ? parts : [""]; // separators only: not an empty list (readStrings)
 }
 
 /** Parse `reg query <key> /s` output into the ManagedConfig shape. Recognizes a `Json` value (a full
- *  JSON policy blob) as the base, then overlays known flat values. Unknown values are ignored; malformed
- *  input ⇒ null (fail-safe to unmanaged). Pure + total — the test surface for the GPO channel. */
+ *  JSON policy blob) as the base, then overlays known flat values. Unknown values are ignored; output without a
+ *  policy value ⇒ null. A `Json` value that cannot be used is registryJsonDamaged's to report. Pure + total: the
+ *  test surface for the GPO channel. */
 export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
-  const vals = new Map<string, string>();
-  for (const line of regOutput.split(/\r?\n/)) {
-    const m = /^\s+(.+?)\s{4,}REG_\w+\s{4,}(.*)$/.exec(line);
-    if (m) vals.set(m[1]!.trim(), m[2]!);
-  }
+  const vals = new Map(registryValues(regOutput).map((v) => [v.name, v]));
   if (vals.size === 0) return null;
-  const str = (k: string) => { const v = vals.get(k); return v != null && v.trim() ? v.trim() : undefined; };
-  const bool = (k: string) => (vals.has(k) ? dwordTrue(vals.get(k)) : undefined);
-  const list = (k: string) => regList(vals.get(k));
+  const isText = (v: RegistryValue): boolean => v.whole && /^REG_(SZ|MULTI_SZ|EXPAND_SZ)$/.test(v.type);
+  /** The value's text, absent when it is empty. One with a line break, or empty and of a type that holds no text, is
+   *  handed on as a wrong value. */
+  const str = (k: string): string | undefined => { const v = vals.get(k.toLowerCase()); return !v ? undefined : !v.whole ? "?" : v.text || (isText(v) ? undefined : "?"); };
+  /** A setting that is free text and restricts nothing: absent unless the value is text. */
+  const label = (k: string): string | undefined => { const v = vals.get(k.toLowerCase()); return v && isText(v) && v.text ? v.text : undefined; };
+  /** A switch is a number or text; of any other type it is a wrong value, also where reg.exe prints digits. */
+  const bool = (k: string) => { const v = str(k); return v === undefined ? undefined : dwordTrue(/^REG_([DQ]WORD|SZ|MULTI_SZ|EXPAND_SZ)$/.test(vals.get(k.toLowerCase())!.type) ? v : "?"); };
+  const num = (k: string) => dwordNum(str(k));
+  const list = (k: string) => { const v = vals.get(k.toLowerCase()); return !v ? undefined : isText(v) ? regList(v.text) : [""]; };
 
-  let cfg: ManagedConfig = {};
   const json = str("Json");
-  if (json) { try { const o = JSON.parse(json); if (o && typeof o === "object") cfg = o as ManagedConfig; } catch { /* ignore malformed blob */ } }
+  const parsed = json ? parsePolicy(json) : null;
+  const base = parsed instanceof Unusable ? null : parsed;
+  const cfg: ManagedConfig = base ?? {};
 
-  const orgName = str("OrgName"); if (orgName) cfg.orgName = orgName;
+  const orgName = label("OrgName"); if (orgName) cfg.orgName = orgName;
   const asksageOnly = bool("AsksageOnly"); if (asksageOnly !== undefined) cfg.asksageOnly = asksageOnly;
-  const updateChannel = str("UpdateChannel");
-  if (updateChannel === "github" || updateChannel === "feed" || updateChannel === "managed") cfg.updateChannel = updateChannel;
-  const updateFeedUrl = str("UpdateFeedUrl"); if (updateFeedUrl) cfg.updateFeedUrl = updateFeedUrl;
+  const updateChannel = str("UpdateChannel"); if (updateChannel) cfg.updateChannel = updateChannel as UpdateChannel;
+  const updateFeedUrl = label("UpdateFeedUrl"); if (updateFeedUrl) cfg.updateFeedUrl = updateFeedUrl;
 
   const exec: ManagedExecPolicy = { ...(cfg.security?.exec ?? {}) };
-  const execTier = str("ExecMaxAutoTier"); if (isRiskTier(execTier)) exec.maxAutoTier = execTier;
+  const execTier = str("ExecMaxAutoTier"); if (execTier) exec.maxAutoTier = execTier as RiskTier;
   const execDanger = bool("ExecDisableDangerMode"); if (execDanger !== undefined) exec.disableDangerMode = execDanger;
   const execLock = bool("ExecLock"); if (execLock !== undefined) exec.lock = execLock;
   const execDeny = list("ExecDenylist"); if (execDeny) exec.denylist = execDeny;
@@ -481,7 +711,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const egLock = bool("EgressLock"); if (egLock !== undefined) egress.lock = egLock;
 
   const loop: ManagedLoopPolicy = { ...(cfg.security?.loop ?? {}) };
-  const loopTier = str("LoopMaxAutoTier"); if (isRiskTier(loopTier)) loop.maxAutoTier = loopTier;
+  const loopTier = str("LoopMaxAutoTier"); if (loopTier) loop.maxAutoTier = loopTier as RiskTier;
   const loopLock = bool("LoopLock"); if (loopLock !== undefined) loop.lock = loopLock;
 
   // P-SANDBOX.14 (ADR-0394): the Windows sandbox switch and folders.
@@ -498,9 +728,9 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   // P-ATTACH.1 (ADR-0598): prompt-bar file attachments (DWORDs; managedAttachmentPolicy clamps them).
   const attachments: ManagedAttachmentsPolicy = { ...(cfg.security?.attachments ?? {}) };
   const atOn = bool("AttachmentsEnabled"); if (atOn !== undefined) attachments.enabled = atOn;
-  const atFiles = dwordNum(vals.get("AttachmentsMaxFiles")); if (atFiles !== undefined) attachments.maxFiles = atFiles;
-  const atBytes = dwordNum(vals.get("AttachmentsMaxBytes")); if (atBytes !== undefined) attachments.maxBytes = atBytes;
-  const atDays = dwordNum(vals.get("AttachmentsRetentionDays")); if (atDays !== undefined) attachments.retentionDays = atDays;
+  const atFiles = num("AttachmentsMaxFiles"); if (atFiles !== undefined) attachments.maxFiles = atFiles;
+  const atBytes = num("AttachmentsMaxBytes"); if (atBytes !== undefined) attachments.maxBytes = atBytes;
+  const atDays = num("AttachmentsRetentionDays"); if (atDays !== undefined) attachments.retentionDays = atDays;
 
   const security: ManagedSecurity = { ...(cfg.security ?? {}) };
   if (Object.keys(attachments).length) security.attachments = attachments;
@@ -521,7 +751,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
   const wsRoots = list("WorkspaceRoots"); if (wsRoots) cfg.workspaceRoots = wsRoots; // ADR-0103 (P-FS.1)
 
   const brMode = str("BrowserRelay"); if (brMode) cfg.browserRelay = brMode; // the omp Chrome relay host
-  const brDir = str("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
+  const brDir = label("BrowserRelayExtensionDir"); if (brDir) cfg.browserRelayExtensionDir = brDir;
 
   // ADR-0804: per-feature admin switches.
   const agentNames = bool("NotificationAgentNames");
@@ -537,28 +767,113 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 
   const logging: ManagedLogging = { ...(cfg.logging ?? {}) };
   const lEnabled = bool("LoggingEnabled"); if (lEnabled !== undefined) logging.enabled = lEnabled;
-  const lSink = str("LoggingSink");
-  if (lSink && ["file", "splunk", "syslog", "elastic", "aws", "azure", "gcp", "tenable"].includes(lSink)) logging.sink = lSink as ManagedLogging["sink"];
-  const lEndpoint = str("LoggingEndpoint"); if (lEndpoint) logging.endpoint = lEndpoint;
-  const lFormat = str("LoggingFormat"); if (lFormat === "ocsf" || lFormat === "cef" || lFormat === "json") logging.format = lFormat;
+  const lSink = str("LoggingSink"); if (lSink) logging.sink = lSink as ManagedLogging["sink"];
+  const lEndpoint = label("LoggingEndpoint"); if (lEndpoint) logging.endpoint = lEndpoint;
+  const lFormat = str("LoggingFormat"); if (lFormat) logging.format = lFormat as ManagedLogging["format"];
   if (Object.keys(logging).length) cfg.logging = logging;
 
-  return Object.keys(cfg).length ? cfg : null;
+  return base || Object.keys(cfg).length ? conformPolicy(cfg) : null;
 }
 
-/** Read the Windows Group-Policy registry. Non-Windows ⇒ null; any failure ⇒ null (fail-safe). */
-function registryConfig(): { config: ManagedConfig | null; path: string | null; damaged?: string } {
-  if (process.platform !== "win32") return { config: null, path: null };
+interface QueryLimits { timeout: number; maxBuffer: number }
+
+/** Does `reg query` output name the policy key or a key under it? */
+const namesPolicyKey = (text: string): boolean => /^HKEY_LOCAL_MACHINE\\Software\\Policies\\LucidAgentIDE(\\.*)?\s*$/im.test(text);
+
+/** One `reg query`, tried once more with 15 seconds. "absent" = exit code 1 without output, which reg.exe also gives
+ *  when it is not allowed to run a query; output over the cap is not read again. `named`: what any try printed, one
+ *  that failed included, names the policy key by `names`. */
+function regQuery(run: (o: QueryLimits) => string, names: (text: string) => boolean): ({ text: string } | { failed: "absent" | "over the cap" | "no answer" }) & { named: boolean } {
+  let named = false;
+  for (const timeout of [4_000, 15_000]) {
+    try { const text = run({ timeout, maxBuffer: POLICY_MAX_BYTES }); return { text, named: named || names(text) }; } catch (e) {
+      const r = e as { status?: number | null; code?: string; stdout?: unknown };
+      const printed = String(r.stdout ?? "");
+      named ||= names(printed);
+      if (r.status === 1 && !printed.trim()) return { failed: "absent", named };
+      if (r.code === "ENOBUFS") return { failed: "over the cap", named };
+    }
+  }
+  return { failed: "no answer", named };
+}
+
+/** The answer of one `reg query <key> /s` on its own: null = the key is not there. */
+export function readGroupPolicy(run: (o: QueryLimits) => string): GroupPolicyText {
+  const r = regQuery(run, namesPolicyKey);
+  return "text" in r ? { text: r.text } : r.failed === "absent" ? null : { unusable: true };
+}
+
+const PS_PRESENT = "LUCID-POLICY present";
+const PS_ABSENT = "LUCID-POLICY absent";
+
+/** The PowerShell query for `key` ("HKLM\..."): its values and those of its subkeys as `reg query` prints them, then
+ *  PS_PRESENT, or PS_ABSENT alone; exit code 3 when it cannot tell. Cmdlets, properties and core types only, so it also
+ *  runs in Constrained Language mode. No double quotes: it travels as one argument. */
+export function policyQueryScript(key: string): string {
+  return [
+    "$ErrorActionPreference = 'Stop'; try {",
+    "if (-not (Test-Path -LiteralPath 'HKLM:\\Software\\Policies')) { exit 3 }",
+    `$k = '${key.replace("\\", ":\\")}'`,
+    `if (-not (Test-Path -LiteralPath $k)) { '${PS_ABSENT}'; exit 0 }`,
+    "foreach ($i in @(Get-Item -LiteralPath $k) + @(Get-ChildItem -LiteralPath $k -Recurse)) {",
+    "$i.Name; $all = Get-ItemProperty -LiteralPath $i.PSPath",
+    "foreach ($n in $i.Property) { $v = $all.$n",
+    "if ($v -is [string]) { $t = 'REG_SZ' }",
+    "elseif ($v -is [string[]]) { $t = 'REG_MULTI_SZ'; $v = $v -join '\\0' }",
+    "elseif ($v -is [int] -or $v -is [uint32]) { $t = 'REG_DWORD'; $v = '0x{0:x}' -f $v }",
+    "elseif ($v -is [long] -or $v -is [uint64]) { $t = 'REG_QWORD'; $v = '0x{0:x}' -f $v }",
+    "else { $t = 'REG_BINARY'; $v = '' }",
+    "'    ' + $n + '    ' + $t + '    ' + $v } }",
+    `'${PS_PRESENT}'; exit 0 } catch { exit 3 }`,
+  ].join("\n");
+}
+
+/** How the registry is asked. Each returns the program's output or throws what execFileSync throws. */
+export interface RegistryPrograms {
+  reg: (key: string, o: QueryLimits) => string;
+  powershell: (o: QueryLimits) => string;
+}
+
+/** The Group Policy text. reg.exe is asked first. Its text counts when it names the key or holds a value; its "absent"
+ *  counts once the parent key, which every computer has, answers with its keys and the policy key is not among them.
+ *  Otherwise (a company may refuse reg.exe) PowerShell is asked once. When any try of reg.exe named the key, "absent"
+ *  from PowerShell contradicts it and is no answer. In the answer to the key's own query every key name counts, also
+ *  one cut short. No answer from either is a source that cannot be used. */
+export function readRegistryPolicy(ask: RegistryPrograms): GroupPolicyText {
+  const own = regQuery((o) => ask.reg(GPO_KEY, o), (text) => /^HKEY_/im.test(text));
+  let named = own.named;
+  if ("text" in own) {
+    if (namesPolicyKey(own.text) || registryValues(own.text).length) return { text: own.text };
+  } else {
+    if (own.failed === "over the cap") return { unusable: true };
+    if (own.failed === "absent") {
+      const parent = regQuery((o) => ask.reg(GPO_PARENT, o), namesPolicyKey);
+      named ||= parent.named;
+      if (!named && "text" in parent && /^HKEY_LOCAL_MACHINE\\Software\\Policies\\./im.test(parent.text)) return null;
+    }
+  }
   try {
-    // stderr is discarded: with no policy key (the normal unmanaged case) reg.exe prints "ERROR: The system
-    // was unable to find the specified registry key or value." and, inherited, that line leaked onto every
-    // caller's stderr (the `lucid` CLI's JSON error stream included). The catch below already maps the
-    // non-zero exit to "unmanaged".
-    const out = execFileSync(system32Exe("reg.exe"), ["query", GPO_KEY, "/s"], { encoding: "utf8", windowsHide: true, timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
-    const cfg = parseRegistryPolicy(out);
-    const damaged = registryJsonDamaged(out) ? `${GPO_KEY}\\Json` : undefined;
-    return { ...(cfg ? { config: cfg, path: GPO_KEY } : { config: null, path: null }), ...(damaged ? { damaged } : {}) };
-  } catch { return { config: null, path: null }; }
+    const text = ask.powershell({ timeout: 15_000, maxBuffer: POLICY_MAX_BYTES });
+    if (text.trim() === PS_ABSENT && !named) return null;
+    if (text.trimEnd().endsWith(`\n${PS_PRESENT}`)) return { text };
+  } catch { /* no answer */ }
+  return { unusable: true };
+}
+
+/** Read the Windows Group-Policy registry. Non-Windows ⇒ null. */
+function registryText(): GroupPolicyText {
+  if (process.platform !== "win32") return null;
+  // stderr is discarded: with no policy key (the normal unmanaged case) reg.exe prints "ERROR: The system
+  // was unable to find the specified registry key or value." and, inherited, that line leaked onto every
+  // caller's stderr (the `lucid` CLI's JSON error stream included).
+  const tools = registryToolEnv();
+  // PowerShell loads its cmdlets from PSModulePath; an inherited one can name another version's modules.
+  const env = { ...process.env, PSModulePath: powershellExe(tools).replace(/powershell\.exe$/, "Modules") };
+  const run = (exe: string, args: string[], o: QueryLimits): string => execFileSync(exe, args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env, ...o });
+  return readRegistryPolicy({
+    reg: (key, o) => run(system32Exe("reg.exe", tools), key === GPO_KEY ? ["query", key, "/s"] : ["query", key], o),
+    powershell: (o) => run(powershellExe(tools), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", policyQueryScript(GPO_KEY)], o),
+  });
 }
 
 /** Overlay `over` onto `base` (over wins per leaf), deep for the `security` sub-objects so a file can
@@ -575,10 +890,9 @@ export function mergeManaged(base: ManagedConfig | null, over: ManagedConfig | n
     }
     merged.security = sec;
   }
-  if (base.models || over.models) merged.models = { ...(base.models ?? {}), ...(over.models ?? {}) };
-  if (base.logging || over.logging) merged.logging = { ...(base.logging ?? {}), ...(over.logging ?? {}) };
-  if (base.collab || over.collab) merged.collab = { ...(base.collab ?? {}), ...(over.collab ?? {}) };
-  if (base.features || over.features) merged.features = { ...(base.features ?? {}), ...(over.features ?? {}) };
+  for (const k of ["attribution", "models", "logging", "skillRegistry", "collab", "jobs", "fleet", "features"] as const) {
+    if (base[k] && over[k]) (merged as Record<string, unknown>)[k] = { ...base[k], ...over[k] };
+  }
   return merged;
 }
 
@@ -586,10 +900,11 @@ export function mergeManaged(base: ManagedConfig | null, over: ManagedConfig | n
 
 /** The cardinal clamp: the effective auto-run tier is never RISKIER than the managed CEILING — the
  *  user may go safer, never higher. Pure + total, ALWAYS returns a concrete tier. An unset/garbage user
- *  choice fails closed to the safest tier (T0); an unset/garbage ceiling means no limit (user stands). */
+ *  choice fails closed to the safest tier (T0); an unset ceiling means no limit, a garbage one is T0. */
 export function clampToManaged(userTier: RiskTier | undefined, ceiling: RiskTier | undefined): RiskTier {
   const user: RiskTier = isRiskTier(userTier) ? userTier : "T0";
-  if (!isRiskTier(ceiling)) return user;
+  if (ceiling === undefined) return user;
+  if (!isRiskTier(ceiling)) return "T0";
   return TIER_ORDER[user] <= TIER_ORDER[ceiling] ? user : ceiling;
 }
 
@@ -657,10 +972,22 @@ export function managedAttachmentPolicy(mc: ManagedConfig | null = managedConfig
   };
 }
 
+/** Days a staged attachment is kept before the sweeper deletes it, or null to delete nothing: a policy that cannot be
+ *  used may ask for a longer time, and a repair does not bring a deleted copy back. */
+export function attachmentRetentionDays(): number | null {
+  const { config, damaged } = managedConfig();
+  return damaged ? null : managedAttachmentPolicy(config).retentionDays;
+}
+
 /** ADR-0616 (P-SETUX.1): the org-authorized MCP catalog, normalized (https only, `source: "org"`). Unmanaged
  *  or absent = []. Pure when given `mc`. */
 export function managedMcpCatalog(mc: ManagedConfig | null = managedConfig().config): McpCatalogEntry[] {
   return normalizeOrgCatalog(mc?.mcpCatalog);
+}
+
+/** Does the policy list its own MCP servers? Then Quick connect shows those only, also when no entry is usable. */
+export function managedMcpListed(mc: ManagedConfig | null = managedConfig().config): boolean {
+  return !!mc?.mcpCatalog?.length;
 }
 
 /** P-SANDBOX.14: may users (and the agent) add sandbox folders of their own? Pure when given `mc`. */
@@ -739,7 +1066,7 @@ export function managedJobsPolicy(mc: ManagedConfig | null = managedConfig().con
 export function jobAutoAllowed(mc: ManagedConfig | null = managedConfig().config): boolean {
   const jobs = managedJobsPolicy(mc).maxAutoTier;
   const loop = mc?.security?.loop?.maxAutoTier;
-  const ceiling = jobs === null ? (isRiskTier(loop) ? loop : null) : clampToManaged(jobs, loop);
+  const ceiling = jobs === null ? (loop === undefined ? null : isRiskTier(loop) ? loop : "T0") : clampToManaged(jobs, loop);
   return ceiling === null || ceiling === "T4";
 }
 
@@ -806,8 +1133,8 @@ export function authorizeRelayBind(host: string, port: number, mc: ManagedConfig
   const org = mc?.orgName ?? "your organization";
   if (!collabServeAllowed(mc)) return { ok: false, reason: `hosting a collaboration relay is disabled by ${org}` };
   if (isLocalhostHost(host)) return { ok: true };
-  const binds = mc?.collab?.allowedBinds;
-  if (Array.isArray(binds) && binds.length) {
+  const binds = policyList(mc?.collab?.allowedBinds, []);
+  if (binds?.length) {
     return binds.some((e) => bindMatches(e, host, port))
       ? { ok: true }
       : { ok: false, reason: `bind ${host}:${port} is not in the managed relay allowlist (${org})` };
@@ -820,8 +1147,8 @@ export function authorizeRelayBind(host: string, port: number, mc: ManagedConfig
  *  `allowedRelays` (connecting is lower-risk than serving). `endpoint` may be a ws(s):// URL or host[:port].
  *  Pure when given `mc`. */
 export function authorizeRelayConnect(endpoint: string, mc: ManagedConfig | null = managedConfig().config): RelayAuthz {
-  const allow = mc?.collab?.allowedRelays;
-  if (!Array.isArray(allow) || !allow.length) return { ok: true };
+  const allow = policyList(mc?.collab?.allowedRelays, [NO_MATCH]);
+  if (!allow?.length) return { ok: true };
   let host = "";
   let port = NaN;
   try {
