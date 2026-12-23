@@ -488,7 +488,7 @@ pub trait ProcessOps {
     fn now(&mut self) -> Duration;
 }
 
-/// The real process table for `platform`, through `ps`/`kill` or PowerShell/`taskkill`.
+/// The real process table for `platform`, through `ps`/`kill` or the system's own table and `taskkill`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
     /// `process.platform` string.
@@ -510,6 +510,23 @@ impl SystemProcesses {
 }
 
 impl ProcessOps for SystemProcesses {
+    #[cfg(windows)]
+    fn list(&mut self, pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+        let rows = lucid_base::windows_processes::list(pid.map(NonZeroU32::get))?;
+        let row = |p: lucid_base::windows_processes::Process| ProcRow {
+            pid: f64::from(p.pid),
+            ppid: f64::from(p.parent),
+            name: p.name,
+            exe: p.exe,
+            command: None,
+            started_at: p.started_at,
+            cpu_ms: p.cpu_ms,
+            io_bytes: p.io_bytes,
+        };
+        Ok(rows.into_iter().map(row).collect())
+    }
+
+    #[cfg(not(windows))]
     fn list(&mut self, pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
         let spec = process_list_spec(&self.platform, pid, self.system_root.as_deref());
         let out = run_with_timeout(&spec, Duration::from_secs(15))?;

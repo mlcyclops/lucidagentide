@@ -197,7 +197,7 @@ fn make_private(folder: &Path) -> io::Result<()> {
     set_permissions(folder, Permissions::from_mode(0o700))
 }
 
-/// It has the rights of the folder it is in, which is the user's own.
+/// It takes its rights from the folder it is in.
 #[cfg(windows)]
 fn make_private(folder: &Path) -> io::Result<()> {
     std::fs::create_dir_all(folder)
