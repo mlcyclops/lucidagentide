@@ -176,6 +176,8 @@ pub struct Shell {
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     frame: frame::Frame,
+    /// What global search lists.
+    sources: crate::areas::palette::Sources,
     docks: windows::Docks,
     /// Width of the title bar's right group last frame.
     bar_end_w: f32,
@@ -206,6 +208,7 @@ impl Shell {
             relaunch: None,
             mounts: mounts::Mounts::default(),
             frame: frame::Frame::default(),
+            sources: Default::default(),
             docks: windows::Docks::default(),
             bar_end_w: 260.0,
             zoom_shown: false,

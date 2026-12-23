@@ -6,7 +6,7 @@
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId};
+use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 pub mod auth;
 pub mod hub;
@@ -75,6 +75,12 @@ impl Area for ProvidersArea {
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.local.background(ctx);
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if let Some(&crate::areas::palette::ShowProviders(screen)) = event.get() {
+            self.screen = screen;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

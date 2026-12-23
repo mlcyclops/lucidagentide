@@ -478,6 +478,9 @@ impl Area for RepoGitArea {
     }
 
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get() == Some(&crate::areas::palette::NewSession) {
+            self.switcher.new_session(ctx);
+        }
         match event {
             ShellEvent::SessionSwitching => self.switcher.on_switching(ctx),
             ShellEvent::SessionOpened { .. }
