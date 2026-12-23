@@ -1,23 +1,25 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Starting the TypeScript engine on a private port, and starting it again when it ends.
+//! Starting the TypeScript engine on a socket file, and starting it again when it ends.
 
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use lucid_base::port_guard::HealthVerdict;
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+use serde::Serialize;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::health::{self, Asked, Identity};
+use crate::link::{Place, SocketFolder};
 use crate::log::{self, log};
 use crate::old_engine::OldEngine;
 
@@ -27,14 +29,14 @@ use crate::old_engine::OldEngine;
 pub enum EngineState {
     /// It takes requests.
     Up(Engine),
-    /// It does not run or is still starting, for this reason. Nothing is sent to its port.
+    /// It does not run or is still starting, for this reason. Nothing is sent to it.
     Down(String),
 }
 
 /// An engine that takes requests.
 #[derive(Debug, Clone)]
 pub struct Engine {
-    pub(crate) addr: SocketAddr,
+    pub(crate) place: Place,
     /// `None` for an engine that somebody else started.
     started: Option<Started>,
 }
@@ -43,34 +45,32 @@ pub struct Engine {
 struct Started {
     /// Asks the supervisor whether the engine still runs.
     asks: mpsc::Sender<oneshot::Sender<()>>,
-    who: Identity,
+    /// The engine's process.
+    pid: u32,
 }
 
 impl Engine {
     /// An engine that somebody else started and looks after.
     pub fn attached(addr: SocketAddr) -> Self {
         Self {
-            addr,
+            place: Place::Port(addr),
             started: None,
         }
     }
 
-    /// An engine this program started and told `what`, and the end at which its supervisor answers for it.
-    pub fn started(addr: SocketAddr, what: &HandOver) -> (Self, Lifeline) {
+    /// An engine this program started as process `pid` and that listens on `socket`, and the end at which its
+    /// supervisor answers for it.
+    pub fn started(socket: &Path, pid: u32) -> (Self, Lifeline) {
         let (asks, asked) = mpsc::channel(64);
-        let started = Started {
-            asks,
-            who: what.identity(),
-        };
         let engine = Self {
-            addr,
-            started: Some(started),
+            place: Place::Socket(socket.into()),
+            started: Some(Started { asks, pid }),
         };
         (engine, Lifeline(asked))
     }
 
-    /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent: an engine
-    /// that runs then holds its port, so the connection leads to it.
+    /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent: while the
+    /// engine runs, or is not yet waited for, no other process has its number.
     pub(crate) async fn runs(&self) -> bool {
         let Some(started) = &self.started else {
             return true;
@@ -80,9 +80,17 @@ impl Engine {
         started.asks.send(yes).await.is_ok() && answer.await.is_ok()
     }
 
-    /// Who has to be at the other end of a connection. Nobody in particular for an engine that somebody else started.
-    pub(crate) fn identity(&self) -> Option<&Identity> {
-        self.started.as_ref().map(|s| &s.who)
+    /// Whether a connection whose other end is process `listener` leads to this engine. Any does for an engine that
+    /// somebody else started.
+    pub(crate) fn is(&self, listener: Option<u32>) -> bool {
+        self.started
+            .as_ref()
+            .is_none_or(|s| Some(s.pid) == listener)
+    }
+
+    /// Whether a supervisor looks after it.
+    pub(crate) fn is_supervised(&self) -> bool {
+        self.started.is_some()
     }
 }
 
@@ -116,6 +124,26 @@ pub struct HandOver {
     pub public_port: u16,
     /// What the engine answers to a health question.
     pub nonce: String,
+    /// The UI token of this start.
+    pub main_token: String,
+    /// The key of the main-only vault routes.
+    pub vault_token: Option<String>,
+    /// The token for settings changes between programs (`docs/parity/settings-path.md`).
+    pub settings_token: Option<String>,
+}
+
+/// The engine's start line (`docs/parity/engine-start-line.md`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartLine<'a> {
+    v: u8,
+    main_token: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault_token: Option<&'a str>,
+    public_port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings_token: Option<&'a str>,
+    engine_socket: &'a Path,
 }
 
 impl HandOver {
@@ -124,6 +152,19 @@ impl HandOver {
             public_port: self.public_port,
             nonce: self.nonce.as_str().into(),
         }
+    }
+
+    fn line(&self, socket: &Path) -> io::Result<Vec<u8>> {
+        let mut line = serde_json::to_vec(&StartLine {
+            v: 1,
+            main_token: &self.main_token,
+            vault_token: self.vault_token.as_deref(),
+            public_port: self.public_port,
+            settings_token: self.settings_token.as_deref(),
+            engine_socket: socket,
+        })?;
+        line.push(b'\n');
+        Ok(line)
     }
 }
 
@@ -134,17 +175,31 @@ impl fmt::Debug for HandOver {
     }
 }
 
-/// Starts `engine` and tells it what only it may know. The one place that does: when this becomes a line on the
-/// engine's standard input, only this function changes.
-///
-/// Until then the environment carries it, as in the original.
-fn hand_over(mut engine: Command, what: &HandOver) -> io::Result<Child> {
-    engine
-        .env("LUCID_PUBLIC_PORT", what.public_port.to_string())
+/// Starts `engine` and tells it what only it may know, as one line on its standard input. The one place that does.
+fn hand_over(mut engine: Command, what: &HandOver, socket: &Path) -> io::Result<Child> {
+    let line = what.line(socket)?;
+    let mut child = engine
+        // It stands in the engine's answer to a health question, for everybody to read.
         .env("LUCID_ENGINE_NONCE", &what.nonce)
-        .stdin(Stdio::null())
-        .spawn()
+        .env("LUCID_ENGINE_HANDOFF", "stdin")
+        .env_remove(MAIN_TOKEN)
+        .env_remove(VAULT_TOKEN)
+        .env_remove(SETTINGS_TOKEN)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = child.stdin.take() {
+        // An engine that ends before it has read the line says why itself.
+        tokio::spawn(async move { input.write_all(&line).await });
+    }
+    Ok(child)
 }
+
+/// The variables in which this program is told the tokens. The engine gets them in its start line and not here.
+pub const MAIN_TOKEN: &str = "LUCID_MAIN_TOKEN";
+/// See [`MAIN_TOKEN`].
+pub const VAULT_TOKEN: &str = "LUCID_VAULT_MAIN_TOKEN";
+/// See [`MAIN_TOKEN`].
+pub const SETTINGS_TOKEN: &str = "LUCID_SETTINGS_TOKEN";
 
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
@@ -169,6 +224,7 @@ const PARENT_WATCH_MS: &str = "250";
 pub async fn supervise(
     command: EngineCommand,
     what: HandOver,
+    sockets: SocketFolder,
     mut old: impl OldEngine,
     state: watch::Sender<EngineState>,
     stop: impl Future<Output = ()>,
@@ -182,13 +238,18 @@ pub async fn supervise(
             waited = wait_for_old(&mut old, &state) => waited,
             () = &mut stop => return,
         };
-        let reason = match waited.map(|()| start(&command, &what)) {
+        let started = waited.map(|()| {
+            let socket = sockets.next()?;
+            Ok::<_, io::Error>((start(&command, &what, &socket)?, socket))
+        });
+        let reason = match started {
             Err(reason) => reason,
             Ok(Err(e)) => format!("it could not be started: {e}"),
-            Ok(Ok(child)) => {
+            Ok(Ok((child, socket))) => {
                 log(format_args!("the TypeScript engine starts"));
-                let ended = run(child, &what, &mut old, &state, &mut stop).await;
+                let ended = run(child, &what, &socket, &mut old, &state, &mut stop).await;
                 old.ended();
+                let _ = std::fs::remove_file(&socket);
                 match ended {
                     Some(reason) => reason,
                     None => return,
@@ -233,13 +294,11 @@ async fn wait_for_old(
     Ok(())
 }
 
-fn start(command: &EngineCommand, what: &HandOver) -> io::Result<Child> {
+fn start(command: &EngineCommand, what: &HandOver, socket: &Path) -> io::Result<Child> {
     let mut engine = Command::new(&command.program);
     engine
         .args(&command.args)
         .current_dir(&command.folder)
-        // A free one of its choice; it says which.
-        .env("PORT", "0")
         // The engine ends when this process does.
         .env("LUCID_MAIN_PID", std::process::id().to_string())
         .env("LUCID_PARENT_WATCH_MS", PARENT_WATCH_MS)
@@ -247,22 +306,25 @@ fn start(command: &EngineCommand, what: &HandOver) -> io::Result<Child> {
         .kill_on_drop(true);
     #[cfg(windows)]
     engine.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    hand_over(engine, what)
+    hand_over(engine, what, socket)
 }
 
 /// Watches a started engine to its end and gives the reason for it, or `None` when it ended because of `stop`.
 async fn run(
     mut child: Child,
     what: &HandOver,
+    socket: &Path,
     old: &mut impl OldEngine,
     state: &watch::Sender<EngineState>,
     stop: &mut (impl Future<Output = ()> + Unpin),
 ) -> Option<String> {
-    let (tell_port, port) = oneshot::channel();
     if let Some(output) = child.stdout.take() {
-        tokio::spawn(pass_output(output, what.public_port, tell_port));
+        tokio::spawn(pass_output(output));
     }
-    let proven = prove(port, what);
+    let Some(pid) = child.id() else {
+        return Some("it ended at once".to_owned());
+    };
+    let proven = prove(socket, pid, what);
     tokio::pin!(proven);
     let mut lifeline: Option<Lifeline> = None;
     let long_start = sleep(LONG_START);
@@ -288,12 +350,12 @@ async fn run(
                 end(child).await;
                 return None;
             }
-            port = &mut proven, if proving => match port {
-                Ok(port) => {
-                    if let Err(e) = old.started(port) {
+            answers = &mut proven, if proving => match answers {
+                Ok(()) => {
+                    if let Err(e) = old.started(socket) {
                         log(format_args!("the engine could not be noted in the data folder: {e}"));
                     }
-                    let (engine, line) = Engine::started((Ipv4Addr::LOCALHOST, port).into(), what);
+                    let (engine, line) = Engine::started(socket, pid);
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
                     continue;
@@ -303,7 +365,7 @@ async fn run(
             () = &mut long_start, if proving && !told => {
                 told = true;
                 log(format_args!(
-                    "the TypeScript engine runs for {} s and has not said on which port",
+                    "the TypeScript engine runs for {} s and does not answer yet",
                     LONG_START.as_secs()
                 ));
                 continue;
@@ -323,59 +385,33 @@ async fn run(
     }
 }
 
-/// Whether the engine runs and has not begun to end.
 fn runs(child: &mut Child) -> bool {
-    matches!(child.try_wait(), Ok(None)) && !child.id().is_some_and(is_ending)
+    matches!(child.try_wait(), Ok(None))
 }
 
-/// Linux marks a process as ending before it closes the first of its files.
-#[cfg(target_os = "linux")]
-fn is_ending(pid: u32) -> bool {
-    /// `PF_EXITING` in the kernel's `sched.h`.
-    const EXITING: u32 = 0x4;
-    // The name stands in brackets and may hold anything; the seventh field after it are the flags.
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        let fields = stat.rsplit_once(')').map_or("", |(_, fields)| fields);
-        let flags = fields.split_whitespace().nth(6);
-        flags
-            .and_then(|f| f.parse::<u32>().ok())
-            .is_some_and(|f| f & EXITING != 0)
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn is_ending(_pid: u32) -> bool {
-    false
-}
-
-/// The port the engine has named, once whoever listens there has answered with the nonce of this start.
-async fn prove(port: oneshot::Receiver<u16>, what: &HandOver) -> Result<u16, String> {
-    let Ok(port) = port.await else {
-        // Its output has ended without a port. The engine's own end says more.
-        return std::future::pending().await;
-    };
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+/// Waits until the engine that runs as process `pid` answers on `socket`, with the nonce of this start.
+async fn prove(socket: &Path, pid: u32, what: &HandOver) -> Result<(), String> {
+    let place = Place::Socket(socket.into());
     let who = what.identity();
     loop {
-        match health::ask(addr, &who, Duration::from_secs(5)).await {
-            Asked::Answered(HealthVerdict::Ours) => return Ok(port),
-            Asked::Answered(
+        match health::ask(&place, Some(pid), &who, Duration::from_secs(5)).await {
+            Asked::Answered(HealthVerdict::Ours) => return Ok(()),
+            Asked::Another
+            | Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
-            ) => {
-                return Err("the program on its port is not the engine that was started".to_owned());
-            }
+            ) => return Err(NOT_IT.to_owned()),
             // Busy with its start. When it ends, its supervisor stops asking.
             _ => sleep(Duration::from_millis(50)).await,
         }
     }
 }
 
-/// Passes the engine's output on and tells its port from the first line that names it (`dev.ts`, after the bind).
-/// That line is meant for this program and goes no further.
-async fn pass_output(output: ChildStdout, public_port: u16, tell_port: oneshot::Sender<u16>) {
+/// Another program is where the engine should be.
+pub(crate) const NOT_IT: &str = "the program on its socket is not the engine that was started";
+
+/// Passes the engine's output on.
+async fn pass_output(output: ChildStdout) {
     let mut output = BufReader::new(output);
-    let mut tell_port = Some(tell_port);
-    let mut at_start = true;
     loop {
         let mut piece = Vec::new();
         let read = (&mut output)
@@ -385,24 +421,8 @@ async fn pass_output(output: ChildStdout, public_port: u16, tell_port: oneshot::
         if !matches!(read, Ok(n) if n > 0) {
             return;
         }
-        let port = private_port(&piece, public_port).filter(|_| at_start);
-        at_start = piece.ends_with(b"\n");
-        if let Some((port, tell_port)) = port.and_then(|p| Some((p, tell_port.take()?))) {
-            let _ = tell_port.send(port);
-        } else {
-            log::pass_on(piece);
-        }
+        log::pass_on(piece);
     }
-}
-
-/// The port in `[engine] listening on private port N, given out as M`.
-fn private_port(line: &[u8], public_port: u16) -> Option<u16> {
-    let (port, given) = std::str::from_utf8(line)
-        .ok()?
-        .trim_end()
-        .strip_prefix("[engine] listening on private port ")?
-        .split_once(", given out as ")?;
-    (given.parse() == Ok(public_port)).then(|| port.parse().ok())?
 }
 
 /// Asks the engine to end, so that it can stop its own child programs, and kills it when it does not.
@@ -430,60 +450,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_port_comes_from_the_engines_own_line_only() {
-        for (line, port) in [
-            (
-                "[engine] listening on private port 41000, given out as 5319\n",
-                Some(41000),
-            ),
-            (
-                "[engine] listening on private port 41000, given out as 5319\r\n",
-                Some(41000),
-            ),
-            (
-                "[engine] listening on private port 41000, given out as 5320\n",
-                None,
-            ),
-            (
-                "x [engine] listening on private port 41000, given out as 5319\n",
-                None,
-            ),
-            (
-                "[engine] listening on private port 70000, given out as 5319\n",
-                None,
-            ),
-            ("\n", None),
-        ] {
-            assert_eq!(private_port(line.as_bytes(), 5319), port, "{line}");
-        }
-    }
-
-    /// Ended and not yet waited for: the system still lists it, and it is no engine any more.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_process_that_ends_is_not_running() {
-        assert!(!is_ending(std::process::id()), "this one runs");
-        let mut child = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .expect("sleep is there");
-        assert!(!is_ending(child.id()), "it runs");
-        child.kill().expect("it can be killed");
-        let began = std::time::Instant::now();
-        while !is_ending(child.id()) {
-            assert!(began.elapsed() < Duration::from_secs(10), "it has ended");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        child.wait().expect("it was not waited for");
-    }
-
-    #[test]
     fn what_is_handed_over_is_not_printed() {
-        let what = HandOver {
-            public_port: 54321,
+        assert_eq!(format!("{:?}", what("token")), "HandOver { .. }");
+    }
+
+    fn what(main_token: &str) -> HandOver {
+        HandOver {
+            public_port: 1,
             nonce: "nonce-of-this-start".to_owned(),
-        };
-        assert_eq!(format!("{what:?}"), "HandOver { .. }");
+            main_token: main_token.to_owned(),
+            vault_token: None,
+            settings_token: None,
+        }
+    }
+
+    /// The published cases: what an engine takes from a line, written by this side, is that line again.
+    #[test]
+    fn the_line_is_written_as_the_cases_have_it() {
+        let cases = include_str!("../../../../desktop/engine_handoff_cases.json");
+        let cases: serde_json::Value = serde_json::from_str(cases).expect("JSON");
+        let mut written = 0;
+        for case in cases["cases"].as_array().expect("cases") {
+            let accept = &case["accept"];
+            let text = |name: &str| accept[name].as_str().map(str::to_owned);
+            let Some(socket) = text("engineSocket") else {
+                continue;
+            };
+            let port = accept["publicPort"].as_u64().expect("a port");
+            let what = HandOver {
+                public_port: port.try_into().expect("a port"),
+                nonce: String::new(),
+                main_token: text("mainToken").expect("a token"),
+                vault_token: text("vaultToken"),
+                settings_token: text("settingsToken"),
+            };
+            let line = what.line(Path::new(&socket)).expect("a line");
+            let line = line.strip_suffix(b"\n").expect("a newline");
+            let line: serde_json::Value = serde_json::from_slice(line).expect("JSON");
+            let case = case["line"].as_str().expect("a line");
+            assert_eq!(
+                line,
+                serde_json::from_str::<serde_json::Value>(case).expect("JSON")
+            );
+            written += 1;
+        }
+        assert!(written > 0, "no case for this side");
     }
 
     /// An earlier engine that is there for `.0` more questions.
@@ -496,7 +507,7 @@ mod tests {
             std::future::ready(left.map(|_| "an old one still uses the folder".to_owned()))
         }
 
-        fn started(&mut self, _port: u16) -> io::Result<()> {
+        fn started(&mut self, _socket: &Path) -> io::Result<()> {
             Ok(())
         }
 
@@ -510,10 +521,9 @@ mod tests {
             args: Vec::new(),
             folder: std::env::temp_dir(),
         };
-        let what = HandOver {
-            public_port: 1,
-            nonce: String::new(),
-        };
+        let what = what("");
+        let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)));
+        let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
         let all = async {
             let mut all = Vec::new();
@@ -530,7 +540,7 @@ mod tests {
         let watched = async {
             tokio::select! {
                 all = all => all,
-                () = supervise(command, what, old, state, std::future::pending()) => unreachable!(),
+                () = supervise(command, what, sockets, old, state, std::future::pending()) => unreachable!(),
             }
         };
         tokio::time::timeout(Duration::from_secs(300), watched)

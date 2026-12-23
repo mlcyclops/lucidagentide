@@ -7,7 +7,6 @@
 //! [`LastEngine`] leaves a note about each engine in the data folder and asks the noted one whether it still runs.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,17 +14,18 @@ use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
+use crate::link::Place;
 
 /// Whether the data folder is free for a new engine.
 pub trait OldEngine: Send {
     /// Why no engine may start now, or `None` when the folder is free.
     fn in_the_way(&mut self) -> impl Future<Output = Option<String>> + Send;
 
-    /// An engine has started and listens on `port`.
+    /// An engine has started and listens on `socket`.
     ///
     /// # Errors
     /// The next start could not find it.
-    fn started(&mut self, port: u16) -> io::Result<()>;
+    fn started(&mut self, socket: &Path) -> io::Result<()>;
 
     /// The engine that was told of last has ended.
     fn ended(&mut self);
@@ -46,8 +46,8 @@ pub struct LastEngine {
 #[derive(Debug, Serialize, Deserialize)]
 struct Note {
     v: u8,
-    /// The engine's private port.
-    port: u16,
+    /// The engine's socket file.
+    socket: PathBuf,
     /// The port it expects in `Host`.
     public: u16,
     /// What it answers to a health question (ADR-0305).
@@ -78,27 +78,26 @@ impl OldEngine for LastEngine {
         };
         // It is written in one step, so a broken one is not ours.
         let note: Note = serde_json::from_slice(&note).ok()?;
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, note.port));
+        let place = Place::Socket(note.socket.into());
         let who = Identity {
             public_port: note.public,
             nonce: note.nonce.into(),
         };
-        match health::ask(addr, &who, ANSWER).await {
+        match health::ask(&place, None, &who, ANSWER).await {
             Asked::Answered(HealthVerdict::Ours) => {
                 Some(self.reason("an earlier LUCID engine still uses"))
             }
             Asked::Silent => {
                 Some(self.reason("an earlier LUCID engine that does not answer may still use"))
             }
-            // Another program may have the port by now.
-            Asked::Nobody | Asked::Answered(_) => None,
+            Asked::Nobody | Asked::Another | Asked::Answered(_) => None,
         }
     }
 
-    fn started(&mut self, port: u16) -> io::Result<()> {
+    fn started(&mut self, socket: &Path) -> io::Result<()> {
         let note = Note {
             v: 1,
-            port,
+            socket: socket.to_owned(),
             public: self.public_port,
             nonce: self.nonce.clone(),
         };

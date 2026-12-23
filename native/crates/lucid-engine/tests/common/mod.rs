@@ -11,8 +11,9 @@
 )]
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use lucid_engine::engine::{Engine, EngineState};
@@ -20,7 +21,7 @@ use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::{FrontDoor, Limits};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 /// Far longer than anything here takes. It only turns a hang into a failure.
@@ -94,7 +95,8 @@ impl Conn {
     }
 
     pub(crate) fn new(stream: TcpStream) -> Self {
-        stream.set_nodelay(true).expect("nodelay");
+        // A socket file has no such setting.
+        let _ = stream.set_nodelay(true);
         Self {
             stream,
             rest: Vec::new(),
@@ -188,6 +190,50 @@ pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
+/// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and is
+/// short: on macOS the folder for temporary files takes half of what a socket file's path may have.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    pub(crate) fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("té{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("a temporary folder");
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Listens on a socket file. The connections come out as those of a port do, which they are to everything here.
+pub(crate) fn listen_on_file(path: &Path) -> std::io::Result<mpsc::UnboundedReceiver<TcpStream>> {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    listener.bind(&SockAddr::unix(path)?)?;
+    listener.listen(64)?;
+    let (taken, connections) = mpsc::unbounded_channel();
+    let runtime = tokio::runtime::Handle::current();
+    // tokio has no socket files on Windows. The thread ends with the test program.
+    std::thread::spawn(move || {
+        while let Ok((socket, _)) = listener.accept() {
+            socket.set_nonblocking(true).expect("a socket");
+            let _runtime = runtime.enter();
+            let Ok(stream) = TcpStream::from_std(socket.into()) else {
+                return;
+            };
+            if taken.send(stream).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(connections)
+}
+
 /// The small engine: `serve` gets each connection. The connection counts as open until `serve` returns.
 pub(crate) struct SmallEngine {
     pub(crate) addr: SocketAddr,
@@ -236,18 +282,48 @@ impl SmallEngine {
         taken
     }
 
+    /// One on a socket file. It has no address.
+    pub(crate) fn on_file<F, Fut>(path: &Path, serve: F) -> Self
+    where
+        F: Fn(Conn) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let connections = listen_on_file(path).expect("listens");
+        Self::with(SocketAddr::from(([0, 0, 0, 0], 0)), connections, serve)
+    }
+
     fn on<F, Fut>(listener: TcpListener, serve: F) -> Self
     where
         F: Fn(Conn) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
         let addr = listener.local_addr().expect("bound");
+        let (taken, connections) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                if taken.send(stream).is_err() {
+                    return;
+                }
+            }
+        });
+        Self::with(addr, connections, serve)
+    }
+
+    fn with<F, Fut>(
+        addr: SocketAddr,
+        mut connections: mpsc::UnboundedReceiver<TcpStream>,
+        serve: F,
+    ) -> Self
+    where
+        F: Fn(Conn) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
         let accepted = Arc::new(AtomicUsize::new(0));
         let (count, open) = watch::channel(0);
         let count = Arc::new(count);
         let seen = Arc::clone(&accepted);
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Some(stream) = connections.recv().await {
                 count_connection();
                 seen.fetch_add(1, Ordering::SeqCst);
                 count.send_modify(|n| *n += 1);

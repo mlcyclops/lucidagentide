@@ -3,7 +3,6 @@
 
 //! Asking an engine who it is: `GET /api/health` answers with the nonce its start gave it (ADR-0305).
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,10 +12,11 @@ use hyper::client::conn::http1::SendRequest;
 use hyper::{Request, client, header};
 use hyper_util::rt::TokioIo;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
-use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-/// Windows takes about 2 s to say that nobody listens on a port.
+use crate::link::{self, Place, Stream};
+
+/// An engine whose queue is full.
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
 /// The answer has about 60 bytes.
 const ANSWER_MAX: usize = 4096;
@@ -26,6 +26,8 @@ const ANSWER_MAX: usize = 4096;
 pub(crate) enum Asked {
     /// Nobody took the connection.
     Nobody,
+    /// Another process than the one that was asked for listens there. It was sent nothing.
+    Another,
     /// Somebody may be there and did not answer in time.
     Silent,
     /// Somebody did, and this is what the answer says. No answer in HTTP counts as `NotReady`.
@@ -40,7 +42,7 @@ pub(crate) struct Identity {
 }
 
 /// Asks on a connection that stands. `None` when it ends without an answer.
-pub(crate) async fn verdict<B: Body + 'static>(
+async fn verdict<B: Body + 'static>(
     sender: &mut SendRequest<B>,
     nothing: B,
     who: &Identity,
@@ -57,18 +59,19 @@ pub(crate) async fn verdict<B: Body + 'static>(
     Some(health_verdict(&who.nonce, ok, body.as_ref()))
 }
 
-/// Asks whoever listens on `addr`, and waits for the answer no longer than `wait`.
-pub(crate) async fn ask(addr: SocketAddr, who: &Identity, wait: Duration) -> Asked {
-    match timeout(CONNECT_WAIT, TcpStream::connect(addr)).await {
+/// Asks whoever listens at `place`, or only process `pid`, and waits for the answer no longer than `wait`.
+pub(crate) async fn ask(place: &Place, pid: Option<u32>, who: &Identity, wait: Duration) -> Asked {
+    match timeout(CONNECT_WAIT, link::connect(place)).await {
         Err(_) => Asked::Silent,
         Ok(Err(_)) => Asked::Nobody,
-        Ok(Ok(stream)) => timeout(wait, ask_on(stream, who))
+        Ok(Ok((_, listener))) if pid.is_some() && pid != listener => Asked::Another,
+        Ok(Ok((stream, _))) => timeout(wait, ask_on(stream, who))
             .await
             .unwrap_or(Asked::Silent),
     }
 }
 
-async fn ask_on(stream: TcpStream, who: &Identity) -> Asked {
+async fn ask_on(stream: Stream, who: &Identity) -> Asked {
     let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
     let Ok((mut sender, connection)) = handshake else {
         return Asked::Answered(HealthVerdict::NotReady);
@@ -81,4 +84,31 @@ async fn ask_on(stream: TcpStream, who: &Identity) -> Asked {
         _ = connection => answer.await,
     };
     Asked::Answered(answer.unwrap_or(HealthVerdict::NotReady))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_process_that_is_asked_for_gets_the_question() {
+        let file = std::env::temp_dir().join(format!("lh-{}.sock", std::process::id()));
+        let listener = tokio::net::UnixListener::bind(&file).expect("binds");
+        let who = Identity {
+            public_port: 1,
+            nonce: "n".into(),
+        };
+        let place = Place::Socket(file.as_path().into());
+        let own = std::process::id();
+        for (pid, asked) in [(own + 1, Asked::Another), (own, Asked::Silent)] {
+            let wait = Duration::from_millis(100);
+            assert_eq!(ask(&place, Some(pid), &who, wait).await, asked);
+            let (mut stream, _) = listener.accept().await.expect("a connection");
+            let mut got = Vec::new();
+            let read = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut got).await;
+            read.expect("it is closed");
+            assert_eq!(got.is_empty(), asked == Asked::Another, "{asked:?}");
+        }
+        std::fs::remove_file(&file).expect("it is ours");
+    }
 }

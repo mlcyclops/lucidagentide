@@ -10,10 +10,10 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use common::{AGAIN, Conn, connect, connect_when_up, repo, soon};
+use common::{AGAIN, Conn, Folder, connect, connect_when_up, listen_on_file, repo, soon};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::net::{TcpListener, TcpSocket};
@@ -22,7 +22,9 @@ use tokio::sync::Mutex;
 
 const ENGINE: &str = r#"
 const { existsSync, readFileSync, writeFileSync } = require("node:fs");
-const { parentAlive, parentWatchConfig } = await import(process.argv.at(-1));
+const { parentAlive, parentWatchConfig } = await import(process.argv.at(-1) + "/parent_watch.ts");
+const { takeHandoff } = await import(process.argv.at(-1) + "/engine_handoff.ts");
+const line = await takeHandoff();
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const last = process.env.LUCID_DATA_ROOT + "/last-pid";
 const beside = existsSync(last) && alive(Number(readFileSync(last, "utf8")));
@@ -33,7 +35,7 @@ const timer = setInterval(() => {
   clearInterval(timer);
   setTimeout(() => process.exit(0), Number(process.env.TEST_SLOW_END ?? 0));
 }, watch.intervalMs);
-const publicPort = process.env.LUCID_PUBLIC_PORT;
+const { publicPort, engineSocket } = line;
 if (process.env.TEST_ON_TERM) process.on("SIGTERM", () => {
   writeFileSync(process.env.LUCID_DATA_ROOT + "/asked", "");
   if (process.env.TEST_ON_TERM === "end") process.exit(0);
@@ -41,37 +43,16 @@ if (process.env.TEST_ON_TERM) process.on("SIGTERM", () => {
 if (process.env.TEST_GRANDCHILD) Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "ignore"] });
 let printed = 0;
 if (process.env.TEST_NOISE) setInterval(() => { for (let i = 0; i < 200; i++) { printed += 1000; console.log("n".repeat(999)); } }, 1);
-const server = Bun.serve({ port: Number(process.env.PORT), hostname: "127.0.0.1", fetch(req) {
+Bun.serve({ unix: engineSocket, fetch(req) {
   if (req.headers.get("host") !== "127.0.0.1:" + publicPort) return new Response("forbidden", { status: 403 });
   const path = new URL(req.url).pathname;
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE });
   if (path === "/die") process.exit(7);
-  return Response.json({ env: process.env, pid: process.pid, port: server.port, cwd: process.cwd(), beside, printed });
+  return Response.json({ env: process.env, pid: process.pid, line, cwd: process.cwd(), beside, printed });
 } });
 console.log("some other line");
-console.log(`[engine] listening on private port ${server.port}, given out as ${publicPort}`);
 console.log("a later line");
 "#;
-
-/// A temporary folder that goes with the test.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("lucid-engine-test-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("a temporary folder");
-        Self(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A free port below the range from which the system takes ports for outgoing connections: one from that range could be
 /// gone again before the program under test has it.
@@ -117,7 +98,7 @@ struct Program {
 impl Program {
     /// A front door on `data` with the stand-in engine, and `env` on top.
     fn start(data: &Path, env: &[(&str, &str)]) -> Self {
-        let watch = repo().join("desktop").join("parent_watch.ts");
+        let watch = repo().join("desktop");
         let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
         Self::start_with(data, data, &engine, env)
     }
@@ -138,6 +119,9 @@ impl Program {
             "LUCID_MAIN_PID",
             "LUCID_PARENT_WATCH_MS",
             "LUCID_ENGINE_NONCE",
+            "LUCID_MAIN_TOKEN",
+            "LUCID_VAULT_MAIN_TOKEN",
+            "LUCID_SETTINGS_TOKEN",
         ] {
             child.env_remove(name);
         }
@@ -210,15 +194,22 @@ impl Program {
     }
 }
 
-/// The address behind the front door, from an answer of the stand-in.
-fn private(answer: &Value) -> SocketAddr {
-    let port = answer["port"].as_u64().and_then(|p| u16::try_from(p).ok());
-    (Ipv4Addr::LOCALHOST, port.expect("a port")).into()
+/// The socket file behind the front door, from an answer of the stand-in.
+fn behind(answer: &Value) -> &Path {
+    Path::new(answer["line"]["engineSocket"].as_str().expect("a path"))
 }
 
-async fn closed(addr: SocketAddr) {
+/// Whether somebody listens on a socket file.
+fn listens(file: &Path) -> bool {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+    let file = SockAddr::unix(file).expect("a path");
+    socket.connect(&file).is_ok()
+}
+
+async fn closed(file: &Path) {
     soon("the engine's end", async {
-        while connect(addr).await.is_ok() {
+        while listens(file) {
             tokio::time::sleep(AGAIN).await;
         }
     })
@@ -229,33 +220,54 @@ async fn closed(addr: SocketAddr) {
 async fn it_starts_the_engine_and_starts_it_again_when_it_ends() {
     let data = Folder::new();
     let given = [
-        ("LUCID_MAIN_TOKEN", "SECRET-token"),
-        ("LUCID_VAULT_MAIN_TOKEN", "SECRET-vault-token"),
-        ("LUCID_ENGINE_NONCE", "nonce-of-the-app"),
+        (
+            "LUCID_MAIN_TOKEN",
+            "mainToken",
+            "SECRET-main-token-of-this-start-0",
+        ),
+        (
+            "LUCID_VAULT_MAIN_TOKEN",
+            "vaultToken",
+            "SECRET-vault-token-of-this-start",
+        ),
+        (
+            "LUCID_SETTINGS_TOKEN",
+            "settingsToken",
+            "SECRET-settings-token-for-changes",
+        ),
     ];
-    let mut program = Program::start(&data.0, &given);
+    let mut env = given.map(|(name, _, value)| (name, value)).to_vec();
+    env.push(("LUCID_ENGINE_NONCE", "nonce-of-the-app"));
+    let mut program = Program::start(&data.0, &env);
     let public = program.addr.port().to_string();
     let (first, errors) = program.until_up().await;
     assert!(
         errors.iter().all(|e| e.contains("it is starting")),
         "{errors:?}"
     );
-    let env = &first["env"];
-    for (name, value) in given {
-        assert_eq!(env[name], value, "handed over: {name}");
+    let (env, line) = (&first["env"], &first["line"]);
+    for (name, field, value) in given {
+        assert_eq!(line[field], value, "handed over: {field}");
+        assert_eq!(env[name], Value::Null, "not in its environment: {name}");
     }
-    assert_eq!(env["PORT"], "0", "a port of the engine's choice");
+    let secret = env.as_object().expect("an environment").values();
+    let secret = secret
+        .filter_map(Value::as_str)
+        .find(|v| v.contains("SECRET"));
+    assert_eq!(secret, None, "under no other name either");
+    assert_eq!(env["LUCID_ENGINE_NONCE"], "nonce-of-the-app");
     assert_eq!(
-        env["LUCID_PUBLIC_PORT"],
-        public.as_str(),
+        line["publicPort"].to_string(),
+        public,
         "the port clients know"
     );
+    let folder = data.0.join("engine-socket");
+    assert_eq!(behind(&first).parent(), Some(folder.as_path()));
     assert_eq!(
         env["LUCID_MAIN_PID"],
         program.child.id().expect("runs").to_string(),
         "the engine ends with the front door"
     );
-    assert_ne!(first["port"].to_string(), public, "a private port");
 
     // The request that ends the engine is not repeated: the next engine would end as well.
     let (code, body) = program.ask("/die?t=SECRET-query").await;
@@ -267,6 +279,8 @@ async fn it_starts_the_engine_and_starts_it_again_when_it_ends() {
     let (second, errors) = program.until_up().await;
     assert_ne!(second["pid"], first["pid"], "a new engine");
     assert_eq!(second["beside"], false, "never beside the old one");
+    assert_ne!(behind(&second), behind(&first), "another socket file");
+    assert_eq!(second["line"]["mainToken"], first["line"]["mainToken"]);
     assert!(
         errors
             .iter()
@@ -279,9 +293,10 @@ async fn it_starts_the_engine_and_starts_it_again_when_it_ends() {
     {
         program.stop().await;
         assert!(
-            connect(private(&second)).await.is_err(),
+            !listens(behind(&second)),
             "the engine is gone when the front door is"
         );
+        assert!(!behind(&second).exists(), "and so is its file");
     }
     let _ = program.child.kill().await;
 
@@ -302,7 +317,7 @@ async fn it_starts_the_engine_and_starts_it_again_when_it_ends() {
 #[tokio::test]
 async fn the_engine_runs_in_its_own_folder() {
     let (data, install) = (Folder::new(), Folder::new());
-    let watch = repo().join("desktop").join("parent_watch.ts");
+    let watch = repo().join("desktop");
     let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
     let program = Program::start_with(&data.0, &install.0, &engine, &[]);
     let (answer, _) = program.until_up().await;
@@ -329,7 +344,7 @@ async fn the_engine_ends_with_a_killed_front_door_and_the_next_one_waits_for_tha
             .any(|e| e.contains("an earlier LUCID engine still uses the data folder")),
         "{errors:?}"
     );
-    closed(private(&answer)).await;
+    closed(behind(&answer)).await;
 }
 
 /// Both ways to end an engine: it is asked, and killed only when it does not listen.
@@ -342,15 +357,14 @@ async fn the_engine_is_asked_to_end_and_killed_when_it_does_not() {
         let (answer, _) = program.until_up().await;
         program.stop().await;
         assert!(data.0.join("asked").exists(), "{on_term}: it was asked");
-        let gone = connect(private(&answer)).await.is_err();
-        assert!(gone, "{on_term}: it is gone");
+        assert!(!listens(behind(&answer)), "{on_term}: it is gone");
     }
 }
 
 #[tokio::test]
 async fn output_that_nobody_reads_holds_up_nothing() {
     let data = Folder::new();
-    let watch = repo().join("desktop").join("parent_watch.ts");
+    let watch = repo().join("desktop");
     let engine = ["bun", "-e", ENGINE, watch.to_str().expect("UTF-8")];
     let noise = [("TEST_NOISE", "1")];
     let mut program = Program::start_unread(&data.0, &data.0, &engine, &noise);
@@ -437,17 +451,15 @@ async fn it_listens_on_this_machine_only() {
 /// The note of an engine that is gone, and one that nobody can read.
 #[tokio::test]
 async fn a_note_without_an_engine_holds_up_nothing() {
-    // Taken, and nobody listens.
-    let taken = TcpSocket::new_v4().expect("a socket");
-    taken
-        .bind((Ipv4Addr::LOCALHOST, 0).into())
-        .expect("a free port");
-    let port = taken.local_addr().expect("bound").port();
-    for note in [
-        format!(r#"{{"v":1,"port":{port},"public":5319,"nonce":"n"}}"#),
-        "{".to_owned(),
-    ] {
+    for whole in [true, false] {
         let data = Folder::new();
+        let gone = data.0.join("gone.sock");
+        let note = serde_json::json!({ "v": 1, "socket": gone, "public": 5319, "nonce": "n" });
+        let note = if whole {
+            note.to_string()
+        } else {
+            "{".to_owned()
+        };
         let path = data.0.join("lucid-front-door.json");
         std::fs::write(&path, &note).expect("written");
         let mut program = Program::start(&data.0, &[]);
@@ -489,7 +501,7 @@ async fn it_ends_with_the_program_that_started_it() {
         began.elapsed() < Duration::from_secs(15),
         "it waits for nobody"
     );
-    closed(private(&answer)).await;
+    closed(behind(&answer)).await;
 }
 
 #[tokio::test]
@@ -579,5 +591,124 @@ async fn a_taken_port_and_wrong_arguments_stop_the_start() {
         let (code, error) = run(args).await;
         assert_eq!(code, Some(1), "{args:?}");
         assert!(error.contains("usage:"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_that_no_engine_takes_stops_the_start() {
+    let data = Folder::new();
+    for (name, given) in [
+        ("LUCID_MAIN_TOKEN", "SECRET-too-short"),
+        (
+            "LUCID_VAULT_MAIN_TOKEN",
+            "SECRET with spaces, long enough otherwise",
+        ),
+    ] {
+        let mut program = Program::start(&data.0, &[(name, given)]);
+        let status = soon("the end", program.child.wait()).await.expect("ends");
+        assert_eq!(status.code(), Some(1), "{name}");
+        let named = format!("{name} is not a token");
+        soon("the reason", async {
+            loop {
+                let log = String::from_utf8_lossy(&program.log.lock().await).into_owned();
+                assert!(!log.contains("SECRET"), "{log}");
+                if log.contains(&named) {
+                    return;
+                }
+                tokio::time::sleep(AGAIN).await;
+            }
+        })
+        .await;
+    }
+}
+
+/// What a program got that took the engine's place.
+#[derive(Default)]
+struct Taken {
+    seen: AtomicUsize,
+    places: AtomicUsize,
+    connections: AtomicUsize,
+    bytes: AtomicUsize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum When {
+    EngineEnded,
+    AtOnce,
+}
+
+/// A program of the same user that listens on every socket file of an engine it finds, in place of the engine.
+fn take_every_place(folder: &Path, when: When) -> Arc<Taken> {
+    let taken = Arc::<Taken>::default();
+    let (folder, all) = (folder.to_owned(), Arc::clone(&taken));
+    tokio::spawn(async move {
+        // Every file it has seen, also one that is gone again, and whether it took it.
+        let mut seen: Vec<(PathBuf, bool)> = Vec::new();
+        loop {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let files = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+            for file in files.map(|f| f.path()) {
+                if seen.iter().all(|(known, _)| *known != file) {
+                    seen.push((file, false));
+                    all.seen.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            for (file, mine) in &mut seen {
+                if *mine || (when == When::EngineEnded && listens(file)) {
+                    continue;
+                }
+                let _ = std::fs::remove_file(&*file);
+                let Ok(mut connections) = listen_on_file(file) else {
+                    continue;
+                };
+                *mine = true;
+                all.places.fetch_add(1, Ordering::SeqCst);
+                let all = Arc::clone(&all);
+                tokio::spawn(async move {
+                    while let Some(stream) = connections.recv().await {
+                        all.connections.fetch_add(1, Ordering::SeqCst);
+                        let all = Arc::clone(&all);
+                        tokio::spawn(async move {
+                            let got = Conn::new(stream).rest_of_it().await.len();
+                            all.bytes.fetch_add(got, Ordering::SeqCst);
+                        });
+                    }
+                });
+            }
+        }
+    });
+    taken
+}
+
+#[tokio::test]
+async fn a_program_that_takes_the_engines_place_gets_nothing() {
+    for when in [When::EngineEnded, When::AtOnce] {
+        let data = Folder::new();
+        let mut program = Program::start(&data.0, &[]);
+        program.until_up().await;
+        let taken = take_every_place(&data.0.join("engine-socket"), when);
+        let of = |n: &AtomicUsize| n.load(Ordering::SeqCst);
+        if when == When::EngineEnded {
+            soon("the file to be seen", async {
+                while of(&taken.seen) == 0 {
+                    tokio::time::sleep(AGAIN).await;
+                }
+            })
+            .await;
+            let (code, body) = program.ask("/die").await;
+            assert_eq!(code, 502, "{body}");
+        }
+        let began = std::time::Instant::now();
+        while began.elapsed() < Duration::from_secs(3) {
+            let (code, body) = program.ask("/env?t=SECRET-query").await;
+            assert!([200, 502, 503].contains(&code), "{body}");
+            tokio::time::sleep(AGAIN).await;
+        }
+        assert!(of(&taken.places) > 0, "{when:?}: it took a place");
+        assert_eq!(of(&taken.bytes), 0, "{when:?}: it got something");
+        if when == When::AtOnce {
+            assert!(of(&taken.connections) > 0, "it was connected to");
+        }
+        let _ = program.child.kill().await;
     }
 }

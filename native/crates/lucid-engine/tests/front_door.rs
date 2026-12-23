@@ -8,8 +8,8 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Conn, SmallEngine, api_routes, door, door_to, header, soon, status, up};
-use lucid_engine::engine::{Engine, EngineState, HandOver};
+use common::{Conn, Folder, SmallEngine, api_routes, door, door_to, header, soon, status, up};
+use lucid_engine::engine::{Engine, EngineState, Lifeline};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -594,24 +594,28 @@ async fn an_engine_that_is_down_gives_an_error_with_the_reason() {
     assert_eq!(client.ask(get(&door.host, "/")).await.0, 200);
 }
 
-/// Whoever listens on the port of an engine that has ended gets a connection and nothing else.
+/// Says that the engine runs, for as long as anybody asks.
+fn it_runs(mut lifeline: Lifeline) {
+    tokio::spawn(async move {
+        while let Some(yes) = lifeline.asked().await {
+            let _ = yes.send(());
+        }
+    });
+}
+
+/// Whoever listens for an engine that has ended gets a connection and nothing else.
 #[tokio::test]
 async fn nothing_is_sent_once_the_engine_has_ended() {
+    let folder = Folder::new();
+    let file = folder.0.join("e.sock");
     let (heard, mut listener) = mpsc::unbounded_channel();
-    let other = SmallEngine::start(move |mut c| {
+    let other = SmallEngine::on_file(&file, move |mut c| {
         let heard = heard.clone();
         async move {
             let _ = heard.send(c.rest_of_it().await);
         }
-    })
-    .await;
-    let (engine, mut lifeline) = Engine::started(
-        other.addr,
-        &HandOver {
-            public_port: 1,
-            nonce: "n".to_owned(),
-        },
-    );
+    });
+    let (engine, mut lifeline) = Engine::started(&file, std::process::id());
     let door = door(
         EngineState::Up(engine),
         OwnerTable::embedded(),
@@ -646,91 +650,114 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
     assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
 }
 
-/// The other end of each connection says who it is before it gets a request.
+/// The system says which process is at the other end of each connection.
 #[tokio::test]
-async fn a_request_goes_only_to_an_end_that_gives_the_right_nonce() {
-    for (nonce, passes) in [("right", true), ("wrong", false)] {
-        let (seen, mut heads) = mpsc::unbounded_channel();
-        let engine = SmallEngine::start(move |mut c| {
+async fn a_request_goes_only_to_the_process_that_was_started() {
+    let own = std::process::id();
+    for (pid, passes) in [(own, true), (own + 1, false)] {
+        let folder = Folder::new();
+        let file = folder.0.join("e.sock");
+        let (seen, mut got) = mpsc::unbounded_channel();
+        let _engine = SmallEngine::on_file(&file, move |mut c| {
             let seen = seen.clone();
             async move {
-                while let Some(head) = c.head().await {
-                    let body = if head.starts_with("GET /api/health ") {
-                        format!(r#"{{"ok":true,"nonce":"{nonce}"}}"#)
-                    } else {
-                        "ok".to_owned()
-                    };
-                    let _ = seen.send(head);
-                    let length = body.len();
-                    c.send(format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{body}"
-                    ))
-                    .await;
+                let head = c.head().await;
+                if head.is_some() {
+                    c.send(OK).await;
                 }
-            }
-        })
-        .await;
-        let what = HandOver {
-            public_port: 5319,
-            nonce: "right".to_owned(),
-        };
-        let (state, mut lifeline) = Engine::started(engine.addr, &what);
-        tokio::spawn(async move {
-            while let Some(yes) = lifeline.asked().await {
-                let _ = yes.send(());
+                let _ = seen.send(head);
             }
         });
+        let (engine, lifeline) = Engine::started(&file, pid);
+        it_runs(lifeline);
         let door = door(
-            EngineState::Up(state),
+            EngineState::Up(engine),
             OwnerTable::embedded(),
             Limits::default(),
         )
         .await;
         let mut client = Conn::open(door.addr).await;
         let request = get(&door.host, "/a?t=token");
-        let (code, _, _) = client.ask(&request).await;
-        assert_eq!(code, if passes { 200 } else { 503 }, "{nonce}");
-        let asked = heads.recv().await.expect("the question");
-        assert_eq!(
-            asked.to_lowercase(),
-            "get /api/health http/1.1\r\nhost: 127.0.0.1:5319\r\n\r\n"
-        );
-        assert_eq!(heads.try_recv().ok(), passes.then_some(request), "{nonce}");
+        let (code, _, body) = client.ask(&request).await;
+        assert_eq!(code, if passes { 200 } else { 503 }, "{passes}");
+        if !passes {
+            let error = error_of(&body).1;
+            assert!(error.contains("not the engine that was started"), "{error}");
+        }
+        let head = soon("the connection", got.recv()).await.expect("one");
+        assert_eq!(head, passes.then_some(request), "{passes}");
     }
 }
 
-/// The client leaves while the engine still says who it is. Its request has not gone out then, and must.
+/// A system closes the files of a process before it reports the end, so a connection can fail before the supervisor
+/// knows why. The client gets the supervisor's reason all the same.
+#[tokio::test]
+async fn a_refused_connection_gives_the_reason_for_the_engines_end() {
+    let folder = Folder::new();
+    // Nobody listens there any more.
+    let (engine, lifeline) = Engine::started(&folder.0.join("e.sock"), std::process::id());
+    it_runs(lifeline);
+    let door = door(
+        EngineState::Up(engine),
+        OwnerTable::embedded(),
+        Limits::default(),
+    )
+    .await;
+    let mut client = Conn::open(door.addr).await;
+    let asked = client.ask(get(&door.host, "/"));
+    let told = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        door.engine
+            .send_replace(EngineState::Down("it ended with code 7".to_owned()));
+    };
+    let ((code, _, body), ()) = tokio::join!(asked, told);
+    let (id, error) = error_of(&body);
+    assert_eq!((code, id.as_str()), (503, "engine_down"));
+    assert!(error.contains("it ended with code 7"), "{error}");
+}
+
+/// What the two engines tell each other is not for the port the app knows, however its path is written.
+#[tokio::test]
+async fn internal_routes_are_refused() {
+    let (engine, _got) = recorder(OK.as_bytes()).await;
+    let door = door_to(engine.addr).await;
+    for target in [
+        "/internal/settings/change",
+        "/internal/settings/change?x=1",
+        "/internal/",
+        "/internal",
+        "/api/../internal/settings/change",
+        "/api/%2e%2e/internal/settings/change",
+        r"/internal\settings\change",
+    ] {
+        let mut client = Conn::open(door.addr).await;
+        let (code, _, body) = client.ask(post(&door.host, target, "{}")).await;
+        assert_eq!(
+            (code, body.as_slice()),
+            (403, b"forbidden".as_slice()),
+            "{target}"
+        );
+    }
+    assert_eq!(engine.accepted(), 0);
+    let mut client = Conn::open(door.addr).await;
+    let (code, _, _) = client.ask(get(&door.host, "/internals")).await;
+    assert_eq!(code, 200, "another path");
+}
+
+/// The client leaves while the supervisor is still asked whether the engine runs. Its request has not gone out then,
+/// and must.
 #[tokio::test]
 async fn a_request_arrives_when_its_client_leaves_during_the_question() {
-    let (asked, mut questions) = mpsc::unbounded_channel();
+    let folder = Folder::new();
+    let file = folder.0.join("e.sock");
     let (seen, mut heads) = mpsc::unbounded_channel();
-    let engine = SmallEngine::start(move |mut c| {
-        let (asked, seen) = (asked.clone(), seen.clone());
+    let _engine = SmallEngine::on_file(&file, move |mut c| {
+        let seen = seen.clone();
         async move {
-            c.head().await.expect("the question");
-            let (go, may_answer) = oneshot::channel::<()>();
-            let _ = asked.send(go);
-            let _ = may_answer.await;
-            let body = r#"{"ok":true,"nonce":"n"}"#;
-            c.send(format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            ))
-            .await;
             let _ = seen.send(c.head().await);
         }
-    })
-    .await;
-    let what = HandOver {
-        public_port: 1,
-        nonce: "n".to_owned(),
-    };
-    let (state, mut lifeline) = Engine::started(engine.addr, &what);
-    tokio::spawn(async move {
-        while let Some(yes) = lifeline.asked().await {
-            let _ = yes.send(());
-        }
     });
+    let (state, mut lifeline) = Engine::started(&file, std::process::id());
     let door = door(
         EngineState::Up(state),
         OwnerTable::embedded(),
@@ -740,10 +767,10 @@ async fn a_request_arrives_when_its_client_leaves_during_the_question() {
     for request in [get(&door.host, "/a"), post(&door.host, "/a", "{}")] {
         let mut client = Conn::open(door.addr).await;
         client.send(&request).await;
-        let go = soon("the question", questions.recv()).await.expect("one");
+        let yes = soon("the question", lifeline.asked()).await.expect("one");
         drop(client);
         later(Duration::from_secs(1)).await;
-        go.send(()).expect("the engine waits");
+        yes.send(()).expect("the request waits");
         let head = soon("the request", heads.recv()).await.expect("an end");
         let head = head.expect("the request itself, not the end of the connection");
         assert!(request.starts_with(&head), "{head}");

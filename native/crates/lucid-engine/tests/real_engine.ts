@@ -3,17 +3,17 @@
 
 // The front door before the REAL engine (desktop/dev.ts), which it starts itself, with the house fake ACP agent as
 // omp. Home, data root and workspace are temporary folders. Run by hand, since it needs `bun install` in the root and
-// in desktop/, and an engine that reads LUCID_PUBLIC_PORT:
+// in desktop/, with the version of bun that the app ships:
 //
 //   cargo build -p lucid-engine            (in native/)
 //   unshare -rn sh -c 'ip link set lo up && timeout 600 bun native/crates/lucid-engine/tests/real_engine.ts BINARY'
 //
 // BINARY is the path to lucid-engine-rs. It opens thousands of connections, so it runs in a network of its own.
 //
-// "Direct" below is the same request on the engine's private port. LUCID_HOLDER_BIN adds the held lane.
+// "Direct" below is the same request on the engine's socket file. LUCID_HOLDER_BIN adds the held lane.
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type NetConnectOpts } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
@@ -35,20 +35,23 @@ async function until<T>(what: string, probe: () => T | Promise<T>, ms = 60_000):
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/** The front door's port, or an engine's socket file. */
+type Place = number | string;
+const reach = (place: Place): NetConnectOpts => (typeof place === "string" ? { path: place } : { port: place, host: "127.0.0.1" });
 let connections = 0;
 /** One request on a connection of its own, byte for byte: the reply without the date. */
-function raw(port: number, request: string): Promise<string> {
+function raw(place: Place, request: string): Promise<string> {
   if (++connections > 6_000) throw new Error("more than 6000 connections");
   return new Promise((resolve, reject) => {
-    const s = connect(port, "127.0.0.1", () => s.write(request, "latin1"));
+    const s = connect(reach(place), () => s.write(request, "latin1"));
     let got = "";
     s.on("data", (d) => { got += d.toString("latin1"); });
     s.on("error", reject);
     s.on("close", () => resolve(got.replace(/^date: .*\r\n/im, "").replace(/^connection: close\r\n/im, "")));
   });
 }
-const open = (port: number): Promise<boolean> => new Promise((resolve) => {
-  const s = connect(port, "127.0.0.1", () => { s.destroy(); resolve(true); });
+const open = (place: Place): Promise<boolean> => new Promise((resolve) => {
+  const s = connect(reach(place), () => { s.destroy(); resolve(true); });
   s.on("error", () => resolve(false));
 });
 
@@ -80,8 +83,8 @@ let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
 listen();
-/** The private port of the engine that started last, from the front door's note in the data folder. */
-const privatePort = (): number => { try { return JSON.parse(readFileSync(join(data, "lucid-front-door.json"), "utf8")).port; } catch { return 0; } };
+/** The socket file of the engine that started last, from the front door's note in the data folder. */
+const socketFile = (): string => { try { return JSON.parse(readFileSync(join(data, "lucid-front-door.json"), "utf8")).socket; } catch { return ""; } };
 
 const base = `http://127.0.0.1:${pub}`;
 const json = { "x-lucid-token": UI, "content-type": "application/json" };
@@ -96,12 +99,12 @@ const message = (method: string, target: string, headers: string): string => `${
 
 let holder = 0;
 try {
-  const first = await until("the engine", async () => (await fetch(base + "/api/health").catch(() => null))?.ok ? privatePort() : 0);
+  const first = await until("the engine", async () => (await fetch(base + "/api/health").catch(() => null))?.ok ? socketFile() : "");
   console.log(`engine on ${first}, front door on ${pub}`);
 
   console.log("\nfiles and the guard");
   for (const path of ["/", "/app.js", "/styles.css", "/no/such/file", "/design_worker.js"]) {
-    const [a, b] = await Promise.all([fetch(base + path), fetch(`http://127.0.0.1:${first}${path}`, { headers: { host: `127.0.0.1:${pub}` } })]);
+    const [a, b] = await Promise.all([fetch(base + path), fetch(base + path, { unix: first })]);
     const [x, y] = [Buffer.from(await a.arrayBuffer()), Buffer.from(await b.arrayBuffer())];
     check(`${path}: ${a.status}, ${x.length} bytes`, a.status === b.status && x.equals(y) && a.headers.get("content-type") === b.headers.get("content-type"));
   }
@@ -159,6 +162,29 @@ try {
   await same(message("GET", "/api/settings", `x-lucid-token: ${UI}\r\n`), 200);
   check(`${asked} accepted requests answer as direct`, asked > 50, asked);
 
+  const handshake = message("GET", "/", "").replace("Connection: close", "Connection: Upgrade, close\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==");
+  const [viaDoor, direct] = [await raw(pub, handshake), await raw(first, handshake)];
+  check("a web socket is answered as direct: the engine has none", viaDoor.startsWith("HTTP/1.1 200 ") && viaDoor.toLowerCase() === direct.toLowerCase(), [viaDoor.slice(0, 300), direct.slice(0, 300)]);
+  const change = (place: Place): Promise<string> => raw(place, message("POST", "/internal/settings/change", `x-lucid-token: ${UI}\r\n`));
+  check("an internal route is answered by the engine and not by the front door", (await change(first)).startsWith("HTTP/1.1 404 ") && (await change(pub)).startsWith("HTTP/1.1 403 "));
+
+  console.log("\nuploads");
+  const file = Buffer.alloc(3_900_000, "0123456789abcdef\n");
+  const attached = await fetch(`${base}/api/attachments`, { method: "POST", headers: json, body: JSON.stringify({ name: "big.txt", dataBase64: file.toString("base64") }) });
+  const stored = JSON.stringify(await attached.json());
+  check(`a file of ${file.length} bytes is attached: ${stored.slice(0, 120)}`, attached.status === 200 && stored.includes('"ok":true'), stored);
+  // Longer than the 60 s after which the engine closes a silent connection on a port.
+  const pausedAt = Date.now();
+  const paused = await new Promise<string>((resolve, reject) => {
+    const s = connect(reach(pub), () => s.write(`${message("POST", "/api/attachments/describe", `x-lucid-token: ${UI}\r\n`).slice(0, -1)}`));
+    setTimeout(() => s.write("}"), 66_000);
+    let got = "";
+    s.on("data", (d) => { got += d.toString("latin1"); });
+    s.on("error", reject);
+    s.on("close", () => resolve(got));
+  });
+  check(`an upload that pauses for ${Date.now() - pausedAt} ms arrives`, paused.startsWith("HTTP/1.1 200 "), paused.slice(0, 300));
+
   console.log("\nstreams");
   const slow = await post("/api/chat", { text: "[slow 65s] wait" });
   const reader = slow.body!.getReader();
@@ -203,13 +229,13 @@ try {
     const down = await until("the error", async () => { const t = await (await fetch(base + "/api/health")).text(); return t.includes("it ended with") ? t : null; });
     check(`meanwhile: ${down}`, down.includes('"code":"engine_down"'));
     await until("the next engine", async () => (await fetch(base + "/api/health")).ok);
-    check("the next engine has another port", privatePort() !== first);
+    check("the next engine has another socket file", socketFile() !== first);
     check("its signed call back holds after the restart", (await ask("[drain] two")).includes("(engine callback: 200)"));
     await api("/api/fleet/stop", { laneId: id });
   }
 
   console.log("\na killed front door, and the next one at once");
-  const last = privatePort();
+  const last = socketFile();
   door.kill("SIGKILL");
   await door.exited;
   const killed = Date.now();
@@ -225,10 +251,10 @@ try {
   });
   check(`the old engine ended after ${oldEnd} ms`, oldEnd > 0 && oldEnd < 5_000);
   check(`the next one waited for it: ${waited}`, waited);
-  check("and runs on another port", privatePort() !== last && !(await open(last)));
+  check("and listens on another file", socketFile() !== last && !(await open(last)));
 
   console.log("\nan orderly end");
-  const next = privatePort();
+  const next = socketFile();
   door.kill("SIGTERM");
   check("it ends well", (await door.exited) === 0);
   check("with its engine", !(await open(next)));
@@ -241,7 +267,7 @@ try {
 } finally {
   door.kill("SIGKILL");
   await door.exited;
-  const last = privatePort();
+  const last = socketFile();
   if (last) await until("the engine to end", async () => !(await open(last))).catch(() => {});
   if (holder) { try { process.kill(holder); } catch { /* it ended */ } }
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

@@ -3,8 +3,9 @@
 
 //! `lucid-engine-rs --port N --engine-folder DIR -- PROGRAM ARGS...`
 //!
-//! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a private port, keeps it running and passes every
-//! request on to it. DIR is where the engine is installed and becomes its process folder.
+//! Listens on 127.0.0.1:N, starts the TypeScript engine PROGRAM on a socket file, keeps it running and passes every
+//! request on to it. DIR is where the engine is installed and becomes its process folder. PROGRAM has to be the engine
+//! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 
@@ -15,7 +16,11 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lucid_engine::engine::{Engine, EngineCommand, EngineState, HandOver, supervise};
+use lucid_engine::engine::{
+    Engine, EngineCommand, EngineState, HandOver, MAIN_TOKEN, SETTINGS_TOKEN, VAULT_TOKEN,
+    supervise,
+};
+use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
 use lucid_engine::old_engine::{LastEngine, data_folder};
 use lucid_engine::owners::OwnerTable;
@@ -153,12 +158,21 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Start(command) => {
             let folder = data_folder().ok_or("there is no home folder")?;
             let nonce = nonce()?;
+            let main_token = match token(MAIN_TOKEN)? {
+                Some(given) => given,
+                // As an engine does that is given none.
+                None => random_hex::<32>()?,
+            };
             let old = LastEngine::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
                 nonce,
+                main_token,
+                vault_token: token(VAULT_TOKEN)?,
+                settings_token: token(SETTINGS_TOKEN)?,
             };
-            supervise(command, what, old, state, stop).await;
+            let sockets = SocketFolder::new(&folder)?;
+            supervise(command, what, sockets, old, state, stop).await;
         }
     }
     Ok(())
@@ -171,9 +185,30 @@ fn nonce() -> Result<String, Box<dyn Error>> {
             .into_string()
             .map_err(|_| "LUCID_ENGINE_NONCE is not text")?);
     }
-    let mut bytes = [0; 16];
+    Ok(random_hex::<16>()?)
+}
+
+fn random_hex<const N: usize>() -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0; N];
     getrandom::fill(&mut bytes)?;
-    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    }))
+}
+
+/// The token in this variable, in the form an engine takes (`isToken`, `desktop/engine_handoff.ts`).
+fn token(name: &str) -> Result<Option<String>, String> {
+    let Some(given) = std::env::var_os(name).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let fits =
+        |t: &String| (32..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic());
+    let given = given.into_string().ok().filter(fits);
+    given
+        .map(Some)
+        .ok_or_else(|| format!("{name} is not a token"))
 }
 
 /// Resolves when the program is told to end.

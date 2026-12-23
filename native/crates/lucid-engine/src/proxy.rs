@@ -16,21 +16,19 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use http_body_util::{Either, Empty, Full, LengthLimitError, Limited};
+use http_body_util::{Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
-use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode, Version, client, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
-use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf, Ready};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::time::{sleep, timeout};
 
-use crate::engine::{Engine, EngineState};
-use crate::health;
+use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::link::{self, Stream};
 use crate::log;
 use crate::owners::{Owner, OwnerTable, engine_path};
 
@@ -41,6 +39,9 @@ const LATE_WAIT: Duration = Duration::from_secs(30);
 const LATE_REQUESTS: usize = 64;
 /// Connections past [`Limits::connections`] that still get an answer saying so.
 const SPARE_CONNECTIONS: usize = 32;
+/// How long the supervisor may take to see that the engine has ended, once a connection has failed. A system closes the
+/// files of a process a moment before it reports the end.
+const END_WAIT: Duration = Duration::from_secs(2);
 /// The header count the engine's server (Bun) reads as well.
 const MAX_HEADERS: usize = 200;
 /// The longest part of a path that goes into the log.
@@ -233,11 +234,16 @@ impl FrontDoor {
         }
         let target = request.uri().path_and_query().map_or("/", |t| t.as_str());
         let path = engine_path(target).ok_or(Refusal::Target)?;
+        // Between the two engines only.
+        if path == "/internal" || path.starts_with("/internal/") {
+            return Err(Refusal::Forbidden);
+        }
         match self.owners.owner_of(request.method().as_str(), &path) {
             Owner::Typescript => {}
             Owner::Rust => return Err(Refusal::NotServed),
         }
-        let engine = match &*self.engine.borrow() {
+        let mut state = self.engine.clone();
+        let engine = match &*state.borrow_and_update() {
             EngineState::Up(engine) => engine.clone(),
             EngineState::Down(reason) => return Err(Refusal::EngineDown(reason.clone())),
         };
@@ -258,6 +264,7 @@ impl FrontDoor {
         let (line, left) = oneshot::channel();
         let delivery = Delivery {
             engine,
+            state,
             connect_wait: self.limits.connect_wait,
             body_limit: self.limits.body,
             label: Arc::clone(label),
@@ -548,6 +555,8 @@ type Answer = Result<Response<Incoming>, Refusal>;
 /// Bringing one request to the engine and its reply back.
 struct Delivery {
     engine: Engine,
+    /// What the supervisor says next about the engine.
+    state: watch::Receiver<EngineState>,
     connect_wait: Duration,
     body_limit: u64,
     label: Arc<str>,
@@ -617,48 +626,53 @@ impl Delivery {
             Err(e) => return answer(Err(Refusal::Unreachable(e.to_string()))),
         };
         let ask = async move {
-            if let Err(refusal) = self.identify(&mut sender).await {
-                return answer(Err(refusal));
-            }
             sent.begun.store(true, Ordering::Release);
-            let got = sender.send_request(request.map(Either::Right)).await;
+            let got = sender.send_request(request).await;
             answer(got.map_err(|e| broken(&e, self.body_limit)));
         };
         // The connection runs until the reply has been read to its end. Its errors reach the reply's body.
         let _ = tokio::join!(ask, connection);
     }
 
-    /// Has the other end of this very connection say who it is, before anything of the request goes out on it.
-    async fn identify(
-        &self,
-        sender: &mut SendRequest<Either<Empty<Bytes>, Upload>>,
-    ) -> Result<(), Refusal> {
-        let Some(who) = self.engine.identity() else {
-            return Ok(());
+    /// A connection that leads to the engine.
+    async fn connect(&self) -> Result<Stream, Refusal> {
+        let connecting = link::connect(&self.engine.place);
+        let (stream, listener) = match timeout(self.connect_wait, connecting).await {
+            Err(_) => {
+                let wait = self.connect_wait.as_secs_f32();
+                let why = format!("no connection within {wait} s");
+                return Err(Refusal::Unreachable(why));
+            }
+            Ok(Err(e)) => {
+                let ended = self.end_of_engine().await;
+                return Err(ended.unwrap_or_else(|| Refusal::Unreachable(e.to_string())));
+            }
+            Ok(Ok(both)) => both,
         };
-        match health::verdict(sender, Either::Left(Empty::new()), who).await {
-            Some(HealthVerdict::Ours) => Ok(()),
-            None => Err(Refusal::EngineDown("it has just ended".to_owned())),
-            Some(_) => Err(Refusal::EngineDown(
-                "the program on its port is not the engine that was started".to_owned(),
-            )),
+        if !self.engine.runs().await {
+            let ended = self.end_of_engine().await;
+            return Err(
+                ended.unwrap_or_else(|| Refusal::EngineDown("it has just ended".to_owned()))
+            );
         }
+        if !self.engine.is(listener) {
+            return Err(Refusal::EngineDown(NOT_IT.to_owned()));
+        }
+        Ok(stream)
     }
 
-    async fn connect(&self) -> Result<TcpStream, Refusal> {
-        let stream = timeout(self.connect_wait, TcpStream::connect(self.engine.addr))
-            .await
-            .map_err(|_| {
-                let wait = self.connect_wait.as_secs_f32();
-                Refusal::Unreachable(format!("no connection within {wait} s"))
-            })?
-            .map_err(|e| Refusal::Unreachable(e.to_string()))?;
-        if !self.engine.runs().await {
-            return Err(Refusal::EngineDown("it has just ended".to_owned()));
+    /// What the supervisor says when the engine has just ended. `None` when it says nothing.
+    async fn end_of_engine(&self) -> Option<Refusal> {
+        if !self.engine.is_supervised() {
+            return None;
         }
-        // Only a delay is lost without it.
-        let _ = stream.set_nodelay(true);
-        Ok(stream)
+        let mut state = self.state.clone();
+        timeout(END_WAIT, state.changed()).await.ok()?.ok()?;
+        let reason = match &*state.borrow() {
+            EngineState::Down(reason) => reason.clone(),
+            EngineState::Up(_) => "it has just ended".to_owned(),
+        };
+        Some(Refusal::EngineDown(reason))
     }
 }
 
@@ -743,9 +757,8 @@ impl Body for Upload {
 }
 
 /// The connection to the engine. It notes when the request has gone out whole.
-#[derive(Debug)]
 struct Wire {
-    stream: TcpStream,
+    stream: Stream,
     sent: Arc<Sent>,
 }
 
