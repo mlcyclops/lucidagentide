@@ -1,0 +1,47 @@
+# The settings path (docs/parity/settings-path.md): the protocol and the real engine in both parts, on Linux and
+# Windows. ci.yml runs the desktop suite for master only, so pull requests to the staging branch run these files here.
+# No key store of the machine is used: the tests bring their own, and the engines they start have none.
+
+name: Settings path
+
+on:
+  # Any base branch: port pull requests are stacked on each other.
+  pull_request:
+    paths: &settings-paths
+      - "desktop/settings_path*.ts"
+      - "desktop/settings_store.ts"
+      - "desktop/scripts/settings_*.ts"
+      - "docs/parity/settings-path*"
+      - ".github/workflows/settings-path.yml"
+  push:
+    branches: [staging/rust-integration]
+    paths: *settings-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: settings-path-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Settings path (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (root)
+        run: bun install --frozen-lockfile
+      - name: Install (desktop)
+        working-directory: desktop
+        run: bun install --frozen-lockfile
+      - name: Settings path tests
+        run: bun test --timeout 30000 ./desktop/settings_path.test.ts ./desktop/settings_path_engine.test.ts
