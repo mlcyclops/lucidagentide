@@ -233,7 +233,7 @@ fn ts_repo_identity_command_dir_reads_cd_and_git_c_nothing_else() {
 // ---- characterization ----
 
 #[test]
-fn char_repo_identity_a_credential_url_without_a_path_is_named_by_the_remote() {
+fn char_repo_identity_a_url_without_a_path_is_named_by_the_remote() {
     for url in [
         "https://user:hunter2@example.com",
         "https://hunter2@example.com/",

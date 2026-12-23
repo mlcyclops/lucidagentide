@@ -31,24 +31,23 @@ bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/ca
 
 ### leftover_reaper
 
-Source: `desktop/leftover_reaper.ts`. Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). The rules (how a process is known to be ours, what is ended, what is only reported, what `verified` promises) are in the module's own documentation.
+Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d957b0a`). Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). What is stopped and what is only reported is in the module's own documentation.
 
-- `tests/ts_leftover_reaper.rs`: 12 of the 13 TS tests, named after their titles; the 13th is about the `taskkill` arguments, which are not used here. `char_` tests: 18, three of which signal real children of the test process.
-- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both are replayed by `tests/differential/leftover_reaper.rs`, except their `taskkill` sections.
-- API: `plan_leftovers`, `engine_tree`, `strict_descendants`, `held_lanes`, `recorded_alive`, `identity`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections, and says where ADR-0848 answers differently. Once #1138 is here, regenerate both and drop those exceptions.
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
 - `child::run_bounded` runs the queries: stdout capped (16 MiB here), at most 5 s each, stderr discarded, and the whole process group killed on either limit.
 
-Stricter than the original, each with its test:
+More than the original does, each with its test:
 
-- `LeftoverPlan::unproven` holds what may be the previous engine's but is not proven: possible orphans of an engine that is gone, on Windows also the descendants of one that runs, a process with the engine's pid and program but another start time, and children whose start time is unknown. Callers never end these by themselves.
-- A listing counts only when every line of it could be read and it shows this very process. A stop target counts as stopped only when two listings in a row do not show it.
-- A process is signalled only after a check that the pid still is the process that was listed: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` instead of `taskkill`).
-- A start time that changed under the same name is "cannot tell", not "gone"; it never leads to SIGKILL.
-- Held lanes (`lucid-holder` and what runs under it) are left out of every list.
+- Also reported: descendants of a live engine whose start time is unknown.
+- A stop target counts as stopped only when two listings in a row do not show it.
+- Right before a signal the system confirms the process: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` instead of `taskkill`).
+- Held lanes (`lucid-holder`, known by its program file, and what runs under it) are left out of every list.
 
-Also different: a lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database). On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and zombies are left out.
+Also different: a lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and processes that have ended are left out, also when their parent has not collected them yet.
 
-Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is dropped (`read_process_list` keeps it); dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line. `json.rs` is a private helper for this module until the shared JSON reader is here.
+Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is not understood; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line.
 
 ### owned_child
 
@@ -927,10 +926,10 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 - `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
 - List functions return references into the input; only `pending_local_models` builds new options.
 - `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+- `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 
 **Intended differences**
 
-- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 - `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
 
 **Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
@@ -971,10 +970,10 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
 - `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
 - `linuxPickCommands` takes `$HOME` as a parameter.
+- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
 
 **Intended differences**
 
-- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
 - Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
 - Stricter than the original: at the timeout the child gets SIGKILL.
 - Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.

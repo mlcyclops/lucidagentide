@@ -122,7 +122,7 @@ Not differentially checkable:
 
 ## Deliberate deviations
 
-- git_broker: `plan_git_call` refuses JS prototype names as unknown subcommands, stricter than the original. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
+- git_broker: `plan_git_call` takes the subcommands of its table and refuses every other word (`char_git_broker_only_the_listed_subcommands_are_taken`).
 
 - `Number(string)` (`js::js_number`): a second sign (`--2`, `-+1`) is NaN as in JS. Hex/octal/binary literals accumulate exactly in u128 and round once; beyond u128 (~38 hex digits) per-digit f64 accumulation can differ from JS by an ulp.
 - update_schedule: `Math.sign` keeps NaN. TS `compareVersions` can return NaN (digit-only prerelease ids overflowing to Infinity); `compare_versions` maps that to 0 (its `i32` cannot hold NaN) while `offer_pending` sees the raw NaN, so `NaN <= 0` is false and the pending version is replaced, as in TS.
@@ -152,7 +152,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 15 of 15 TS tests. `char_` tests: 6.
 - API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
 - The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
-- Differences: stricter than the original in when a remote is named by its URL and when by its name (`char_repo_identity_a_credential_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
+- A remote is named by its URL when that has a path, else by its own name (`char_repo_identity_a_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
 
 ### repo_fs (desktop/repo_fs.ts)
 

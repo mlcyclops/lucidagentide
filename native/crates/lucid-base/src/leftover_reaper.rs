@@ -1,50 +1,35 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of `desktop/leftover_reaper.ts` (P-RECOVER.1, ADR-0385): stop what the engine PROVABLY left
-//! behind, and say what else may be its own.
+//! Port of `desktop/leftover_reaper.ts` (P-RECOVER.1, ADR-0385; P-RECOVER.5, ADR-0848): stop what the
+//! engine PROVABLY left behind, and say what else may be its own.
 //!
-//! # How a process is known to be ours
+//! # What is stopped
 //!
-//! While the app that started the engine runs, the system says so ([`crate::owned_child`]): a job object
-//! on Windows, a process group on Linux and macOS, whose id nobody else can get because the engine is
-//! not reaped until we are done. Parent links add the helpers that left the group: on Linux and macOS
-//! they are always current, because an orphan gets a new parent at once. On Windows a parent pid is
-//! never cleared and may name a stranger, so there a link counts only inside the job. The app also
-//! writes down the engine's helpers while it runs ([`ChildRecord`]), because one that left the group and
-//! then lost its parent cannot be found afterwards.
+//! 1. The engine: this run's by its own child handle ([`current_engine_targets`]), an earlier one when
+//!    its pid, image path (case-insensitive on win32) and start time (within 5s) match the run ledger
+//!    ([`plan_leftovers`]).
+//! 2. What hangs from a live engine by parent pid, when no process on the way started before its parent,
+//!    after the listing, or at an unknown time.
 //!
-//! The next start has neither job nor group, only the run ledger:
+//! That includes a program the engine opened for the user, as long as the engine is its parent. Never
+//! stopped: this process and what it started besides the engine, pids 0-4, held lanes ([`held_lanes`]),
+//! anything picked by name.
 //!
-//! 1. The recorded engine is ours if its pid is alive, that process has the recorded image path
-//!    (case-insensitive on win32) and it started within 5s of the recorded start.
-//! 2. On Linux and macOS its descendants by parent pid are ours too. On Windows they are `unproven`.
-//! 3. When that engine is gone, processes that name its pid as parent, and recorded helpers with the
-//!    same pid and name, are `unproven`.
+//! # What is only reported (`unproven`)
 //!
-//! # What is ended, what is only reported
+//! - The other descendants of a live engine.
+//! - Processes that name the pid of an engine that is gone as their parent.
+//! - Members of the engine's process group or job object ([`crate::owned_child`]) and helpers that were
+//!   written down while it ran ([`ChildRecord`]). Neither is ever a reason to stop a process.
 //!
-//! - Ended: the engine; what hangs from the running engine by parent links that count; and what joins
-//!   its group or job after the stop began.
-//! - Reported, and left running: a member of the group or job that had already lost its parent, and
-//!   every unproven process. The engine's tree also opens programs for the user, such as a browser for
-//!   a sign-in or an editor, and they can hold unsaved work.
-//! - Neither: held lanes ([`held_lanes`]). They outlive the engine by design.
-//! - Never: this process, what it started besides the engine, pids 0-4, anything picked by name.
+//! # How a stop goes
 //!
-//! Every end is one process at a time, after a check that the pid still is the process that was
-//! listed: by its start in clock ticks since boot through a pidfd on Linux, by its creation time
-//! through the handle that ends it on Windows, by its start time on macOS. Clock ticks do not move when
-//! the clock is set, so on Linux they also decide whether a process is still there; elsewhere a changed
-//! start time under the same name counts as "cannot tell".
-//!
-//! # What "verified" promises
-//!
-//! Complete listings showed that the engine is gone, twice in a row that everything to be ended is
-//! gone, and that no other member of the group or job and no recorded helper is alive. A listing is
-//! complete when it holds this very process and every line of it could be read. It does not promise that no
-//! helper exists that left the group and lost its parent between two recordings, so no text may say that
-//! "nothing" is left, only that nothing known is.
+//! Every signal goes to one process, and only when it still is the one that was listed: a fresh listing
+//! shows the same start time (Linux, macOS), and the system confirms it right before the signal, by a
+//! pidfd and clock ticks since boot on Linux, by the creation time through the handle on Windows, by the
+//! start time on macOS. A target counts as stopped when two complete listings in a row do not show its
+//! pid. A listing is complete when it holds this very process and every entry of it could be read.
 //!
 //! # Time
 //!
@@ -85,6 +70,8 @@ pub struct ProcRow {
     pub started_at: Option<f64>,
     /// Start in clock ticks since boot (Linux only): exact, and not moved by setting the clock.
     pub start_ticks: Option<u64>,
+    /// Its program file is a lane holder's (`native/lucid-holder`).
+    pub holder: bool,
     /// Cumulative CPU time, ms (win32 only).
     pub cpu_ms: Option<f64>,
     /// Cumulative disk and pipe I/O bytes (win32 only); socket traffic is not counted.
@@ -101,6 +88,7 @@ impl fmt::Debug for ProcRow {
             .field("command", &self.command.as_ref().map(|_| "<redacted>"))
             .field("started_at", &self.started_at)
             .field("start_ticks", &self.start_ticks)
+            .field("holder", &self.holder)
             .field("cpu_ms", &self.cpu_ms)
             .field("io_bytes", &self.io_bytes)
             .finish()
@@ -154,10 +142,9 @@ pub struct LeftoverTarget {
 pub struct LeftoverPlan {
     /// The previous engine's fate.
     pub engine_verdict: EngineVerdict,
-    /// Proven ours, so safe to stop: roots first, then descendants in walk order.
+    /// Proven ours, so safe to stop: the engine first, then descendants in walk order.
     pub targets: Vec<LeftoverTarget>,
-    /// May be ours, in the same order: orphans of an engine that is no longer alive, and what they
-    /// started. Never stop one without asking the user.
+    /// May be ours, each with its reason: reported and left running.
     pub unproven: Vec<LeftoverTarget>,
 }
 
@@ -234,69 +221,56 @@ pub fn strict_descendants<'a>(
     root: &ProcRow,
     platform: &str,
 ) -> Vec<&'a ProcRow> {
-    engine_tree(rows, root, platform, &HashSet::new()).linked
+    walk(rows, root, platform, &HashSet::new(), f64::INFINITY).0
 }
 
-/// What hangs from a process by parent pid.
-#[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
-pub struct Tree<'a> {
-    /// Every edge passes the creation-order check.
-    pub linked: Vec<&'a ProcRow>,
-    /// Some edge has an unknown start time, so nothing speaks for or against it.
-    pub unsure: Vec<&'a ProcRow>,
-}
-
-/// The descendants of `root`, breadth first, without `root`, the processes in `skip` and what only
-/// hangs from those.
-pub fn engine_tree<'a, S: BuildHasher>(
+/// What hangs from `root` by parent pid, breadth first, without the processes in `skip` and what only
+/// hangs from those: first the proven ones, then those with a start time on the way that is unknown or
+/// lies after the listing.
+fn walk<'a>(
     rows: &'a [ProcRow],
     root: &ProcRow,
     platform: &str,
-    skip: &HashSet<u32, S>,
-) -> Tree<'a> {
-    let mut tree = Tree {
-        linked: Vec::new(),
-        unsure: Vec::new(),
-    };
+    skip: &HashSet<u32>,
+    listed_at: f64,
+) -> (Vec<&'a ProcRow>, Vec<&'a ProcRow>) {
+    let (mut proven, mut unsure) = (Vec::new(), Vec::new());
     let mut seen = HashSet::from([root.pid]);
     let mut queue = VecDeque::from([(root.pid, root.started_at, true)]);
-    while let Some((parent, parent_start, parent_linked)) = queue.pop_front() {
+    while let Some((parent, parent_start, parent_proven)) = queue.pop_front() {
         for r in rows {
             if r.ppid != parent || seen.contains(&r.pid) || skip.contains(&r.pid) {
                 continue;
             }
-            let linked = match (parent_start, r.started_at) {
+            let is_proven = match (parent_start, r.started_at) {
                 (Some(p), Some(s)) if !not_before(platform, s, p) => continue,
-                (Some(_), Some(_)) => parent_linked,
+                (Some(_), Some(s)) => parent_proven && s <= listed_at + START_TOLERANCE_MS,
                 _ => false,
             };
             seen.insert(r.pid);
-            if linked {
-                tree.linked.push(r);
-            } else {
-                tree.unsure.push(r);
-            }
-            queue.push_back((r.pid, r.started_at, linked));
+            let list = if is_proven { &mut proven } else { &mut unsure };
+            list.push(r);
+            queue.push_back((r.pid, r.started_at, is_proven));
         }
     }
-    tree
+    (proven, unsure)
 }
 
-/// The holders of held lanes (`native/lucid-holder`) and all that runs under them. A holder keeps its
-/// lane's agent working while no engine is there, and ends both by itself.
+/// Whether a program file is a lane holder's.
+fn is_holder(file: &str) -> bool {
+    let name = file.rsplit(['\\', '/']).next().unwrap_or(file);
+    // Linux says so when the file was replaced under the running program.
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    name.eq_ignore_ascii_case("lucid-holder") || name.eq_ignore_ascii_case("lucid-holder.exe")
+}
+
+/// The holders of held lanes and all that runs under them. A holder keeps its lane's agent working while
+/// no engine is there, and ends both by itself.
 pub fn held_lanes(rows: &[ProcRow]) -> HashSet<u32> {
-    let holder = |path: &str| {
-        let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
-        name.eq_ignore_ascii_case("lucid-holder") || name.eq_ignore_ascii_case("lucid-holder.exe")
-    };
     let mut out = HashSet::new();
-    for r in rows {
-        // The name of a POSIX row ends at the first space of the program's path.
-        let mut words = r.command.as_deref().unwrap_or_default().split(' ');
-        if holder(&r.name) || words.any(holder) {
-            out.extend(loose_subtree(rows, r.pid));
-        }
+    for holder in rows.iter().filter(|r| r.holder) {
+        out.insert(holder.pid);
+        out.extend(strict_descendants(rows, holder, "").iter().map(|r| r.pid));
     }
     out
 }
@@ -313,148 +287,167 @@ pub struct ChildRecord {
     pub name: String,
 }
 
-/// The recorded helpers that may still run: same pid, same name. Never enough to end one.
+/// The recorded helpers that may still run: same pid and name, and no other start time.
 pub fn recorded_alive(
     rows: &[ProcRow],
     children: &[ChildRecord],
     self_pid: u32,
 ) -> Vec<LeftoverTarget> {
-    let mut picker = Picker::new(rows, "", self_pid);
-    for r in rows {
-        if children.iter().any(|c| c.pid == r.pid && c.name == r.name) {
-            picker.add(
+    let skip = never_ours(rows, self_pid);
+    let recorded = |r: &&ProcRow| {
+        children.iter().any(|c| {
+            let times = c.started_at.zip(r.started_at);
+            c.pid == r.pid
+                && c.name == r.name
+                && times.is_none_or(|(a, b)| (a - b).abs() <= START_TOLERANCE_MS)
+        })
+    };
+    rows.iter()
+        .filter(|r| r.pid > 4 && !skip.contains(&r.pid))
+        .filter(recorded)
+        .map(|r| {
+            target(
                 r,
-                "has the process id and name of a helper of an earlier engine".to_owned(),
-                None,
-            );
-        }
-    }
-    picker.targets
+                "was recorded as a helper of an earlier engine".to_owned(),
+            )
+        })
+        .collect()
 }
 
-/// The targets picked so far, in walk order.
-struct Picker<'a> {
-    rows: &'a [ProcRow],
-    platform: &'a str,
-    excluded: HashSet<u32>,
-    seen: HashSet<u32>,
-    targets: Vec<LeftoverTarget>,
+/// This process, all it started, and held lanes.
+fn never_ours(rows: &[ProcRow], self_pid: u32) -> HashSet<u32> {
+    let mut out = loose_subtree(rows, self_pid);
+    out.extend(held_lanes(rows));
+    out
 }
 
-impl<'a> Picker<'a> {
-    fn new(rows: &'a [ProcRow], platform: &'a str, self_pid: u32) -> Self {
-        let mut excluded = loose_subtree(rows, self_pid);
-        excluded.extend(held_lanes(rows));
-        Self {
-            rows,
-            platform,
-            excluded,
-            seen: HashSet::new(),
-            targets: Vec::new(),
-        }
+fn target(r: &ProcRow, why: String) -> LeftoverTarget {
+    LeftoverTarget {
+        row: r.clone(),
+        role: role_of(&r.name),
+        why,
     }
+}
 
-    fn add(&mut self, r: &ProcRow, why: String, role: Option<&'static str>) {
-        if r.pid <= 4 || self.excluded.contains(&r.pid) || !self.seen.insert(r.pid) {
-            return;
-        }
-        self.targets.push(LeftoverTarget {
-            row: r.clone(),
-            role: role.unwrap_or_else(|| role_of(&r.name)),
-            why,
-        });
+/// The plan for a live `engine` that is ours, leaving out the processes in `skip`.
+fn live_plan(
+    rows: &[ProcRow],
+    engine: &ProcRow,
+    why: &str,
+    platform: &str,
+    skip: &HashSet<u32>,
+    listed_at: f64,
+) -> LeftoverPlan {
+    let (proven, unsure) = walk(rows, engine, platform, skip, listed_at);
+    let named = |list: Vec<&ProcRow>, note: &str| -> Vec<LeftoverTarget> {
+        let why = format!("descendant of pid {}{note}", engine.pid);
+        let list = list.into_iter().filter(|r| r.pid > 4);
+        list.map(|r| target(r, why.clone())).collect()
+    };
+    let mut targets = named(proven, "");
+    if engine.pid > 4 && !skip.contains(&engine.pid) {
+        let role = "engine";
+        targets.insert(
+            0,
+            LeftoverTarget {
+                role,
+                ..target(engine, why.to_owned())
+            },
+        );
     }
-
-    /// Adds `root` and what hangs from it, and returns how many of the targets are linked to it.
-    fn add_tree(&mut self, root: &ProcRow, why: String, role: Option<&'static str>) -> usize {
-        self.add(root, why, role);
-        let tree = engine_tree(self.rows, root, self.platform, &HashSet::new());
-        for d in tree.linked {
-            self.add(d, format!("descendant of pid {}", root.pid), None);
-        }
-        let linked = self.targets.len();
-        for d in tree.unsure {
-            let why = format!("names pid {} as its parent, start time unknown", root.pid);
-            self.add(d, why, None);
-        }
-        linked
+    LeftoverPlan {
+        engine_verdict: EngineVerdict::AliveOurs,
+        targets,
+        unproven: named(
+            unsure,
+            " whose start time is unknown or lies after the process listing",
+        ),
     }
 }
 
 /// Decides which live processes the previous run provably left behind (see the module docs).
-/// `rows` is one enumeration of the whole process table; `prev` the previous ledger's engine record.
-/// `tolerance_ms` defaults to [`START_TOLERANCE_MS`].
+/// `rows` is one enumeration of the whole process table, taken at `listed_at` (epoch ms); `prev` the
+/// previous ledger's engine record. `tolerance_ms` defaults to [`START_TOLERANCE_MS`].
 pub fn plan_leftovers(
     rows: &[ProcRow],
     prev: Option<&EngineRecord>,
     self_pid: u32,
     platform: &str,
     tolerance_ms: Option<f64>,
+    listed_at: f64,
 ) -> LeftoverPlan {
+    let nothing = |engine_verdict| LeftoverPlan {
+        engine_verdict,
+        targets: Vec::new(),
+        unproven: Vec::new(),
+    };
     let Some(prev) = prev else {
-        return LeftoverPlan {
-            engine_verdict: EngineVerdict::NoRecord,
-            targets: Vec::new(),
-            unproven: Vec::new(),
-        };
+        return nothing(EngineVerdict::NoRecord);
     };
     let tolerance = tolerance_ms.unwrap_or(START_TOLERANCE_MS);
     let is_prev = |pid: u32| u64::from(pid) == prev.pid;
+    let skip = never_ours(rows, self_pid);
     let holder = rows.iter().find(|r| is_prev(r.pid));
-    let ours = holder.filter(|h| {
-        h.started_at.is_some_and(|s| {
-            same_image(platform, h, &prev.exe) && (s - prev.started_at).abs() <= tolerance
-        })
-    });
-    let engine_verdict = match (ours, holder) {
-        (Some(_), _) => EngineVerdict::AliveOurs,
-        (None, Some(_)) => EngineVerdict::PidReused,
-        (None, None) => EngineVerdict::Gone,
+    if let Some(engine) = holder
+        && same_image(platform, engine, &prev.exe)
+        && let Some(started) = engine.started_at
+        && (started - prev.started_at).abs() <= tolerance
+    {
+        let why = "the previous run's engine (pid, image path and start time match the run ledger)";
+        return live_plan(rows, engine, why, platform, &skip, listed_at);
+    }
+    // A parent pid is no proof once the parent is gone. What started before the engine was never its
+    // child, and what started after the program that has its pid now is that program's.
+    let holder_start = holder.and_then(|h| h.started_at);
+    let orphan = |r: &&ProcRow| {
+        is_prev(r.ppid)
+            && !is_prev(r.pid)
+            && r.pid > 4
+            && !skip.contains(&r.pid)
+            && r.started_at.is_none_or(|s| {
+                not_before(platform, s, prev.started_at) && holder_start.is_none_or(|h| s < h)
+            })
     };
-    let mut picker = Picker::new(rows, platform, self_pid);
-    let mut proven = 0;
-    if let Some(engine) = ours {
-        let linked = picker.add_tree(
-            engine,
-            "the previous run's engine (pid, image path and start time match the run ledger)"
-                .to_owned(),
-            Some("engine"),
-        );
-        // A parent pid proves nothing on Windows once the engine's job is gone.
-        proven = if platform == "win32" {
-            linked.min(1)
-        } else {
-            linked
-        };
-    } else {
-        if let Some(h) = holder.filter(|h| same_image(platform, h, &prev.exe)) {
-            let why = "has the engine's process id and program, but not its start time";
-            picker.add(h, why.to_owned(), Some("engine"));
-        }
-        if let Some(ceiling) = holder.map_or(Some(f64::INFINITY), |h| h.started_at) {
-            // Possible orphans of the dead engine: still naming its pid as parent, created after it started,
-            // and (when a stranger now holds that pid) before the stranger, whose children the later ones are.
-            for r in rows {
-                let orphan = is_prev(r.ppid)
-                    && !is_prev(r.pid)
-                    && r.started_at
-                        .is_some_and(|s| not_before(platform, s, prev.started_at) && s < ceiling);
-                if orphan {
-                    let why = format!(
-                        "orphaned child of the previous run's engine (pid {}), created after it started",
-                        prev.pid
-                    );
-                    picker.add_tree(r, why, None);
-                }
-            }
-        }
-    }
-    let unproven = picker.targets.split_off(proven);
+    let why = format!(
+        "names pid {}, an engine that is no longer running, as its parent",
+        prev.pid
+    );
     LeftoverPlan {
-        engine_verdict,
-        targets: picker.targets,
-        unproven,
+        unproven: rows
+            .iter()
+            .filter(orphan)
+            .map(|r| target(r, why.clone()))
+            .collect(),
+        ..nothing(holder.map_or(EngineVerdict::Gone, |_| EngineVerdict::PidReused))
     }
+}
+
+/// What stopping this run's engine may select, from one listing taken at `listed_at`. `running` is the
+/// engine's pid when its handle says, AFTER the listing, that it still runs: only then is the row with
+/// that pid the engine. Otherwise the ledger rules of [`plan_leftovers`] apply. `false` when the listing
+/// cannot show all that the engine had started: it has exited, is not listed, or its start is unknown.
+pub fn current_engine_targets(
+    rows: &[ProcRow],
+    running: Option<u32>,
+    ledger: Option<&EngineRecord>,
+    self_pid: u32,
+    platform: &str,
+    listed_at: f64,
+) -> (LeftoverPlan, bool) {
+    let Some(engine) = rows.iter().find(|r| Some(r.pid) == running) else {
+        let ledger = ledger.filter(|_| running.is_none());
+        let plan = plan_leftovers(rows, ledger, self_pid, platform, None, listed_at);
+        return (plan, false);
+    };
+    let mut skip = held_lanes(rows);
+    skip.insert(self_pid);
+    let why = "this run's engine (its own child handle)";
+    let mut plan = live_plan(rows, engine, why, platform, &skip, listed_at);
+    let walked = engine.started_at.is_some();
+    if !walked {
+        plan.targets.clear();
+    }
+    (plan, walked)
 }
 
 /// The engine record a run writes to its ledger once the spawned engine shows in the process table.
@@ -506,7 +499,7 @@ pub fn process_list_spec<S: BuildHasher>(
             .map(|p| format!(" -Filter 'ProcessId={p}'"))
             .unwrap_or_default();
         let script = format!(
-            "$ErrorActionPreference = 'SilentlyContinue'; \
+            "$ErrorActionPreference = 'Stop'; \
              Get-CimInstance Win32_Process{filter} | ForEach-Object {{ [pscustomobject]@{{ \
              p = $_.ProcessId; pp = $_.ParentProcessId; n = $_.Name; x = $_.ExecutablePath; \
              t = [long](($_.KernelModeTime + $_.UserModeTime) / 10000); b = [long]($_.ReadTransferCount + $_.WriteTransferCount + $_.OtherTransferCount); \
@@ -567,14 +560,14 @@ fn days_from_civil(year: f64, month: f64, day: f64) -> f64 {
 fn parse_ps_line(line: &str) -> Option<ProcRow> {
     let mut rest = line.trim_start_matches(is_js_space);
     let mut token = || {
-        let (token, tail) = rest.split_at(rest.find(is_js_space)?);
+        let (token, tail) = rest.split_at(rest.find(is_js_space).unwrap_or(rest.len()));
         rest = tail.trim_start_matches(is_js_space);
-        Some(token)
+        token
     };
-    let (pid, parent, _weekday, month) = (token()?, token()?, token()?, token()?);
-    let (day, time, year) = (token()?, token()?, token()?);
-    // The TS regex `(\S.*)$`: `.` stops at a line terminator, so one anywhere drops the row.
-    if rest.is_empty() || rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']) || year.len() != 4 {
+    let (pid, parent, _weekday, month) = (token(), token(), token(), token());
+    let (day, time, year) = (token(), token(), token());
+    // The TS regex `(.*)$`: `.` stops at a line terminator, so one anywhere drops the row.
+    if rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']) || year.len() != 4 {
         return None;
     }
     let (pid, parent) = (whole_pid(digits(pid)?)?, whole_pid(digits(parent)?)?);
@@ -605,6 +598,7 @@ fn parse_ps_line(line: &str) -> Option<ProcRow> {
         command: Some(command.to_owned()),
         started_at,
         start_ticks: None,
+        holder: false,
         cpu_ms: None,
         io_bytes: None,
     })
@@ -624,43 +618,50 @@ fn whole_pid(n: f64) -> Option<u32> {
 fn parse_win_row(item: &Value) -> Option<ProcRow> {
     let number = |k: &str| item.get(k).and_then(Value::as_f64);
     let string = |k: &str| item.get(k).and_then(Value::as_str);
+    let exe = string("x").filter(|x| !x.is_empty());
     Some(ProcRow {
         pid: whole_pid(number("p")?)?,
         ppid: whole_pid(number("pp")?)?,
         name: string("n").unwrap_or("").to_owned(),
-        exe: string("x").filter(|x| !x.is_empty()).map(str::to_owned),
+        exe: exe.map(str::to_owned),
         command: None,
         started_at: number("c").filter(|c| c.is_finite() && *c > 0.0),
         start_ticks: None,
+        holder: exe.is_some_and(is_holder),
         cpu_ms: number("t").filter(|t| t.is_finite() && *t >= 0.0),
         io_bytes: number("b").filter(|b| b.is_finite() && *b >= 0.0),
     })
 }
 
-/// Parses the query's output. Unreadable output gives no rows; see [`read_process_list`] for the
-/// difference between that and an empty table.
-pub fn parse_process_list(platform: &str, stdout: &str) -> Vec<ProcRow> {
+/// The entries of a query's output, `None` for each that cannot be read. `None` when it is not JSON.
+fn read_entries(platform: &str, stdout: &str) -> Option<Vec<Option<ProcRow>>> {
     let text = js_trim(stdout);
     if text.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     if platform != "win32" {
-        return text.split('\n').filter_map(parse_ps_line).collect();
+        let lines = text.split('\n').filter(|line| !js_trim(line).is_empty());
+        return Some(lines.map(parse_ps_line).collect());
     }
-    match crate::json::parse(text) {
-        Ok(Value::Array(items)) => items.iter().filter_map(parse_win_row).collect(),
-        Ok(item) => parse_win_row(&item).into_iter().collect(),
-        Err(_) => Vec::new(),
-    }
+    Some(match crate::json::parse(text).ok()? {
+        Value::Array(items) => items.iter().map(parse_win_row).collect(),
+        item => vec![parse_win_row(&item)],
+    })
 }
 
-/// The rows of a finished query (`code` is its exit status). `self_pid` is this process, which a
-/// listing of the whole table must show.
+/// Parses the query's output and leaves out what cannot be read; see [`read_process_list`].
+pub fn parse_process_list(platform: &str, stdout: &str) -> Vec<ProcRow> {
+    let entries = read_entries(platform, stdout).unwrap_or_default();
+    entries.into_iter().flatten().collect()
+}
+
+/// The rows of a finished query (`code` is its exit status), as `checkProcessList` accepts them.
+/// `self_pid` is this process, which a listing of the whole table must show.
 ///
 /// # Errors
 ///
-/// The query failed, a line of its answer could not be read, or the whole table came without this
-/// process. A caller must never read that as "nothing is running".
+/// The query failed, an entry of its answer or a POSIX start time could not be read, or the whole table
+/// came without this process. A caller must never read that as "nothing is running".
 pub fn read_process_list(
     platform: &str,
     pid: Option<NonZeroU32>,
@@ -677,29 +678,11 @@ pub fn read_process_list(
             "process query failed with exit status {code:?}"
         )));
     }
-    let text = js_trim(stdout);
-    let rows: Option<Vec<ProcRow>> = if text.is_empty() {
-        Some(Vec::new())
-    } else if platform == "win32" {
-        match crate::json::parse(text) {
-            Ok(Value::Array(items)) => items.iter().map(parse_win_row).collect(),
-            Ok(item) => parse_win_row(&item).map(|r| vec![r]),
-            Err(_) => None,
-        }
-    } else {
-        text.split('\n')
-            .filter(|line| !js_trim(line).is_empty())
-            .map(|line| {
-                // A command that is empty or holds a line separator is still a process.
-                parse_ps_line(line).or_else(|| {
-                    let line = line.replace(['\r', '\u{2028}', '\u{2029}'], " ");
-                    parse_ps_line(&format!("{line} ?"))
-                })
-            })
-            .collect()
-    };
-    let rows =
-        rows.ok_or_else(|| io::Error::other("a line of the process list could not be read"))?;
+    let entries = read_entries(platform, stdout).unwrap_or_else(|| vec![None]);
+    let rows: Option<Vec<ProcRow>> = entries.into_iter().collect();
+    let rows = rows
+        .filter(|rows| platform == "win32" || rows.iter().all(|r| r.started_at.is_some()))
+        .ok_or_else(|| io::Error::other("an entry of the process list could not be read"))?;
     if pid.is_none() && !rows.iter().any(|r| r.pid == self_pid) {
         return Err(io::Error::other(
             "the process list is incomplete: this process is missing",
@@ -805,17 +788,41 @@ fn proc_stat(pid: u32) -> io::Result<(u8, u64)> {
         .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-/// Adds the exact start of each process and drops those that ended since `ps` ran, zombies included.
+/// Adds what `ps` does not say, and drops processes that ended since it ran, zombies included.
 #[cfg(target_os = "linux")]
-fn add_start_ticks(rows: &mut Vec<ProcRow>) {
-    rows.retain_mut(|r| match proc_stat(r.pid) {
-        Ok((b'Z' | b'X', _)) => false,
-        Ok((_, ticks)) => {
-            r.start_ticks = Some(ticks);
-            true
-        }
-        Err(e) => e.kind() != io::ErrorKind::NotFound && e.raw_os_error() != Some(libc::ESRCH),
+fn add_proc_facts(rows: &mut Vec<ProcRow>) {
+    rows.retain_mut(|r| {
+        let proc = |what: &str| format!("/proc/{}/{what}", r.pid);
+        let ticks = match proc_stat(r.pid) {
+            // A process whose first thread has ended shows as a zombie while others still run.
+            Ok((b'Z', _)) if std::fs::read_dir(proc("task")).map_or(0, Iterator::count) < 2 => {
+                return false;
+            }
+            Ok((b'X', _)) => return false,
+            Ok((_, ticks)) => Some(ticks),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
+            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return false,
+            Err(_) => None,
+        };
+        r.start_ticks = ticks;
+        r.holder = std::fs::read_link(proc("exe")).is_ok_and(|f| is_holder(&f.to_string_lossy()));
+        true
     });
+}
+
+/// Adds what `ps` does not say.
+#[cfg(target_os = "macos")]
+fn add_proc_facts(rows: &mut Vec<ProcRow>) {
+    let mut path = [0_u8; 4096];
+    for r in rows {
+        let Ok(pid) = i32::try_from(r.pid) else {
+            continue;
+        };
+        // SAFETY: `path` is writable for the 4096 bytes given, the most this call takes.
+        let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), 4096) };
+        let file = usize::try_from(len).ok().and_then(|len| path.get(..len));
+        r.holder = file.is_some_and(|f| is_holder(&String::from_utf8_lossy(f)));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -938,9 +945,9 @@ impl ProcessOps for SystemProcesses {
             out.code,
             &String::from_utf8_lossy(&out.stdout),
         );
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let rows = rows.map(|mut rows| {
-            add_start_ticks(&mut rows);
+            add_proc_facts(&mut rows);
             rows
         });
         rows
@@ -959,39 +966,16 @@ impl ProcessOps for SystemProcesses {
     }
 }
 
-/// Whether a pid that shows in a later listing is still the same process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::exhaustive_enums, reason = "the three possible answers")]
-pub enum Identity {
-    /// The same process.
-    Same,
-    /// The pid has another owner.
-    Other,
-    /// The clock was set, or a start time is unknown: it may be either.
-    Unsure,
-}
-
-/// Compares the process `was` with `now`, a later row of the same pid. Clock ticks since boot decide
-/// when both have them. Start times decide when they are equal; when they are not, the clock may have
-/// been set in between, so it is another process only if its program is another one too.
-pub fn identity(was: &ProcRow, now: &ProcRow) -> Identity {
+/// Whether `now`, a later row of the same pid as `was`, may be the same process: only for keeping it on
+/// a list of what is reported, never for a signal. Clock ticks since boot decide when both rows have
+/// them; otherwise another start time and another program make another process.
+pub fn may_be_same(was: &ProcRow, now: &ProcRow) -> bool {
     if let (Some(a), Some(b)) = (was.start_ticks, now.start_ticks) {
-        return if a == b {
-            Identity::Same
-        } else {
-            Identity::Other
-        };
+        return a == b;
     }
-    match (was.started_at, now.started_at) {
-        #[expect(clippy::float_cmp, reason = "the same source gives the same number")]
-        (Some(a), Some(b)) if a == b => Identity::Same,
-        (Some(_), Some(_))
-            if (&was.name, &was.exe, &was.command) != (&now.name, &now.exe, &now.command) =>
-        {
-            Identity::Other
-        }
-        _ => Identity::Unsure,
-    }
+    let known = was.started_at.is_some() && now.started_at.is_some();
+    let moved = known && was.started_at != now.started_at;
+    !moved || (&was.name, &was.exe, &was.command) == (&now.name, &now.exe, &now.command)
 }
 
 /// The fate of one stop target.
@@ -1001,9 +985,9 @@ pub fn identity(was: &ProcRow, now: &ProcRow) -> Identity {
     reason = "closed set mirrored from the TS union"
 )]
 pub enum StopFate {
-    /// Two complete listings in a row showed it gone.
+    /// Two complete listings in a row did not show its pid.
     Stopped,
-    /// Still there, or not observable.
+    /// Still there, never signalled, or not observable.
     StopFailed,
 }
 
@@ -1017,36 +1001,43 @@ impl StopFate {
     }
 }
 
-/// A stop target that is not known to be gone.
-struct Survivor<'a> {
-    target: &'a ProcRow,
-    /// The last listing showed this very process.
-    proven: bool,
-    /// The last listing showed it gone; the next one confirms that or not.
-    missed: bool,
+/// What the last listing said about a stop target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// The listing failed.
+    Unknown,
+    /// The same pid and start time.
+    Same,
+    /// The pid is not there; the next listing confirms that or not.
+    Gone,
+    /// The pid shows another start time: not ours to signal, and not seen to stop. This stays.
+    Moved,
 }
 
-/// Takes one listing and drops from `left` what two in a row showed gone. A listing that failed proves
-/// neither that a target is gone nor that its pid is still the same process.
-fn look_again(ops: &mut impl ProcessOps, left: &mut Vec<Survivor<'_>>, end: Duration) {
+/// Takes one listing and drops from `left` what two in a row showed gone.
+fn look_again(ops: &mut impl ProcessOps, left: &mut Vec<(&ProcRow, Look)>, end: Duration) {
     let rows = list_until(ops, None, end).ok();
-    left.retain_mut(|s| {
-        let found = rows.as_ref().map(|rows| {
-            rows.iter()
-                .find(|r| r.pid == s.target.pid)
-                .map_or(Identity::Other, |r| identity(s.target, r))
+    left.retain_mut(|(target, look)| {
+        let now = rows.as_ref().map_or(Look::Unknown, |rows| {
+            match rows.iter().find(|r| r.pid == target.pid) {
+                None => Look::Gone,
+                Some(r) if r.started_at == target.started_at => Look::Same,
+                Some(_) => Look::Moved,
+            }
         });
-        let gone = found == Some(Identity::Other);
-        let confirmed = gone && s.missed;
-        s.missed = gone;
-        s.proven = found == Some(Identity::Same);
+        if *look == Look::Moved {
+            return true;
+        }
+        let confirmed = *look == Look::Gone && now == Look::Gone;
+        *look = now;
         !confirmed
     });
 }
 
 /// Stops exactly `targets` and returns each pid's fate, in target order. win32: ends each at once.
-/// POSIX: SIGTERM, up to `grace` (default 3s) for them to go, then SIGKILL for those that a listing
-/// still shows as the same process. Over by `end` ([`ProcessOps::now`]'s clock), give or take 300ms.
+/// POSIX: SIGTERM to those a fresh listing still shows, up to `grace` (default 3s) for them to go, then
+/// SIGKILL to those the last listing still shows. A target with an unknown start time is never signalled.
+/// Over by `end` ([`ProcessOps::now`]'s clock), give or take 300ms.
 pub fn stop_processes(
     ops: &mut impl ProcessOps,
     targets: &[ProcRow],
@@ -1054,52 +1045,64 @@ pub fn stop_processes(
     grace: Option<Duration>,
     end: Duration,
 ) -> Vec<(u32, StopFate)> {
-    if targets.is_empty() {
-        return Vec::new();
+    let known = targets.iter().filter(|t| t.started_at.is_some());
+    let mut left: Vec<(&ProcRow, Look)> = known.map(|t| (t, Look::Same)).collect();
+    if !left.is_empty() {
+        stop_all(ops, &mut left, platform, grace, end);
     }
+    let fate = |t: &ProcRow| {
+        if t.started_at.is_none() || left.iter().any(|(l, _)| l.pid == t.pid) {
+            StopFate::StopFailed
+        } else {
+            StopFate::Stopped
+        }
+    };
+    targets.iter().map(|t| (t.pid, fate(t))).collect()
+}
+
+/// Leaves in `left` what was not seen to stop.
+fn stop_all(
+    ops: &mut impl ProcessOps,
+    left: &mut Vec<(&ProcRow, Look)>,
+    platform: &str,
+    grace: Option<Duration>,
+    end: Duration,
+) {
     let windows = platform == "win32";
-    for t in targets {
-        let signal = if windows { Signal::Kill } else { Signal::Term };
-        ops.signal(t, signal);
+    let signal_same = |ops: &mut _, left: &[(&ProcRow, Look)], signal| {
+        for (t, _) in left.iter().filter(|(_, look)| *look == Look::Same) {
+            ProcessOps::signal(ops, t, signal);
+        }
+    };
+    if windows {
+        signal_same(ops, left, Signal::Kill);
+    } else {
+        look_again(ops, left, end);
+        if left.iter().any(|(_, look)| *look == Look::Unknown) {
+            return;
+        }
+        signal_same(ops, left, Signal::Term);
     }
-    let mut left: Vec<Survivor<'_>> = targets
-        .iter()
-        .map(|target| Survivor {
-            target,
-            proven: false,
-            missed: false,
-        })
-        .collect();
-    look_again(ops, &mut left, end);
+    look_again(ops, left, end);
     let deadline = (ops.now() + grace.unwrap_or(Duration::from_secs(3))).min(end);
-    while !left.is_empty() && ops.now() < deadline {
+    while left.iter().any(|(_, look)| *look != Look::Moved) && ops.now() < deadline {
         // Nothing to wait for when all that is missing is the second look.
-        if left.iter().any(|s| !s.missed) {
+        if left
+            .iter()
+            .any(|(_, l)| matches!(l, Look::Same | Look::Unknown))
+        {
             ops.pause(Duration::from_millis(250));
         }
-        look_again(ops, &mut left, end);
+        look_again(ops, left, end);
     }
-    if !windows && left.iter().any(|s| s.proven) {
-        for s in left.iter().filter(|s| s.proven) {
-            ops.signal(s.target, Signal::Kill);
-        }
+    if !windows && left.iter().any(|(_, look)| *look == Look::Same) {
+        signal_same(ops, left, Signal::Kill);
         ops.pause(Duration::from_millis(300));
-        look_again(ops, &mut left, end);
+        look_again(ops, left, end);
     }
-    if left.iter().any(|s| s.missed) {
-        look_again(ops, &mut left, end);
+    if left.iter().any(|(_, look)| *look == Look::Gone) {
+        look_again(ops, left, end);
     }
-    targets
-        .iter()
-        .map(|t| {
-            let fate = if left.iter().any(|s| s.target.pid == t.pid) {
-                StopFate::StopFailed
-            } else {
-                StopFate::Stopped
-            };
-            (t.pid, fate)
-        })
-        .collect()
 }
 
 #[cfg(test)]

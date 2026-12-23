@@ -113,10 +113,12 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
-- Stricter than the original: what a stop ends, what it only reports (`StopReport::unproven`, the event and the log) and
-  when it is `verified` follow `lucid_base::leftover_reaper`. The engine gets a process group or job of its own
-  (`lucid_base::owned_child`); `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over
-  restarts. A process list that could not be read leaves the whole run not `verified`.
+- What a stop ends and what it only reports (`StopReport::unproven`, the event and the log) follow
+  `lucid_base::leftover_reaper`. The engine gets a process group or job of its own (`lucid_base::owned_child`), and
+  `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over restarts. Both only add to
+  what is reported and to when a stop is `verified`: a stop of an engine that had already exited can be, when its group
+  or job says that nothing of it is left. A process list that could not be read leaves the whole run not `verified`, and
+  the user is told so.
 - Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
   a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
 - Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
@@ -145,8 +147,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 - Goldens: `port_guard.json`, `orphan.json`, `parent_watch.json`, `discovery.json`, `launch.json`. `reaper.json` is
   written by the same `export.ts` and read by `lucid-base/tests/differential/leftover_reaper.rs`.
-- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, late and recorded helpers, held lanes, a process list that
-  never answers), restart gates.
+- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, recorded helpers, unknown start times, held lanes, a process list
+  that never answers), restart gates.
 - Real processes (unix): a crashed engine, a helper started during the stop, a helper without its parent, a helper outside
   the group.
 - Real sockets: `http_health` against a loopback server, `pick_free_loopback_port`, `port_accepting`.

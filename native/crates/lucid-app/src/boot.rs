@@ -318,26 +318,21 @@ impl Book {
         }
     }
 
-    /// Takes the file over once its owner has quit or, by the listing `rows`, is gone, and returns what
-    /// that run left on record.
-    fn claim(&mut self, rows: Option<&[ProcRow]>) -> (Vec<EngineRecord>, Vec<ChildRecord>) {
-        let mut left = (Vec::new(), Vec::new());
+    /// Takes the file over once its owner has quit or, by the listing `rows`, is gone. Returns the ledger
+    /// of an owner that did not end cleanly: the file keeps it until the caller has dealt with it.
+    fn claim(&mut self, rows: Option<&[ProcRow]>) -> Option<RunLedger> {
         if self.ours {
-            return left;
+            return None;
         }
         let text = read_ledger_text(&self.path);
         if let PreviousRun::Unclean(l) = assess_previous_run(text.as_deref(), self.ledger.main_pid)
         {
-            if rows.is_none_or(|rows| l.main_is_running(rows)) {
-                return left;
-            }
-            left.0.extend(l.engine);
-            left.0.extend(l.earlier);
-            left.1 = l.children;
+            self.ours = rows.is_some_and(|rows| !l.main_is_running(rows));
+            return self.ours.then_some(l);
         }
         self.ours = true;
         self.write();
-        left
+        None
     }
 }
 
@@ -352,6 +347,8 @@ struct Recovery {
     earlier: Vec<EngineRecord>,
     /// The ledger must stay as it is: its run is alive, or that could not be looked up.
     keep_ledger: bool,
+    /// The process list could not be read, so nothing else here says anything.
+    unchecked: bool,
 }
 
 /// Startup recovery (`desktop/main.ts:296`): a run that died leaves its engine behind. A run that still
@@ -372,7 +369,7 @@ fn recover(
                 "- The previous run (main pid {}) did not end cleanly, and the process list could not be read ({e}): nothing was stopped, helpers may still run.",
                 prev.main_pid
             );
-            out.keep_ledger = true;
+            (out.keep_ledger, out.unchecked) = (true, true);
             return out;
         }
     };
@@ -390,9 +387,10 @@ fn recover(
         "- The previous run (main pid {}) did not end cleanly.",
         prev.main_pid
     );
+    let at = epoch_ms();
     let mut targets: Vec<LeftoverTarget> = Vec::new();
     for engine in prev.engine.iter().chain(&prev.earlier) {
-        let plan = plan_leftovers(&rows, Some(engine), self_pid, platform, None);
+        let plan = plan_leftovers(&rows, Some(engine), self_pid, platform, None, at);
         let _ = writeln!(
             out.log,
             "- Engine pid {}: {}",
@@ -444,10 +442,26 @@ fn recover(
     out
 }
 
-/// What the user is told about programs that may still run, `None` when there are none.
+/// The run ledger's records of `left`.
+fn child_records(left: Vec<LeftoverTarget>) -> Vec<ChildRecord> {
+    let record = |r: ProcRow| ChildRecord {
+        pid: r.pid,
+        started_at: r.started_at,
+        name: r.name,
+    };
+    left.into_iter().map(|t| record(t.row)).collect()
+}
+
+/// What the user is told about programs that may still run, `None` when there are none. `unchecked`: it
+/// could not be looked up, so there may be others.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the two parts of the notice"
+)]
 fn left_running_notice<'a>(
     product: &str,
     left: impl Iterator<Item = &'a LeftoverTarget>,
+    unchecked: bool,
 ) -> Option<String> {
     const NAMED: usize = 4;
     let names: Vec<String> = left
@@ -460,11 +474,18 @@ fn left_running_notice<'a>(
     } else {
         String::new()
     };
-    (!names.is_empty()).then(|| {
-        format!(
+    let mut parts = Vec::new();
+    if !names.is_empty() {
+        parts.push(format!(
             "{product} left these running because they may not belong to it, or could not close them: {shown}{more}. Close them yourself if you do not need them."
-        )
-    })
+        ));
+    }
+    if unchecked {
+        parts.push(format!(
+            "{product} could not check which programs its engine left running, so some may still be running."
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// One run of the engine.
@@ -557,13 +578,8 @@ impl EngineRun {
                 ending: Arc::clone(ending),
             },
         );
-        let notice = left_running_notice(l.flavor.product_name, found.left.iter());
-        let children = found.left.into_iter().map(|t| ChildRecord {
-            pid: t.row.pid,
-            started_at: t.row.started_at,
-            name: t.row.name,
-        });
-        sup.carry(found.earlier, children.collect());
+        let notice = left_running_notice(l.flavor.product_name, found.left.iter(), found.unchecked);
+        sup.carry(found.earlier, child_records(found.left));
         let mut book = Book {
             ledger: RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION")),
             path: ledger_path,
@@ -588,13 +604,30 @@ impl EngineRun {
         Ok((run, client))
     }
 
-    /// Writes down what the engine has started so far (see [`Supervisor::observe`]). Blocks for one
-    /// process query.
+    /// Writes down what the engine has started so far (see [`Supervisor::observe`]), and recovers from
+    /// another run that kept the ledger until now and died. Blocks for one process query, in the second
+    /// case up to [`START_BUDGET`] more.
     pub(crate) fn observe(&mut self) {
         let rows = self.sup.observe();
-        let (earlier, children) = self.book.claim(rows.as_deref());
-        self.sup.carry(earlier, children);
+        let Some(prev) = self.book.claim(rows.as_deref()) else {
+            self.book.save(self.sup.recorded());
+            return;
+        };
+        let mut procs = SystemProcesses::new(platform());
+        let end = procs.now() + START_BUDGET;
+        let found = recover(&mut procs, &prev, std::process::id(), platform(), end);
+        append_log(&self.log, "recovery", &found.log);
+        let notice = left_running_notice(self.product, found.left.iter(), found.unchecked);
+        self.notice = notice.or(self.notice.take());
+        if found.unchecked {
+            // Still unsettled: on record until a later look.
+            let engines = prev.engine.into_iter().chain(prev.earlier);
+            self.sup.carry(engines.collect(), prev.children);
+        } else {
+            self.sup.carry(found.earlier, child_records(found.left));
+        }
         self.book.save(self.sup.recorded());
+        self.book.write();
     }
 
     /// What the user should be told, once.
@@ -674,7 +707,8 @@ impl EngineRun {
             let events = out.events.iter().map(|e| format!("- {e}\n"));
             let lines = events.chain([stop.log.clone()]).collect::<String>();
             append_log(&self.log, "engine restart", &lines);
-            self.notice = left_running_notice(self.product, stop.left()).or(self.notice.take());
+            self.notice = left_running_notice(self.product, stop.left(), stop.unchecked)
+                .or(self.notice.take());
         }
         if out.reason == RestartReason::EngineHealthy {
             return Ok(RelaunchOutcome::LeftRunning);
@@ -707,8 +741,7 @@ impl EngineRun {
         }
         append_log(&self.log, "exit", &lines);
         // Without a listing only a ledger that nobody uses any more can be taken over.
-        let (earlier, children) = self.book.claim(None);
-        self.sup.carry(earlier, children);
+        self.book.claim(None);
         // A relaunch may already own the ledger (the instance lock goes first): never clobber it.
         let still_ours = read_ledger_text(&self.book.path)
             .and_then(|t| RunLedger::parse(&t))
@@ -1008,8 +1041,21 @@ mod tests {
     /// The process table of a made-up machine; it never answers when `rows` is `None`.
     struct Table {
         rows: Option<Vec<ProcRow>>,
+        /// Ignores every signal.
+        stubborn: Option<u32>,
         signals: Vec<u32>,
         clock: Duration,
+    }
+
+    impl Table {
+        fn new(rows: Option<Vec<ProcRow>>) -> Self {
+            Self {
+                rows,
+                stubborn: None,
+                signals: Vec::new(),
+                clock: Duration::ZERO,
+            }
+        }
     }
 
     impl ProcessOps for Table {
@@ -1025,7 +1071,9 @@ mod tests {
         }
         fn signal(&mut self, row: &ProcRow, _: lucid_base::leftover_reaper::Signal) {
             self.signals.push(row.pid);
-            if let Some(rows) = &mut self.rows {
+            if let Some(rows) = &mut self.rows
+                && self.stubborn != Some(row.pid)
+            {
                 rows.retain(|r| r.pid != row.pid);
             }
         }
@@ -1046,6 +1094,7 @@ mod tests {
             command: Some(name.into()),
             started_at: Some(1_700_000_000_000.0),
             start_ticks: None,
+            holder: false,
             cpu_ms: None,
             io_bytes: None,
         }
@@ -1075,11 +1124,7 @@ mod tests {
             table_row(200, "bun"),
             table_row(300, "omp"),
         ];
-        let mut t = Table {
-            rows: Some(rows),
-            signals: Vec::new(),
-            clock: Duration::ZERO,
-        };
+        let mut t = Table::new(Some(rows.clone()));
         let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
         assert_eq!(t.signals, [100, 200]);
         assert_eq!(r.left.iter().map(|t| t.row.pid).collect::<Vec<_>>(), [300]);
@@ -1090,27 +1135,33 @@ mod tests {
         ] {
             assert!(r.log.contains(line), "{}", r.log);
         }
-        let notice = left_running_notice("LUCID", r.left.iter()).expect("a notice");
+        let notice = left_running_notice("LUCID", r.left.iter(), false).expect("a notice");
         assert!(notice.contains("omp (process 300)"), "{notice}");
-        assert_eq!(left_running_notice("LUCID", [].iter()), None);
+        assert_eq!(left_running_notice("LUCID", [].iter(), false), None);
+        // An engine that does not go stays on record and is named too.
+        let mut t = Table::new(Some(rows));
+        t.stubborn = Some(200);
+        let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert_eq!(r.earlier.iter().map(|e| e.pid).collect::<Vec<_>>(), [200]);
+        let left: Vec<u32> = r.left.iter().map(|t| t.row.pid).collect();
+        assert_eq!(left, [300, 200]);
     }
 
-    /// "Could not look" is logged with its reason, costs no more than the budget, and the ledger that
-    /// names the old engine stays.
+    /// "Could not look" is logged with its reason, told to the user, costs no more than the budget, and
+    /// the ledger that names the old engine stays.
     #[test]
     fn recovery_without_a_process_list_keeps_the_ledger_and_says_so() {
-        let mut t = Table {
-            rows: None,
-            signals: Vec::new(),
-            clock: Duration::ZERO,
-        };
+        let mut t = Table::new(None);
         let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
         assert!(r.keep_ledger && r.log.contains("timed out"), "{r:?}");
         assert!(t.clock <= START_BUDGET && t.signals.is_empty());
+        let notice = left_running_notice("LUCID", r.left.iter(), r.unchecked);
+        assert!(notice.is_some_and(|n| n.contains("could not check")));
         // The open instance is left alone in the same way.
         t.rows = Some(vec![table_row(90, "lucid-app"), table_row(100, "bun")]);
         let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
         assert!(r.keep_ledger && t.signals.is_empty(), "{r:?}");
+        assert!(!r.unchecked);
     }
 
     #[test]
@@ -1127,13 +1178,44 @@ mod tests {
         let on_disk = || RunLedger::parse(&read_ledger_text(&path).expect("ledger"));
         let open = [table_row(90, "lucid-app")];
         for rows in [None, Some(open.as_slice())] {
-            assert_eq!(book.claim(rows), (Vec::new(), Vec::new()));
+            assert_eq!(book.claim(rows), None);
             book.save(Recorded::default());
             assert_eq!(on_disk(), Some(dead_run()));
         }
-        let (engines, children) = book.claim(Some(&[]));
-        assert_eq!((engines.len(), children.len()), (2, 1));
+        assert_eq!(book.claim(Some(&[])), Some(dead_run()));
+        assert_eq!(on_disk(), Some(dead_run()), "until it is dealt with");
+        book.save(Recorded::default());
+        book.write();
         assert_eq!(on_disk().map(|l| l.main_pid), Some(7));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The other run was still open at our start and died later: its engine is ended and its helper
+    /// named, as at a start.
+    #[test]
+    fn a_run_that_dies_after_our_start_is_recovered_from() {
+        let root = std::env::temp_dir().join(format!("lucid-app-late-{}", std::process::id()));
+        let l = no_engine(&root);
+        let (main, engine, helper) = (Idle::start(), Idle::start(), Idle::start());
+        std::fs::create_dir_all(&l.user_data).expect("data");
+        let mut ledger = ledger_of(&main, &engine);
+        ledger.children = child_records(vec![LeftoverTarget {
+            row: helper.row().expect("helper"),
+            role: "helper",
+            why: String::new(),
+        }]);
+        assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        run.observe();
+        assert!(engine.runs(), "the other run is open");
+        assert_eq!(run.take_notice(), None);
+        main.stop();
+        run.observe();
+        assert!(!engine.runs(), "the dead run's engine is still there");
+        assert!(helper.runs(), "an unproven helper was ended");
+        let told = run.take_notice().expect("told");
+        assert!(told.contains(&format!("(process {})", helper.0)), "{told}");
+        assert!(!run.end(QUIT_BUDGET), "the helper is left");
         let _ = std::fs::remove_dir_all(&root);
     }
 

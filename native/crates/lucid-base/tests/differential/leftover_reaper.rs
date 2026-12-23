@@ -45,92 +45,86 @@ fn row(v: &Value) -> ProcRow {
         command: text("command"),
         started_at: v["startedAt"].as_f64(),
         start_ticks: None,
+        holder: false,
         cpu_ms: v["cpuMs"].as_f64(),
         io_bytes: v["ioBytes"].as_f64(),
     }
 }
 
-/// The TS object: `cpuMs` / `ioBytes` only when reported.
-fn plain(r: &ProcRow) -> Value {
-    let mut o = Map::new();
-    for (k, v) in [
-        ("pid", json!(r.pid)),
-        ("ppid", json!(r.ppid)),
-        ("name", json!(r.name)),
-        ("exe", json!(r.exe)),
-        ("command", json!(r.command)),
-        ("startedAt", json!(r.started_at)),
-    ] {
-        o.insert(k.into(), v);
-    }
-    for (k, v) in [("cpuMs", r.cpu_ms), ("ioBytes", r.io_bytes)] {
-        if let Some(v) = v {
-            o.insert(k.into(), json!(v));
+/// Compares a plan with the one the TypeScript on this branch makes. A live engine and its tree are the
+/// same. For an engine that is gone the port has the rules of ADR-0848: what the fixture picks as its
+/// orphans is reported, and nothing is stopped.
+fn same_plan(plan: &LeftoverPlan, want: &Value) {
+    assert_eq!(
+        plan.engine_verdict.as_str(),
+        want["engineVerdict"],
+        "{want}"
+    );
+    let targets = want["targets"].as_array().expect("targets");
+    if plan.engine_verdict == EngineVerdict::AliveOurs {
+        assert_eq!(plan.targets.len(), targets.len(), "{want}");
+        for (got, want) in plan.targets.iter().zip(targets) {
+            let got = json!([got.row.pid, got.role, got.why]);
+            assert_eq!(
+                got,
+                json!([want["pid"], want["role"], want["why"]]),
+                "{want}"
+            );
         }
+        return;
     }
-    Value::Object(o)
+    assert_eq!(plan.targets, [], "{want}");
+    for t in targets {
+        let orphan = st(&t["why"]).starts_with("orphaned child");
+        let reported = plan.unproven.iter().any(|u| u.row.pid == pid(&t["pid"]));
+        assert!(reported || !orphan, "not reported: {t}");
+    }
 }
 
-/// The processes the original picks. Stricter than the original: only what is proven is a target, the
-/// rest is unproven, which also names what the original has no place for.
-fn ts_targets(plan: &LeftoverPlan) -> Vec<&LeftoverTarget> {
-    if plan.engine_verdict != EngineVerdict::AliveOurs {
-        assert_eq!(plan.targets, [], "nothing is proven without the engine");
-    }
-    let extra = |t: &&LeftoverTarget| {
-        t.why.ends_with("start time unknown") || t.why.ends_with("but not its start time")
-    };
-    let all = plan.targets.iter().chain(&plan.unproven);
-    all.filter(|t| !extra(t)).collect()
+fn strict(rows: &[ProcRow], platform: &str) -> Value {
+    let root = rows.first();
+    let list = root.map(|root| strict_descendants(rows, root, platform));
+    let pids: Vec<u32> = list.unwrap_or_default().iter().map(|r| r.pid).collect();
+    json!(pids)
 }
 
 #[test]
 fn diff_leftover_reaper_plan_leftovers() {
-    replay("plan_leftovers", 250, |i| {
-        let rows: Vec<ProcRow> = i["rows"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .map(row)
-            .collect();
-        let prev = i["prev"].is_object().then(|| EngineRecord {
-            pid: u64::from(pid(&i["prev"]["pid"])),
-            started_at: i["prev"]["startedAt"].as_f64().expect("at"),
-            exe: st(&i["prev"]["exe"]).to_owned(),
-        });
-        let platform = st(&i["platform"]);
-        let plan = plan_leftovers(
-            &rows,
-            prev.as_ref(),
-            pid(&i["selfPid"]),
-            platform,
-            i["toleranceMs"].as_f64(),
-        );
-        let targets: Vec<Value> = ts_targets(&plan)
-            .iter()
-            .map(|t| json!({"pid": t.row.pid, "role": t.role, "why": t.why}))
-            .collect();
-        let strict: Vec<u32> = rows.first().map_or_else(Vec::new, |root| {
-            strict_descendants(&rows, root, platform)
-                .iter()
-                .map(|r| r.pid)
-                .collect()
-        });
-        json!({"engineVerdict": plan.engine_verdict.as_str(), "targets": targets, "strict": strict})
-    });
+    let v: Value = serde_json::from_str(FIXTURE).expect("fixture parses");
+    let records = v["plan_leftovers"].as_array().expect("section");
+    assert!(records.len() >= 250, "only {}", records.len());
+    for r in records {
+        let i = &r["in"];
+        let (rows, prev, platform) = (rows(&i["rows"]), record(&i["prev"]), st(&i["platform"]));
+        let (own, tolerance) = (pid(&i["selfPid"]), i["toleranceMs"].as_f64());
+        let far = f64::INFINITY;
+        let plan = plan_leftovers(&rows, prev.as_ref(), own, platform, tolerance, far);
+        same_plan(&plan, &r["out"]);
+        assert_eq!(strict(&rows, platform), r["out"]["strict"], "{r}");
+    }
+}
+
+/// Without the rows of a blank command: the port keeps them, as ADR-0848 does.
+fn named(rows: Vec<ProcRow>) -> Vec<ProcRow> {
+    let blank = |r: &ProcRow| r.command.as_deref() == Some("");
+    rows.into_iter().filter(|r| !blank(r)).collect()
+}
+
+/// The arguments the TypeScript on this branch gives, but for the error rule of ADR-0848.
+fn args(v: &Value) -> Vec<String> {
+    let args = v.as_array().expect("args").iter();
+    args.map(|a| st(a).replace("= 'SilentlyContinue'", "= 'Stop'"))
+        .collect()
 }
 
 #[test]
 fn diff_leftover_reaper_parse_process_list() {
     for (key, platform) in [("parse_win", "win32"), ("parse_ps", "linux")] {
-        replay(key, 10, |i| {
-            Value::Array(
-                parse_process_list(platform, st(i))
-                    .iter()
-                    .map(plain)
-                    .collect(),
-            )
-        });
+        let v: Value = serde_json::from_str(FIXTURE).expect("fixture parses");
+        for r in v[key].as_array().expect("section") {
+            let got = named(parse_process_list(platform, st(&r["in"])));
+            assert_eq!(got, named(rows(&r["out"])), "{r}");
+        }
     }
 }
 
@@ -150,13 +144,16 @@ fn diff_leftover_reaper_engine_record_from_probe() {
 
 #[test]
 fn diff_leftover_reaper_process_list_spec() {
-    replay("list_spec", 9, |i| {
+    let v: Value = serde_json::from_str(FIXTURE).expect("fixture parses");
+    for r in v["list_spec"].as_array().expect("section") {
+        let i = &r["in"];
         let one = i["pid"]
             .is_number()
             .then(|| NonZeroU32::new(pid(&i["pid"])).expect("pid"));
         let spec = process_list_spec(st(&i["platform"]), one, &HashMap::new());
-        json!({"cmd": spec.cmd, "args": spec.args})
-    });
+        assert_eq!(spec.cmd, r["out"]["cmd"], "{r}");
+        assert_eq!(spec.args, args(&r["out"]["args"]), "{r}");
+    }
 }
 
 fn rows(v: &Value) -> Vec<ProcRow> {
@@ -186,22 +183,10 @@ fn golden_leftover_reaper_roles_and_plans() {
     for c in cases("plans") {
         let (table, platform, want) = (rows(&c["rows"]), st(&c["platform"]), &c["plan"]);
         let prev = record(&c["prev"]);
-        let plan = plan_leftovers(&table, prev.as_ref(), pid(&c["selfPid"]), platform, None);
-        assert_eq!(plan.engine_verdict.as_str(), want["engineVerdict"], "{c}");
-        let targets = want["targets"].as_array().expect("targets");
-        assert_eq!(ts_targets(&plan).len(), targets.len(), "{c}");
-        for (got, want) in ts_targets(&plan).iter().zip(targets) {
-            assert_eq!(got.row, row(want), "{c}");
-            assert_eq!(got.role, want["role"], "{c}");
-            assert_eq!(got.why, st(&want["why"]), "{c}");
-        }
-        let strict: Vec<u32> = table.first().map_or_else(Vec::new, |root| {
-            strict_descendants(&table, root, platform)
-                .iter()
-                .map(|r| r.pid)
-                .collect()
-        });
-        assert_eq!(json!(strict), c["strict"], "{c}");
+        let (own, far) = (pid(&c["selfPid"]), f64::INFINITY);
+        let plan = plan_leftovers(&table, prev.as_ref(), own, platform, None, far);
+        same_plan(&plan, want);
+        assert_eq!(strict(&table, platform), c["strict"], "{c}");
     }
 }
 
@@ -221,7 +206,7 @@ fn golden_leftover_reaper_records_queries_and_parsing() {
         let platform = st(&c["platform"]);
         let got = process_list_spec(platform, one, &HashMap::new());
         assert_eq!(got.cmd, c["spec"]["cmd"], "{c}");
-        assert_eq!(json!(got.args), c["spec"]["args"], "{c}");
+        assert_eq!(got.args, args(&c["spec"]["args"]), "{c}");
         // `TZ` is ours (see PORTING.md); the rest is the TS environment.
         let mut env = c["spec"]["env"].as_object().cloned().unwrap_or_default();
         if platform != "win32" {
@@ -235,7 +220,7 @@ fn golden_leftover_reaper_records_queries_and_parsing() {
         assert_eq!(got, env, "{c}");
     }
     for c in cases("parse") {
-        let got = parse_process_list(st(&c["platform"]), st(&c["stdout"]));
-        assert_eq!(got, rows(&c["rows"]), "{c}");
+        let got = named(parse_process_list(st(&c["platform"]), st(&c["stdout"])));
+        assert_eq!(got, named(rows(&c["rows"])), "{c}");
     }
 }
