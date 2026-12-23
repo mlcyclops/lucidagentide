@@ -17,6 +17,8 @@ mod js;
 pub mod lane_review_model;
 /// Local provider records and omp config overlay (port of `desktop/local_providers.ts`).
 pub mod local_providers;
+/// Delivery of local providers to omp (port of `desktop/local_providers_runtime.ts`).
+pub mod local_providers_runtime;
 /// Market boot config (port of `desktop/market_config.ts`).
 pub mod market_config;
 /// Model price lookup and cache rates (port of `desktop/model_pricing.ts`).

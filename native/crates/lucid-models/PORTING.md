@@ -52,7 +52,6 @@ JS string semantics the TS relies on: `trim` (strips U+FEFF, not U+0085, unlike 
 
 ## Not ported
 
-- local_providers_runtime.ts (mergeModelsYaml, materializeLocalProviders, localProviderEgressEntry, modelsYamlPath): out of scope, it needs file IO, env and model_endpoints. All its tests are skipped (listed in the local_providers section).
 - local_providers.test.ts "settings persistence" (5 tests): they go through settings_store.ts.
 - acp_client_caps tests that read acp_backend.ts and fleet_lanes.ts source text (5 cases).
 - model_roles tests needing omp `Settings.loadReadOnly` and `resolveRoleChain` (3 tests); the overlay YAML is pinned by characterization tests instead.
@@ -336,10 +335,7 @@ local_providers.test.ts, describe "settings persistence (secret never on disk)":
 - rebinding a keyed provider (new origin or new vault entry) needs a confirm naming both
 vaultBindingReasons/HostConfirmRequired behavior they exercise is covered by the pure tests and the differential.
 
-local_providers_runtime.test.ts: none ported. Every test calls a local_providers_runtime.ts export (mergeModelsYaml, materializeLocalProviders, localProviderEgressEntry, modelsYamlPath) and some also draftFromForm / model_endpoints; toOmpRuntimeOverlay is only a fixture helper there:
-- mergeModelsYaml: fresh file; preserves/replaces/drops stale; REFUSES to overwrite unparseable file (3)
-- materializeLocalProviders: authed secret to childEnv; fail-closed no secret; open provider; add form Context window; endpoint file reasoning/compat (5)
-- localProviderEgressEntry: stable ip entry; disabled/open (2)
+local_providers_runtime.test.ts is ported with that module (section local_providers_runtime).
 
 ### local_providers differential
 
@@ -401,3 +397,20 @@ Deliberate differences, all stricter:
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 
 Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
+
+## local_providers_runtime (desktop/local_providers_runtime.ts 16d40363bff4139c30cdb06fe35c12773dae24ab)
+
+Rust: `src/local_providers_runtime.rs`, `tests/ts_local_providers_runtime.rs` (all 10 TS cases, plus 5 characterization), differential `diff/cases_local_providers_runtime.ts` (merge 192, materialize 24, egress entry 8). Two TS cases build their defs with `draftFromForm` (renderer) and `planModelEndpointAdd` (model_endpoints.ts), neither ported; the Rust tests inline the defs, and the "Add never attests an enclave" assertion stays in TS.
+
+`process.env.LUCID_OMP_MODELS_YAML`, `homedir()` and the whitelist path are parameters. `OmpProviderEntry::to_json` (local_providers) is the one serializer; the manifest enables serde_json `preserve_order` so the user's keys stay where they were.
+
+Deliberate differences (each one refuses or protects where TS would destroy):
+
+- A `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone. TS reads it as empty and overwrites it.
+- A `providers` value that is a string or array is refused. TS spreads it into index keys.
+- A half-emoji escape anywhere in the file refuses the merge (serde_json cannot keep it). A number out of f64 range does too.
+- Both files are replaced by temp file and rename, mode 0600 (TS writes in place; the mode applies only on creation). A symlinked file is written at its target. A dangling link is replaced by a file.
+
+Preserved quirks: `register_local_provider_egress` loads an unreadable or corrupt whitelist as empty and saves over it (as TS `loadWhitelist` does; the result is stricter egress, but the user's entries are lost). An unreadable id list is treated as empty, orphaning earlier LUCID entries.
+
+Differences in order only: LUCID's own providers and the id list are sorted by id (`OmpConfigOverlay` is a BTreeMap); TS keeps definition order. JS also moves integer-like keys first.

@@ -19,6 +19,8 @@ mod engine_launch;
 mod lane_review_model;
 #[path = "differential/local_providers.rs"]
 mod local_providers;
+#[path = "differential/local_providers_runtime.rs"]
+mod local_providers_runtime;
 #[path = "differential/market_config.rs"]
 mod market_config;
 #[path = "differential/model_pricing.rs"]
@@ -93,4 +95,9 @@ fn diff_omp_bin() {
 #[test]
 fn diff_engine_discovery() {
     engine_discovery::run(&fixture()["engine_discovery"]);
+}
+
+#[test]
+fn diff_local_providers_runtime() {
+    local_providers_runtime::run(&fixture()["local_providers_runtime"]);
 }

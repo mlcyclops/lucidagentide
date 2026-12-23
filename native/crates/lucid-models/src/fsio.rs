@@ -33,14 +33,19 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<(File, fs::Metadata)> {
     Ok((file, meta))
 }
 
-/// The whole of an open file as text (invalid UTF-8 replaced, as Node's `utf8` read does). A file
-/// longer than `cap` bytes is an error, never a truncated read.
-pub(crate) fn read_capped(file: File, cap: u64) -> io::Result<String> {
+/// The whole of an open file. A file longer than `cap` bytes is an error, never a truncated read.
+pub(crate) fn read_bytes(file: File, cap: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).map_or(true, |n| n > cap) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
+    Ok(bytes)
+}
+
+/// [`read_bytes`] as text, invalid UTF-8 replaced as Node's `utf8` read does.
+pub(crate) fn read_capped(file: File, cap: u64) -> io::Result<String> {
+    let bytes = read_bytes(file, cap)?;
     Ok(String::from_utf8(bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }

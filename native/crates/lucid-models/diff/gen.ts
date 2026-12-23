@@ -13,6 +13,7 @@ import { cases as engine_discovery } from "./cases_engine_discovery.ts";
 import { cases as engine_launch } from "./cases_engine_launch.ts";
 import { cases as lane_review_model } from "./cases_lane_review_model.ts";
 import { cases as local_providers } from "./cases_local_providers.ts";
+import { cases as local_providers_runtime } from "./cases_local_providers_runtime.ts";
 import { cases as market_config } from "./cases_market_config.ts";
 import { cases as model_pricing } from "./cases_model_pricing.ts";
 import { cases as model_roles } from "./cases_model_roles.ts";
@@ -25,6 +26,7 @@ const fixture = {
   engine_launch: engine_launch(),
   lane_review_model: lane_review_model(),
   local_providers: local_providers(),
+  local_providers_runtime: local_providers_runtime(),
   market_config: market_config(),
   model_pricing: model_pricing(),
   model_roles: model_roles(),
