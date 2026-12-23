@@ -9,12 +9,16 @@
 pub mod areas;
 pub mod creator_images;
 pub mod creator_video;
+pub mod dictation;
 pub mod engine;
 pub mod guides;
 pub mod kg;
 pub mod kg_picker;
 pub mod meetings;
+pub mod preview_chip;
+pub mod preview_curtain;
 pub mod preview_tabs;
+pub mod preview_zoom;
 pub mod repo_chip;
 pub mod session_switch;
 pub mod shell;
