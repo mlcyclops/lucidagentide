@@ -859,14 +859,12 @@ impl SpawnForm {
             if !open {
                 return None;
             }
-            ui.add_space(4.0);
+            // The summary's margin and the gap of the fold.
+            ui.add_space(4.0 + GAP);
             ui.horizontal(|ui| {
                 let words =
                     text_width(ui, LABEL, "Repo URL ") + text_width(ui, OPTIONAL, "optional");
-                ui.scope(|ui| {
-                    ui.set_max_width(words + 1.0);
-                    optional(ui, "Repo URL");
-                });
+                optional_in(ui, "Repo URL", vec2(words + 1.0, l.spawn_input.height()));
                 ui.add_space(4.0);
                 let w = URL_W.min(ui.available_width());
                 Some(
@@ -992,8 +990,11 @@ impl SpawnForm {
 
 /// `.fleet-spawn-lbl` with its quieter "optional".
 fn optional(ui: &mut Ui, text: &str) {
+    optional_in(ui, text, vec2(ui.available_width(), LABEL.line_px()));
+}
+
+fn optional_in(ui: &mut Ui, text: &str, size: egui::Vec2) {
     let l = look(ui.ctx());
-    let size = vec2(ui.available_width(), LABEL.line_px());
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
     r.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, format!("{text} (optional)")));
     let mut job = LABEL.job(ui.ctx(), &format!("{text} "), l.txt_4, f32::INFINITY);

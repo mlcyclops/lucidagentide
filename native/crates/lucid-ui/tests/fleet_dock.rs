@@ -143,6 +143,11 @@ fn harness_kept(
         .with_step_dt(step_dt)
         .build_ui_state(
             |ui, s: &mut State| {
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;

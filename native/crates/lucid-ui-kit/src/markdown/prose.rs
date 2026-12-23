@@ -215,19 +215,33 @@ impl Flow<'_> {
         owed.unwrap_or(0.0)
     }
 
+    /// A quote as the browser sets it: in by the list indent on both sides.
+    fn indented(&mut self, ui: &mut Ui, inner: &[Block], id: Id, depth: u32) -> f32 {
+        let all = ui.available_rect_before_wrap();
+        let side = self.s.indent.min(all.width() / 4.0);
+        let room = all.shrink2(vec2(side, 0.0));
+        let measure = self.measure;
+        self.measure = room.width();
+        let mut rest = 0.0;
+        ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
+            rest = self.blocks(ui, inner, id, depth + 1, None);
+        });
+        self.measure = measure;
+        rest
+    }
+
     /// Draws one block; returns the margin its last child leaves past it.
     fn block(&mut self, ui: &mut Ui, b: &Block, id: Id, depth: u32) -> f32 {
         let l = self.l;
         match b {
             Block::Paragraph(spans) => self.paragraph(ui, spans, id),
+            Block::Heading { level, spans } if !self.s.framed => {
+                let i = usize::from(*level).clamp(1, 4) - 1;
+                let size = self.s.text.size * self.s.heading[i];
+                let style = TypeStyle::new(size).line(1.5).weight(700.0);
+                self.line(ui, spans, style, self.color, ui.available_width(), id);
+            }
             Block::Heading { level, spans } => {
-                if !self.s.framed {
-                    let i = usize::from(*level).clamp(1, 4) - 1;
-                    let size = self.s.text.size * self.s.heading[i];
-                    let style = TypeStyle::new(size).line(1.5).weight(700.0);
-                    self.line(ui, spans, style, self.color, ui.available_width(), id);
-                    return 0.0;
-                }
                 let (color, spacing) = match level {
                     1..=3 => (l.txt, -0.01),
                     _ => (l.txt_2, 0.01),
@@ -265,19 +279,7 @@ impl Flow<'_> {
                 items,
                 loose,
             } => return self.list(ui, (*start, items, *loose), id, depth),
-            Block::Quote(inner) if !self.s.framed => {
-                let all = ui.available_rect_before_wrap();
-                let side = self.s.indent.min(all.width() / 4.0);
-                let room = all.shrink2(vec2(side, 0.0));
-                let measure = self.measure;
-                self.measure = room.width();
-                let mut rest = 0.0;
-                ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
-                    rest = self.blocks(ui, inner, id, depth + 1, None);
-                });
-                self.measure = measure;
-                return rest;
-            }
+            Block::Quote(inner) if !self.s.framed => return self.indented(ui, inner, id, depth),
             Block::Quote(inner) => {
                 let edge = mix(l.accent, 0.6, l.line_strong);
                 let all = ui.available_rect_before_wrap();

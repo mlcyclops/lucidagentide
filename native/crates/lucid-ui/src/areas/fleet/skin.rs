@@ -101,7 +101,10 @@ pub(super) fn line_in(
         pos2(rect.left(), rect.center().y - g.size().y / 2.0),
         g.size(),
     );
-    let r = ui.allocate_rect(at, Sense::hover());
+    // Like [`at`], it leaves the cursor of `ui` alone.
+    let id = ui.next_auto_id();
+    ui.skip_ahead_auto_ids(1);
+    let r = ui.interact(at, id, Sense::hover());
     r.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     ui.painter().galley(at.min, g, ink);
     r
@@ -112,6 +115,7 @@ pub(super) fn line(ui: &mut Ui, style: TypeStyle, text: &str, ink: Color32, tip:
     let room = ui.available_rect_before_wrap();
     let rect = Rect::from_min_size(room.min, vec2(room.width(), style.line_px()));
     let r = line_in(ui, rect, style, text, ink);
+    ui.advance_cursor_after_rect(rect.with_max_x(r.rect.right()));
     if tip.is_empty() {
         r
     } else {
@@ -241,11 +245,10 @@ pub(super) fn at<R>(
         .id_salt(key)
         .max_rect(rect)
         .layout(egui::Layout::left_to_right(egui::Align::Center));
-    ui.scope_builder(b, |ui| {
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        add(ui)
-    })
-    .inner
+    // Laid over what is allocated already: the cursor of `ui` stays where it is.
+    let mut child = ui.new_child(b);
+    child.spacing_mut().item_spacing = Vec2::ZERO;
+    add(&mut child)
 }
 
 /// A `<select>` drawn as `part`: egui's combo box, `width` wide. Its options are drawn by `add`.

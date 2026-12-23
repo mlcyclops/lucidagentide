@@ -51,6 +51,7 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
             egui::Frame::new().inner_margin(10).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -98,8 +99,21 @@ fn header(ui: &mut Ui, f: &mut Fleet, live: &[LiveAgent]) {
     let all = ui.available_rect_before_wrap();
     // `padding: 8px 8px 8px 11px`.
     let spots = flow(&widths, 8.0, all.width() - 19.0, 1);
-    let rows = f32::from(spots.last().map_or(0, |s| s.row) + 1);
-    let height = 16.0 + rows * HEAD_ROW + (rows - 1.0) * HEAD_ROW_GAP + 1.0;
+    // A row without the minimize button is as high as its small buttons.
+    let heights: Vec<f32> = (0..=spots.last().map_or(0, |s| s.row))
+        .map(|r| {
+            let tall = items.iter().zip(&spots).any(|((i, _), s)| {
+                s.row == r && matches!(i, Item::Button(dock::HeadButton::Minimize))
+            });
+            if tall { HEAD_ROW } else { l.button.height() }
+        })
+        .collect();
+    let top_of = |row: u8| {
+        let above = heights.iter().take(usize::from(row)).sum::<f32>();
+        8.0 + above + f32::from(row) * HEAD_ROW_GAP
+    };
+    let last = spots.last().map_or(0, |s| s.row);
+    let height = top_of(last) + heights[usize::from(last)] + 9.0;
     let rect = Rect::from_min_size(all.min, vec2(all.width(), height));
     let round = CornerRadius {
         nw: 11,
@@ -110,8 +124,11 @@ fn header(ui: &mut Ui, f: &mut Fleet, live: &[LiveAgent]) {
     let edge = rect.with_min_y(rect.bottom() - 1.0);
     hairline(ui.painter(), edge, l.line_soft);
     for ((item, _), s) in items.into_iter().zip(spots) {
-        let y = rect.top() + 8.0 + f32::from(s.row) * (HEAD_ROW + HEAD_ROW_GAP);
-        let spot = Rect::from_min_size(pos2(rect.left() + 11.0 + s.x, y), vec2(s.w, HEAD_ROW));
+        let y = rect.top() + top_of(s.row);
+        let spot = Rect::from_min_size(
+            pos2(rect.left() + 11.0 + s.x, y),
+            vec2(s.w, heights[usize::from(s.row)]),
+        );
         match item {
             Item::Grip => {
                 let at = Rect::from_center_size(spot.center(), Vec2::splat(14.0));
@@ -456,9 +473,9 @@ impl HeadItem {
 
 /// `.fleet-card-head .fleet-card-btn`.
 const BTN: f32 = 26.0;
-/// `.fleet-card-head { gap: 5px 7px }`; the kit audit wants 6 px between any two controls.
+/// `.fleet-card-head`: 7 px beside each other, rows 33 px apart as measured.
 const CARD_GAP_X: f32 = 7.0;
-const CARD_GAP_Y: f32 = 6.0;
+const CARD_GAP_Y: f32 = 7.0;
 
 /// `--repo-hue`: the ink, ground and edge of the codebase's chip (`.spoke-repo-tag`).
 fn repo_colors(l: &Look, hue: u16) -> (Color32, Color32, Color32) {

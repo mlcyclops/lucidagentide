@@ -282,7 +282,13 @@ impl RepoPicker {
                 .id_salt("fleet-spawn-repos")
                 .max_height(LIST_H)
                 .auto_shrink([false, true])
-                .show(ui, |ui| self.list(ui, current))
+                .show(ui, |ui| {
+                    lucid_ui_kit::clip::report_clip(ui);
+                    let pick = self.list(ui, current);
+                    // `.repo-pick-list { gap: 1px }` and the refresh button over the first row.
+                    lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), 1.0);
+                    pick
+                })
                 .inner
         })
     }
@@ -608,6 +614,9 @@ fn row(ui: &mut Ui, row: &Row<'_>) -> egui::Response {
     p.galley(pos2(end, top + NAME.line_px() - g.size().y), g, l.txt_4);
     let g = NAME.one_line(ui.ctx(), name, l.txt, (end - 8.0 - left).max(0.0));
     p.galley(pos2(left, top), g, l.txt);
+    let under = Rect::from_min_max(pos2(left, top + NAME.line_px()), pos2(right, rect.bottom()));
+    let words = ui.interact(under, resp.id.with("detail"), Sense::hover());
+    words.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, sub));
     let g = SUB.one_line(ui.ctx(), sub, l.txt_3, (right - left).max(0.0));
     p.galley(pos2(left, top + NAME.line_px() + 1.0), g, l.txt_3);
     // The detail tells two checkouts with the same folder name apart.

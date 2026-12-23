@@ -407,6 +407,10 @@ fn progress(ui: &mut Ui, a: &mut Actions, lanes: &Lanes, lane: &Lane) {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
 fn recover(ui: &mut Ui, a: &mut Actions, lane: &Lane, msg: &str, retry: bool) {
     let l = look(ui.ctx());
     let (part, edge) = if lane.status == "error" {
@@ -585,7 +589,7 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
         let all = ui.available_rect_before_wrap();
         let input_w = (all.width() - SEND_W - gap - cancel_w).max(40.0);
         let (draft, _, focus) = lanes.composer(&id);
-        let area = Rect::from_min_size(all.min, vec2(input_w, all.height()));
+        let area = Rect::from_min_size(all.min, vec2(input_w, all.height().max(INPUT_MAX + 12.0)));
         let input = ui
             .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                 input(ui, field_id, draft, hint, !stopped)
@@ -653,6 +657,7 @@ fn input(ui: &mut Ui, id: Id, draft: &mut String, hint: &str, enabled: bool) -> 
     let style = part.text;
     let out = egui::Frame::new().inner_margin(m).show(ui, |ui| {
         ui.set_width(width - m.sum().x);
+        ui.spacing_mut().interact_size.y = 0.0;
         ScrollArea::vertical()
             .id_salt(id)
             .max_height(INPUT_MAX)

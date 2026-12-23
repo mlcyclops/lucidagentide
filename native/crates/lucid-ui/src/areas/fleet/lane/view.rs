@@ -112,6 +112,10 @@ pub(in super::super) fn ring_of(ui: &Ui, lanes: &Lanes, lane: &Lane) -> Option<(
 }
 
 /// `.lane-ring`: the empty track of a running turn; the whole track is red when something is wrong.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
 pub(in super::super) fn ring(ui: &mut Ui, spot: Rect, red: bool, tip: &str) {
     let l = look(ui.ctx());
     let at = Rect::from_center_size(spot.center(), Vec2::splat(15.0));
@@ -170,6 +174,7 @@ fn pane(
             area = area.vertical_scroll_offset(y.min(card.bottom));
         }
         let out = area.show_viewport(ui, |ui, vp| {
+            lucid_ui_kit::clip::report_clip(ui);
             egui::Frame::new().inner_margin(OUT_PAD).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.set_min_height((least - OUT_PAD.sum().y - 1.0).max(0.0));
@@ -545,6 +550,10 @@ pub(in super::super) fn queue_strip(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane)
 }
 
 /// One staged prompt (`.fleet-q-chip`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
 fn staged(
     ui: &mut Ui,
     card: &Card,
@@ -980,6 +989,10 @@ fn drilldown(ui: &mut Ui, body: &ChipBody, id: egui::Id) {
 
 /// `.lane-progress` under the transcript (`paintProgress`), in the quiet default. `buttons` ends the row of
 /// the pill when `urgent`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
 pub(in super::super) fn progress_strip(
     ui: &mut Ui,
     lanes: &Lanes,

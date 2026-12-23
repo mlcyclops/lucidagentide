@@ -288,6 +288,11 @@ pub(in crate::areas::fleet) fn menu_row(
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Tells the box audit that the rows drawn in `ui` stand [`MENU_GAP`] apart, as `.att-menu` sets them.
+fn close_rows(ui: &Ui) {
+    lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), MENU_GAP);
+}
+
 /// A line between groups of [`menu_row`]s.
 fn menu_line(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
@@ -295,8 +300,8 @@ fn menu_line(ui: &mut Ui) {
     hairline(ui.painter(), at, look(ui.ctx()).line_soft);
 }
 
-/// The rows of a menu keep 6 px apart, which the kit audit wants between any two controls.
-const MENU_GAP: f32 = 6.0;
+/// Between two rows of a menu.
+const MENU_GAP: f32 = 2.0;
 
 /// `LAYOUT_ICONS`.
 fn layout_icon(l: BoardLayout) -> &'static str {
@@ -317,7 +322,7 @@ fn more_menu(ui: &Ui, f: &mut Fleet, anchor: Rect, opener: Id) {
     // `.popover.att-menu-pop`.
     let pop = Popover::new("fleet-more").width(236.0).padding(6);
     pop.show(ui.ctx(), anchor, &mut open, |ui| {
-        ui.spacing_mut().item_spacing.y = MENU_GAP - 4.0;
+        ui.spacing_mut().item_spacing.y = MENU_GAP;
         done |= actions::more_items(ui, &mut f.acts);
         let d = &mut f.dock;
         let item = |ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str| {
@@ -342,6 +347,7 @@ fn more_menu(ui: &Ui, f: &mut Fleet, anchor: Rect, opener: Id) {
         done |= f.automations.menu_item(ui, opener);
         done |= f.jobs.menu_item(ui, opener);
         done |= f.builder.menu_item(ui);
+        close_rows(ui);
     });
     if (done || !open) && f.dock.menu == Menu::More {
         f.dock.menu = Menu::None;
@@ -381,6 +387,10 @@ pub(in crate::areas::fleet) fn tabs(ui: &mut Ui, f: &mut Fleet, live: &[LiveAgen
 }
 
 /// `.fleet-boards-handle`: a 12 px strip with a small arrow that slides the tab row open.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
 fn boards_handle(ui: &mut Ui, f: &mut Fleet, shown: &str, elsewhere: bool) {
     let l = look(ui.ctx());
     let open = !f.dock.boards_shut;
@@ -423,6 +433,9 @@ fn boards_handle(ui: &mut Ui, f: &mut Fleet, shown: &str, elsewhere: bool) {
     }
 }
 
+/// `.fleet-boards { gap }`.
+const TAB_GAP: f32 = 4.0;
+
 /// `.fleet-boards`: Everything, each board with its menu button, + Board. It scrolls sideways.
 fn tab_row(
     ui: &mut Ui,
@@ -445,13 +458,15 @@ fn tab_row(
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
                 ui.horizontal(|ui| {
-                    // The kit audit wants 6 px where the CSS has 4.
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = TAB_GAP;
                     tab_items(ui, f, view, live);
                 });
+                lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), TAB_GAP);
             });
     });
+    ui.advance_cursor_after_rect(rect);
 }
 
 fn tab_items(
@@ -801,6 +816,39 @@ fn px(v: f64) -> f32 {
     v as f32
 }
 
+/// `.fleet-body { padding }`, which its scroll area draws around the cards.
+pub(in crate::areas::fleet) const BODY_PAD: f32 = 10.0;
+
+/// The board in Focus one, over a body `body_w` wide with `left` px below what is drawn above it.
+fn focus_board(
+    ui: &mut Ui,
+    d: &mut Dock,
+    lay: &LayoutState,
+    lanes: &[&Lane],
+    secs: &[Section<'_>],
+    (body_w, left): (f64, f32),
+    paint: &mut Paint<'_>,
+) {
+    let ids: Vec<String> = secs
+        .iter()
+        .filter(|s| !s.collapsed)
+        .flat_map(|s| s.lanes.iter().map(|l| l.id.clone()))
+        .collect();
+    // The headings of folded groups sit in the strip, as in Electron, so they never take
+    // height from the large card.
+    let folded: Vec<&Section<'_>> = secs.iter().filter(|s| s.collapsed).collect();
+    match focus_plan(&ids, lay.focus.as_deref(), body_w, f64::from(left.max(0.0))) {
+        Some(plan) => focus(ui, d, lanes, &plan, &folded, paint),
+        None => {
+            for s in folded {
+                divider(ui, d, s);
+            }
+        }
+    }
+    // A grip drag on the large card ends here too; it never reorders a later layout.
+    finish_drag(ui, d, &[]);
+}
+
 /// The cards of the board shown, sectioned by group (or repo) and laid out in its preset
 /// (`applyOrder`, `applySizes`). `lanes` are the board's lanes; their order is the dock's.
 pub(in crate::areas::fleet) fn body(
@@ -822,7 +870,7 @@ pub(in crate::areas::fleet) fn body(
     let body_w = f64::from(ui.available_width());
     let heads = secs.iter().filter(|s| s.head.is_some()).count();
     // What is left of the viewport below anything drawn above (the New agent form), as `measureFit`.
-    let left = ui.clip_rect().bottom() - ui.cursor().top();
+    let left = ui.clip_rect().bottom() - BODY_PAD - ui.cursor().top();
     #[expect(
         clippy::as_conversions,
         clippy::cast_precision_loss,
@@ -835,24 +883,7 @@ pub(in crate::areas::fleet) fn body(
     ui.spacing_mut().item_spacing.y = px(CARD_GAP);
     let mut rects: Vec<(String, Rect)> = Vec::new();
     if lay.layout == BoardLayout::Focus {
-        let ids: Vec<String> = secs
-            .iter()
-            .filter(|s| !s.collapsed)
-            .flat_map(|s| s.lanes.iter().map(|l| l.id.clone()))
-            .collect();
-        // The headings of folded groups sit in the strip, as in Electron, so they never take
-        // height from the large card.
-        let folded: Vec<&Section<'_>> = secs.iter().filter(|s| s.collapsed).collect();
-        match focus_plan(&ids, lay.focus.as_deref(), body_w, f64::from(left.max(0.0))) {
-            Some(plan) => focus(ui, d, &lanes, &plan, &folded, paint),
-            None => {
-                for s in folded {
-                    divider(ui, d, s);
-                }
-            }
-        }
-        // A grip drag on the large card ends here too; it never reorders a later layout.
-        finish_drag(ui, d, &[]);
+        focus_board(ui, d, lay, &lanes, &secs, (body_w, left), paint);
         return;
     }
     let shown: Vec<Vec<String>> = secs
@@ -1103,6 +1134,7 @@ fn group_menu(ui: &Ui, d: &mut Dock, lane: &Lane, anchor: Rect) {
                 done = true;
             }
         }
+        close_rows(ui);
         menu_line(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1317,7 +1349,10 @@ fn focus(
                 // and the focus.
                 let all = ui.interact(r, key.with("card"), Sense::CLICK);
                 let row = r.with_max_y(r.bottom().min(r.top() + 38.0));
-                all | ui.interact(row, key, Sense::click())
+                let row = ui.interact(row, key, Sense::click());
+                let words = format!("Bring up {}", l.name);
+                row.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &words));
+                row | all
             });
             let place = Place {
                 w: px(plan.strip_w),
@@ -1332,9 +1367,6 @@ fn focus(
                 ui.ctx().request_repaint();
             }
             if let Some(up) = up {
-                up.widget_info(|| {
-                    WidgetInfo::labeled(Role::Unknown, true, format!("Bring up {}", l.name))
-                });
                 let up = up.on_hover_cursor(CursorIcon::PointingHand);
                 if up.on_hover_text("Click to bring this agent up").clicked() {
                     d.act(Action::Layout(BoardLayout::Focus, Some(l.id.clone())));
@@ -1361,6 +1393,36 @@ fn focus(
             card_at(ui, d, main, place, paint);
             ui.vertical(|ui| strip(ui, d, paint));
         });
+    }
+}
+
+/// `.fleet-card-rz::after`: a thin line, faint until the card or the edge is under the pointer.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn edge_mark(ui: &Ui, rect: Rect, east: bool, r: &Response) {
+    let l = look(ui.ctx());
+    let held = r.hovered() || r.dragged();
+    let ink = if held {
+        l.accent
+    } else if ui.rect_contains_pointer(rect) {
+        alpha(l.accent, 0.5)
+    } else {
+        alpha(l.accent, 0.175)
+    };
+    let (mark, cursor) = if east {
+        let from = pos2(rect.right() - 3.0, rect.top() + 12.0);
+        let to = pos2(rect.right() - 1.0, rect.bottom() - 12.0);
+        (Rect::from_min_max(from, to), CursorIcon::ResizeHorizontal)
+    } else {
+        let from = pos2(rect.left() + 12.0, rect.bottom() - 3.0);
+        let to = pos2(rect.right() - 12.0, rect.bottom() - 1.0);
+        (Rect::from_min_max(from, to), CursorIcon::ResizeVertical)
+    };
+    ui.painter().rect_filled(mark, 1.0, ink);
+    if held {
+        ui.ctx().set_cursor_icon(cursor);
     }
 }
 
@@ -1395,34 +1457,7 @@ fn edges(
             Id::unique(("fleet-edge", &lane.id, east)),
             Sense::click_and_drag(),
         );
-        // `.fleet-card-rz::after`: a thin line, faint until the card or the edge is under the pointer.
-        let l = look(ui.ctx());
-        let ink = if r.hovered() || r.dragged() {
-            l.accent
-        } else if ui.rect_contains_pointer(rect) {
-            alpha(l.accent, 0.5)
-        } else {
-            alpha(l.accent, 0.175)
-        };
-        let mark = if east {
-            Rect::from_min_max(
-                pos2(rect.right() - 3.0, rect.top() + 12.0),
-                pos2(rect.right() - 1.0, rect.bottom() - 12.0),
-            )
-        } else {
-            Rect::from_min_max(
-                pos2(rect.left() + 12.0, rect.bottom() - 3.0),
-                pos2(rect.right() - 12.0, rect.bottom() - 1.0),
-            )
-        };
-        ui.painter().rect_filled(mark, 1.0, ink);
-        if r.hovered() || r.dragged() {
-            ui.ctx().set_cursor_icon(if east {
-                egui::CursorIcon::ResizeHorizontal
-            } else {
-                egui::CursorIcon::ResizeVertical
-            });
-        }
+        edge_mark(ui, rect, east, &r);
         if r.double_clicked() && mode == BoardLayout::Side {
             d.layout.fit.clear();
         }
