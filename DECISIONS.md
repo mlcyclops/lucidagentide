@@ -30261,6 +30261,52 @@ Relates to ADR-R001.
 
 Relates to ADR-R001 and ADR-R002.
 
+### ADR-R001 amendment 1 -- One engine boundary by imports, the gate stays in the engine, and three corrections (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Answers the review of PR #914 (comments 5010938957 and 5010938966). ADR-R001's text is unchanged; where this amendment and ADR-R001 disagree, this amendment holds.
+
+**Context.** ADR-R001 item 1 keeps in TypeScript "every engine module that imports `@oh-my-pi/*` or the harness". `docs/parity/modules.md` (PR #913) maps many harness importers to crates, and `docs/parity/inventory.md` and `docs/parity/engine-behaviors.md` (PR #921) give a third set. Measured with `tools/parity_engine_boundary.ts` on `staging/rust-integration` at 4875bcd8, over the 342 source modules of `desktop/` (tests, `renderer/`, `build/` and `scripts/` left out):
+
+| Reading | Modules |
+| --- | --- |
+| ADR-R001 Context (top-level modules only, at 83896e85) | 19 import omp, 72 import the harness |
+| A value import from `@oh-my-pi/*` | 21 |
+| Any import of a harness file (value import only) | 82 (75) |
+| Imports omp or the harness, the set item 1 names | 93 |
+| `modules.md` crate tables | 297 mapped, every one to a crate |
+| `engine-behaviors.md` rows cite | 77 modules outside `renderer/` |
+| The value-import closure reaches omp or a boundary harness file | 104 |
+
+The three documents counted different things: item 1 counted any import, including `import type` and pure helpers; `modules.md` counted none; `engine-behaviors.md` counted the modules its rows happen to cite. The closure reading is not workable: 54 of its 104 modules reach omp or a boundary file only through another desktop module, and it would keep `main.ts`, the Electron main process that `lucid-shell` replaces, in the engine because `settings_store.ts` imports one constant (`DEFAULT_RELAY_URL`) from `@oh-my-pi/pi-wire`.
+
+**Decision.**
+1. **One definition.** A module of `desktop/` stays TypeScript in the Bun engine when it:
+   - (a) has a value import from `@oh-my-pi/*`; or
+   - (b) has a value import from a harness module that registers or implements a hook, a custom tool, the quarantine gate, the scanner client, prompt assembly or the DuckDB event log. The boundary harness files are `harness/omp/**`, `harness/hooks/**`, `harness/tools/**`, `harness/security/gate.ts`, `harness/security/scanner_client.ts`, `harness/prompt/**`, `harness/telemetry/**` and `harness/memory/db.ts`, plus every harness file whose own value-import closure reaches one of them or omp; or
+   - (c) is the HTTP router `dev.ts`, or a `*_routes.ts` file with a value import from a module that stays; or
+   - (d) acts on a gate or scanner verdict, or on a trust label, to allow, block or record. These modules get the verdict injected (a `scan` dependency, a `GateDecision` argument, an `import type`), so no import shows them. They are named in `GATE_DECIDERS` in the script and kept by review: `ask_lucid_service.ts`, `ask_lucid_shot.ts`, `automations.ts`, `plugins/restore.ts`, `session_transfer.ts`, `skills_gov.ts`, `skills_scan_log.ts`, `viz_artifact_gate.ts`.
+
+   Desktop modules are judged by their own imports, not by the closure. Everything else is portable, including a module that imports only types or allowlisted helpers from `harness/`. `import type` never counts.
+2. **The harness allowlist.** The harness files portable modules value-import, none of which reaches omp, a hook, a tool, the gate, the scanner client, prompt assembly or the event log: `contracts.ts`, `fs_dirs.ts`, `agent/secret_guard.ts`, `brief/change_graph.ts`, `brief/repo_activity.ts`, `brief/tts_backend.ts`, `creator/**` (18 files), `crypto/fips_crypto.ts`, `kb/pack.ts`, `maintainer/os_schedule.ts`, `memory/eval_metrics_ingest.ts`, `personal/crypto.ts`, `personal/import_adapters.ts`, `personal/protectors.ts`, `personal/unzip.ts`, `plugins/package.ts`, `runs/egress_proxy.ts`, `runs/loc_count.ts`, `runs/mxc_assets.ts`, `runs/sandbox_exec.ts`, `runs/sandbox_mxc.ts`, `voice/resample.ts`, `voice/whistle.ts` (40 files). The script derives the list; `modules.md` prints it in full.
+3. **The gate.** Code that asks the gate or the scanner for a decision, or acts on a trust label to allow or block, is not ported. A Rust crate may carry the decision's result types (generated from or tested against `harness/contracts.ts`) and display them, and never makes, repeats or caches a trust decision.
+4. **The count.** 59 modules stay: 20 by (a), 30 by (b) (`prompt/untrusted.ts` 11, `security/gate.ts` 8, `prompt/assembler.ts` 4, `security/scanner_client.ts` 4, `omp/engine_channel.ts` 3), `dev.ts` by (c), 8 by (d). Every other `*_routes.ts` that wires a staying module already stays by (b). 283 modules are portable. Of the earlier numbers: 55 of the 93 omp or harness importers stay and 38 are portable; 52 of the 297 modules `modules.md` mapped move out of the crate tables, leaving 245; 45 of the 77 modules `engine-behaviors.md` cites stay and 32 are portable. 33 portable modules value-import a module that stays (for example `main.ts`, `workspace.ts`); their port reaches it through the engine HTTP API, not by linking it.
+5. **The check.** `docs/parity/modules.md` lists the staying modules under "Stays in TypeScript", generated by `bun tools/parity_engine_boundary.ts --write`. `bun tools/parity_engine_boundary.ts --check`, and `tools/parity_engine_boundary.test.ts` in `bun test`, fail when the list, the crate tables or their counts disagree with `desktop/`.
+6. **Corrections to ADR-R001.**
+   - Item 4: the editor spike is recorded as ADR-R003, not ADR-R002 (ADR-R002 is web content).
+   - Rule 3: the IDE panel's Monaco editor, hosted in a `lucid-webview` child view by ADR-R003, is the one LUCID interface drawn in a web view. No other LUCID interface is.
+   - Item 2: `lucid-app` ships eframe 0.38 with the `glow` (OpenGL) renderer only, as the workspace sets it in `native/Cargo.toml` on `feat/rust-workspace-scaffold` (#918) and `port/engine-wire` (#1006). The tests render with wgpu: `egui_kittest` takes the `wgpu` and `snapshot` features, and `lucid-ui-kit` makes it optional so the app binary does not carry wgpu. wgpu comes to the app with `lucid-scene`, by that crate's own ADR, which also decides whether glow stays as a fallback. Changing the code to match the old sentence would add wgpu to the binary before any scene needs it, so the text changes instead.
+
+**Open port PRs that contradict this amendment** (each got a comment; none was closed or changed):
+- #916 `lucid-attach`: `viz_artifact_gate.rs` ports `viz_artifact_gate.ts`, which serves or blocks an artifact on the scan verdict (rule d and the gate sentence).
+- #923 `lucid-session`: ports `ailoc_log.ts` and `turn_recovery.ts`, which mint ids with omp's `Snowflake` from `@oh-my-pi/pi-utils` (rule a).
+- #925 `lucid-relay-client`: ports `collab/link.ts`, which takes `ROOM_KEY_BYTES` and `WRITE_TOKEN_BYTES` from `@oh-my-pi/pi-wire` (rule a).
+- #957 and #958 `lucid-ui` skills: `gov.rs` ports `skills_gov.ts`, and `trust_enableable` and `effective_enabled` decide from a trust label whether a skill can be on (rule d and the gate sentence; the UI should show the engine's answer).
+
+The `lucid-api` chain (#929, #930, #937 to #951), `lucid-shell` (#935), `lucid-ui-kit` (#933), the other crate ports (#917, #919, #920, #922, #924, #926, #927, #928, #932) and the other `port/ui-*` PRs carry no module that stays and no trust decision.
+
+**Consequences.** The rule is checked by script, so a module that gains an omp or gate import moves to "Stays in TypeScript" on the next `--write` and the check fails until `modules.md` says so. Rule (d) is the one part a script cannot see; a reviewer adds a module to `GATE_DECIDERS` when it starts acting on a verdict. Rule (a) keeps modules that use omp only for an id or a constant; loosening that for named pure omp exports would be its own amendment.
+
+Relates to ADR-R001, ADR-R002 and ADR-R003.
 ## ADR-R003: UI views are egui native views, no embedded browser
 
 **Date:** 2026-12-22
