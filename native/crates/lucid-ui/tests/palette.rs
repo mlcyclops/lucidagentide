@@ -267,6 +267,8 @@ fn shell_255_places_on_hold_are_not_listed() {
         "Knowledge World",
         "Fleet Orbit",
         "Design editor",
+        "Mascot",
+        "Tour",
     ] {
         // The window has buttons of its own with some of these names.
         let before = h.query_all_by_role_and_label(Role::Button, name).count();

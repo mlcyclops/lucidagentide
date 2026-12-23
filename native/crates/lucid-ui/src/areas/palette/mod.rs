@@ -173,13 +173,16 @@ fn commands() -> [Entry; 17] {
     ]
 }
 
-/// Places on hold until the owner decides (Creator, design, the 3D views): not listed.
+/// Places with no screen yet, or on hold until the owner decides (Creator, design, the 3D
+/// views): not listed.
 const HELD: &[AreaId] = &[
     AreaId::Creator,
     AreaId::Design,
     AreaId::Kgw,
     AreaId::Viz,
     AreaId::Orbit,
+    AreaId::Mascot,
+    AreaId::Onboarding,
 ];
 
 /// Every entry: `models` as [`PickerScreen::choices`], `slash` as `GET /api/commands` answered.
