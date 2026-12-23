@@ -1,0 +1,22 @@
+{
+  "label": "v2.8.2-beta.4",
+  "source": "the owner side's measurement of the release, no chat, 105 s after start, empty profile",
+  "date": "2026-12-23",
+  "host": "frmwrk",
+  "graphics": "software",
+  "values": {
+    "pss:total": 1290,
+    "pss:window": 480,
+    "pss:electron page": 276,
+    "pss:electron main": 107,
+    "pss:electron gpu": 36,
+    "pss:electron network": 33,
+    "pss:electron zygote": 28,
+    "pss:engine": 284,
+    "pss:omp": 408,
+    "pss:whisper-server": 106,
+    "pss:scanner": 13,
+    "unpackedMB": 2166,
+    "dataMB": 1185
+  }
+}
