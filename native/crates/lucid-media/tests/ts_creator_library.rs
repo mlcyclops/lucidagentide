@@ -804,3 +804,23 @@ fn char_creator_library_lineage_bounded_to_twenty_and_missing_id_is_empty() {
     assert_eq!(l[19].id, "t29");
     assert!(lineage_of(&chain, "nope").is_empty());
 }
+
+#[test]
+fn char_creator_library_a_title_cut_through_an_emoji_keeps_the_track() {
+    // JSON.stringify writes half an emoji as a lone surrogate escape; JSON.parse reads it back.
+    let mut io = with_song();
+    let t = add_track(&mut io, B, &src("/downloads/Neon Skyline.mp3"))
+        .track
+        .unwrap();
+    let ledger = format!(
+        "{}{}\n",
+        io.ledger(),
+        format_args!(
+            r#"{{"op":"update","at":2,"id":"{}","patch":{{"title":"Neon \ud83d"}}}}"#,
+            t.id
+        )
+    );
+    let folded = fold_library(&ledger);
+    assert_eq!(folded.len(), 1);
+    assert_eq!(folded[0].title, "Neon \u{fffd}");
+}
