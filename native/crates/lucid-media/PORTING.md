@@ -109,9 +109,12 @@ TS: `desktop/creator_library.ts`, sha `36c19343d0547974a1c067a57da3452716ac27d8`
 | an update for an unknown id is ignored, and a fresh library folds to empty | `ts_creator_library_an_update_for_an_unknown_id_is_ignored_and_a_fresh_library_folds_to_empty` |
 | stats count remixes, reviews, bytes, and origins | `ts_creator_library_stats_count_remixes_reviews_bytes_and_origins` |
 
-char_ tests (10): `char_creator_library_paths_and_mime_table`, `char_creator_library_extension_of_edge_cases`, `char_creator_library_normalize_tags_bounds_and_whitespace`, `char_creator_library_add_error_messages_are_exact`, `char_creator_library_add_copy_failure_and_exact_limit`, `char_creator_library_add_defaults_and_lineage_fields`, `char_creator_library_apply_patch_clamps_and_rounds`, `char_creator_library_update_ledger_stores_the_raw_patch_and_fold_reclamps`, `char_creator_library_fold_remove_then_readd_and_stats_review_whitespace`, `char_creator_library_lineage_bounded_to_twenty_and_missing_id_is_empty`.
+char_ tests (12): `char_creator_library_an_add_the_ledger_cannot_record_fails_and_leaves_no_copy`, `char_creator_library_an_update_or_remove_the_ledger_cannot_record_fails`, `char_creator_library_paths_and_mime_table`, `char_creator_library_extension_of_edge_cases`, `char_creator_library_normalize_tags_bounds_and_whitespace`, `char_creator_library_add_error_messages_are_exact`, `char_creator_library_add_copy_failure_and_exact_limit`, `char_creator_library_add_defaults_and_lineage_fields`, `char_creator_library_apply_patch_clamps_and_rounds`, `char_creator_library_update_ledger_stores_the_raw_patch_and_fold_reclamps`, `char_creator_library_fold_remove_then_readd_and_stats_review_whitespace`, `char_creator_library_lineage_bounded_to_twenty_and_missing_id_is_empty`.
 
 Test fake notes: the TS oversized-file test builds a 200 MB string; the Rust fake keeps a separate `big` map of size-only files so the same path (copy, size check, rollback) runs without the allocation. The fake's `copy_in` returns the UTF-16 length like JS `string.length`. The playback test compares `audio_b64` with the literal base64 of `ID3-bytes` (`SUQzLWJ5dGVz`) instead of decoding (the test carries a small encoder; no base64 crate).
+
+Differences:
+- `LibraryIo::append_line` returns `io::Result<()>`. A failed append refuses the add, update or remove with `Could not record that in the library ledger.`; an add also deletes the copy it made. TS lets `appendFileSync` throw.
 
 Differential: libraryDir 10, libraryLedger 10, libraryAudioDir 10, normalizeTags 15, extensionOf 15, foldLibrary 15, applyPatch 14, lineageOf 12, libraryStats 10, scenario 5. `scenario` is not a TS export: it replays addTrack / updateTrack / removeTrack / trackAudio (plus a raw file delete) against a deterministic fake IO (utf8 string files, clock 1_700_000_000_000 + 1000 per call, ids `trk1..`, `readBase64` = utf8 base64) and checks every result and the final file map. `.jsonl` files compare as parsed JSON lines with numbers by value; audio files compare as raw text.
 
@@ -649,12 +652,12 @@ TS: `harness/creator/timeline.ts`, sha `95a6214e48638b18b0f330e4670507f23b4f6122
 
 Times are `f64` milliseconds (the JS number on the wire; Rust writes `100.0` where TS writes `100`, same value). `OpResult` is `Result<TimelineDoc, String>` with the TS messages. Every export is ported under their snake_case names; differences in shape: `trim_clip(doc, id, head_ms, tail_ms)` takes 0 for an absent trim, `aligned_by` in `doc_from_source` is an `Option`, `span_of`/`delete_span`/`replace_span`/`move_span` take `&[&str]`, `EditHistory` functions take the history by value, and `SourceAudio` owns its bytes.
 
-TS tests: all 50 are `ts_timeline_*`; 5 `char_` tests cover zero-size frames, the render limit, 8-bit reads, `toFixed` ties and a split inside an emoji. Differential: deriveAlignment 28 (with frameEnergy and speechRuns), alignFromMeasured 30, alignFromVendor 11 (with tokenizeWords), 6 random edit sequences (every op, then validateDoc and renderTimeline bytes), waveformPeaks 25, durationOfWav 5.
+TS tests: all 50 are `ts_timeline_*`; 7 `char_` tests cover zero-size frames, the render limit, 8-bit reads, `toFixed` ties, a split inside an emoji and a negative or NaN source offset. Differential: deriveAlignment 28 (with frameEnergy and speechRuns), alignFromMeasured 30, alignFromVendor 11 (with tokenizeWords), 6 random edit sequences (every op, then validateDoc and renderTimeline bytes), waveformPeaks 25, durationOfWav 5.
 
 Differences:
 - `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
 - `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating: clip lengths come from the wire and a failed Rust allocation aborts. A NaN source offset or length is refused (TS renders silence or an empty clip).
-- `duration_of_wav` refuses a zero sample rate or a frame under one byte (TS returns Infinity or NaN). `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame (TS loops forever).
+- `duration_of_wav` refuses a zero sample rate or a frame under one byte (TS returns Infinity or NaN), and a sample rate above `i32::MAX` (TS reads it as negative: the mixer drops it, the editor opens it). `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame (TS loops forever).
 - `split_item` never cuts a surrogate pair: the whole character goes to the right part.
 - `move_span` breaks equal start times by byte order of the id (TS `localeCompare`; same for the lowercase ids it mints).
 
@@ -673,11 +676,15 @@ TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
 | `decodeTimelineDoc` | `decode_timeline_doc(&serde_json::Value) -> Result<TimelineDoc, String>` |
 | `WhistleTranscriber` (`harness/voice/whistle_client.ts`) | `trait WhistleTranscriber { model_sha256, transcribe(&[f32], &WhistleOptions) }`, synchronous like the crate's other injected deps; word timestamps are part of the contract |
 
-`Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 6 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
+`Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 11 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language; on 4 kHz files of their own, `measureSeeds`), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
 
 Differences:
 - `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`); TS carries it into the document.
-- A WAV with no channels or no sample rate is `not a readable RIFF/WAVE file`; TS opens it with an infinite duration.
+- A WAV with no channels or no sample rate is `not a readable RIFF/WAVE file`; TS opens it with an infinite duration. The same for a sample rate above `i32::MAX`, which TS opens as a negative rate.
+- `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames. TS has no floor; a 16 KB file at 1 Hz is 2.3 hours of audio.
+- A save whose ledger append fails is an error (see creator_library).
+- Base64 from `read_base64` is decoded strictly; `Buffer.from` skips what it cannot read. The IO encodes it itself.
+- Numbers of 1e21 and up print in full in messages, where TS prints `1e+21`.
 - `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`): the TS table is that size too, and a failed Rust allocation aborts.
 - A rate ratio `resample_linear_pcm` refuses comes back as its message.
 
@@ -689,12 +696,13 @@ TS: `harness/creator/mix.ts`, sha `83f30adfc8251d72328c650a83897710b705b201`.
 
 Every export is ported under its snake_case name. `renderMix` is `render_mix(&MixGraph, &HashMap<String, SourceAudio>) -> Result<MixRenderOk, String>` (`bytes` is `wav.len()`), `NewTrackInput` is a `Default` struct with `gain`/`pan` as `Option`.
 
-TS tests: all 35 are `ts_mix_*`; 1 `char_` test. Differential: renderMix 50 random graphs (file bytes, peak, clipped, silent tracks, errors, mixSourceIds, validateMix), validateMix 2, envelope 15 (normalize + gain).
+TS tests: all 35 are `ts_mix_*`; 3 `char_` tests. Differential: renderMix 50 random graphs (file bytes, peak, clipped, silent tracks, errors, mixSourceIds, validateMix), validateMix 2, envelope 15 (normalize + gain).
 
 Differences:
 - `sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`.
 - `render_mix` refuses over `MAX_MIX_RENDER_BYTES` (256 MiB of output; the sum takes four times that) with `that mix is too long to render`, before allocating.
 - A NaN clip time is refused by `validate_mix` (TS renders nothing for it).
+- `render_mix` walks each track's envelope once per clip with a cursor; TS scans from the first point for every sample. Same output.
 
 ## creator_mixer
 
@@ -707,12 +715,13 @@ TS: `desktop/creator_mixer.ts`, sha `7e658cd5ed848d8a129f8d4f8acb2e43083957ce`.
 | `mixProvenance`, `mixerStageDir` | `mix_provenance`, `mixer_stage_dir` |
 | `decodeMixGraph` | `decode_mix_graph(&Value) -> Result<MixGraph, String>` |
 
-TS tests: all 34 are `ts_creator_mixer_*`; 1 `char_` test. Differential: mixerTracks 2, renderAndSaveMix 16 (result, ledger row, file bytes, provenance), decodeMixGraph 24.
+TS tests: all 34 are `ts_creator_mixer_*`; 6 `char_` tests. Differential: mixerTracks 2, renderAndSaveMix 16 (result, ledger row, file bytes, provenance), decodeMixGraph 24.
 
 Differences:
 - The over-limit refusal is computed from the graph before rendering (TS renders first); same message.
 - `decode_mix_graph` refuses a format that is not whole numbers in `u32`/`u16`, as the editor's gate does.
-- A source declaring 0 Hz or no channels is `not a readable RIFF/WAVE file`; TS names the rate or channel count.
+- A source declaring 0 Hz, no channels, under 8 bits or a rate above `i32::MAX` is `not a readable RIFF/WAVE file`; TS names the rate, channel count or depth (`source "x" is 4-bit; only 16-bit PCM is supported`). A source with no channels or under 8 bits at another rate also loses the TS sample rate message.
+- A save whose ledger append fails is an error (see creator_library).
 
 ## Implementation notes
 
@@ -830,5 +839,6 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 - `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
+- `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen (TS throws).
 - Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).

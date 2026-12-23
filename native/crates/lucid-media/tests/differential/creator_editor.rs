@@ -42,10 +42,11 @@ impl LibraryIo for FakeIo {
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .unwrap_or_default()
     }
-    fn append_line(&mut self, path: &str, line: &str) {
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()> {
         let file = self.files.entry(path.to_owned()).or_default();
         file.extend_from_slice(line.as_bytes());
         file.push(b'\n');
+        Ok(())
     }
     fn copy_in(&mut self, src: &str, dest: &str) -> std::io::Result<u64> {
         let bytes = self
@@ -86,8 +87,12 @@ impl EditorIo for FakeIo {
 }
 
 fn seeded(fixture: &Value) -> FakeIo {
+    seeded_from(fixture, "seeds")
+}
+
+fn seeded_from(fixture: &Value, list: &str) -> FakeIo {
     let mut io = FakeIo::default();
-    for s in cases(fixture, "seeds") {
+    for s in cases(fixture, list) {
         let source_path = format!("/in/{}", s["name"].as_str().expect("name"));
         io.files.insert(source_path.clone(), unhex(&s["bytes"]));
         let mut input = s["input"].clone();
@@ -164,7 +169,12 @@ pub(crate) fn run(fixture: &Value) {
             words: serde_json::from_value(c["in"]["words"].clone()).expect("words"),
             call: Value::Null,
         };
-        let got = measure_editor_alignment(&mut seeded(fixture), BASE, &input, &mut heard);
+        let got = measure_editor_alignment(
+            &mut seeded_from(fixture, "measureSeeds"),
+            BASE,
+            &input,
+            &mut heard,
+        );
         check(
             &json!({ "result": flat(got), "call": heard.call }),
             &c["out"],

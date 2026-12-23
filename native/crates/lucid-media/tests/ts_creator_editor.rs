@@ -38,6 +38,7 @@ struct FakeIo {
     clock: i64,
     files: BTreeMap<String, Vec<u8>>,
     disk_full: bool,
+    ledger_full: bool,
 }
 
 impl FakeIo {
@@ -72,10 +73,14 @@ impl LibraryIo for FakeIo {
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .unwrap_or_default()
     }
-    fn append_line(&mut self, path: &str, line: &str) {
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()> {
+        if self.ledger_full {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
         let file = self.files.entry(path.to_owned()).or_default();
         file.extend_from_slice(line.as_bytes());
         file.push(b'\n');
+        Ok(())
     }
     fn copy_in(&mut self, src: &str, dest: &str) -> std::io::Result<u64> {
         let bytes = self.files.get(src).ok_or_else(missing)?.clone();
@@ -965,4 +970,95 @@ fn char_creator_editor_an_alignment_too_large_to_compute_is_refused() {
     let text = "word ".repeat(10_000);
     let err = measure(&mut io, &track.id, Some(&text), None, &mut t).expect_err("refused");
     assert_eq!(err, "that text is too long to align against this recording");
+}
+
+#[test]
+fn char_creator_editor_a_save_the_ledger_cannot_record_is_refused() {
+    let (mut io, track, session) = opened();
+    io.ledger_full = true;
+    let err = save(&mut io, &track.id, &session.doc, "Edit").expect_err("unrecorded");
+    assert_eq!(err, "Could not record that in the library ledger.");
+    assert!(!io.staged());
+    let orphans = io
+        .files
+        .keys()
+        .filter(|p| p.starts_with(&library_audio_dir(BASE)) && **p != audio_path(&track))
+        .count();
+    assert_eq!(orphans, 0);
+}
+
+#[test]
+fn char_creator_editor_a_low_declared_rate_is_refused_before_the_model() {
+    let mut io = FakeIo::default();
+    let slow = |sample_rate| WavFormat {
+        sample_rate,
+        ..MONO_8K
+    };
+    for (rate, frames, measured) in [(1, 10, false), (3999, 3999, false), (4000, 4000, true)] {
+        let wav = build_wav(slow(rate), &vec![0; frames * 2]);
+        let track = seed(&mut io, "slow.wav", wav, "Slow");
+        let mut t = heard();
+        let r = measure(&mut io, &track.id, Some(LYRIC), None, &mut t);
+        if measured {
+            r.expect("measured");
+            assert_eq!(t.calls[0].0, frames * 4);
+        } else {
+            assert_eq!(
+                r.expect_err("refused"),
+                format!("that recording declares {rate}Hz; measuring needs at least 4000Hz")
+            );
+            assert_eq!(t.calls.len(), 0);
+        }
+    }
+}
+
+#[test]
+fn char_creator_editor_a_source_with_no_audio_file_refuses_the_save_by_name() {
+    let (mut io, track, session) = opened();
+    io.files.remove(&audio_path(&track));
+    let err = save(&mut io, &track.id, &session.doc, "Edit").expect_err("gone");
+    assert_eq!(
+        err,
+        format!(
+            "the timeline needs source \"{}\", which has no audio file any more",
+            track.id
+        )
+    );
+}
+
+/// Give a seeded track the ledger size `bytes`.
+fn resize(io: &mut FakeIo, mut track: CreatorTrack, bytes: u64) {
+    track.bytes = bytes;
+    let row = json!({ "op": "add", "at": 0, "track": track });
+    io.append_line(&library_ledger(BASE), &row.to_string())
+        .expect("ledger");
+}
+
+#[test]
+fn char_creator_editor_the_source_probe_is_bounded_by_count() {
+    let mut io = FakeIo::default();
+    let own = vox(&mut io);
+    for i in 0..MAX_SOURCE_PROBES + 2 {
+        seed(
+            &mut io,
+            &format!("s{i}.wav"),
+            speech_wav(MONO_8K, 1),
+            "Source",
+        );
+    }
+    let session = open(&mut io, &own.id, None);
+    assert_eq!(session.sources.len(), MAX_SOURCE_PROBES);
+}
+
+#[test]
+fn char_creator_editor_the_source_probe_is_bounded_by_bytes() {
+    let mut io = FakeIo::default();
+    let own = vox(&mut io);
+    seed(&mut io, "old.wav", speech_wav(MONO_8K, 1), "Old");
+    let new = seed(&mut io, "new.wav", speech_wav(MONO_8K, 1), "New");
+    let id = new.id.clone();
+    resize(&mut io, new, MAX_SOURCE_PROBE_BYTES);
+    let session = open(&mut io, &own.id, None);
+    let ids: Vec<&str> = session.sources.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, [id.as_str()]);
 }

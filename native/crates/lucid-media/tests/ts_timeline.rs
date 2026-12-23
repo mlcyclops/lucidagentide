@@ -836,3 +836,16 @@ fn char_timeline_split_item_never_cuts_an_emoji_in_half() {
     doc = split_item(&doc, "item-1", 60.0).expect("split");
     assert_eq!(texts(&doc.items), ["a", "\u{1f600}"]);
 }
+
+#[test]
+fn char_timeline_validate_doc_refuses_a_negative_or_nan_source_offset() {
+    for offset in [-1.0, f64::NAN] {
+        let (mut doc, sources) = fixture();
+        doc.clips[0].src_start_ms = offset;
+        assert_eq!(
+            validate_doc(&doc),
+            ["clip clip-1 has a negative source offset"]
+        );
+        assert!(render_timeline(&doc, &sources).is_err());
+    }
+}

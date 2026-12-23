@@ -1267,7 +1267,8 @@ impl fmt::Debug for WavDuration<'_> {
 pub fn duration_of_wav(bytes: &[u8]) -> Result<WavDuration<'_>, WavError> {
     let Wav { fmt, data, .. } = parse_wav(bytes)?;
     let stride = frame_stride(fmt);
-    if stride == 0 || fmt.sample_rate == 0 {
+    // TS builds the rate with `<< 24`, so one above `i32::MAX` is negative there and the mixer drops it.
+    if stride == 0 || fmt.sample_rate == 0 || i32::try_from(fmt.sample_rate).is_err() {
         return Err(WavError::NoFrameSize);
     }
     #[expect(

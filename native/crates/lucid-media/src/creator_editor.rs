@@ -62,6 +62,8 @@ pub const MAX_ALIGN_KEYWORDS: usize = 64;
 const MAX_ALIGN_CELLS: usize = 1 << 26;
 /// The rate the speech model hears.
 pub const WHISTLE_SAMPLE_RATE: u32 = 16_000;
+/// Lowest source rate measured: below it, a small file becomes hours of audio for the model.
+const MIN_MEASURE_RATE: u32 = WHISTLE_SAMPLE_RATE / 4;
 
 /// Where a render waits between rendering and import, outside the audio directory.
 pub fn editor_stage_dir(base: &str) -> String {
@@ -395,9 +397,12 @@ fn align_keywords(text: &str) -> Vec<String> {
 }
 
 /// Measure word timing with the model. The stored samples are untouched; the 16 kHz buffer is the model's.
+/// Synchronous for the whole transcription (tens of seconds of CPU): call it on a blocking thread with its
+/// own IO value.
 ///
 /// # Errors
-/// The audio refusals of [`open_editor`], no text, the model's own reason, or an alignment too large.
+/// The audio refusals of [`open_editor`], no text, a rate under 4 kHz, the model's own reason, or an
+/// alignment too large.
 pub fn measure_editor_alignment(
     io: &mut impl LibraryIo,
     base: &str,
@@ -410,6 +415,12 @@ pub fn measure_editor_alignment(
         return Err(NO_TEXT_NOTE.to_owned());
     }
     let language = input.language.as_deref().filter(|l| !l.is_empty());
+    if wav.fmt.sample_rate < MIN_MEASURE_RATE {
+        return Err(format!(
+            "that recording declares {}Hz; measuring needs at least {MIN_MEASURE_RATE}Hz",
+            wav.fmt.sample_rate
+        ));
+    }
 
     let mut pcm = pcm16_to_mono_float(wav.data(), wav.fmt.channels).map_err(|e| e.to_string())?;
     if wav.fmt.sample_rate != WHISTLE_SAMPLE_RATE {

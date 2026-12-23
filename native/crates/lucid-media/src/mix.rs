@@ -254,6 +254,12 @@ pub fn validate_mix(graph: &MixGraph) -> Vec<String> {
 
 /// The envelope's gain at `ms`: held flat outside its points, linear between them.
 pub fn envelope_gain_at(points: &[EnvelopePoint], ms: f64) -> f64 {
+    envelope_gain_from(points, &mut 0, ms)
+}
+
+/// [`envelope_gain_at`] for a time that never goes back between calls: `segment` starts at 0 and keeps
+/// the segments already passed from being scanned again.
+fn envelope_gain_from(points: &[EnvelopePoint], segment: &mut usize, ms: f64) -> f64 {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return 1.0;
     };
@@ -263,9 +269,9 @@ pub fn envelope_gain_at(points: &[EnvelopePoint], ms: f64) -> f64 {
     if ms >= last.at_ms {
         return last.gain;
     }
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
+    while let Some(&[a, b]) = points.get(*segment..).and_then(|p| p.first_chunk()) {
         if ms > b.at_ms {
+            *segment += 1;
             continue;
         }
         let span = b.at_ms - a.at_ms;
@@ -439,11 +445,12 @@ fn add_clip(
         .data
         .chunks_exact(2 * src_channels)
         .skip(offset.min(src_frames));
+    let mut segment = 0;
     for (i, (out, frame)) in outputs.zip(inputs).enumerate() {
         let offset_ms = i as f64 * ms_per_frame;
         let gain = clip.gain
             * clip_fade_gain(clip, offset_ms)
-            * envelope_gain_at(envelope, clip.start_ms + offset_ms)
+            * envelope_gain_from(envelope, &mut segment, clip.start_ms + offset_ms)
             * track_gain;
         if gain == 0.0 {
             continue;

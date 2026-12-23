@@ -44,7 +44,7 @@ function wav(fmt: WavFormat, bursts: number): Uint8Array {
 
 export default async function cases(): Promise<Record<string, unknown[]>> {
   const mono: WavFormat = { channels: 1, sampleRate: 100, bitsPerSample: 16 };
-  const seeds: { name: string; bytes: string; input: Omit<AddTrackInput, "sourcePath"> }[] = [
+  const seedsAt = (mono: WavFormat): { name: string; bytes: string; input: Omit<AddTrackInput, "sourcePath"> }[] => [
     { name: "vox.wav", bytes: hex(wav(mono, 4)), input: { title: "Vox", tags: ["a", "B"], lyrics: "  one two  three four " } },
     { name: "take2.wav", bytes: hex(wav(mono, 2)), input: { title: "Take 2", origin: "suno" } },
     { name: "wide.wav", bytes: hex(wav({ ...mono, channels: 2 }, 1)), input: { title: "Wide" } },
@@ -53,9 +53,12 @@ export default async function cases(): Promise<Record<string, unknown[]>> {
     { name: "junk.wav", bytes: hex(new TextEncoder().encode("junk")), input: { title: "Junk" } },
     { name: "empty.wav", bytes: hex(buildWav(mono, new Uint8Array(0))), input: { title: "Empty" } },
   ];
-  const seeded = () => {
+  const seeds = seedsAt(mono);
+  // Rust measures nothing under 4 kHz, so the measurement cases have their own files.
+  const measureSeeds = seedsAt({ ...mono, sampleRate: 4000 });
+  const seeded = (list = seeds) => {
     const io = fakeIo();
-    for (const s of seeds) {
+    for (const s of list) {
       io.files.set("/in/" + s.name, new Uint8Array(Buffer.from(s.bytes, "hex")));
       addTrack(io, BASE, { ...s.input, sourcePath: "/in/" + s.name });
     }
@@ -78,7 +81,7 @@ export default async function cases(): Promise<Record<string, unknown[]>> {
     { trackId: "trk3", text: "one four", language: "" }, { trackId: "trk2" }, { trackId: "trk4", text: "x" },
   ]) {
     let call: unknown = null;
-    const out = await measureEditorAlignment(seeded(), BASE, input, {
+    const out = await measureEditorAlignment(seeded(measureSeeds), BASE, input, {
       modelSha256: "abc",
       async transcribe(pcm, opts) {
         call = { samples: pcm.length, keywords: opts?.keywords, language: opts?.language ?? null };
@@ -126,6 +129,7 @@ export default async function cases(): Promise<Record<string, unknown[]>> {
 
   return {
     seeds,
+    measureSeeds,
     openEditor: opens,
     measureEditorAlignment: measure,
     saveEdit: saves,

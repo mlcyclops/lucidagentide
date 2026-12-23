@@ -609,3 +609,73 @@ fn char_mix_a_mix_beyond_the_limit_is_refused_before_allocating() {
     g.tracks[0].clips[0].start_ms = f64::NAN;
     assert!(refused(&g, &s).contains("starts before zero"));
 }
+
+/// 10 s at 48 kHz under 20 000 envelope points: a scan from the start for every sample is billions of
+/// steps (tens of seconds), a cursor is milliseconds.
+#[test]
+fn char_mix_a_dense_envelope_does_not_multiply_the_render_time() {
+    let mut t = track("t", "T", vec![clip("c", "s", 10_000.0)]);
+    t.envelope = (0..20_000)
+        .map(|i| EnvelopePoint {
+            at_ms: f64::from(i) * 0.5,
+            gain: 1.0,
+        })
+        .collect();
+    let g = MixGraph {
+        tracks: vec![t],
+        ..empty_mix(48_000, 1)
+    };
+    let src = sources([(
+        "s",
+        SourceAudio {
+            fmt: WavFormat {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+            },
+            data: vec![1; 960_000],
+        },
+    )]);
+    let started = std::time::Instant::now();
+    ok(&g, &src);
+    let took = started.elapsed();
+    assert!(took.as_secs() < 5, "{took:?}");
+}
+
+/// The render's cursor gives the gain [`envelope_gain_at`] gives, across clips that start mid-envelope
+/// and points that share a time.
+#[test]
+fn char_mix_the_rendered_envelope_matches_envelope_gain_at() {
+    let env: Vec<EnvelopePoint> = [
+        (10.0, 0.5),
+        (20.0, 1.0),
+        (20.0, 0.25),
+        (20.0, 0.75),
+        (30.0, 0.0),
+        (60.0, 1.0),
+        (80.0, 0.1),
+    ]
+    .into_iter()
+    .map(|(at_ms, gain)| EnvelopePoint { at_ms, gain })
+    .collect();
+    for start in [0.0, 20.0, 45.0, 90.0] {
+        let mut t = track("t", "T", vec![at_ms(clip("c", "s", 100.0), start)]);
+        t.envelope.clone_from(&env);
+        let out = rendered(&graph(vec![t]), &sources([("s", flat(100, 10_000))]));
+        for i in 0..100_u8 {
+            let want = 10_000.0 * envelope_gain_at(&env, start + f64::from(i));
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::as_conversions,
+                reason = "a small whole time"
+            )]
+            let frame = start as usize + usize::from(i);
+            let got = f64::from(at(&out, frame, 1, 0));
+            assert!(
+                (got - want).abs() <= 1.0,
+                "start {start} +{i}: {got} != {want}"
+            );
+        }
+    }
+}

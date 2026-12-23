@@ -14,7 +14,7 @@ use lucid_media::creator_library::{
 use lucid_media::creator_mixer::*;
 use lucid_media::mix::{
     MAX_MIX_CLIPS_PER_TRACK, MAX_MIX_TRACKS, MixClip, MixGraph, MixTrack, NewTrackInput,
-    SilentTrack, empty_mix, headroom_gain, mix_track,
+    SilentTrack, empty_mix, headroom_gain, mix_track, validate_mix,
 };
 use lucid_media::tts_backend::{WavFormat, build_wav, parse_wav};
 use serde_json::{Value, json};
@@ -42,6 +42,8 @@ struct FakeIo {
     seq: u32,
     clock: i64,
     files: BTreeMap<String, Vec<u8>>,
+    disk_full: bool,
+    ledger_full: bool,
 }
 
 impl FakeIo {
@@ -77,10 +79,14 @@ impl LibraryIo for FakeIo {
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .unwrap_or_default()
     }
-    fn append_line(&mut self, path: &str, line: &str) {
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()> {
+        if self.ledger_full {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
         let file = self.files.entry(path.to_owned()).or_default();
         file.extend_from_slice(line.as_bytes());
         file.push(b'\n');
+        Ok(())
     }
     fn copy_in(&mut self, src: &str, dest: &str) -> std::io::Result<u64> {
         let bytes = self.files.get(src).ok_or_else(missing)?.clone();
@@ -110,6 +116,9 @@ impl LibraryIo for FakeIo {
 
 impl EditorIo for FakeIo {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        if self.disk_full {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
         self.files.insert(path.to_owned(), bytes.to_vec());
         Ok(())
     }
@@ -938,4 +947,76 @@ fn char_creator_mixer_a_mix_over_the_library_limit_is_refused() {
         "the mix renders to 201 MB, over the 200 MB library limit"
     );
     assert!(!io.staged());
+}
+
+#[test]
+fn char_creator_mixer_a_save_the_ledger_cannot_record_is_refused() {
+    let mut lib = two_layer_library();
+    lib.io.ledger_full = true;
+    let err = refused(&mut lib.io, &lib.graph, "Mix", &lib.vox.id);
+    assert_eq!(err, "Could not record that in the library ledger.");
+    assert!(!lib.io.staged());
+    assert_eq!(lib.io.tracks().len(), 2);
+}
+
+#[test]
+fn char_creator_mixer_a_failed_stage_write_refuses_the_save() {
+    let mut lib = two_layer_library();
+    lib.io.disk_full = true;
+    let err = refused(&mut lib.io, &lib.graph, "Mix", &lib.vox.id);
+    assert_eq!(err, "could not stage the rendered mix for import");
+    assert_eq!(lib.io.tracks().len(), 2);
+}
+
+#[test]
+fn char_creator_mixer_the_probe_is_bounded_by_bytes() {
+    let mut io = FakeIo::default();
+    seed(&mut io, "old.wav", flat_wav(100, 1, MONO_8K), "Old");
+    let mut new = seed(&mut io, "new.wav", flat_wav(100, 1, MONO_8K), "New");
+    let id = new.id.clone();
+    new.bytes = MAX_MIX_PROBE_BYTES;
+    let row = json!({ "op": "add", "at": 0, "track": new });
+    io.append_line(&library_ledger(BASE), &row.to_string())
+        .expect("ledger");
+    let r = mixer_tracks(&mut io, BASE);
+    let ids: Vec<&str> = r.tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, [id.as_str()]);
+}
+
+#[test]
+fn char_creator_mixer_a_sample_rate_past_i32_has_no_format_and_no_vote() {
+    let mut io = FakeIo::default();
+    seed(&mut io, "real.wav", flat_wav(100, 1, MONO_8K), "Real");
+    let fmt = WavFormat {
+        sample_rate: 0x8000_0001,
+        ..MONO_8K
+    };
+    let huge = seed(&mut io, "huge.wav", flat_wav(100, 1, fmt), "Huge");
+    let r = mixer_tracks(&mut io, BASE);
+    assert!(unknown(&view(&r, &huge.id)));
+    assert_eq!((r.sample_rate, r.channels), (Some(8000), Some(1)));
+}
+
+#[test]
+fn char_creator_mixer_fractional_times_are_decoded_exactly() {
+    // `durationMs` is exactly `fadeInMs + fadeOutMs`; one ulp off refuses the graph.
+    let raw: Value = serde_json::from_str(
+        r#"{"sampleRate":8000,"channels":1,"bitsPerSample":16,"masterGain":1,"buses":[],
+            "tracks":[{"id":"t1","label":"T","gain":1,"pan":0,"muted":false,"solo":false,
+            "envelope":[],"clips":[{"id":"c","sourceId":"silence","startMs":0,
+            "durationMs":224.44141265924824,"srcStartMs":0,"gain":1,
+            "fadeInMs":118.77191735484698,"fadeOutMs":105.66949530440127}]}]}"#,
+    )
+    .expect("json");
+    let graph = decode_mix_graph(&raw).expect("decode");
+    assert_eq!(validate_mix(&graph), Vec::<String>::new());
+    let c = &graph.tracks[0].clips[0];
+    assert_eq!(
+        [c.duration_ms, c.fade_in_ms, c.fade_out_ms],
+        [
+            224.441_412_659_248_24,
+            118.771_917_354_846_98,
+            105.669_495_304_401_27
+        ]
+    );
 }

@@ -50,7 +50,7 @@ pub enum WavError {
     MissingChunk,
     /// The `fmt ` chunk is shorter than the 16 bytes PCM needs.
     TruncatedFmt,
-    /// A zero sample rate or frame size, so the length cannot be measured.
+    /// A zero frame size, or a sample rate that is zero or above `i32::MAX`: no length to report.
     NoFrameSize,
     /// [`concat_wav`] was given nothing.
     NoSegments,
@@ -64,7 +64,7 @@ impl fmt::Display for WavError {
             Self::NotRiffWave => "not a RIFF/WAVE buffer",
             Self::MissingChunk => "WAV missing fmt/data chunk",
             Self::TruncatedFmt => "WAV fmt chunk is truncated",
-            Self::NoFrameSize => "WAV declares a zero sample rate or frame size",
+            Self::NoFrameSize => "WAV declares an unusable sample rate or frame size",
             Self::NoSegments => "concatWav: no segments",
             Self::FormatMismatch => "concatWav: segment format mismatch",
         })
