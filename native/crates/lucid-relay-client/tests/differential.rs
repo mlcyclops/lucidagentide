@@ -13,6 +13,8 @@ mod drive_relay_codes;
 mod fleet_status;
 #[path = "differential/headed_browser_reveal.rs"]
 mod headed_browser_reveal;
+#[path = "differential/linediff.rs"]
+mod linediff;
 #[path = "differential/link.rs"]
 mod link;
 #[path = "differential/net_addrs.rs"]
@@ -227,4 +229,15 @@ fn differential_headed_browser_reveal() {
         c.len()
     );
     headed_browser_reveal::run(&c);
+}
+
+#[test]
+fn differential_linediff() {
+    let c = cases("linediff");
+    assert!(
+        c.len() >= 10,
+        "linediff needs at least 10 cases, has {}",
+        c.len()
+    );
+    linediff::run(&c);
 }

@@ -24,6 +24,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/signaling.ts` | `3fb2255c8c336a72d61d24224d8544ad4124ca89` | `src/signaling.rs` |
 | `desktop/controller/store.ts` | `103d2463c5f823d82c1b44ed873b5a4a8d05d0e8` | `src/store.rs` |
 | `desktop/headed_browser_reveal.ts` | `b58294ac0548750b413b1ff7fbc820c4cbae87bc` | `src/headed_browser_reveal.rs` |
+| `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `src/linediff.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -491,3 +492,14 @@ Gaps against the typed API (normalized out of the TS side in the differential, l
 - TS `pair` that fails to save throws after pushing the pairing into memory; Rust returns Err (state not pinned).
 - Key order in the file follows insertion in TS; compared as parsed JSON, not bytes.
 
+
+# linediff mapping
+
+Source: desktop/renderer/linediff.test.ts (9 tests) -> tests/ts_linediff.rs (9 tests plus the size guard).
+`DiffRow::text` is a `Cow` that borrows the input. `(text ?? "")` has no Rust twin: the caller passes "".
+
+Differential (diff/linediff.ts): lineDiff 155 (seeded random pairs over a 9-line alphabet, trailing newlines,
+`\r`, astral chars), patchLineType 23, patchStat 5.
+
+Duplicate: `lucid-ui-kit/src/widgets/linediff.rs` is an older port of the same file with the same algorithm,
+cell limit and patch rules (compared by reading both). This crate cannot depend on `lucid-ui-kit` (egui).

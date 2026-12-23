@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Writes tests/fixtures/differential.json from the original TS. Run from the repo root:
 //   bun native/crates/lucid-relay-client/diff/gen.ts
 import { cases as browser_keys } from "./browser_keys.ts";
@@ -17,6 +20,7 @@ import { cases as share_awareness } from "./share_awareness.ts";
 import { cases as signaling } from "./signaling.ts";
 import { cases as store } from "./store.ts";
 import { cases as headed_browser_reveal } from "./headed_browser_reveal.ts";
+import { cases as linediff } from "./linediff.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -35,6 +39,7 @@ const modules = {
   signaling,
   store,
   headed_browser_reveal,
+  linediff,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();

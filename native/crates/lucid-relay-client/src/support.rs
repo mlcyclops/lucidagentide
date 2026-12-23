@@ -271,3 +271,12 @@ pub(crate) fn js_number_from_str(s: &str) -> f64 {
     }
     s.parse().unwrap_or(f64::NAN)
 }
+
+/// Stands for a secret, body or free text in a hand-written `Debug`: the byte length only.
+pub(crate) struct Redacted<'a>(pub(crate) &'a str);
+
+impl std::fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes>", self.0.len())
+    }
+}

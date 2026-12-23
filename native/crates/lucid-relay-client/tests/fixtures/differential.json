@@ -62833,5 +62833,6473 @@
         "asked": []
       }
     }
+  ],
+  "linediff": [
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        ""
+      ],
+      "output": {
+        "rows": [],
+        "stat": {
+          "add": 0,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a",
+        "a"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n\n",
+        "a\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n\n-q\n\na\r\nb\n😀",
+        "c\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\nb\nb\n+p\nc\n😀\na\r\n-q",
+        "\n+p\n-q\n😀\n+p\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n+p\nc\n\n+p\nc\nb",
+        "b\n-q\nb\na\r\n-q\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "c\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n",
+        "+p\nb\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\na\n\n-q\n+p\na\r",
+        "😀\n  x\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r",
+        "\nc\n😀\nc\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b",
+        "  x\n  x\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc\nb\n",
+        "b\na\r\nb\nb\na\n+p\n\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n-q\nc\na\r",
+        "+p\na\r\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n\n-q\n\na",
+        "\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\r\n+p\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "  x\n\nc\n+p\na\n\n😀\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n",
+        "😀\n  x\n  x\n  x\nb\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\nb\n😀\n  x\n😀\nc",
+        "b\n-q\n-q\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        ""
+      ],
+      "output": {
+        "rows": [],
+        "stat": {
+          "add": 0,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n",
+        "b\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n\n-q\n  x\na\r\n-q",
+        "\n+p\n-q\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n-q\nc\n+p\na\r",
+        "+p\nc\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nb\n-q\n+p\nb\n-q\n  x\n-q",
+        "a\n😀\n  x\na\n  x\n-q\na\r\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n😀\n  x\n😀\na\nc\n",
+        "😀\nb\n-q\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n😀\na\r\n\n  x\n  x\n\n",
+        "c\n  x\nb"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n  x\nb\na\r\n",
+        "c\nc\n\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "-q\nc\n\n-q\n-q",
+        "c\nc\n-q\na\r\n😀\n+p\n😀\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\nc\n😀",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n😀\n+p\na\r\n-q\n\n",
+        "a\na\na\r\nc\n+p\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n😀\n\na\r\na\r\n",
+        "a\n\na\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\n+p\nc\n😀",
+        "a\na\r\n\n+p\na\r\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\nb",
+        "c"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n  x\n-q",
+        "😀\na\n-q\na\r\n+p\nb\n  x\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "+p\n  x\n😀\n😀\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "-q\n  x\n+p\nc\na\r\n",
+        "+p\n-q\n-q\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n",
+        "-q\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "-q\n  x\na\r\na\r\n\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n  x\nc\n",
+        "a\na\na\n😀\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n  x\nc\na\n+p\na",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "c\nc\nc\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n😀",
+        "-q\n😀\n😀\na\r\n  x\n+p\n+p\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\na\n😀\n\nc\nc\n",
+        "a\n  x\n\nc\na\r\nc\n  x\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n\n  x\nc\n-q\n\n😀",
+        "-q\nb\nb\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\nc\na\r\n",
+        "+p\nc\n  x\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n\na\r\nc\nb\nc\n  x",
+        "a\r\n-q\n😀\nb\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nc\nc\n",
+        "+p\n+p\na\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\na\r\n+p\n\n+p\n",
+        "b\nb\n  x\na\n\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\na\n",
+        "a\r\n+p\nb\nc\nb\nc\nc\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\nc\nc\na\r\n+p\nb\n",
+        "a\r\na\n\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n",
+        "  x\n+p\n\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n+p\n😀\nb\n\n\nb",
+        "😀\na\r\nb\n  x\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\na\r\n",
+        "  x\n  x\n  x\n😀\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\na\r\n-q\n+p\n😀\nc",
+        "a\r\nc\n\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\na\r\n",
+        "c\nb\na\na\n+p\n\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc\nc\n-q\nb",
+        "😀\nc\n\n\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\r\nc\n",
+        "-q\nb\n😀\n-q\nc\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\na\r",
+        "  x\nc\n-q\nb\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\na\r\n+p",
+        "a\n-q\n-q\nc\nb\n\n😀\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "-q\na\r\n+p\nc\na\r\na\na",
+        "a\nc\nb\na\r\na\r\n😀\nb\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "a\r\nb\nc\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\na",
+        "-q\na\na\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n-q\n-q\n  x\n😀",
+        "  x\na\r\na\na\n  x\n  x\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n",
+        "-q\n+p\n  x\nc\n  x\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc\n",
+        "+p\nb\n-q\nb\n  x\n  x\nc\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n  x\n-q\n+p",
+        "+p\n😀\n-q\n+p\n\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n  x\na\r",
+        "c\n\n😀\na\r\n  x\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "c\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n+p\n+p\n😀\n-q\n😀\n",
+        "-q\nc\nb\na\n  x\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\na\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n😀\n-q\nb\nb\n+p\n+p",
+        "c\nb\n-q\nc\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n",
+        "😀\na\na\r\nc\nc\nb\n😀\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\na\r\na\n😀\n\nb\n-q\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 7
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n+p\nb\n😀\n-q\n+p\nc",
+        "😀\na\r\n  x\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\nc\n  x\n  x\n  x",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\na\r\n-q\nc\n  x\n  x\n\n  x",
+        "+p\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 8
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n-q\n  x\n+p",
+        "-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\nc\n  x\nb\n-q\n",
+        "  x\n+p\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n\nb",
+        "c\na\na\r\nc\nc\n-q\n+p\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n+p\nb\n+p\n",
+        "😀\n  x\n+p\n+p\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nb\n+p\n\na\na\n\nc\n",
+        "a\nb\n-q\n  x\na\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n\nb\n",
+        "a\nb\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n  x\na\n\na\r\n😀\n",
+        "  x\na\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n  x\na\r\n😀\n-q\na\r",
+        "  x\n\n+p\nc\n-q\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n😀\n  x\n+p",
+        "  x\n-q\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n  x\n",
+        "😀\nc\n  x\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c",
+        "  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n  x\n\n😀\n+p",
+        "+p\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p",
+        "c\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "-q\nb\nc\n+p\n+p\na\n\n-q\n",
+        "-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 7
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\nc\na",
+        "a\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "a\r\n+p\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n+p\na",
+        "-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\na\na\r\n\n  x\na\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\nb\nb\nc\n-q\na\r\nb",
+        "b"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n\na",
+        "a\na\nb\n-q\n😀\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc",
+        "-q\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "-q\n-q\na\r\n+p\n-q\n  x\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n😀\n\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n",
+        "a\r\nb\n-q\n\nb\n😀\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n+p\nb\n-q\n+p\n  x\n-q\n",
+        "\na\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 7
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n-q\n",
+        "  x\n😀\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n-q\nb\n-q\n+p\n😀\n-q",
+        "\na\r\n\n+p\nc\na\n-q\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc\n-q\na\n  x\n\n😀",
+        "a\r\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x",
+        "a\r\nc\na\r\n😀\nb\nc\nc\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 8,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\n-q\n  x\n-q",
+        "+p\nb\nc\na\r\na\n\n\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\nc\n😀\n😀\na\r\nb\n-q\nc",
+        "-q\nb\nb\n\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n-q\n-q\nc\nc\nc\na\n  x",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 8
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n-q\na\r\n  x\n  x",
+        "\na\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nc\nb\n  x\n",
+        "a\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\na\n\n",
+        "b\n+p\n+p\n+p\nc\nb\nb\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\nc\na\n-q\nb\n\na",
+        "b\n\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n-q\n\n  x\nc\nb\n  x\n",
+        "+p\nb\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\na\r",
+        "\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\nb\n😀",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "b\n  x\n-q\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 4,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nc\nc\nb\n  x\n-q\n",
+        "-q\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n+p\n😀\n+p\nc\nc\n-q",
+        "-q\na\n😀\n-q\n  x\na\n\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n  x\nc\n\na\nc\n-q\nb",
+        "+p\n\na\r\n😀\nc\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\n\nc\n😀\n-q\na\r\n\n😀",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 8
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "c\n😀\n😀\na\r\na\r\n-q\n😀\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 8,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "-q\n",
+        "  x\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀",
+        "a\r\n\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n-q\nc\na\r",
+        "c\nb\nc\na\r\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n-q\n",
+        "\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b",
+        "c\n+p\n  x\na\r\n-q\n  x\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 6,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\n  x\nb\n😀\n\nc",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n",
+        "\n  x\n-q\n😀\nb\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n  x\n+p\nc\n😀\nc",
+        "b\n  x"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 5
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n+p\na",
+        "-q\n+p\n\n  x\n  x\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "+p\nb\n\na\r\n\n",
+        "\n-q\na\r\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\na\r\n",
+        "+p\nc\na\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n  x\na\n  x\n😀\nb",
+        "+p\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\r\n😀\n\n+p",
+        "+p\nc\nc\n+p"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "ctx",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\na\nb\n😀",
+        "b\nb\n😀\nc\na"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          }
+        ],
+        "stat": {
+          "add": 3,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "😀\nc\n\n-q\na\r\nb\n-q",
+        "\nc\na\r\nb\n😀"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 4
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n-q\n😀\na\r\n\na\nb\nb",
+        "-q\n+p\na\na\r"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "a\r"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 6
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\n+p\n😀\n\n+p\n+p\n\n-q",
+        "a\r\na\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": "+p"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 7
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "c\n-q\n  x",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "c"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b",
+        "a\r\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a\r"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n",
+        "😀\na\n\n😀\n+p\n-q"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "a\n😀\n+p\n\n  x\nc\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "+p"
+          },
+          {
+            "type": "add",
+            "text": ""
+          },
+          {
+            "type": "add",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 7,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "\n-q\n",
+        "\nc"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "",
+        "b\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 2,
+          "del": 0
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "a\n  x\na\r",
+        "a\nb\na\na\r\nc\n😀\n-q\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "ctx",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "b"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "add",
+            "text": "c"
+          },
+          {
+            "type": "add",
+            "text": "😀"
+          },
+          {
+            "type": "add",
+            "text": "-q"
+          }
+        ],
+        "stat": {
+          "add": 5,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n  x\na\r\nb\n😀",
+        "a\na\r\nb\n😀\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "add",
+            "text": "a"
+          },
+          {
+            "type": "ctx",
+            "text": "a\r"
+          },
+          {
+            "type": "ctx",
+            "text": "b"
+          },
+          {
+            "type": "ctx",
+            "text": "😀"
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 2
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x\n\nb",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          },
+          {
+            "type": "del",
+            "text": ""
+          },
+          {
+            "type": "del",
+            "text": "b"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 3
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "  x",
+        ""
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "  x"
+          }
+        ],
+        "stat": {
+          "add": 0,
+          "del": 1
+        }
+      }
+    },
+    {
+      "fn": "lineDiff",
+      "input": [
+        "b\nb\n-q\na\nb\n😀\n-q",
+        "\n"
+      ],
+      "output": {
+        "rows": [
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "del",
+            "text": "a"
+          },
+          {
+            "type": "del",
+            "text": "b"
+          },
+          {
+            "type": "del",
+            "text": "😀"
+          },
+          {
+            "type": "del",
+            "text": "-q"
+          },
+          {
+            "type": "add",
+            "text": ""
+          }
+        ],
+        "stat": {
+          "add": 1,
+          "del": 7
+        }
+      }
+    },
+    {
+      "fn": "patchLineType",
+      "input": "",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "+",
+      "output": "add"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "-",
+      "output": "del"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "−x",
+      "output": "del"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "–x",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "[a#1]",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": " [a]",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "SWAP 1.=1:",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "SWAPPED",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "KEEP",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "DEL",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "DELTA",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "INS",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "MOVE",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "REPL",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "@@",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "@",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "swap",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchLineType",
+      "input": " +x",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "+-",
+      "output": "add"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "-+",
+      "output": "del"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "@x",
+      "output": "meta"
+    },
+    {
+      "fn": "patchLineType",
+      "input": "x",
+      "output": "ctx"
+    },
+    {
+      "fn": "patchStat",
+      "input": "",
+      "output": {
+        "add": 0,
+        "del": 0
+      }
+    },
+    {
+      "fn": "patchStat",
+      "input": "\n",
+      "output": {
+        "add": 0,
+        "del": 0
+      }
+    },
+    {
+      "fn": "patchStat",
+      "input": "\n+\n-\n−x\n–x\n[a#1]\n [a]\nSWAP 1.=1:\nSWAPPED\nKEEP\nDEL\nDELTA\nINS\nMOVE\nREPL\n@@\n@\nswap\n +x\n+-\n-+\n@x\nx",
+      "output": {
+        "add": 2,
+        "del": 3
+      }
+    },
+    {
+      "fn": "patchStat",
+      "input": "+a\r\n-b\r\n",
+      "output": {
+        "add": 1,
+        "del": 1
+      }
+    },
+    {
+      "fn": "patchStat",
+      "input": "[f#1]\nSWAP 1.=2:\n+a\n+b\n-c",
+      "output": {
+        "add": 2,
+        "del": 1
+      }
+    }
   ]
 }
