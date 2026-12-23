@@ -23,6 +23,7 @@ import type { Finding } from "../contracts.ts";
 // already uses (harness/launcher/lucid_acp.ts imports it too), so this adds no new coupling.
 import { repoAsset } from "../../desktop/repo_root.ts";
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { ScannerBeside, type BesideOptions } from "./scanner_beside.ts"; // ADR-R008
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -176,12 +177,25 @@ export class ScannerClient {
   #killReason = "";
   #resolveDir: () => SidecarDir;
   #sidecar: SidecarDir | undefined;
+  /** ADR-R008: the Rust scanner, compared and never obeyed. Undefined unless set. */
+  #beside: ScannerBeside | undefined;
+  /** The interpreter the running sidecar was started with. */
+  #python = "";
 
-  /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable. */
-  constructor(opts: { timeoutMs?: number; onExit?: (e: ScannerExit) => void; resolveDir?: () => SidecarDir } = {}) {
+  /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable.
+   *  `beside` defaults to the program LUCID_SCANNER_BESIDE names (an absolute path), and is off without it. */
+  constructor(opts: { timeoutMs?: number; onExit?: (e: ScannerExit) => void; resolveDir?: () => SidecarDir; beside?: BesideOptions } = {}) {
     this.#timeoutMs = opts.timeoutMs ?? 5000;
     this.#onExit = opts.onExit;
     this.#resolveDir = opts.resolveDir ?? resolveSidecarDir;
+    const program = process.env.LUCID_SCANNER_BESIDE?.trim();
+    const beside = opts.beside ?? (program ? { command: [program] } : undefined);
+    if (beside) this.#beside = new ScannerBeside({ timeoutMs: this.#timeoutMs, ...beside });
+  }
+
+  /** True when a second scanner is asked too (ADR-R008). */
+  get comparing(): boolean {
+    return this.#beside !== undefined;
   }
 
   get alive(): boolean {
@@ -218,6 +232,7 @@ export class ScannerClient {
       this.#crash("not started: no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)");
       return;
     }
+    this.#python = py;
     // No __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2). The env
     // var, not -B, so it also holds when SCANNER_PYTHON is a wrapper script.
     const proc = spawn(py, ["server.py"], {
@@ -336,7 +351,7 @@ export class ScannerClient {
     const id = `s${++this.#seq}`;
     const payload = JSON.stringify({ id, text, policy: policy ?? {} }) + "\n";
 
-    return new Promise<ScanResponse>((resolve, reject) => {
+    const answer = new Promise<ScanResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
         reject(new ScanUnavailableError(`scan timeout after ${this.#timeoutMs}ms`));
@@ -359,6 +374,9 @@ export class ScannerClient {
         }
       });
     });
+    // Not awaited: the caller's answer is Python's, at Python's time.
+    this.#beside?.observe(id, payload, text, answer, this.#python);
+    return answer;
   }
 
   /** Terminal: the sidecar is killed and never respawned by scan(); only an explicit start() revives it. */
@@ -367,5 +385,6 @@ export class ScannerClient {
     this.#crashed = false;
     this.#proc?.kill();
     this.#proc = undefined;
+    this.#beside?.stop();
   }
 }

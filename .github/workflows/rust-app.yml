@@ -73,6 +73,18 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
+      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008). The comparison with the
+      # Python scanner runs in ci.yml's scanner job, which has the Python it needs.
+      - name: lucid-scanner fmt, clippy, test, doc
+        working-directory: native/lucid-scanner
+        shell: bash
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo doc --no-deps --locked
       - name: lucid-app --version smoke
         shell: bash
         run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
@@ -107,7 +119,9 @@ jobs:
           tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: cargo-deny check
-        run: cargo-deny check advisories licenses bans sources
+        run: |
+          cargo-deny check advisories licenses bans sources
+          cargo-deny --manifest-path lucid-scanner/Cargo.toml check advisories licenses bans sources
 
   parity:
     name: parity counts (report only)

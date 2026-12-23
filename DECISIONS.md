@@ -30381,3 +30381,29 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
+
+## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
+
+**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+
+**Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
+
+**Decision.**
+1. `native/lucid-scanner` speaks the ADR-0002 contract as `scanner-sidecar/server.py` does: the same requests, replies, finding types, severities and names, and `index` counted in code points. It has no dependencies and its own lock file. Its JSON reader accepts what Python's accepts, half a surrogate pair included.
+2. Its Unicode tables are written from Python by `scanner-sidecar/gen_rust.py`, for Unicode 15.0.0, the version of the CPython the app bundles. A change to the scanner's rules is made in `scanner.py`, then in `scan.rs`, then the files are written again.
+3. `scanner-sidecar/tests/test_rust_parity.py` compares the two byte for byte: the fixtures, the clean texts, every code point from U+0000 to U+10FFFF and a million random texts with a printed seed.
+4. Python decides. With `LUCID_SCANNER_BESIDE` set to the program's absolute path (off by default), `ScannerClient` sends it each request too and records a difference: finding types, counts, the text's length and SHA-256, never the text. The answer is always Python's, at Python's time. A Rust program that is missing, slow or dead is recorded and changes nothing else. A dead Python scanner blocks as before.
+
+**Differences that are meant.** The words after `invalid-json: ` are each parser's own.
+
+**Before the Rust scanner decides**, all of these, in a decision of its own:
+1. The parity test passes on Linux, macOS and Windows.
+2. Both sides are held to one named Unicode version on every install, a source checkout included, and it is decided which.
+3. Two weeks of daily use with the comparison on, on all three systems, with every `difference` and `unavailable` record explained.
+4. Every installer builds, signs and ships the program, and the packaged tree check requires it.
+5. A Rust scanner that is dead, slow or malformed blocks, proven by the same kill test the Python one has.
+6. A scan's record says which scanner answered it (today both report the same `scanner_version`).
+7. The speed of one call, through the client, is measured on all three systems.
+8. Invariant 2 says the scanner is Python. It is amended when the Rust one answers.
+
+**Not chosen.** Letting a finding that only the Rust program reports block the call while Python still decides. It would make the new program part of the decision before anything has shown that it invents no finding.

@@ -205,8 +205,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      # ADR-R008: with the Rust scanner built, pytest compares the two reply for reply.
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       - name: Pytest (scanner-sidecar)
         working-directory: scanner-sidecar
+        env:
+          LUCID_SCANNER_BIN: ${{ github.workspace }}/native/lucid-scanner/target/release/lucid-scanner${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           python -m pip install --upgrade pip pytest
           python -m pytest
