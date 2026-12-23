@@ -92,7 +92,10 @@ describe("checkProcessList: blank command and time zone", () => {
     expect(rows.find((r) => r.pid === 81)).toMatchObject({ pid: 81, ppid: 1, name: "" });
   });
   test("ps start times are read as UTC, whatever the local zone", () => {
-    const rows = checkProcessList("linux", psLine(SELF, 1, "/usr/bin/bun"), SELF);
+    const zone = process.env.TZ;
+    process.env.TZ = "America/New_York"; // bun test runs in UTC, where local and UTC parsing agree
+    let rows: ProcRow[];
+    try { rows = checkProcessList("linux", psLine(SELF, 1, "/usr/bin/bun"), SELF); } finally { process.env.TZ = zone; }
     expect(rows[0]!.startedAt).toBe(Date.UTC(2026, 11, 1, 12, 0, 0));
     expect(processListSpec("linux").env).toMatchObject({ TZ: "UTC0", LC_ALL: "C" });
   });
