@@ -123,6 +123,7 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
       # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
       - name: lucid-scanner fmt, clippy, test, doc
+        if: steps.tests.outputs.scope != 'none'
         working-directory: native/lucid-scanner
         shell: bash
         env:
