@@ -1,21 +1,24 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `preview` area. Ported so far: opening a local markdown, text or image file by path, with
-//! zoom. Pages, drawings and PDFs wait for the web view. See `PORTING.md`.
+//! The `preview` area: the Yours, Agent and Ask Lucid tabs, each holding a local markdown, text or
+//! image file, with zoom. Pages, drawings and PDFs wait for the web view. See `PORTING.md`.
 
 mod doc;
+mod tabs;
 mod view;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Event, MouseWheelUnit, Rect, Ui};
+use egui::{Event, Id, MouseWheelUnit, Rect, Ui};
 use lucid_ui_kit::markdown;
+use lucid_ui_kit::widgets::ToastOpts;
 
 use self::doc::{Loaded, Target};
+use self::tabs::{Strip, StripPress};
 use self::view::{Page, Picture, Zoom};
-use super::{Area, AreaCtx, AreaId, EngineCall};
-use crate::preview_tabs::unquote;
+use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
+use crate::preview_tabs::{PreviewTab, unquote, upsert_ask_lucid_tab};
 use crate::preview_zoom::{
     PreviewWheelSteps, ZoomMode, ZoomStep, preview_layout, step_preview_zoom,
 };
@@ -23,6 +26,34 @@ use crate::preview_zoom::{
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
     Box::new(PreviewArea::default())
+}
+
+/// Something another area hands the panel to show ([`PreviewArea::offer`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Offer {
+    /// A file the agent wrote or opened (the chat stream's `preview-available`). It lands on the
+    /// Agent tab and never moves the user off another tab.
+    Agent {
+        /// The file.
+        path: String,
+        /// The user asked for it (a Figma import): the panel opens on the Agent tab.
+        requested: bool,
+    },
+    /// The image Ask Lucid just edited: its own tab, opened and shown (`showAskLucidImage`).
+    AskLucid {
+        /// The saved image.
+        path: String,
+    },
+}
+
+/// Which tab is showing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Yours,
+    Agent,
+    AskLucid,
 }
 
 /// Where the engine's answer lands. Each open makes a new one, so a late reply to an earlier
@@ -38,21 +69,20 @@ enum Shown {
     Image(Picture),
 }
 
-/// The preview panel.
+/// What one tab holds.
 #[derive(Debug)]
-pub struct PreviewArea {
-    /// The path field.
+struct Doc {
+    /// The target as asked for, unquoted; empty while the tab holds nothing.
     path: String,
     /// The opened local file's name.
     name: String,
     shown: Shown,
-    /// Counts opens.
+    /// Which open this is, so each one starts at the top.
     load: u64,
     mode: ZoomMode,
-    wheel: PreviewWheelSteps,
 }
 
-impl Default for PreviewArea {
+impl Default for Doc {
     fn default() -> Self {
         Self {
             path: String::new(),
@@ -60,19 +90,14 @@ impl Default for PreviewArea {
             shown: Shown::Note(view::EMPTY.to_owned()),
             load: 0,
             mode: ZoomMode::Fit,
-            wheel: PreviewWheelSteps::default(),
         }
     }
 }
 
-impl PreviewArea {
-    /// Loads what the path field holds, fresh from disk even for the same file.
-    fn open(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let target = unquote(&self.path);
-        if target.is_empty() {
-            return;
-        }
-        self.load += 1;
+impl Doc {
+    /// Loads `target` (already unquoted and not empty), fresh from disk even for the same file.
+    fn open(&mut self, target: String, load: u64, max_side: usize, ctx: &AreaCtx<'_>) {
+        self.load = load;
         self.name.clear();
         self.shown = match doc::classify(&target) {
             Target::Blocked => Shown::Note(doc::BLOCKED.to_owned()),
@@ -81,7 +106,6 @@ impl PreviewArea {
                 doc::label(&target).clone_into(&mut self.name);
                 let inbox = Inbox::default();
                 let reply_to = Arc::clone(&inbox);
-                let max_side = ui.input(|i| i.max_texture_side);
                 ctx.engine().call(
                     EngineCall::get(lucid_api::workspace::preview_file_path(&target)),
                     Box::new(move |r| {
@@ -95,6 +119,7 @@ impl PreviewArea {
                 Shown::Loading(inbox)
             }
         };
+        self.path = target;
     }
 
     fn land(&mut self, ui: &Ui) {
@@ -115,16 +140,176 @@ impl PreviewArea {
             Loaded::Message(note) => Shown::Note(note),
         };
     }
+}
+
+/// The largest texture every GPU egui supports takes, until a frame says more.
+const MIN_TEXTURE_SIDE: usize = 2048;
+
+/// The preview panel.
+#[derive(Debug)]
+pub struct PreviewArea {
+    /// The path field.
+    field: String,
+    tab: Tab,
+    yours: Doc,
+    agent: Doc,
+    /// The Ask Lucid tab, from `upsert_ask_lucid_tab`: none or one.
+    ask_tab: Vec<PreviewTab>,
+    ask: Doc,
+    /// The Agent tab took a file the user has not looked at.
+    agent_dot: bool,
+    /// Counts opens, over every tab.
+    loads: u64,
+    wheel: PreviewWheelSteps,
+    /// The frame the panel was last drawn in: a gap means it was just opened.
+    drawn: Option<u64>,
+    /// The tab an offer wants shown when the panel opens.
+    reveal: Option<Tab>,
+    /// The shown tab took another file, so the path field has to follow.
+    sync_field: bool,
+    max_side: usize,
+}
+
+impl Default for PreviewArea {
+    fn default() -> Self {
+        Self {
+            field: String::new(),
+            tab: Tab::default(),
+            yours: Doc::default(),
+            agent: Doc::default(),
+            ask_tab: Vec::new(),
+            ask: Doc::default(),
+            agent_dot: false,
+            loads: 0,
+            wheel: PreviewWheelSteps::default(),
+            drawn: None,
+            reveal: None,
+            sync_field: false,
+            max_side: MIN_TEXTURE_SIDE,
+        }
+    }
+}
+
+impl PreviewArea {
+    /// Shows what another area produced.
+    pub fn offer(&mut self, offer: Offer, ctx: &AreaCtx<'_>) {
+        match offer {
+            Offer::Agent { path, requested } => {
+                let target = unquote(&path);
+                if target.is_empty() {
+                    return;
+                }
+                self.load(Tab::Agent, target, ctx);
+                if requested {
+                    self.bring_up(Tab::Agent, ctx);
+                }
+            }
+            Offer::AskLucid { path } => {
+                let target = unquote(&path);
+                if target.is_empty() {
+                    return;
+                }
+                self.ask_tab = upsert_ask_lucid_tab(&self.ask_tab, &target);
+                self.load(Tab::AskLucid, target, ctx);
+                self.bring_up(Tab::AskLucid, ctx);
+            }
+        }
+    }
+
+    fn doc(&self) -> &Doc {
+        match self.tab {
+            Tab::Yours => &self.yours,
+            Tab::Agent => &self.agent,
+            Tab::AskLucid => &self.ask,
+        }
+    }
+
+    fn doc_mut(&mut self) -> &mut Doc {
+        self.doc_of(self.tab)
+    }
+
+    fn doc_of(&mut self, tab: Tab) -> &mut Doc {
+        match tab {
+            Tab::Yours => &mut self.yours,
+            Tab::Agent => &mut self.agent,
+            Tab::AskLucid => &mut self.ask,
+        }
+    }
+
+    /// Loads `target` into `tab`.
+    fn load(&mut self, tab: Tab, target: String, ctx: &AreaCtx<'_>) {
+        self.loads += 1;
+        let (load, max_side) = (self.loads, self.max_side);
+        self.doc_of(tab).open(target, load, max_side, ctx);
+        if tab == self.tab {
+            self.sync_field = true;
+        } else if tab == Tab::Agent {
+            // A background load badges the tab instead of taking the view.
+            self.agent_dot = true;
+        }
+    }
+
+    /// Shows `tab` and opens the panel.
+    fn bring_up(&mut self, tab: Tab, ctx: &AreaCtx<'_>) {
+        self.switch(tab);
+        self.reveal = Some(tab);
+        ctx.open(AreaId::Preview);
+    }
+
+    /// Puts the shown tab's file in the path field.
+    fn follow(&mut self) {
+        let doc = match self.tab {
+            Tab::Yours => &self.yours,
+            Tab::Agent => &self.agent,
+            Tab::AskLucid => &self.ask,
+        };
+        self.field.clone_from(&doc.path);
+    }
+
+    fn switch(&mut self, tab: Tab) {
+        self.tab = tab;
+        if tab == Tab::Agent {
+            self.agent_dot = false;
+        }
+        self.follow();
+        self.sync_field = false;
+    }
+
+    /// Yours if it holds a file, else the agent's if that does, else yours.
+    fn default_tab(&self) -> Tab {
+        if self.yours.path.is_empty() && !self.agent.path.is_empty() {
+            Tab::Agent
+        } else {
+            Tab::Yours
+        }
+    }
+
+    fn close_ask(&mut self) {
+        self.ask_tab.clear();
+        self.ask = Doc::default();
+        if self.tab == Tab::AskLucid {
+            self.switch(self.default_tab());
+        }
+    }
+
+    /// The conversation ended: its Agent tab goes, the user's own stays (`resetAgentPreviewLane`).
+    fn drop_agent(&mut self) {
+        self.agent = Doc::default();
+        self.agent_dot = false;
+        if self.tab == Tab::Agent {
+            self.switch(self.default_tab());
+        }
+    }
 
     /// The zoom on screen. No native document reports a size of its own, so "Fit" is what
     /// [`preview_layout`] picks without one.
     fn zoom(&self, ui: &Ui) -> f64 {
         let size = ui.available_size();
-        preview_layout(f64::from(size.x), f64::from(size.y), None, self.mode).zoom
+        preview_layout(f64::from(size.x), f64::from(size.y), None, self.doc().mode).zoom
     }
 
     fn press(&mut self, press: Zoom, shown: f64) {
-        self.mode = match press {
+        self.doc_mut().mode = match press {
             Zoom::Fit => ZoomMode::Fit,
             Zoom::Reset => ZoomMode::Manual(1.0),
             Zoom::In => ZoomMode::Manual(step_preview_zoom(shown, ZoomStep::In)),
@@ -167,7 +352,26 @@ impl PreviewArea {
             }
         }
         if (zoom - shown).abs() > f64::EPSILON {
-            self.mode = ZoomMode::Manual(zoom);
+            self.doc_mut().mode = ZoomMode::Manual(zoom);
+        }
+    }
+
+    /// The tab strip.
+    fn strip(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let strip = Strip {
+            current: self.tab,
+            agent_dot: self.agent_dot,
+            ask: self.ask_tab.first(),
+        };
+        match tabs::show(ui, &strip, ctx.palette()) {
+            Some(StripPress::Show(tab)) => self.switch(tab),
+            Some(StripPress::CloseAsk) => self.close_ask(),
+            Some(StripPress::CopyPath) => {
+                ui.ctx().copy_text(self.ask.path.clone());
+                let toast = ToastOpts::new("Path copied", self.ask.path.clone());
+                ctx.toast(toast.timeout(2600.0));
+            }
+            None => {}
         }
     }
 }
@@ -177,29 +381,63 @@ impl Area for PreviewArea {
         AreaId::Preview
     }
 
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::SessionReset) {
+            self.drop_agent();
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.land(ui);
+        self.max_side = ui.input(|i| i.max_texture_side);
+        let frame = ui.ctx().cumulative_frame_nr();
+        let opened = self.drawn.is_none_or(|last| frame.saturating_sub(last) > 1);
+        self.drawn = Some(frame);
+        let field_id = Id::unique("lucid-preview-path");
+        // What an offer asked to show matters only to a panel that was closed.
+        let wanted = self.reveal.take();
+        if opened {
+            self.switch(wanted.unwrap_or_else(|| self.default_tab()));
+            if self.tab == Tab::Yours && self.yours.path.is_empty() {
+                ui.memory_mut(|m| m.request_focus(field_id));
+            }
+        }
+        // An agent load never eats a path the user is typing.
+        if self.sync_field && !ui.memory(|m| m.has_focus(field_id)) {
+            self.follow();
+        }
+        self.sync_field = false;
+        self.doc_mut().land(ui);
         let shown = self.zoom(ui);
-        let (press, group) = view::header(ui, &self.name, self.mode, shown);
+        let (press, group) = view::header(ui, &self.doc().name, self.doc().mode, shown);
         if let Some(press) = press {
             self.press(press, shown);
         }
         self.wheel(ui, group, shown);
         ui.add_space(4.0);
-        if view::path_row(ui, &mut self.path) {
-            self.open(ui, ctx);
-            self.land(ui);
+        self.strip(ui, ctx);
+        ui.add_space(4.0);
+        if view::path_row(ui, field_id, &mut self.field) {
+            let target = unquote(&self.field);
+            if !target.is_empty() {
+                // A file you open always lands on your own tab (`openPreviewFile`).
+                self.switch(Tab::Yours);
+                self.field.clone_from(&target);
+                self.load(Tab::Yours, target, ctx);
+                self.sync_field = false;
+            }
         }
+        self.doc_mut().land(ui);
         ui.separator();
         let zoom = self.zoom(ui);
+        let doc = self.doc();
         let loading;
-        let page = match &self.shown {
+        let page = match &doc.shown {
             Shown::Note(note) => Page::Note(note),
             Shown::Loading(_) => {
-                loading = format!("Loading {}\u{2026}", self.name);
+                loading = format!("Loading {}\u{2026}", doc.name);
                 Page::Note(&loading)
             }
-            Shown::Markdown(doc) => Page::Markdown(doc),
+            Shown::Markdown(markdown) => Page::Markdown(markdown),
             Shown::Text(text) => Page::Text(text),
             Shown::Image(picture) => Page::Image(picture),
         };
@@ -208,6 +446,6 @@ impl Area for PreviewArea {
             clippy::cast_possible_truncation,
             reason = "a zoom between 0.25 and 4"
         )]
-        view::body(ui, &page, zoom as f32, self.load);
+        view::body(ui, &page, zoom as f32, doc.load);
     }
 }

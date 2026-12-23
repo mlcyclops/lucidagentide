@@ -1,11 +1,25 @@
 # Preview panel port (`areas/preview`)
 
 Sources: `desktop/renderer/app.ts` (preview panel), `desktop/preview_file.ts`, `desktop/preview_inline.ts`,
-`desktop/preview_resolve.ts`, `desktop/renderer/preview_zoom.ts`.
+`desktop/preview_resolve.ts`, `desktop/renderer/preview_zoom.ts`, `desktop/renderer/preview_tabs.ts`,
+`desktop/renderer/preview_session.ts`.
 
 Ported: the path field and Open (and Enter), markdown, text and raster images from
 `GET /api/preview/file`, the engine's refusal reasons, the 1 MB text cut, the zoom group and
-Ctrl/Meta+wheel.
+Ctrl/Meta+wheel; the Yours, Agent and Ask Lucid tabs (badge, close, Copy path menu, the tab picked on
+open, the Agent tab dropped with a new conversation).
+
+## Not wired yet
+
+`PreviewArea::offer(Offer)` is how the agent's files and Ask Lucid's edited images arrive. Nothing calls it
+in the app until these edits land outside this area:
+
+1. `areas/mod.rs`: `ShellEvent::PreviewOffer(preview::Offer)`.
+2. `areas/preview/mod.rs` `on_event`: `ShellEvent::PreviewOffer(o) => self.offer(o.clone(), ctx)`.
+3. `areas/chat`: type the stream's `preview-available` event and raise
+   `PreviewOffer(Offer::Agent { path, requested: false })`.
+4. `areas/ask_lucid`: after a saved edit (and on the path link) raise
+   `PreviewOffer(Offer::AskLucid { path })`.
 
 Intended differences:
 
@@ -16,14 +30,20 @@ Intended differences:
 - Markdown links only act for `http(s)` (`AreaCtx::open_external`).
 - Quoted paths are unquoted before the request (backticks too).
 - The empty-state message no longer mentions the agent or egress gating.
+- Tabs have no kind icon; the Ask Lucid tab's kind is in its tooltip. Its tooltip does not promise "save it
+  somewhere else": only Copy path is ported.
+- Copy path is on the Ask Lucid tab's right-click menu, not on the image and not as a header button.
+- One document per tab is drawn; there is no hidden frame to keep loaded, so switching tabs does not keep
+  the scroll position of the tab left.
 
 Not ported:
 
 - HTML, SVG and PDF show "needs the web view". AVIF shows that it can't be decoded.
 - Markdown images show their alt text.
 - Animated GIF and WebP show the first frame.
-- Remote URLs, the Yours/Agent/lane tabs (and their kind icons), Browse, Reload, device viewports,
-  pan, pick and screenshot.
+- Remote URLs, fleet lane and plugin tabs, Save image as and Show in folder on the Ask Lucid image, the
+  rail badge, Browse, Reload, device viewports, pan, pick and screenshot. A lane tab only opens for HTML,
+  SVG and PDF, none of which this build can draw.
 - "Fit" has nothing oversized to shrink: text wraps and pictures are at most the panel's width, as
   in the original's image page. Pages that report their own size need the web view.
 - Zooming does not keep the view's centre in place.

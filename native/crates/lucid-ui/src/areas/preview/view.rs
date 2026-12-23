@@ -4,7 +4,7 @@
 //! The panel's drawing: header, path row, zoom group and the document.
 
 use egui::{
-    Align, Button, Color32, FontId, Frame, Image, Label, Layout, Margin, Rect, RichText,
+    Align, Button, Color32, FontId, Frame, Id, Image, Label, Layout, Margin, Rect, RichText,
     ScrollArea, TextEdit, TextureHandle, Ui, Visuals, vec2,
 };
 use lucid_ui_kit::markdown;
@@ -19,6 +19,8 @@ const PAGE_TEXT: Color32 = Color32::from_rgb(0xd8, 0xdb, 0xe4);
 const PAGE_HEADING: Color32 = Color32::from_rgb(0xf0, 0xf2, 0xf8);
 const PAGE_LINK: Color32 = Color32::from_rgb(0x8a, 0xb4, 0xff);
 const PAGE_CODE: Color32 = Color32::from_rgb(0x12, 0x12, 0x1a);
+/// The path field's accessible name (`aria-label`).
+const PATH_NAME: &str = "Open a local file";
 /// The message shown before anything is opened.
 pub(super) const EMPTY: &str =
     "Open a local file to preview it here - paste its path above and press Open.";
@@ -42,16 +44,19 @@ pub(super) enum Page<'a> {
 }
 
 /// The path field and Open. True when the user asked to open what the field holds.
-pub(super) fn path_row(ui: &mut Ui, path: &mut String) -> bool {
+pub(super) fn path_row(ui: &mut Ui, id: Id, path: &mut String) -> bool {
     ui.horizontal(|ui| {
         // Right to left, so Open keeps its size and the field takes the rest of the row.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let open = ui.button("Open").clicked();
             let field = ui.add(
                 TextEdit::singleline(path)
+                    .id(id)
                     .desired_width(ui.available_width())
                     .hint_text("Open a local file\u{2026} (path or file://)"),
             );
+            ui.ctx()
+                .accesskit_node_builder(field.id, |node| node.set_label(PATH_NAME));
             open || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
         })
         .inner
