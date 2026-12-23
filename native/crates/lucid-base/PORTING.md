@@ -15,7 +15,7 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
-- `addon_seam` and `native_dialog` start programs through the private `child` module: a timeout, a byte cap per stream, and the child is killed when it passes either. A timeout too large for the clock starts nothing.
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) has the interface `port/workspace-modules-2` uses; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
@@ -23,6 +23,7 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
 - `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
+- `libc` (runtime, unix): `kill(2)` for the process group of `child::run_bounded`.
 
 ## Modules
 

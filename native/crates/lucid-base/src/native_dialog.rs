@@ -310,6 +310,8 @@ pub fn run_to_text(argv: &[String], options: RunOptions<'_>) -> RunOutput {
         max: MAX_OUTPUT_BYTES,
         grace: DRAIN_GRACE,
         hold: false,
+        stderr: true,
+        group: false,
     };
     match child::run(command, limits) {
         Ok(done) => RunOutput {

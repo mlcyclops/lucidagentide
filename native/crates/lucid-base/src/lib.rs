@@ -7,7 +7,7 @@ pub mod addon_seam;
 pub mod atomic_file;
 pub mod build_capabilities;
 pub mod build_flavor;
-mod child;
+pub mod child;
 pub mod crash_dumps;
 pub mod exe_path;
 pub mod git_url;

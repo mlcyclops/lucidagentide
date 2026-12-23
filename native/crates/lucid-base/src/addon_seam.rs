@@ -138,6 +138,8 @@ fn run_bun(
         max: MAX_CONNECTOR_OUTPUT_BYTES,
         grace: DRAIN_GRACE,
         hold: true,
+        stderr: true,
+        group: false,
     };
     let done = child::run(command, limits).map_err(|e| match e.kind() {
         ErrorKind::FileTooLarge => {
