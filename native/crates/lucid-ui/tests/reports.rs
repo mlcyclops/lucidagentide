@@ -189,10 +189,7 @@ fn the_panel_asks_only_when_opened_and_shows_what_the_engine_has() {
         assert!(says(&h, text), "{text}");
     }
     assert!(says(&h, "https://github.com/acme/shop.git"));
-    assert!(
-        !says(&h, "hunter2"),
-        "the remote is shown as host and path"
-    );
+    assert!(!says(&h, "hunter2"), "the remote is shown as host and path");
     // A second press closes it.
     h.get_all_by_role_and_label(Role::Button, "Engineering Reports")
         .next()
