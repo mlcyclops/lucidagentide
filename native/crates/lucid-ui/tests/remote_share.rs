@@ -18,6 +18,8 @@ use lucid_ui_kit::widgets::ToastStack;
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const PHONE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y";
+/// The driving link of a browser; a view-only invite must never offer it.
+const DRIVE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y.wr1te";
 const DESKTOP: &str = "wss://192.168.1.5:8790/r/room1.k3yk3yk3yk3yk3yk3yk3y";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -35,6 +37,8 @@ impl std::fmt::Debug for Held {
 /// What the fake engine holds.
 #[derive(Debug, Default)]
 struct World {
+    /// The engine is not running.
+    down: bool,
     /// The configured relay URL.
     relay: Option<String>,
     gated: bool,
@@ -78,7 +82,7 @@ impl World {
             .map(|(n, a)| format!(r#"{{"name":"{n}","access":"{a}"}}"#))
             .collect();
         format!(
-            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","browserLink":"{PHONE}","browserViewLink":"{PHONE}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":false,"participantCount":{},"participants":[{}]{relay}}}"#,
+            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","browserLink":"{DRIVE}","browserViewLink":"{PHONE}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":false,"participantCount":{},"participants":[{}]{relay}}}"#,
             guests.len(),
             guests.join(",")
         )
@@ -127,7 +131,7 @@ impl Engine for Fake {
     }
 
     fn is_running(&self) -> bool {
-        true
+        !lock(&self.0).down
     }
 }
 
@@ -286,6 +290,8 @@ fn start_shows_the_links_and_copy_puts_each_on_the_clipboard() {
     assert!(said(&h, "Sharing started"));
     assert!(has(&h, "Live \u{b7} 192.168.1.5:8790"));
     assert!(has(&h, PHONE) && has(&h, DESKTOP));
+    // The view-only invite is the view link, never the one that drives.
+    assert!(!has(&h, DRIVE));
     // A LAN relay: the phone must be on the same network.
     assert!(has(
         &h,
@@ -400,6 +406,44 @@ fn start_shows_its_progress_until_the_engine_answers() {
     ));
     click(&mut h, "Start sharing");
     assert_eq!(engine.sent("/api/collab/start").len(), 1);
+}
+
+#[test]
+fn a_reply_that_has_not_landed_keeps_the_links_out_of_debug() {
+    for path in ["/api/collab/start", "/api/collab/status"] {
+        let engine = Fake::configured();
+        let mut h = harness(engine.clone());
+        lock(&engine.0).live = path.ends_with("status");
+        lock(&engine.0).hold = Some(path);
+        if path.ends_with("start") {
+            click(&mut h, "Start sharing");
+        } else {
+            next_poll(&mut h);
+        }
+        let Held(reply, body) = lock(&engine.0).held.pop().expect("a held reply");
+        assert!(body.contains("k3yk3y"));
+        reply(Ok(body));
+        let debug = format!("{:?}", h.state().area);
+        assert!(!debug.contains("k3yk3y"), "{path}: {debug}");
+    }
+}
+
+#[test]
+fn an_engine_restart_drops_the_old_links() {
+    let engine = Fake::live();
+    let mut h = harness(engine.clone());
+    assert!(has(&h, PHONE));
+    lock(&engine.0).down = true;
+    h.run_steps(2);
+    {
+        let mut w = lock(&engine.0);
+        w.down = false;
+        w.live = false;
+        w.hold = Some("/api/collab/status");
+    }
+    h.run_steps(2);
+    assert!(!has(&h, PHONE) && !has(&h, "Stop sharing"));
+    assert!(has(&h, "Loading\u{2026}"));
 }
 
 /// After stills in both themes and both widths, with the layout audit.

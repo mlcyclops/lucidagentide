@@ -24,13 +24,22 @@ pub struct RemoteArea {
     share: Share,
 }
 
+impl RemoteArea {
+    fn land(&mut self, ctx: &AreaCtx<'_>) {
+        self.share.land(ctx);
+        if !ctx.engine().is_running() {
+            self.share.forget();
+        }
+    }
+}
+
 impl Area for RemoteArea {
     fn id(&self) -> AreaId {
         AreaId::Remote
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.share.land(ctx);
+        self.land(ctx);
         if ctx.engine().is_running() {
             let now = ui.input(|i| i.time);
             self.share.poll(ctx, now);
@@ -42,6 +51,6 @@ impl Area for RemoteArea {
 
     /// A start or stop is reported even after the user has moved on.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
-        self.share.land(ctx);
+        self.land(ctx);
     }
 }

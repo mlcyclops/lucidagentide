@@ -185,10 +185,8 @@ fn header(ui: &mut Ui, palette: &Palette, status: &CollabShareStatus) {
 }
 
 fn invite(ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabShareStatus) {
-    let browser = [&status.browser_link, &status.browser_view_link]
-        .into_iter()
-        .find_map(|l| l.as_deref().filter(|l| !l.is_empty()))
-        .unwrap_or_default();
+    // Never `browser_link`: on a share a guest may drive, it carries the write token.
+    let browser = status.browser_view_link.as_deref().unwrap_or_default();
     let Invite { phone, desktop } =
         links::classify(browser, status.view_link.as_deref().unwrap_or_default());
     card(ui, |ui| {
