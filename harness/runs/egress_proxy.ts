@@ -75,17 +75,22 @@ export const defaultDecide: DecideFn = (host, ctx) => {
   return { verdict: d.verdict, via: d.via };
 };
 
+/** The longest DNS name, without its trailing dot. */
+const MAX_NAME = 253;
+
 /** Normalize a DNS QNAME or a CONNECT `host[:port]` target to a bare host: lowercased, port stripped,
  *  IPv6 unbracketed, trailing dot dropped. The URL parser reads it (egress_policy.ts extractHost), and a name
  *  that is not its own parsed host, case and one trailing dot aside, is refused: the name decided on is the name
  *  resolved and dialed. Returns "" for anything else, which the caller MUST treat as a deny (fail-closed). Pure. */
 export function normalizeHost(raw: string): string {
-  const h = String(raw ?? "").trim().toLowerCase();
+  const h = String(raw ?? "").toLowerCase();
+  const name = h.replace(/:\d+$/, "").replace(/\.$/, "");
+  if (name.length > MAX_NAME) return "";
   const bareV6 = /^[0-9a-f:.]*$/.test(h) && h.indexOf(":") !== h.lastIndexOf(":");
   const host = h && extractHost(bareV6 ? h : `https://${h}`); // a port out of range has no host
   if (!host) return "";
   if (host.includes(":")) return bareV6 || /^\[[0-9a-f:.]+\](?::\d+)?$/.test(h) ? host : "";
-  return h.replace(/:\d+$/, "").replace(/\.$/, "") === host ? host : "";
+  return name === host ? host : "";
 }
 
 /**
@@ -106,27 +111,56 @@ export function decideEgress(host: string, decide: DecideFn = defaultDecide, ctx
   return { action: "deny", host: h, reason: "prompt-not-auto-allowed", via: d.via };
 }
 
-// ── DNS wire format (RFC 1035) — just enough to read the QNAME and craft a REFUSED reply ───────────────
+// ── DNS wire format (RFC 1035): enough to read one question, rebuild it and craft a REFUSED reply ──────
 
-/** Extract the queried domain from a DNS query packet. Tolerant: malformed / truncated → "" (⇒ deny).
- *  We read only the first question's QNAME (offset 12), which is all we gate on. Pure. */
-export function parseDnsQuestion(buf: Uint8Array): string {
-  if (buf.length < 13) return "";
+/** The labels of the first question's QNAME (offset 12) and the offset after it; null when malformed or cut short. */
+function readQname(buf: Uint8Array): { labels: string[]; end: number } | null {
   const labels: string[] = [];
   let i = 12; // skip the 12-byte header
   let guard = 0;
   while (i < buf.length && guard++ < 128) {
     const len = buf[i]!;
-    if (len === 0) return labels.join(".");
-    if (len & 0xc0) return ""; // a compression pointer in a QNAME is malformed for a query — refuse
+    if (len === 0) return { labels, end: i + 1 };
+    if (len & 0xc0) return null; // a compression pointer in a QNAME is malformed for a query: refuse
     i += 1;
-    if (i + len > buf.length) return "";
+    if (i + len > buf.length) return null;
     let label = "";
     for (let j = 0; j < len; j++) label += String.fromCharCode(buf[i + j]!);
     labels.push(label);
     i += len;
   }
-  return "";
+  return null;
+}
+
+/** The first question's domain, for the record of a refused packet. Malformed / truncated → "". Pure. */
+export function parseDnsQuestion(buf: Uint8Array): string {
+  return readQname(buf)?.labels.join(".") ?? "";
+}
+
+/** What the proxy takes from a DNS query. `ednsSize` is the UDP size of an EDNS record, null without one. */
+export interface DnsQuery { name: string; type: number; cls: number; ednsSize: number | null }
+
+/** Read a plain query with exactly one question; null (⇒ deny) for anything else. A label holds printable ASCII
+ *  only, and no dot: joined with dots, the labels are the name and nothing else. Pure. */
+export function parseDnsQuery(buf: Uint8Array): DnsQuery | null {
+  const q = readQname(buf);
+  if (!q || q.end + 4 > buf.length) return null;
+  const u16 = (at: number) => (buf[at]! << 8) | buf[at + 1]!;
+  if (buf[2]! & 0xf8 || u16(4) !== 1) return null; // a reply, another opcode, or not one question
+  if (q.labels.some((l) => /[^\x21-\x7e]|\./.test(l))) return null;
+  const extra = q.end + 4; // the first additional record; EDNS is type 41 on the root name, its class the UDP size
+  const edns = u16(6) === 0 && u16(8) === 0 && u16(10) > 0 && extra + 11 <= buf.length && buf[extra] === 0 && u16(extra + 1) === 41;
+  return { name: q.labels.join("."), type: u16(q.end), cls: u16(q.end + 2), ednsSize: edns ? u16(extra + 3) : null };
+}
+
+/** The packet sent upstream for an allowed query: the id and flags of `query`, one question for `name`, and an EDNS
+ *  record that carries only the UDP size when the query had one. Pure. */
+function buildQuery(query: Uint8Array, q: DnsQuery, name: string): Uint8Array {
+  const out = [...query.subarray(0, 4), 0, 1, 0, 0, 0, 0, 0, q.ednsSize === null ? 0 : 1];
+  for (const l of name.split(".")) out.push(l.length, ...Buffer.from(l, "latin1"));
+  out.push(0, q.type >> 8, q.type & 255, q.cls >> 8, q.cls & 255);
+  if (q.ednsSize !== null) out.push(0, 0, 41, q.ednsSize >> 8, q.ednsSize & 255, 0, 0, 0, 0, 0, 0);
+  return Uint8Array.from(out);
 }
 
 /** Build a REFUSED (RCODE 5) response that echoes the query's header + question and carries no answers.
@@ -169,6 +203,8 @@ export interface EgressProxyOpts {
 const LOOPBACK = "127.0.0.1";
 /** Cap on a buffered plain-HTTP request head (bodies are never buffered). Over it ⇒ 431, refused. */
 const MAX_HEAD = 64 * 1024;
+/** Cap on a CONNECT line. Over it ⇒ 431, refused before the target is read. */
+const MAX_CONNECT_LINE = 8 * 1024;
 
 export class EgressProxy {
   readonly events: ProxyEvent[] = [];
@@ -201,7 +237,7 @@ export class EgressProxy {
 
   /** PURE-ish helper (the decision is pure; the logging is the side effect): decide + record one host. */
   decideHost(host: string, channel: "dns" | "connect"): EgressProxyDecision {
-    // A DNS name has no port, and the query goes upstream as it came.
+    // A DNS name has no port.
     if (channel === "dns" && host.includes(":")) return this.record(channel, { action: "deny", host, reason: "unparseable-host", via: "fail-closed" });
     return this.record(channel, decideEgress(host, this.decide, this.ctx));
   }
@@ -294,9 +330,11 @@ export class EgressProxy {
   }
 
   private onDnsQuery(sock: UdpSocket, msg: Buffer, port: number, address: string): void {
-    const qname = parseDnsQuestion(msg);
-    const decision = this.decideHost(qname || "", "dns");
-    if (decision.action === "deny") {
+    const query = parseDnsQuery(msg);
+    const decision = query
+      ? this.decideHost(query.name, "dns")
+      : this.record("dns", { action: "deny", host: parseDnsQuestion(msg), reason: "unparseable-host", via: "fail-closed" });
+    if (!query || decision.action === "deny") {
       try {
         sock.send(buildRefusal(msg), port, address); // REFUSED — never touches the upstream
       } catch {
@@ -304,7 +342,7 @@ export class EgressProxy {
       }
       return;
     }
-    // Allowed: forward the raw query to the upstream resolver and relay its answer back verbatim.
+    // Allowed: send a query rebuilt from the decided name to the upstream resolver and relay its answer verbatim.
     const relay = createSocket("udp4");
     let done = false;
     const finish = () => {
@@ -344,7 +382,7 @@ export class EgressProxy {
       finish();
     });
     try {
-      relay.send(msg, this.upstream.port, this.upstream.host);
+      relay.send(buildQuery(msg, query, decision.host), this.upstream.port, this.upstream.host);
     } catch {
       clearTimeout(timer);
       try {
@@ -373,8 +411,13 @@ export class EgressProxy {
     client.once("close", () => this.sockets.delete(client));
     client.on("error", () => client.destroy());
     client.once("data", (chunk) => {
-      const head = chunk.toString("latin1");
-      const line = head.split("\r\n", 1)[0] ?? "";
+      const eol = chunk.indexOf("\r\n");
+      const line = chunk.toString("latin1", 0, eol < 0 ? chunk.length : eol);
+      if (line.length > MAX_CONNECT_LINE && /^CONNECT\s/i.test(line)) {
+        this.record("connect", { action: "deny", host: "", reason: "unsupported-request", via: "fail-closed" });
+        client.end("HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\nLUCID egress proxy: the CONNECT line is too long.\r\n");
+        return;
+      }
       const m = /^CONNECT\s+(\S+)\s+HTTP\/1\.[01]/i.exec(line);
       if (!m) {
         this.forward(client, chunk); // ADR-0445: absolute-form plain HTTP, same brain; anything else refused
