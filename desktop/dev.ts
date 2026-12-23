@@ -488,11 +488,7 @@ function whisperDeps(): WhisperRuntimeDeps {
       const pids = new Set<number>();
       try {
         if (process.platform === "win32") {
-          const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const m = /TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
-            if (m && Number(m[1]) === port) pids.add(Number(m[2]));
-          }
+          for (const p of netstatListeners(Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString(), port)) pids.add(p);
         } else {
           const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
           for (const line of out.split("\n")) { const pid = Number(line.trim()); if (pid > 0) pids.add(pid); }
@@ -505,10 +501,10 @@ function whisperDeps(): WhisperRuntimeDeps {
         const stop: ProcRow[] = [];
         for (const r of rows) {
           // The listener's own image: win32 ExecutablePath; Linux /proc/<pid>/exe (realpath follows it);
-          // macOS `ps -o comm=` (full path).
+          // macOS the first text file lsof lists (the main executable; argv[0] is not evidence).
           const image = process.platform === "win32" ? r.exe
             : process.platform === "linux" ? `/proc/${r.pid}/exe`
-            : Bun.spawnSync(["ps", "-o", "comm=", "-p", String(r.pid)]).stdout.toString().trim() || null;
+            : lsofTextImage(Bun.spawnSync(["lsof", "-a", "-p", String(r.pid), "-d", "txt", "-Fn"]).stdout.toString());
           if (whisperListenerAction(real(image), managed, process.platform) === "stop") stop.push(r);
         }
         await stopProcesses(stop);
@@ -538,7 +534,7 @@ import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-see
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
 import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
 import { listProcesses, stopProcesses, type ProcRow } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
-import { whisperListenerAction } from "./whisper_reap.ts"; // P-RECOVER.5 (ADR-0848)
+import { lsofTextImage, netstatListeners, whisperListenerAction } from "./whisper_reap.ts"; // P-RECOVER.5 (ADR-0848)
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";

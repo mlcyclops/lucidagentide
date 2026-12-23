@@ -36,7 +36,7 @@ import { decideReloadRetry, decideRendererAction, engineAppUrl, freshRendererWat
 import { formatPortIncident, formatSquatter, healthVerdict, ownerProbeSpec, parseOwnerProbe, type HealthVerdict, type SquatterInfo } from "./port_guard.ts"; // P-PORTGUARD.1 (ADR-0305): the engine port handshake
 import { classifyPortHolder, orphanDialog, reapSpec } from "./orphan_engine.ts"; // P-PORTGUARD.3 (ADR-0382): reap our own orphan, after a warning
 import { assessPreviousRun, freshLedger, markClean, readLedgerText, runLedgerPath, withEngine, writeLedger, type PreviousRun, type RunLedger } from "./run_ledger.ts"; // P-RECOVER.1 (ADR-0385)
-import { engineRecordFromProbe, listProcesses, planLeftovers, roleOf, startedAfterListing, stopProcesses, strictDescendants, type EngineVerdict, type ProcRow } from "./leftover_reaper.ts"; // P-RECOVER.1 (ADR-0385)
+import { currentEngineTargets, engineRecordFromProbe, listProcesses, planLeftovers, stopProcesses, type EngineVerdict, type ProcRow } from "./leftover_reaper.ts"; // P-RECOVER.1 (ADR-0385)
 import { incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385): one line-aligned tail reader
 import type { IncidentEvent, IncidentInput, IncidentProcess } from "./incident_report.ts";
@@ -341,7 +341,7 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
     : "";
   const summary = stoppedAny
     ? `${BUILD.productName} did not shut down cleanly last time and left processes running. They were identified from the run ledger and stopped before the new engine started.${leftNote} The window will try to resume the previous chat session.`
-    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). ${leftRunning ? "Nothing was stopped." : "No leftover processes needed stopping."}${leftNote} The window will try to resume the previous chat session.`;
+    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). ${leftRunning ? "Nothing was stopped." : "No leftover process that could be linked to the previous run needed stopping; processes that could not be linked to it are not listed."}${leftNote} The window will try to resume the previous chat session.`;
   // Incidents live in userData, which the engine gets as LUCID_DATA_ROOT: never in ~/.omp, which the
   // contained agent may write (incident_store.ts).
   const meta = recordIncident({
@@ -376,7 +376,8 @@ async function engineAnswersHealth(): Promise<boolean> {
 }
 
 /** Stop the CURRENT engine and everything under it, and say whether that is VERIFIED. The root is our own
- *  live child handle, so its pid cannot have been recycled; descendants are walked with the creation-order
+ *  child: its pid counts only when the handle still shows it running AFTER the process listing
+ *  (currentEngineTargets), so a pid given away during the listing is never selected; descendants are walked with the creation-order
  *  check, and every pid is killed by name (never taskkill /T). When the root's creation time is unknown,
  *  no descendant can be proven, so only the child handle is killed and nothing is verified. An engine that
  *  already exited proves nothing about processes that name its pid: they are logged and left running, and
@@ -395,26 +396,12 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
   let walked = false;
   try {
     const rows = await listProcesses(process.platform);
-    if (wasRunning) {
-      const root = rows.find((r) => r.pid === child.pid);
-      if (root?.startedAt != null) {
-        // A descendant created after the listing (the clock moved) is not proven: left running, reported.
-        const listedAt = Date.now();
-        const late = new Set<number>();
-        const proven: Array<ProcRow & { role: string }> = [];
-        for (const d of strictDescendants(rows, root, process.platform)) {
-          if (late.has(d.ppid) || startedAfterListing(d, listedAt)) { late.add(d.pid); unproven.push({ ...d, role: roleOf(d.name) }); }
-          else proven.push({ ...d, role: roleOf(d.name) });
-        }
-        targets = [{ ...root, role: "engine" }, ...proven];
-        walked = true;
-      }
-    } else {
-      const plan = runLedger?.engine ? planLeftovers(rows, runLedger.engine, { selfPid: process.pid, platform: process.platform }) : null;
-      targets = plan?.targets ?? [];
-      unproven = plan?.unproven ?? [];
-      walked = true;
-    }
+    // The handle is read again AFTER the listing: only an engine running through the whole listing makes
+    // its pid's row ours; otherwise the ledger rules apply (currentEngineTargets).
+    ({ targets, unproven, walked } = currentEngineTargets({
+      rows, childPid: child.pid, stillRunning: wasRunning && running(), ledgerEngine: runLedger?.engine ?? null,
+      selfPid: process.pid, platform: process.platform, listedAt: Date.now(),
+    }));
   } catch { /* fall through to the handle kill; nothing is verified */ }
   let processes: IncidentProcess[] = unproven.map((u) => ({ pid: u.pid, name: u.name, role: u.role, startedAt: isoOrUndefined(u.startedAt), action: "left-running" as const }));
   if (targets.length) {

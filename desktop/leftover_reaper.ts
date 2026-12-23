@@ -192,6 +192,35 @@ export function planLeftovers(
   return { engineVerdict, targets: [...picked.values()], unproven };
 }
 
+/**
+ * What stopping THIS run's engine may select, from one listing. `stillRunning` is the child handle's state
+ * read AFTER the listing: still running means the pid was the child's for the whole listing, so the row
+ * with that pid is the engine (its strict descendants follow, late ones reported). Otherwise the engine
+ * exited and its pid proves nothing: the ledger rules of planLeftovers apply. A root with an unknown
+ * start time selects nothing and leaves `walked` false (nothing under it could be checked).
+ */
+export function currentEngineTargets(o: {
+  rows: ProcRow[]; childPid: number; stillRunning: boolean; ledgerEngine: EngineRecord | null;
+  selfPid: number; platform: string; listedAt: number;
+}): { targets: LeftoverTarget[]; unproven: LeftoverTarget[]; walked: boolean } {
+  if (!o.stillRunning) {
+    const plan = planLeftovers(o.rows, o.ledgerEngine, { selfPid: o.selfPid, platform: o.platform, listedAt: o.listedAt });
+    return { targets: plan.targets, unproven: plan.unproven ?? [], walked: true };
+  }
+  const root = o.rows.find((r) => r.pid === o.childPid);
+  if (!root || root.startedAt === null) return { targets: [], unproven: [], walked: false };
+  const targets: LeftoverTarget[] = [{ ...root, role: "engine", why: "this run's engine (its own child handle)" }];
+  const unproven: LeftoverTarget[] = [];
+  const late = new Set<number>();
+  for (const d of strictDescendants(o.rows, root, o.platform)) {
+    if (late.has(d.ppid) || startedAfterListing(d, o.listedAt)) {
+      late.add(d.pid);
+      unproven.push({ ...d, role: roleOf(d.name), why: `descendant of pid ${root.pid} whose start time lies after the process listing, so ownership is not proven` });
+    } else targets.push({ ...d, role: roleOf(d.name), why: `descendant of pid ${root.pid}` });
+  }
+  return { targets, unproven, walked: true };
+}
+
 /** A creation time after the listing was taken (beyond the start tolerance) cannot be a real creation
  *  order: the clock moved. Such a process is never proven ours. */
 export function startedAfterListing(row: ProcRow, listedAt: number): boolean {
@@ -330,14 +359,14 @@ export function taskkillArgs(pids: number[]): string[] {
 /** Same process: pid and a KNOWN creation time both match. */
 const same = (a: ProcRow, b: ProcRow): boolean => a.startedAt !== null && a.pid === b.pid && a.startedAt === b.startedAt;
 
-/** Which of `targets` are still alive as the SAME process (pid and creation time). Enumeration failure
- *  counts as "all alive": never report a stop that was not observed. */
-async function survivors(platform: string, targets: ProcRow[]): Promise<ProcRow[]> {
+/** Which of `targets` are still alive as the SAME process (pid and creation time), or null when the
+ *  listing failed: a failed listing proves nothing either way. */
+async function survivors(list: () => Promise<ProcRow[]>, targets: ProcRow[]): Promise<ProcRow[] | null> {
   try {
-    const now = await listProcesses(platform);
+    const now = await list();
     return targets.filter((t) => now.some((r) => same(r, t)));
   } catch {
-    return targets;
+    return null;
   }
 }
 
@@ -348,37 +377,48 @@ function pause(ms: number): Promise<void> {
 }
 
 /**
- * Stop exactly `targets` and report each one's fate. win32: one taskkill /F naming every pid. POSIX:
- * SIGTERM, up to `graceMs` for them to go, then SIGKILL. A target with an unknown creation time is never
- * signalled (its pid alone proves nothing) and reports "stop-failed". Never throws.
+ * Stop exactly `targets` and report each one's fate. win32: one taskkill /F naming every pid. POSIX: a
+ * fresh listing first (only targets it still shows with the same start time get SIGTERM), up to `graceMs`
+ * for them to go, then SIGKILL only to those a successful listing still shows. A target with an unknown
+ * creation time is never signalled and reports "stop-failed"; so does every target whose fate could not
+ * be observed. `list` is the process listing (injectable for tests). Never throws.
  */
 export async function stopProcesses(
   targets: ProcRow[],
-  o: { platform?: string; graceMs?: number } = {},
+  o: { platform?: string; graceMs?: number; list?: () => Promise<ProcRow[]> } = {},
 ): Promise<Map<number, "stopped" | "stop-failed">> {
   const platform = o.platform ?? process.platform;
   const grace = o.graceMs ?? 3000;
+  const list = o.list ?? (() => listProcesses(platform));
   const fate = new Map<number, "stopped" | "stop-failed">();
-  for (const t of targets) if (t.startedAt === null) fate.set(t.pid, "stop-failed");
-  const known = targets.filter((t) => t.startedAt !== null);
-  if (known.length === 0) return fate;
+  for (const t of targets) fate.set(t.pid, "stop-failed");
+  let left: ProcRow[] | null = targets.filter((t) => t.startedAt !== null);
+  if (left.length === 0) return fate;
+  const known = left;
   if (platform === "win32") {
     // taskkill exits non-zero when any one pid was already gone; the survivor check is the truth.
     try { await run(system32Exe("taskkill.exe"), taskkillArgs(known.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
   } else {
-    for (const t of known) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
+    left = await survivors(list, known);
+    if (left === null) return fate;
+    for (const t of left) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
   }
-  let left = await survivors(platform, known);
+  let seen = await survivors(list, left);
   const deadline = Date.now() + grace;
-  while (left.length && Date.now() < deadline) {
+  while ((seen === null || seen.length) && Date.now() < deadline) {
     await pause(250);
-    left = await survivors(platform, left);
+    seen = await survivors(list, seen ?? left);
   }
+  if (seen !== null) left = seen;
   if (left.length && platform !== "win32") {
-    for (const t of left) { try { process.kill(t.pid, "SIGKILL"); } catch { /* gone */ } }
-    await pause(300);
-    left = await survivors(platform, left);
+    const fresh = await survivors(list, left);
+    if (fresh !== null) {
+      for (const t of fresh) { try { process.kill(t.pid, "SIGKILL"); } catch { /* gone */ } }
+      await pause(300);
+      left = (await survivors(list, fresh)) ?? fresh;
+    }
   }
-  for (const t of known) fate.set(t.pid, left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
+  const unobserved = seen === null;
+  for (const t of known) fate.set(t.pid, unobserved || left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
   return fate;
 }
