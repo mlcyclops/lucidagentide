@@ -1,10 +1,13 @@
 // Regenerates tests/fixtures/differential.json from the original TS modules.
 // Run from the repo root: bun native/crates/lucid-skills/diff/gen.ts
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { GUIDE_FILES } from "../../../../desktop/guides_manifest.ts";
 import { blockedAddress, htmlToText, safeFetchText } from "../../../../desktop/kgw_url_fetch.ts";
 import { pluginMcpServers, removePluginMcp, setPluginMcp, type PluginMcpServer } from "../../../../desktop/plugins/mcp.ts";
 import { pluginOrigin } from "../../../../desktop/plugins/ports.ts";
+import { kgwCases } from "./cases_kgw_assets.ts";
 
 // ---- guides_manifest ----
 const guideIds = [
@@ -199,7 +202,9 @@ for (const s of scenarios) {
   fetchCases.push({ ...s, dns: dnsMap, result, calls });
 }
 
-const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases }, null, 1)
+const kgw = kgwCases();
+
+const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases, kgw }, null, 1)
   .replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), json + "\n");
-console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}`);
+console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}, kgw ${kgw.sniff.length + kgw.index.length + kgw.names.length}`);

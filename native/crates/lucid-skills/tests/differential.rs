@@ -2,6 +2,8 @@
 //! originals) and asserts equal outputs.
 
 mod common;
+#[path = "differential/kgw_assets.rs"]
+mod kgw_assets;
 
 use common::*;
 use lucid_base::url_policy::plugin_origin;
@@ -239,4 +241,9 @@ fn safe_fetch_text_matches_ts() {
             .collect();
         assert_eq!(Value::Array(calls), sc["calls"], "{name}: calls");
     }
+}
+
+#[test]
+fn kgw_assets_matches_ts() {
+    kgw_assets::run(&fixture()["kgw"]);
 }

@@ -1,13 +1,13 @@
 # Porting notes: lucid-skills
 
-Rust port of three modules from `desktop/`. Library only, no async runtime, no UI types.
+Rust port of four modules from `desktop/`. Library only, no async runtime, no UI types.
 
 ## Dependencies
 
 - `url`: WHATWG URL parsing, the same algorithm as the JS `URL` the TS code uses (host normalization, default ports, relative redirect resolution, origin).
 - `regex`: the TS `htmlToText` is a chain of regular expressions. The crate has no backreferences, so each `<(tag)...</\1>` pair is expanded per tag name. Case-insensitivity is written as ASCII classes (`[sS]`) because JS `/i` without the `u` flag folds ASCII here, while Rust `(?i)` folds Unicode (the Kelvin sign would match `k`). `\s` is spelled out as the ECMAScript whitespace set (it includes U+FEFF, and excludes U+0085, unlike Rust's).
 - `encoding_rs`: `TextDecoder(charset)` labels (latin1 and friends). Unknown labels fall back to UTF-8 as in TS; a leading BOM is removed as `TextDecoder` does.
-- dev only: `serde_json` for the differential fixture.
+- `lucid-base` (`path_guard`, `atomic_file`), `lucid-policy` (`json`: `JSON.parse` that keeps an unpaired surrogate as U+FFFD and reads an endless number), `serde` and `serde_json` (writing the files), `sha2` (already in the lock file) and `getrandom` (upload names).
 
 ## desktop/guides_manifest.ts
 
@@ -84,9 +84,22 @@ TS uses an `AbortController` timer that cancels everything. Rust cannot cancel a
 
 Rust tests use scripted `Resolver` and `Transport` in `tests/common/mod.rs`. Two tests change shape because Rust cannot abort: the deadline test uses a transport that sleeps until `req.deadline` and a resolver that answers late, and the size-cap test declares `content-length` explicitly (Bun does it for a string body).
 
+## desktop/kgw_assets.ts
+
+TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
+
+- Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand with an exponent above 1e21 prints differently.
+- `sanitizeAttachName` of `attachments.ts` (not ported) has a private copy here; a half of a surrogate pair at the 120 cut is dropped, where TS keeps it. `lucid-attach` would be its home.
+- Stricter than the original: only a regular file that is not a link is read (opened, then checked); an asset over its kind's cap is not served; the index is read and written up to 2 MiB (some ten thousand assets), and an index that exists and cannot be read is left as it is and nothing is stored.
+- A store's read, change and write hold one lock. The TS engine writing the same folder is not covered by it, as two TS engines are not.
+- `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`, which must time out on its own.
+- `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
+
+Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize and linked files. The link-root test runs on Unix only. The Windows branches are type-checked, not run.
+
 ## Differential check
 
-`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total). All equal. Regeneration leaves `git diff` clean.
+`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes). All equal. Regeneration leaves `git diff` clean.
 
 Not differentially checkable: wall-clock deadline behavior (timing), covered by the ported unit test instead.
 

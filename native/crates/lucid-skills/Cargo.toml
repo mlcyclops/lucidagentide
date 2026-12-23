@@ -10,10 +10,12 @@ publish.workspace = true
 url = "2"
 regex = "1"
 encoding_rs = "0.8"
-
-[dev-dependencies]
+getrandom.workspace = true
 lucid-base.workspace = true
-serde_json = "1"
+lucid-policy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
 
 [lints]
 workspace = true
