@@ -28,7 +28,7 @@ export type Step =
   | { ask: string }                        // ask permission for this title and wait for the reply
   | { update: Record<string, unknown> }    // any other session update
   | { permission: Record<string, unknown>; together?: true; session?: string; offer?: unknown[] } // ask permission for this tool call, with omp's four options
-  | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, as omp does for tools it does not ask permission for
+  | { form: string; options: string[]; together?: true; session?: string }    // ask by a form with one choice, the other way omp asks
   | { stop: string }                       // end the turn for this reason
   | { exit: number }
   | { error: string }                      // refuse the prompt

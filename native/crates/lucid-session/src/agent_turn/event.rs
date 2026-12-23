@@ -74,8 +74,9 @@ pub enum TurnEvent {
     /// The counts.
     Usage(Usage),
     /// A person has to answer: [`Turns::answer`](super::Turns::answer).
-    Question(Question),
-    /// The question with this id is over without an answer; omp took it back.
+    Question(Box<Question>),
+    /// The question with this id is over without an answer: its time was up, omp took it back, or
+    /// the turn was stopped or ended.
     QuestionGone(String),
     /// Nothing happened for a while.
     Slow {

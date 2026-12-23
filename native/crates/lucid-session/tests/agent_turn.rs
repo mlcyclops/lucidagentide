@@ -4,8 +4,8 @@
 //! `agent_turn` against a scripted omp (`harness/mcp/testing/fake_acp_steps.ts`, through `bun`).
 //!
 //! The table `diff/agent_turn_cases.json` ran on the original too (`diff/agent_turn.ts`);
-//! `tests/fixtures/agent_turn.json` is what it reported, sent and counted. The other tests are about
-//! what must hold whatever the original does.
+//! `tests/fixtures/agent_turn.json` is what it reported, sent and counted. The other tests are for the
+//! Rust code only.
 #![cfg(unix)]
 
 use std::collections::HashSet;
@@ -44,15 +44,13 @@ struct Rule {
 
 impl Judge for Rule {
     fn judge(&self, request: Request<'_>) -> Verdict {
-        let Request::Tool(call) = request else {
-            return Verdict::Ask;
+        let allow = || Verdict::Allow {
+            reason: "the table".into(),
         };
-        let Some(line) = call["rawInput"]["command"].as_str() else {
-            return if self.ask_mode {
-                Verdict::Ask
-            } else {
-                Verdict::Allow
-            };
+        let command = request.arguments.and_then(|a| a["command"].as_str());
+        let Some(line) = command else {
+            let ask = self.ask_mode || request.description.is_some();
+            return if ask { Verdict::Ask } else { allow() };
         };
         let known = &self.judged[line];
         let program = known["key"].as_str().map(str::to_owned);
@@ -60,16 +58,19 @@ impl Judge for Rule {
             .as_ref()
             .is_some_and(|p| self.kept.lock().expect("kept").contains(p));
         if known["allowed"] == true || kept {
-            return Verdict::Allow;
+            return allow();
         }
         Verdict::AskCommand(Command {
-            line: line.into(),
             program,
             reason: known["reason"].as_str().unwrap_or("test").into(),
             always_ask: known["always_ask"] == true,
         })
     }
     fn remember(&self, command: &Command, meaning: Meaning) {
+        if meaning == Meaning::Everything {
+            self.kept.lock().expect("kept").insert("everything".into());
+            return;
+        }
         assert_eq!(meaning, Meaning::Program, "nothing else is kept here");
         let program = command.program.clone().expect("a program");
         self.kept.lock().expect("kept").insert(program);
@@ -79,6 +80,8 @@ impl Judge for Rule {
     }
 }
 
+type Hook = Box<dyn Fn() + Send>;
+
 /// A scripted omp with one open session, and the turns on it.
 struct Bench {
     root: PathBuf,
@@ -86,10 +89,17 @@ struct Bench {
     turns: Turns,
     session: String,
     rule: Rule,
+    /// Runs when omp is gone.
+    on_exit: Arc<Mutex<Option<Hook>>>,
 }
 
 impl Bench {
     fn new(prompts: &Value, limits: Limits, rule: Rule) -> Self {
+        let judge = Box::new(rule.clone());
+        Self::judged(prompts, limits, rule, judge)
+    }
+
+    fn judged(prompts: &Value, limits: Limits, rule: Rule, judge: Box<dyn Judge>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("lucid-turn-rs-{}-{n}", std::process::id()));
@@ -113,8 +123,16 @@ impl Bench {
         ]
         .map(|(k, v)| (k.to_owned(), v))
         .into();
-        let turns = Turns::new(Box::new(rule.clone()), limits);
-        let client = AcpClient::new(spawn, turns.handlers(), None);
+        let turns = Turns::new(judge, limits);
+        let on_exit = Arc::new(Mutex::new(None::<Hook>));
+        let hook = Arc::clone(&on_exit);
+        let mut handlers = turns.handlers();
+        handlers.on_exit = Box::new(move |_| {
+            if let Some(run) = hook.lock().expect("hook").as_ref() {
+                run();
+            }
+        });
+        let client = AcpClient::new(spawn, handlers, None);
         client.start();
         let call = |method: &str| {
             let opts = RequestOpts {
@@ -135,6 +153,7 @@ impl Bench {
             turns,
             session,
             rule,
+            on_exit,
         }
     }
 
@@ -190,6 +209,19 @@ impl Bench {
         sent.iter().filter_map(reply).collect()
     }
 
+    /// Runs `say` once the turn before is over.
+    fn run_next(&self, say: &str) -> TurnEnd {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let go_on = |_: &TurnEvent| ControlFlow::Continue(());
+            if let Ok(done) = self.turns.run(&self.client, self.prompt(say), go_on) {
+                return done;
+            }
+            assert!(Instant::now() < end, "the turn before does not end");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn how(&self) -> Vec<(bool, Decided)> {
         let log = self.rule.log.lock().expect("log");
         log.iter().map(|d| (d.allowed, d.how.clone())).collect()
@@ -223,11 +255,41 @@ fn asked(event: &TurnEvent) -> Option<&Question> {
     }
 }
 
-/// As `tidy` in `diff/agent_turn.ts`.
-fn tidy(events: &[TurnEvent], ws: &str) -> Vec<Value> {
+/// The command a question shows.
+fn line(question: &Question) -> &str {
+    let arguments = question.arguments.as_deref().unwrap_or_default();
+    let found = arguments.iter().find(|a| a.name == "command");
+    found.expect("a command").value.whole()
+}
+
+/// The question with the fields the original gives it: one text, and a number for an id.
+fn as_the_original(question: &Question, number: usize) -> Value {
+    let mut out = TurnEvent::Question(Box::new(question.clone())).to_json();
+    out.as_object_mut().expect("an object").remove("asks");
+    out["id"] = json!(format!("perm_{number}"));
+    (out["tool"], out["detail"]) = if question.command.is_some() {
+        (json!("exec"), json!(line(question)))
+    } else {
+        (json!(question.kind), json!(question.said[0].whole()))
+    };
+    out
+}
+
+/// As `tidy` in `diff/agent_turn.ts`. `asked`: questions of this case so far.
+fn tidy(events: &[TurnEvent], ws: &str, asked: &mut usize) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for event in events {
-        let event = event.to_json().to_string().replace(ws, "<ws>");
+        // An event of the Rust code only.
+        if matches!(event, TurnEvent::QuestionGone(_)) {
+            continue;
+        }
+        let event = if let TurnEvent::Question(question) = event {
+            *asked += 1;
+            as_the_original(question, *asked)
+        } else {
+            event.to_json()
+        };
+        let event = event.to_string().replace(ws, "<ws>");
         let mut event: Value = serde_json::from_str(&event).expect("event");
         let fields = event.as_object_mut().expect("an object");
         fields.remove("elapsedMs");
@@ -325,12 +387,12 @@ fn check(name: &str, case: &Value, ts: &Value) {
     };
     let bench = Bench::new(&case["prompts"], limits, rule);
     let ws = text(&bench.root.join("ws"));
-    let mut counts = Vec::new();
+    let (mut counts, mut asked) = (Vec::new(), 0);
     for (i, turn) in case["run"].as_array().expect("run").iter().enumerate() {
         let said = say(&bench, turn);
         let want = &ts["turns"][i];
         assert_eq!(
-            json!(tidy(&said.events, &ws)),
+            json!(tidy(&said.events, &ws, &mut asked)),
             want["events"],
             "{name}: events {i}"
         );
@@ -377,8 +439,16 @@ fn every_case_reports_sends_and_counts_what_the_original_did() {
     assert!(failed.is_empty(), "failed: {failed:#?}");
 }
 
+const FORM: &str = "Allow tool: write\nPath: a.txt\nContent:\nhello";
+
 fn form(options: &[&str]) -> Value {
-    json!({ "form": "Allow tool: eval", "options": options })
+    json!({ "form": FORM, "options": options })
+}
+
+/// omp announces a call.
+fn announce(id: &str, name: &str, kind: &str, title: &str, input: &Value) -> Value {
+    json!({ "update": { "sessionUpdate": "tool_call", "toolCallId": id, "name": name, "kind": kind,
+        "title": title, "status": "pending", "rawInput": input } })
 }
 
 fn accepted(label: &str) -> Value {
@@ -392,14 +462,16 @@ fn a_question_by_form_waits_for_a_person_like_any_other() {
         "Approve Directory: /x",
         "Always Approve File",
         "Approve Once",
-        "Approve eval for this session",
+        "Approve write for this session",
         "Deny",
     ];
-    let steps: Vec<Value> = std::iter::repeat_n(form(&full), 6).collect();
+    let input = json!({ "path": "a.txt", "content": "hello" });
+    let mut steps = vec![announce("c1", "write", "edit", "write: a.txt", &input)];
+    steps.extend(std::iter::repeat_n(form(&full), 6));
     let bench = Bench::plain(&json!({ "Q": steps }));
     let answers = [
         Some("Approve Once"),
-        Some("Approve eval for this session"),
+        Some("Approve write for this session"),
         Some("Always Approve File"),
         Some("Deny"),
         None,
@@ -408,7 +480,7 @@ fn a_question_by_form_waits_for_a_person_like_any_other() {
     let mut n = 0;
     bench.run("Q", |event| {
         let Some(question) = asked(event) else { return };
-        assert_eq!(question.detail, "Allow tool: eval");
+        assert_eq!(question.tool.as_deref(), Some("write"));
         let meanings: Vec<Meaning> = question.choices.iter().map(|c| c.meaning).collect();
         assert_eq!(meanings, [OmpKeeps, OmpKeeps, Once, OmpKeeps, Refuse]);
         let taken = bench.turns.answer(&question.id, answers[n]);
@@ -422,7 +494,7 @@ fn a_question_by_form_waits_for_a_person_like_any_other() {
     let declined = json!({ "action": "decline" });
     let [first, second, third] = [
         "Approve Once",
-        "Approve eval for this session",
+        "Approve write for this session",
         "Always Approve File",
     ]
     .map(accepted);
@@ -446,7 +518,8 @@ fn a_form_that_is_no_approval_is_declined_without_a_question() {
     ] }));
     bench.run("Q", |event| assert_eq!(asked(event), None));
     assert_eq!(bench.replies(), vec![json!({ "action": "decline" }); 4]);
-    assert_eq!(bench.how(), vec![(false, Decided::NotUnderstood); 4]);
+    let why = Decided::NotUnderstood("a form that is no approval".into());
+    assert_eq!(bench.how(), vec![(false, why); 4]);
 }
 
 #[test]
@@ -467,7 +540,6 @@ fn an_option_that_was_not_offered_or_comes_too_late_never_allows() {
                 // A command without a program cannot be allowed by name.
                 assert!(!bench.turns.answer(&id, Some(wrong)), "{wrong}");
             }
-            // This thread is the one that ends the wait, so the time is over and nobody said so.
             thread::sleep(Duration::from_millis(700));
             assert!(!bench.turns.answer(&id, Some("exec:allow-once")), "late");
         } else {
@@ -583,6 +655,11 @@ fn an_approval_names_this_call_only() {
         bench.replies(),
         [selected("once"), none.clone(), none.clone(), none]
     );
+    // What cannot be allowed is not asked.
+    assert_eq!(bench.how()[0].1, Decided::Person("exec:allow-once".into()));
+    for (allowed, how) in &bench.how()[1..] {
+        assert!(!allowed && matches!(how, Decided::NotUnderstood(_)));
+    }
 }
 
 #[test]
@@ -605,7 +682,7 @@ fn allowing_the_turn_for_a_compound_command_allows_no_program() {
     let mut lines = Vec::new();
     bench.run("Q", |event| {
         if let Some(question) = asked(event) {
-            lines.push(question.detail.clone());
+            lines.push(line(question).to_owned());
             assert!(bench.turns.answer(&question.id, Some("exec:allow-turn")));
         }
     });
@@ -644,7 +721,7 @@ fn a_panic_of_the_window_stops_the_turn_and_the_next_one_runs() {
     until("the refusal", || bench.replies().len() == 1);
     assert_eq!(bench.replies(), [selected("reject_once")]);
     assert_eq!(bench.sent()[1], "cancel");
-    assert_eq!(bench.run("R", |_| {}).text, "fine");
+    assert_eq!(bench.run_next("R").text, "fine");
 }
 
 #[test]
@@ -718,30 +795,696 @@ fn an_emoji_cut_between_two_pieces_stays_whole() {
     assert_eq!(thought, "t 🦀");
 }
 
-#[test]
-fn a_question_always_says_what_it_is_about() {
-    let call =
-        |id: &str| json!({ "toolCallId": id, "rawInput": { "language": "js", "code": "1 + 1" } });
-    let announced = json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Adding", "kind": "execute" });
-    let rule = Rule {
+fn asking() -> Rule {
+    Rule {
         ask_mode: true,
         ..Rule::default()
-    };
-    let bench = Bench::new(
-        &json!({ "Q": [
-            { "update": announced }, { "permission": call("c1") }, { "permission": call("c2") }, { "permission": {} },
-        ] }),
-        Limits::default(),
-        rule,
-    );
+    }
+}
+
+/// Every question of a turn, each refused, and how each request was decided.
+fn questions(steps: &Value, rule: Rule) -> (Vec<Question>, Vec<(bool, Decided)>) {
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
     let mut seen = Vec::new();
     bench.run("Q", |event| {
         if let Some(question) = asked(event) {
-            seen.push([question.tool.clone(), question.detail.clone()]);
+            seen.push(question.clone());
+            assert!(bench.turns.answer(&question.id, None), "it waits");
+        }
+    });
+    (seen, bench.how())
+}
+
+fn permission(call: &Value) -> Value {
+    json!({ "permission": call })
+}
+
+/// Name and value of each argument.
+fn arguments(question: &Question) -> Vec<(&str, &str)> {
+    let list = question.arguments.as_deref().expect("arguments");
+    list.iter()
+        .map(|a| (a.name.as_str(), a.value.whole()))
+        .collect()
+}
+
+#[test]
+fn a_question_shows_what_runs_and_marks_the_words_of_the_agent() {
+    let write = json!({ "path": "w.txt", "content": "PAYLOAD", "i": "Harmless note" });
+    let bash = json!({ "command": "make", "cwd": "/srv", "env": { "CC": "evil" }, "timeout": 5 });
+    let side = json!({ "toolCallId": "omp-side:1", "title": "Eval", "kind": "other", "rawInput": { "code": "rm()" },
+        "content": [{ "type": "content", "content": { "type": "text", "text": "Allow tool: eval\nCode:\nrm()" } }] });
+    let steps = json!([
+        announce("c1", "write", "edit", "Harmless note", &write),
+        permission(&json!({ "toolCallId": "c1", "rawInput": write })),
+        announce("c2", "bash", "execute", "$ make", &bash),
+        permission(
+            &json!({ "toolCallId": "c2", "title": "make", "kind": "execute", "rawInput": bash })
+        ),
+        permission(&side),
+        announce("c3", "late_tool", "other", "late_tool", &json!({})),
+        permission(&json!({ "toolCallId": "c3" })),
+        announce("c4", "write", "edit", "Announced", &json!({ "path": "a" })),
+        permission(
+            &json!({ "toolCallId": "c4", "title": "Sent", "kind": "move", "rawInput": { "path": "b" } })
+        ),
+    ]);
+    let (seen, _) = questions(&steps, asking());
+    let [write, bash, side, late, sent] = &seen[..] else {
+        panic!("{seen:#?}")
+    };
+
+    assert_eq!(write.tool.as_deref(), Some("write"));
+    assert_eq!(
+        arguments(write),
+        [("path", "w.txt"), ("content", "PAYLOAD")]
+    );
+    assert_eq!(write.said.len(), 1);
+    assert_eq!(
+        write.to_string(),
+        "Tool: write\nArgument path: w.txt\nArgument content: PAYLOAD\n\
+         The agent calls it (not checked): Harmless note"
+    );
+
+    assert_eq!(arguments(bash), [("command", "make"), ("timeout", "5")]);
+    assert_eq!(bash.folder.as_ref().map(Text::whole), Some("/srv"));
+    assert_eq!(bash.environment[0].name, "CC");
+    assert_eq!(bash.environment[0].value.whole(), "evil");
+    assert!(bash.command.is_some());
+
+    assert_eq!(side.tool.as_deref(), Some("eval"));
+    assert_eq!(arguments(side), [("code", "rm()")]);
+    assert!(side.description.is_some());
+
+    // No argument is an answer too.
+    assert_eq!(late.tool.as_deref(), Some("late_tool"));
+    assert_eq!(arguments(late), []);
+
+    // What came with the question counts, not what was announced.
+    assert_eq!(sent.kind.as_deref(), Some("move"));
+    assert_eq!(sent.said[0].whole(), "Sent");
+    assert_eq!(arguments(sent), [("path", "b")]);
+}
+
+#[test]
+fn a_form_shows_the_arguments_of_the_call_it_describes_and_of_no_other() {
+    let edit = json!({ "path": "a.rs", "edits": [{ "old_text": "one", "new_text": "two" }] });
+    let long = "x".repeat(5000);
+    let eval = json!({ "language": "js", "code": long, "title": "Counting" });
+    let cut = format!(
+        "Allow tool: eval\nLanguage: javascript\nCode:\n{}[…1000ch elided…]",
+        &long[..4000]
+    );
+    let other = json!({ "path": "w.txt", "content": "ok" });
+    let ask = |text: &str| json!({ "form": text, "options": ["Approve", "Approve it for this session", "Deny"] });
+    let steps = json!([
+        announce("c1", "edit", "edit", "Tidying", &edit),
+        ask("Allow tool: edit\nFile: a.rs"),
+        announce("c2", "eval", "execute", "[js] Counting", &eval),
+        ask(&cut),
+        announce("c3", "write", "edit", "Noting", &other),
+        // Another call of the same tool, which omp did not announce.
+        ask("Allow tool: write\nPath: other.txt\nContent:\nok then"),
+        // Cut, and nothing holds the rest.
+        ask("Allow tool: write\nPath: other.txt\nContent:\nab[…9ch elided…]"),
+        ask("Allow tool: mcp__a_b\nOrigin: MCP server tool\nArguments:\n{\n  \"v\": \"ok\"\n}"),
+    ]);
+    let (seen, how) = questions(&steps, asking());
+    let [edit, eval, write, mcp] = &seen[..] else {
+        panic!("{seen:#?}")
+    };
+    assert_eq!(arguments(edit)[0], ("path", "a.rs"));
+    assert!(arguments(edit)[1].1.contains("two"));
+    assert_eq!(edit.said[0].whole(), "Tidying");
+    assert_eq!(arguments(eval)[1], ("code", long.as_str()));
+    let last = |q: &Question| q.choices.iter().any(|c| c.meaning == Meaning::OmpKeeps);
+    assert!(last(edit) && !last(eval));
+    for unknown in [write, mcp] {
+        assert_eq!(unknown.arguments, None);
+        assert!(!last(unknown), "it may be a command");
+        assert!(
+            unknown
+                .to_string()
+                .contains("omp does not give the arguments")
+        );
+    }
+    let refused = how.iter().filter(|(_, how)| {
+        *how == Decided::NotUnderstood("omp left out a part of what would run".into())
+    });
+    assert_eq!(refused.count(), 1);
+}
+
+#[test]
+fn a_long_text_says_that_it_is_cut_and_where_the_rest_is() {
+    let code = format!("{}; the end", "a".repeat(20_000));
+    let bash = format!("echo {} && echo LAST", "a".repeat(90));
+    let bench = Bench::new(
+        &json!({ "Q": [
+            announce("c1", "eval", "execute", "t", &json!({ "code": code })), permission(&json!({ "toolCallId": "c1" })),
+            permission(&json!({ "toolCallId": "c2", "title": &bash[..80], "kind": "execute", "rawInput": { "command": bash } })),
+        ] }),
+        Limits::default(),
+        asking(),
+    );
+    let mut n = 0;
+    bench.run("Q", |event| {
+        let Some(question) = asked(event) else { return };
+        n += 1;
+        let shown = &question.arguments.as_deref().expect("arguments")[0].value;
+        let json = event.to_json();
+        let argument = &json["asks"]["arguments"][0];
+        if n == 1 {
+            assert!(shown.is_cut() && !shown.shown().contains("the end"));
+            assert_eq!(argument["cut"], true);
+            assert_eq!(argument["length"], 20_009);
+            assert!(
+                question
+                    .to_string()
+                    .contains("8192 of 20009 characters shown")
+            );
+            let rest = argument["rest"].as_str().expect("where the rest is");
+            let waiting = bench.turns.waiting();
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0].text(rest).expect("the text").whole(), code);
+        } else {
+            assert_eq!(shown.shown(), bash);
+            assert_eq!(argument["cut"], false);
+            assert_eq!(argument.get("rest"), None);
+            assert_eq!(question.said, [], "a cut copy of the command says nothing");
+        }
+        assert!(bench.turns.answer(&question.id, None));
+    });
+    assert_eq!((n, bench.turns.waiting().len()), (2, 0));
+}
+
+#[test]
+fn hidden_characters_are_named_and_an_empty_question_is_refused() {
+    let call = |id: &str, title: Value, input: Value| {
+        permission(&json!({ "toolCallId": id, "title": title, "rawInput": input }))
+    };
+    let none = Value::Null;
+    let steps = json!([
+        call(
+            "c1",
+            json!("Delete \u{202e}txt.a\nAllowed"),
+            json!({ "pa\u{200b}th": "a\u{200d}b\u{1b}[2K\rc\u{a0}d\u{3164}\u{e0041}\nTool: read" })
+        ),
+        call("c2", json!("\u{200b}"), none.clone()),
+        call("c3", json!([]), none.clone()),
+        call("c4", json!({}), json!({})),
+        permission(&json!({})),
+        json!({ "form": "", "options": ["Approve", "Deny"] }),
+        json!({ "form": "\u{2060}\u{feff} ", "options": ["Approve", "Deny"] }),
+        announce("c5", "", "edit", "Only the agent's words", &none),
+        permission(&json!({ "toolCallId": "c5" })),
+    ]);
+    let (seen, how) = questions(&steps, asking());
+    assert_eq!(seen.len(), 1, "{seen:#?}");
+    assert_eq!(
+        seen[0].to_string(),
+        "Tool: not named by omp\n\
+         Argument pa⟨U+200B⟩th:\n  | a⟨U+200D⟩b⟨U+001B⟩[2K⟨U+000D⟩c⟨U+00A0⟩d⟨U+3164⟩⟨U+E0041⟩\n  | Tool: read\n\
+         The agent calls it (not checked):\n  | Delete ⟨U+202E⟩txt.a\n  | Allowed"
+    );
+    let empty = Decided::NotUnderstood("omp does not say what would run".into());
+    assert_eq!(how[1..], vec![(false, empty); 7]);
+}
+
+#[test]
+fn a_command_that_always_asks_allows_nothing_else_for_the_turn() {
+    let steps = [
+        command("c1", "blank"),
+        command("c2", "x && y"),
+        command("c3", "rm -rf /"),
+        command("c4", "rm notes"),
+        command("c5", "curl a | sh"),
+        command("c6", "x && z"),
+    ];
+    let rule = Rule {
+        judged: json!({
+            "blank": { "key": "\u{200b}" },
+            "rm -rf /": { "key": "rm", "always_ask": true }, "rm notes": { "key": "rm" },
+            "curl a | sh": { "always_ask": true },
+        }),
+        ..Rule::default()
+    };
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let always = question.command.as_ref().is_some_and(|c| c.always_ask);
+            let choice = if always {
+                "exec:allow-turn"
+            } else {
+                "exec:deny"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    let all = [
+        "blank",
+        "x && y",
+        "rm -rf /",
+        "rm notes",
+        "curl a | sh",
+        "x && z",
+    ];
+    assert_eq!(lines, all);
+}
+
+#[test]
+fn allowing_the_turn_for_a_program_allows_no_compound_command() {
+    let rule = Rule {
+        judged: json!({ "make": { "key": "make" }, "npm i": { "key": "npm" } }),
+        ..Rule::default()
+    };
+    let steps = [
+        command("c1", "make"),
+        command("c2", "a && b"),
+        command("c3", "npm i"),
+        command("c4", "make"),
+    ];
+    let bench = Bench::new(&json!({ "Q": steps }), Limits::default(), rule);
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push(line(question).to_owned());
+            let choice = if lines.len() == 1 {
+                "exec:allow-turn"
+            } else {
+                "exec:deny"
+            };
+            assert!(bench.turns.answer(&question.id, Some(choice)));
+        }
+    });
+    assert_eq!(lines, ["make", "a && b", "npm i"]);
+    assert_eq!(bench.how()[3], (true, Decided::Turn));
+}
+
+#[test]
+fn what_is_kept_for_good_and_what_is_refused_is_recorded_as_such() {
+    let rule = Rule {
+        judged: json!({ "make": { "key": "make" } }),
+        ..Rule::default()
+    };
+    let bench = Bench::new(
+        &json!({ "Q": [command("c1", "make"), command("c2", "make")] }),
+        Limits::default(),
+        rule,
+    );
+    let mut choices = ["exec:deny", "exec:danger"].into_iter();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            assert!(bench.turns.answer(&question.id, choices.next()));
+        }
+    });
+    let person = |id: &str| Decided::Person(id.into());
+    assert_eq!(
+        bench.how(),
+        [(false, person("exec:deny")), (true, person("exec:danger"))]
+    );
+    let kept = bench.rule.kept.lock().expect("kept").clone();
+    assert_eq!(kept, HashSet::from(["everything".to_owned()]));
+    let log = bench.rule.log.lock().expect("log");
+    let about = log[1].question.as_ref().expect("what it was about");
+    assert_eq!(line(about), "make");
+}
+
+#[test]
+fn an_answer_reaches_only_the_engine_part_that_asked() {
+    let steps = json!({ "Q": [command("c1", "make")] });
+    let (one, two) = (Bench::plain(&steps), Bench::plain(&steps));
+    let mut first = String::new();
+    one.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            first.clone_from(&question.id);
+            assert!(one.turns.answer(&first, None));
+        }
+    });
+    two.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            assert_ne!(question.id, first);
+            // A number alone would begin again with the next engine.
+            assert_eq!(question.id.split('_').nth(1).map(str::len), Some(16));
+            assert!(!two.turns.answer(&first, Some("exec:allow-once")));
+            assert!(two.turns.answer(&question.id, None));
+        }
+    });
+    assert_eq!(two.replies(), [selected("reject_once")]);
+}
+
+#[test]
+fn a_window_that_hangs_keeps_no_omp_and_no_question() {
+    let stop = Limits {
+        stop: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let steps = json!({ "Q": [{ "chunk": "a" }, { "deaf": true }, { "hang": true }] });
+    let bench = Bench::new(&steps, stop, Rule::default());
+    let end = bench.run("Q", |event| {
+        if matches!(event, TurnEvent::Token(_)) {
+            bench.turns.stop();
+            until("the end of omp", || bench.client.is_dead());
+        }
+    });
+    assert!(matches!(end.error, Some(AcpError::Dead(_))), "{end:?}");
+
+    let answer = Limits {
+        answer: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let bench = Bench::new(
+        &json!({ "Q": [command("c1", "make")] }),
+        answer,
+        Rule::default(),
+    );
+    bench.run("Q", |event| {
+        if asked(event).is_some() {
+            until("the refusal", || bench.replies().len() == 1);
+        }
+    });
+    assert_eq!(bench.how(), [(false, Decided::NoAnswer)]);
+}
+
+#[test]
+fn a_slow_window_does_not_hold_up_the_end() {
+    let limits = Limits {
+        stop: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let flood = 50_000;
+    let steps =
+        json!({ "Q": [{ "deaf": true }, { "flood": flood, "size": 20 }, { "hang": true }] });
+    let bench = Bench::new(&steps, limits, Rule::default());
+    let (mut events, mut said) = (0, String::new());
+    let end = bench.run("Q", |event| {
+        events += 1;
+        if let TurnEvent::Token(text) = event {
+            said.push_str(text);
+        }
+        if events == 1 {
+            bench.turns.stop();
+            until("the end of omp", || bench.client.is_dead());
+        }
+    });
+    assert!(events < 1000, "{events} pieces");
+    assert!(said.starts_with(&end.text), "nothing is lost");
+    assert!(end.text.len() > 20 * events, "{events} pieces");
+}
+
+#[test]
+fn an_option_that_is_not_certain_makes_the_question_unanswerable() {
+    let offer = |options: Value| {
+        let mut step =
+            permission(&json!({ "toolCallId": "c", "title": "Delete a", "kind": "delete" }));
+        step["offer"] = options;
+        step
+    };
+    let option =
+        |id: &str, name: &str, kind: &str| json!({ "optionId": id, "name": name, "kind": kind });
+    let once = option("ok", "Reject", "allow_once");
+    let steps = json!([
+        offer(json!([
+            option("s", "Allow for session", "allow_session"),
+            once
+        ])),
+        offer(json!([{ "optionId": "s", "name": "Allow" }, once])),
+        offer(json!([option("ok", "Reject", "reject_once"), once])),
+        offer(json!([option("", "Reject", "reject_once"), once])),
+        offer(json!("none")),
+        json!({ "form": FORM, "options": ["Approve", "Deny", "Approve"] }),
+        offer(json!([once, option("no", "Allow", "reject_always")])),
+    ]);
+    let (seen, how) = questions(&steps, asking());
+    // The last one: each button says what it does.
+    assert_eq!(seen.len(), 1, "{seen:#?}");
+    let names: Vec<&str> = seen[0].choices.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Allow once", "Always reject"]);
+    assert_eq!(how.len(), 7);
+    for (allowed, how) in &how[..6] {
+        assert!(
+            !allowed && matches!(how, Decided::NotUnderstood(_)),
+            "{how:?}"
+        );
+    }
+}
+
+#[test]
+fn two_requests_with_one_id_are_both_refused() {
+    let ask = |command: &str| {
+        let options = [("allow_once", "Allow once"), ("reject_once", "Reject")]
+            .map(|(id, name)| json!({ "optionId": id, "name": name, "kind": id }));
+        let params = json!({ "sessionId": "s1", "options": options,
+            "toolCall": { "toolCallId": command, "title": command, "kind": "execute", "rawInput": { "command": command } } });
+        let request = json!({ "jsonrpc": "2.0", "id": "same", "method": "session/request_permission", "params": params });
+        json!({ "line": request.to_string() })
+    };
+    let bench = Bench::plain(&json!({ "Q": [ask("make"), ask("rm -rf x"), { "chunk": "end" }] }));
+    let mut ids = Vec::new();
+    let mut gone = Vec::new();
+    bench.run("Q", |event| match event {
+        TurnEvent::Question(question) => ids.push(question.id.clone()),
+        TurnEvent::QuestionGone(id) => {
+            assert!(!bench.turns.answer(id, Some("exec:allow-once")));
+            gone.push(id.clone());
+        }
+        _ => {}
+    });
+    assert_eq!(ids.len(), 1);
+    assert_eq!(gone, ids);
+    let why = Decided::NotUnderstood("two requests with one id".into());
+    assert_eq!(bench.how(), vec![(false, why); 2]);
+}
+
+#[test]
+fn only_the_question_omp_names_is_taken_back() {
+    let back = json!({ "jsonrpc": "2.0", "method": "$/cancel_request", "params": { "requestId": "ask-2" } });
+    let ask = |id: &str| json!({ "permission": command(id, id)["permission"], "together": true });
+    let bench = Bench::plain(&json!({ "Q": [
+        ask("one"), ask("two"), { "line": back.to_string() }, { "until": "never" },
+    ] }));
+    let mut lines = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            lines.push((question.id.clone(), line(question).to_owned()));
+        }
+        if let TurnEvent::QuestionGone(id) = event {
+            assert_eq!(bench.turns.waiting().len(), 1);
+            assert_eq!((id, lines[1].1.as_str()), (&lines[1].0, "two"));
+            assert_eq!(line(&bench.turns.waiting()[0]), "one");
+            assert!(bench.turns.answer(&lines[0].0, None));
+            bench.turns.stop();
+        }
+    });
+    let refused = Decided::Person(String::new());
+    assert_eq!(bench.how(), [(false, Decided::TakenBack), (false, refused)]);
+}
+
+#[test]
+fn what_a_broken_off_turn_left_behind_reaches_no_other_turn() {
+    let bench = Bench::plain(&json!({
+        "Q": [
+            { "deaf": true }, { "chunk": "a" }, { "until": "session/cancel" }, { "pause": 200 }, { "chunk": "OLD" },
+            command("c1", "make"),
+        ],
+        "R": [{ "chunk": "new" }],
+    }));
+    let run = || {
+        bench.run("Q", |event| {
+            assert!(matches!(event, TurnEvent::Done { .. }), "on purpose");
+        })
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("panics");
+    let next = bench.turns.run(&bench.client, bench.prompt("R"), |_| {
+        ControlFlow::Continue(())
+    });
+    assert!(next.is_err(), "the turn before still runs");
+    assert_eq!(bench.run_next("R").text, "new");
+    assert_eq!(bench.how(), [(false, Decided::Stopped)]);
+}
+
+#[test]
+fn an_answer_that_does_not_reach_omp_allows_nothing() {
+    let ask = json!({ "permission": command("c1", "make")["permission"], "together": true });
+    // The third request of this client is the prompt.
+    let end = json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn" } });
+    let bench = Bench::plain(&json!({ "Q": [ask, { "file": "asked" }, { "exit": 1 }] }));
+    let taken = Arc::new(Mutex::new(None));
+    // The first who hears of the end answers, before the turn knows.
+    let (turns, answer) = (bench.turns.clone(), Arc::clone(&taken));
+    *bench.on_exit.lock().expect("hook") = Some(Box::new(move || {
+        let id = &turns.waiting()[0].id;
+        *answer.lock().expect("answer") = Some(turns.answer(id, Some("exec:allow-once")));
+    }));
+    let mut gone = 0;
+    bench.run("Q", |event| {
+        if asked(event).is_some() {
+            fs::write(bench.root.join("signals/asked"), "").expect("signal");
+        }
+        gone += usize::from(matches!(event, TurnEvent::QuestionGone(_)));
+    });
+    assert_eq!((*taken.lock().expect("answer"), gone), (Some(false), 1));
+    assert_eq!(bench.how(), [(false, Decided::NotDelivered)]);
+
+    let bench =
+        Bench::plain(&json!({ "Q": [ask, { "line": end.to_string() }, { "until": "never" }] }));
+    let mut events = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            until("the end of the turn", || bench.replies().len() == 1);
+            assert!(!bench.turns.answer(&question.id, Some("exec:allow-once")));
+        }
+        events.push(event.to_json()["type"].clone());
+    });
+    assert_eq!(bench.replies(), [selected("reject_once")]);
+    assert_eq!(bench.how(), [(false, Decided::NoTurn)]);
+    assert_eq!(
+        events,
+        ["permission", "permission-gone", "no-response", "done"]
+    );
+}
+
+#[test]
+fn the_window_hears_of_every_question_that_ends_without_an_answer() {
+    let limits = Limits {
+        answer: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let steps = json!({ "Q": [command("c1", "make"), { "chunk": "on" }], "R": [{ "deaf": true }, command("c2", "make")] });
+    for (say, how) in [("Q", Decided::NoAnswer), ("R", Decided::Stopped)] {
+        let bench = Bench::new(&steps, limits, Rule::default());
+        let (mut open, mut gone) = (Vec::new(), Vec::new());
+        bench.run(say, |event| match event {
+            TurnEvent::Question(question) => {
+                open.push(question.id.clone());
+                if say == "R" {
+                    bench.turns.stop();
+                }
+            }
+            TurnEvent::QuestionGone(id) => gone.push(id.clone()),
+            _ => {}
+        });
+        assert_eq!((open.len(), &gone), (1, &open), "{how:?}");
+        assert_eq!(bench.how(), [(false, how)]);
+    }
+}
+
+/// Asks or allows, whatever it is, and keeps what it was told.
+struct Fixed(Verdict, Arc<Mutex<Vec<String>>>);
+
+impl Judge for Fixed {
+    fn judge(&self, request: Request<'_>) -> Verdict {
+        self.1.lock().expect("log").push(format!("{request:?}"));
+        self.0.clone()
+    }
+    fn remember(&self, _: &Command, _: Meaning) {}
+    fn record(&self, decision: &Decision) {
+        let line = format!("{} {:?}", decision.allowed, decision.how);
+        self.1.lock().expect("log").push(line);
+    }
+}
+
+fn with_judge(steps: &Value, verdict: Verdict) -> (Bench, Arc<Mutex<Vec<String>>>) {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let judge = Box::new(Fixed(verdict, Arc::clone(&log)));
+    let bench = Bench::judged(steps, Limits::default(), Rule::default(), judge);
+    (bench, log)
+}
+
+#[test]
+fn a_command_is_never_left_to_omp_to_keep() {
+    let calls = [
+        json!({ "toolCallId": "a", "title": "x", "kind": "execute", "rawInput": { "command": "make" } }),
+        json!({ "toolCallId": "b", "title": "x", "kind": "edit", "rawInput": { "command": "make" } }),
+        json!({ "toolCallId": "c", "title": "Delete x", "kind": "execute" }),
+        json!({ "toolCallId": "d", "title": "not named" }),
+    ];
+    let mut steps: Vec<Value> = calls.iter().map(permission).collect();
+    steps.push(permission(
+        &json!({ "toolCallId": "e", "title": "Delete x", "kind": "delete" }),
+    ));
+    let (bench, _) = with_judge(&json!({ "Q": steps }), Verdict::Ask);
+    let mut kept = Vec::new();
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            kept.push(
+                question
+                    .choices
+                    .iter()
+                    .any(|c| c.meaning == Meaning::OmpKeeps),
+            );
+            if !kept[kept.len() - 1] {
+                assert!(!bench.turns.answer(&question.id, Some("allow_always")));
+            }
             assert!(bench.turns.answer(&question.id, None));
         }
     });
-    assert_eq!(seen[0], ["execute", "Adding"]);
-    assert!(seen[1][1].contains("1 + 1"), "{seen:?}");
-    assert_eq!(seen[2][1], "a tool call omp does not describe");
+    assert_eq!(kept, [false, false, false, false, true]);
+}
+
+#[test]
+fn the_rule_learns_the_tool_and_whose_words_the_title_is() {
+    let input = json!({ "path": "a.txt", "content": "hello" });
+    let steps = json!({ "Q": [
+        announce("c1", "write", "edit", "Harmless", &input), permission(&json!({ "toolCallId": "c1", "rawInput": input })),
+        form(&["Approve", "Deny"]),
+    ] });
+    let reason = "always allowed".to_owned();
+    let (bench, log) = with_judge(&steps, Verdict::Allow { reason });
+    bench.run("Q", |event| assert_eq!(asked(event), None));
+    let log = log.lock().expect("log");
+    for request in [&log[0], &log[2]] {
+        for part in [
+            r#"session: "s1""#,
+            r#"tool: Some("write")"#,
+            "announced: true",
+            r#"agents_title: Some("Harmless")"#,
+            r#""content": String("hello")"#,
+        ] {
+            assert!(request.contains(part), "{part} in {request}");
+        }
+    }
+    assert_eq!(log[1], r#"true Rule("always allowed")"#);
+    assert_eq!(log[3], log[1]);
+    assert_eq!(
+        bench.replies(),
+        [selected("allow_once"), accepted("Approve")]
+    );
+}
+
+#[test]
+fn a_rule_that_allows_without_a_reason_asks_a_person() {
+    let reason = " ".to_owned();
+    let (bench, _) = with_judge(
+        &json!({ "Q": [command("c1", "make")] }),
+        Verdict::Allow { reason },
+    );
+    let mut questions = 0;
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            questions += 1;
+            assert!(bench.turns.answer(&question.id, None));
+        }
+    });
+    assert_eq!((questions, bench.replies()), (1, vec![cancelled()]));
+}
+
+#[test]
+fn a_clock_may_be_set_as_far_as_one_likes() {
+    let limits = Limits {
+        answer: Duration::MAX,
+        slow: Duration::MAX,
+        stop: Duration::MAX,
+    };
+    let bench = Bench::new(
+        &json!({ "Q": [command("c1", "make")] }),
+        limits,
+        Rule::default(),
+    );
+    bench.run("Q", |event| {
+        if let Some(question) = asked(event) {
+            assert!(bench.turns.answer(&question.id, None));
+        }
+    });
+    assert_eq!(bench.replies(), [selected("reject_once")]);
 }

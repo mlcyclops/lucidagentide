@@ -316,9 +316,9 @@ impl Responder {
         &self.id
     }
 
-    /// Answer with a result.
-    pub fn respond(mut self, result: Value) {
-        self.send("result", result);
+    /// Answer with a result. False: the connection is gone and nothing was sent.
+    pub fn respond(mut self, result: Value) -> bool {
+        self.send("result", result)
     }
 
     /// Answer with an error.
@@ -333,16 +333,18 @@ impl Responder {
         self.send("error", Value::Object(error));
     }
 
-    fn send(&mut self, field: &str, value: Value) {
+    fn send(&mut self, field: &str, value: Value) -> bool {
         self.answered = true;
         let mut message = Map::new();
         message.insert("jsonrpc".into(), Value::from("2.0"));
         message.insert("id".into(), self.id.clone());
         message.insert(field.into(), value);
         // A client that is gone or detached answers nothing, so the next engine still will.
-        if self.client.write(&Value::Object(message)) {
+        let sent = self.client.write(&Value::Object(message));
+        if sent {
             (self.client.handlers.on_answered)(&self.id);
         }
+        sent
     }
 }
 
