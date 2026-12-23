@@ -4,8 +4,13 @@ name: Rust app
 # native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
 # too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
-# Self-hosted runners, except Windows: that row runs on GitHub's own (free for public repos). The repo is public, so fork pull requests never run here: every job
-# checks that the head repo is this repo before it takes a runner.
+# The Linux and macOS rows run on self-hosted runners, the Windows row and the short checks on GitHub's
+# (free for public repos). The repo is public, so fork pull requests never run here: every job checks
+# that the head repo is this repo before it takes a runner.
+#
+# A pull request runs the tests of the crates it changes and of their dependents (`cargo xtask
+# affected`, rules in native/xtask/src/affected.rs), and nothing in the Rust rows when it changes
+# documents only. A push to staging/rust-integration always runs everything.
 
 on:
   # Any base branch: port pull requests are stacked on each other, and a stacked one must be checked too.
@@ -22,9 +27,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. A staging run is let finish (GitHub keeps the newest
+# one waiting): it is the run that tests everything.
 concurrency:
   group: rust-app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -54,35 +61,69 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The pull request's merge commit and its parents: HEAD^1 is the target branch.
+          fetch-depth: 2
+      # The two Mac runners are one user on one machine and shared a cargo folder: one job's clean-up
+      # removed sources the other was compiling. Each runner gets its own, beside its work folder.
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v rustup cargo
+          echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: "1.100"
           components: clippy, rustfmt
+      # Not run on a push, so there the outputs are empty and every step below runs on everything.
+      - name: choose the tests
+        id: tests
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: cargo xtask affected HEAD^1
+      # Linux runners start empty, so the cache saves them the downloads and the dependency check. Only
+      # staging writes it: a cache per pull request overran GitHub's 10 GB and evicted each other.
+      # Not on the Mac: its registry stays on disk, and the cache saved it half a minute of compiling
+      # for an upload as long.
       # cache-bin off: on a persistent runner rust-cache deletes the image's rustup from CARGO_HOME/bin.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os != 'macOS' && steps.tests.outputs.scope != 'none'
         with:
           workspaces: native
           cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/staging/rust-integration' }}
       # lucid-base's addon_seam differential test runs real connectors through bun, as the TS oracle did.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.tests.outputs.scope != 'none'
       - name: fmt
+        if: steps.tests.outputs.scope != 'none'
         run: cargo fmt --all -- --check
       - name: clippy (-D warnings)
+        if: steps.tests.outputs.scope != 'none'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # The Windows runners have no GPU, so every snapshot test draws on its own WARP device, and WARP
       # crashes (0xc0000005) when several devices draw at once: https://github.com/emilk/egui/issues/8772
       - name: one test thread (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.tests.outputs.scope != 'none'
         shell: bash
         run: echo "RUST_TEST_THREADS=1" >> "$GITHUB_ENV"
+      # Always builds the whole workspace, so features resolve as on a push. The config, when there is
+      # one, makes cargo start only the affected packages' test programs.
       - name: test
-        run: cargo test --workspace --all-features --locked
+        if: steps.tests.outputs.scope != 'none'
+        shell: bash
+        env:
+          RUNNER_CONFIG: ${{ steps.tests.outputs.config }}
+        run: cargo ${RUNNER_CONFIG:+--config "$RUNNER_CONFIG"} test --workspace --all-features --locked
       - name: doc (-D warnings)
+        if: steps.tests.outputs.scope != 'none'
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
       # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
       - name: lucid-scanner fmt, clippy, test, doc
+        if: steps.tests.outputs.scope != 'none'
         working-directory: native/lucid-scanner
         shell: bash
         env:
@@ -93,13 +134,14 @@ jobs:
           cargo test --locked
           cargo doc --no-deps --locked
       - name: lucid-app --version smoke
+        if: steps.tests.outputs.smoke != 'false'
         shell: bash
         run: test "$(cargo run -q --locked -p lucid-app -- --version)" = "$(cargo pkgid -p lucid-app | sed 's/.*[#@]//')"
 
   deny:
     name: cargo-deny
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,7 +175,7 @@ jobs:
   parity:
     name: parity counts (report only)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +194,7 @@ jobs:
   license-headers:
     name: License headers (BUSL-1.1)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
@@ -169,7 +211,7 @@ jobs:
   parity-inventory:
     name: Parity inventory check
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
