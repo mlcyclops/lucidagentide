@@ -7,6 +7,8 @@
 mod creator_blender;
 #[path = "differential/creator_dgx.rs"]
 mod creator_dgx;
+#[path = "differential/creator_dgx_vision.rs"]
+mod creator_dgx_vision;
 #[path = "differential/creator_drift.rs"]
 mod creator_drift;
 #[path = "differential/creator_editor.rs"]
@@ -157,4 +159,8 @@ fn differential_creator_drift() {
 #[test]
 fn differential_creator_dgx() {
     creator_dgx::run(&load());
+}
+#[test]
+fn differential_creator_dgx_vision() {
+    creator_dgx_vision::run(&load());
 }

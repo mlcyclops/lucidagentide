@@ -728,7 +728,7 @@ impl DgxAvatarClient {
             timeout_ms: self.timeouts.video,
             max_bytes: MAX_MEDIA_BYTES,
         };
-        let reply = send(transport, &call).ok_or_else(|| {
+        let reply = send(transport, &call).map_err(|_| {
             ClientError::new(format!(
                 "{} did not answer the video download.",
                 shown(&self.base)

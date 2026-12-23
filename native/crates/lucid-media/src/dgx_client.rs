@@ -5,6 +5,7 @@
 //! a call returns. In TS each client carries its own copy.
 
 use std::fmt;
+use std::io;
 
 use serde_json::Value;
 
@@ -70,10 +71,22 @@ pub(crate) struct Call<'a> {
     pub(crate) max_bytes: usize,
 }
 
-/// Send one call. `None` for no answer, a reply over the limit or an address that may not be contacted.
-pub(crate) fn send(transport: &mut impl ComfyTransport, call: &Call<'_>) -> Option<ComfyResponse> {
+/// Why a call brought no reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unanswered {
+    /// Nothing came back, or the address may not be contacted.
+    Nothing,
+    /// The reply was over the limit.
+    TooBig,
+}
+
+/// Send one call.
+pub(crate) fn send(
+    transport: &mut impl ComfyTransport,
+    call: &Call<'_>,
+) -> Result<ComfyResponse, Unanswered> {
     if !may_contact(call.url) {
-        return None;
+        return Err(Unanswered::Nothing);
     }
     let request = ComfyRequest {
         method: call.method,
@@ -87,10 +100,17 @@ pub(crate) fn send(transport: &mut impl ComfyTransport, call: &Call<'_>) -> Opti
         timeout_ms: call.timeout_ms,
         max_bytes: call.max_bytes,
     };
-    transport
-        .send(&request)
-        .ok()
-        .filter(|r| r.body.len() <= call.max_bytes)
+    let reply = transport.send(&request).map_err(|e| {
+        if e.kind() == io::ErrorKind::FileTooLarge {
+            Unanswered::TooBig
+        } else {
+            Unanswered::Nothing
+        }
+    })?;
+    if reply.body.len() > call.max_bytes {
+        return Err(Unanswered::TooBig);
+    }
+    Ok(reply)
 }
 
 /// Send one call and read a JSON reply. `service` names it in the error, `base` is the declared address.
@@ -102,7 +122,7 @@ pub(crate) fn json(
     base: &str,
 ) -> Result<Value, ClientError> {
     let reply = send(transport, call)
-        .ok_or_else(|| ClientError::new(format!("{} did not answer.", shown(base))))?;
+        .map_err(|_| ClientError::new(format!("{} did not answer.", shown(base))))?;
     let body = parse_json(&reply.body).unwrap_or(Value::Null);
     let status = reply.status;
     if (200..300).contains(&status) {

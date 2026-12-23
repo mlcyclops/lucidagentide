@@ -2970,6 +2970,3316 @@
    }
   ]
  },
+ "creator_dgx_vision": {
+  "requests": [
+   {
+    "input": {
+     "op": "segment",
+     "input": {}
+    },
+    "output": {
+     "ok": false,
+     "error": "Segment needs at least one positive point, a box, or a brush mask."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": [
+       [
+        1,
+        2.5
+       ]
+      ],
+      "negative": [
+       [
+        8,
+        6
+       ]
+      ],
+      "extra": 1
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "positive": [
+       [
+        1,
+        2.5
+       ]
+      ],
+      "negative": [
+       [
+        8,
+        6
+       ]
+      ],
+      "multimask": false
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "positive must be a list of [x, y] points."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": "x"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "positive must be a list of [x, y] points."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": [
+       [
+        1
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "positive must be a list of [x, y] points."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": [
+       [
+        1,
+        "2"
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "positive must be a list of [x, y] points."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "positive": [
+       [
+        -1,
+        0
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "A positive point lies outside the 8x6 image."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "negative": [
+       [
+        0,
+        7
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "A negative point lies outside the 8x6 image."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "box": [
+       0,
+       0,
+       8,
+       6
+      ],
+      "multimask": true
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "positive": [],
+      "negative": [],
+      "box": [
+       0,
+       0,
+       8,
+       6
+      ],
+      "multimask": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "box": null,
+      "maskB64": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "Segment needs at least one positive point, a box, or a brush mask."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "box": [
+       0,
+       0,
+       8
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "box must be [x0, y0, x1, y1]."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "box": [
+       1,
+       1,
+       1,
+       2
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "box must lie inside the 8x6 image with x1 > x0 and y1 > y0."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "multimask": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "multimask must be true or false."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "positive": [],
+      "negative": [],
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "multimask": false
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAAAAAAAAAAA"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "The brush mask is 4x6, expected 8x6"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": "!!!!"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "The brush mask: not valid base64"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": "AAAA"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "The brush mask is not a PNG"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "input": {
+      "maskB64": 3
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "The brush mask: expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {}
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "maxLayers": 8,
+      "mode": "fast",
+      "fillBackground": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "maxLayers": 32,
+      "mode": "generative",
+      "fillBackground": false,
+      "minArea": 48
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "maxLayers": 32,
+      "mode": "generative",
+      "fillBackground": false,
+      "minArea": 48
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "maxLayers": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "maxLayers must be a whole number from 2 to 32."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "maxLayers": 2.5
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "maxLayers must be a whole number from 2 to 32."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "mode": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "mode must be fast or generative."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "fillBackground": 1
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "fillBackground must be true or false."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "minArea": null
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "maxLayers": 8,
+      "mode": "fast",
+      "fillBackground": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "input": {
+      "minArea": 49
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "minArea must be a whole number from 1 to 48."
+    }
+   },
+   {
+    "input": {
+     "op": "matte",
+     "input": {
+      "junk": 1
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "depth",
+     "input": {}
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "inpaint",
+     "input": {}
+    },
+    "output": {
+     "ok": false,
+     "error": "The inpaint mask: expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "op": "inpaint",
+     "input": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "inpaint",
+     "input": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAAAAAAAAAAA"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "The inpaint mask is 4x6, expected 8x6"
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {}
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "scale": 4,
+      "tile": 512,
+      "overlap": 32
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "scale": 8,
+      "tile": 1024,
+      "overlap": 0
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "scale": 8,
+      "tile": 1024,
+      "overlap": 0
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "scale": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "scale must be 2, 4, or 8."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "scale": "2"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "scale must be 2, 4, or 8."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "tile": 127
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "tile must be a whole number from 128 to 1024."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "overlap": 129
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "overlap must be a whole number from 0 to 128."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "input": {
+      "tile": 128,
+      "overlap": 63
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "scale": 4,
+      "tile": 128,
+      "overlap": 63
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {}
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {
+      "boxes": null
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {
+      "boxes": []
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "boxes": []
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {
+      "boxes": "x"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "boxes must be a list of at most 64 boxes."
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {
+      "boxes": [
+       [
+        0,
+        0,
+        9,
+        1
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "Each box must lie inside the 8x6 image with x1 > x0 and y1 > y0."
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "input": {
+      "boxes": [
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ],
+       [
+        0,
+        0,
+        1,
+        1
+       ]
+      ]
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "boxes must be a list of at most 64 boxes."
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "input": {}
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "colors": 16,
+      "filterSpeckle": 4,
+      "mode": "spline"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "input": {
+      "colors": 2,
+      "filterSpeckle": 128,
+      "mode": "polygon"
+     }
+    },
+    "output": {
+     "ok": true,
+     "body": {
+      "image": {
+       "dataB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "colors": 2,
+      "filterSpeckle": 128,
+      "mode": "polygon"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "input": {
+      "colors": 1
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "colors must be a whole number from 2 to 64."
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "input": {
+      "filterSpeckle": -1
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "filterSpeckle must be a whole number from 0 to 128."
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "input": {
+      "mode": "curvy"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "mode must be spline or polygon."
+    }
+   }
+  ],
+  "results": [
+   {
+    "input": {
+     "op": "segment",
+     "raw": null,
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "the segment result was not an object"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": [],
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "the segment result was not an object"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": {},
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The mask: expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "score": 0,
+      "bbox": null,
+      "area": 0
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ],
+      "score": "1",
+      "area": -1
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "score": 0,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ],
+      "area": 0
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "bbox": [
+       1,
+       0,
+       0,
+       0
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The mask bbox is outside the image."
+    }
+   },
+   {
+    "input": {
+     "op": "segment",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "score": 0.25,
+      "area": 9999
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "score": 0.25,
+      "bbox": null,
+      "area": 48
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "matte",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "extra": 1
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "matte",
+     "raw": {
+      "maskB64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAAAAAAAAAAA"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The matte is 4x6, expected 8x6"
+    }
+   },
+   {
+    "input": {
+     "op": "inpaint",
+     "raw": {
+      "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "inpaint",
+     "raw": {},
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The inpainted image: expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "op": "depth",
+     "raw": {
+      "depthB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "depthB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA",
+      "width": 8,
+      "height": 6,
+      "bitDepth": 8
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "depth",
+     "raw": {
+      "depthB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The depth map is not a grayscale PNG."
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "raw": {},
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The label result carried no labels list."
+    }
+   },
+   {
+    "input": {
+     "op": "label",
+     "raw": {
+      "labels": [
+       1,
+       {},
+       {
+        "box": null,
+        "text": "x"
+       },
+       {
+        "box": [
+         0,
+         0,
+         1,
+         1
+        ]
+       },
+       {
+        "box": [
+         0,
+         0,
+         1,
+         1
+        ],
+        "text": 5
+       },
+       {
+        "box": [
+         0,
+         0,
+         1,
+         1
+        ],
+        "text": " a ​ b ",
+        "score": 2
+       },
+       {
+        "box": [
+         0,
+         0,
+         1
+        ],
+        "text": "x"
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "labels": [
+       {
+        "box": [
+         0,
+         0,
+         1,
+         1
+        ],
+        "text": "a b",
+        "score": 1
+       }
+      ],
+      "untrusted": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "raw": {},
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The vectorize result carried no SVG."
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "raw": {
+      "svg": 1
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The vectorize result carried no SVG."
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "raw": {
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "vectorize",
+     "raw": {
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"x()\"/>"
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The SVG from the box was refused: event handler attribute onload"
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {},
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The decompose result carried no layers list."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": []
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The decompose result carried no background."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "layers": [],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "labelsUntrusted": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       1
+      ],
+      "background": {}
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer 1 is malformed."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      }
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "ab",
+        "confidence": 0,
+        "depth": 1,
+        "area": 6
+       }
+      ],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+      },
+      "labelsUntrusted": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": 1,
+        "confidence": -1,
+        "depth": 2,
+        "area": "x"
+       }
+      ],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+      }
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "",
+        "confidence": 0,
+        "depth": 1,
+        "area": 0
+       }
+      ],
+      "background": {
+       "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAAAAAAAAAAA"
+      },
+      "labelsUntrusted": true
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": 1,
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer 1 has a missing, malformed, or duplicate id."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1.5,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer l1 has a non-integer position or size."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 0,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer l1 lies outside the 8x6 image."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 5,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer l1 lies outside the 8x6 image."
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Layer l1 is 8x6, expected 3x2"
+    }
+   },
+   {
+    "input": {
+     "op": "decompose",
+     "raw": {
+      "layers": [
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       },
+       {
+        "id": "l1",
+        "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAAAAAAA",
+        "x": 1,
+        "y": 2,
+        "width": 3,
+        "height": 2,
+        "label": "a\u0007b",
+        "confidence": -1,
+        "depth": 2,
+        "area": 100
+       }
+      ]
+     },
+     "scale": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "The box returned 33 layers; the limit is 32."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {},
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale reports undefinedxundefined, expected 16x12."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": "16",
+      "height": null
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale reports 16xnull, expected 16x12."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": {},
+      "height": true
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale reports [object Object]xtrue, expected 16x12."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale result must carry exactly one of pngB64 or artifactId."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12,
+      "artifactId": "0123456789abcdef0123456789abcdef"
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "artifactId": "0123456789abcdef0123456789abcdef",
+      "width": 16,
+      "height": 12
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12,
+      "artifactId": "x"
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale artifact id is malformed."
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12,
+      "pngB64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAAAAAAAA"
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": true,
+     "data": {
+      "pngB64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAAAAAAAA",
+      "width": 16,
+      "height": 12
+     }
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12,
+      "pngB64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAAAAAAA"
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscaled image is 8x6, expected 16x12"
+    }
+   },
+   {
+    "input": {
+     "op": "upscale",
+     "raw": {
+      "width": 16,
+      "height": 12,
+      "pngB64": "x",
+      "artifactId": "0123456789abcdef0123456789abcdef"
+     },
+     "scale": 2
+    },
+    "output": {
+     "ok": false,
+     "error": "The upscale result must carry exactly one of pngB64 or artifactId."
+    }
+   }
+  ],
+  "health": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-vision"
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-vision",
+      "version": "",
+      "capabilities": {
+       "segment": false,
+       "decompose": false,
+       "generative_decompose": false,
+       "matte": false,
+       "inpaint": false,
+       "upscale": false,
+       "depth": false,
+       "label": false,
+       "vectorize": false
+      },
+      "models": [],
+      "versions": {
+       "torch": "",
+       "transformers": "",
+       "diffusers": ""
+      }
+     },
+     "caps": [],
+     "detail": "dgx-vision : proven nothing."
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-vision",
+     "version": "‮1",
+     "capabilities": {
+      "segment": true,
+      "decompose": true,
+      "matte": true,
+      "inpaint": true,
+      "upscale": true,
+      "depth": true,
+      "label": true,
+      "vectorize": true
+     },
+     "models": [
+      {
+       "ready": true
+      }
+     ],
+     "versions": {
+      "torch": "2",
+      "transformers": 4
+     }
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-vision",
+      "version": "1",
+      "capabilities": {
+       "segment": true,
+       "decompose": true,
+       "generative_decompose": false,
+       "matte": true,
+       "inpaint": true,
+       "upscale": true,
+       "depth": true,
+       "label": true,
+       "vectorize": true
+      },
+      "models": [],
+      "versions": {
+       "torch": "2",
+       "transformers": "",
+       "diffusers": ""
+      }
+     },
+     "caps": [
+      "segment",
+      "layer-decompose",
+      "matte",
+      "inpaint",
+      "upscale",
+      "depth",
+      "vision-label",
+      "vectorize"
+     ],
+     "detail": "dgx-vision 1: proven segment, layer-decompose, matte, inpaint, upscale, depth, vision-label, vectorize."
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-vision",
+     "version": "v",
+     "capabilities": {},
+     "models": {
+      "2": {
+       "ready": false
+      },
+      "b": {
+       "ready": false,
+       "detail": "d"
+      },
+      "a": 1,
+      "c": [],
+      "Bad": {},
+      "m0": {
+       "ready": false
+      },
+      "m1": {
+       "ready": false
+      },
+      "m2": {
+       "ready": false
+      },
+      "m3": {
+       "ready": false
+      },
+      "m4": {
+       "ready": false
+      },
+      "m5": {
+       "ready": false
+      },
+      "m6": {
+       "ready": false
+      },
+      "m7": {
+       "ready": false
+      },
+      "m8": {
+       "ready": false
+      },
+      "m9": {
+       "ready": false
+      },
+      "m10": {
+       "ready": false
+      },
+      "m11": {
+       "ready": false
+      },
+      "m12": {
+       "ready": false
+      },
+      "m13": {
+       "ready": false
+      },
+      "m14": {
+       "ready": false
+      },
+      "m15": {
+       "ready": false
+      },
+      "m16": {
+       "ready": false
+      },
+      "m17": {
+       "ready": false
+      },
+      "m18": {
+       "ready": false
+      },
+      "m19": {
+       "ready": false
+      },
+      "m20": {
+       "ready": false
+      },
+      "m21": {
+       "ready": false
+      },
+      "m22": {
+       "ready": false
+      },
+      "m23": {
+       "ready": false
+      },
+      "m24": {
+       "ready": false
+      },
+      "m25": {
+       "ready": false
+      },
+      "m26": {
+       "ready": false
+      },
+      "m27": {
+       "ready": false
+      },
+      "m28": {
+       "ready": false
+      },
+      "m29": {
+       "ready": false
+      },
+      "m30": {
+       "ready": false
+      },
+      "m31": {
+       "ready": false
+      },
+      "m32": {
+       "ready": false
+      },
+      "m33": {
+       "ready": false
+      },
+      "m34": {
+       "ready": false
+      },
+      "m35": {
+       "ready": false
+      },
+      "m36": {
+       "ready": false
+      },
+      "m37": {
+       "ready": false
+      },
+      "m38": {
+       "ready": false
+      },
+      "m39": {
+       "ready": false
+      }
+     }
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-vision",
+      "version": "v",
+      "capabilities": {
+       "segment": false,
+       "decompose": false,
+       "generative_decompose": false,
+       "matte": false,
+       "inpaint": false,
+       "upscale": false,
+       "depth": false,
+       "label": false,
+       "vectorize": false
+      },
+      "models": [
+       {
+        "role": "2",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "b",
+        "ready": false,
+        "detail": "d"
+       },
+       {
+        "role": "m0",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m1",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m2",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m3",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m4",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m5",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m6",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m7",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m8",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m9",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m10",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m11",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m12",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m13",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m14",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m15",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m16",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m17",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m18",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m19",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m20",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m21",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m22",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m23",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m24",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m25",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m26",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m27",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m28",
+        "ready": false,
+        "detail": ""
+       },
+       {
+        "role": "m29",
+        "ready": false,
+        "detail": ""
+       }
+      ],
+      "versions": {
+       "torch": "",
+       "transformers": "",
+       "diffusers": ""
+      }
+     },
+     "caps": [],
+     "detail": "dgx-vision v: proven nothing; not ready: 2, b (d), m0, m1, m2, m3, m4, m5."
+    }
+   }
+  ],
+  "jobs": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "queued",
+     "progress": 2,
+     "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "error": "e\u0007"
+    },
+    "output": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "queued",
+     "progress": 1,
+     "message": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "error": "e"
+    }
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "done"
+    },
+    "output": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "done",
+     "progress": 0,
+     "message": "",
+     "error": ""
+    }
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "done",
+     "result": null
+    },
+    "output": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "done",
+     "progress": 0,
+     "message": "",
+     "error": "",
+     "result": null
+    }
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "error",
+     "result": 1
+    },
+    "output": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "error",
+     "progress": 0,
+     "message": "",
+     "error": ""
+    }
+   },
+   {
+    "input": {
+     "id": "0123456789ABCDEF0123456789ABCDEF",
+     "state": "done"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "cancelled",
+     "progress": "1"
+    },
+    "output": {
+     "id": "0123456789abcdef0123456789abcdef",
+     "state": "cancelled",
+     "progress": 0,
+     "message": "",
+     "error": ""
+    }
+   }
+  ],
+  "ledgers": [
+   {
+    "input": "",
+    "output": null
+   },
+   {
+    "input": "\n \n",
+    "output": null
+   },
+   {
+    "input": "nope\n[1]\n",
+    "output": null
+   },
+   {
+    "input": "{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1}",
+    "output": {
+     "jobId": "j",
+     "endpointId": "e",
+     "remoteJobId": "0123456789abcdef0123456789abcdef",
+     "op": "decompose",
+     "width": 1.5,
+     "height": 2,
+     "scale": 1
+    }
+   },
+   {
+    "input": "{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1,\"settled\":true,\"artifactId\":\"a\"}\n{\"jobId\":\"k\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1}",
+    "output": {
+     "jobId": "j",
+     "endpointId": "e",
+     "remoteJobId": "0123456789abcdef0123456789abcdef",
+     "op": "decompose",
+     "width": 1.5,
+     "height": 2,
+     "scale": 1,
+     "artifactId": "a",
+     "settled": true
+    }
+   },
+   {
+    "input": "{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1,\"settled\":\"yes\",\"artifactId\":3}",
+    "output": {
+     "jobId": "j",
+     "endpointId": "e",
+     "remoteJobId": "0123456789abcdef0123456789abcdef",
+     "op": "decompose",
+     "width": 1.5,
+     "height": 2,
+     "scale": 1
+    }
+   },
+   {
+    "input": "{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1}\n{\"jobId\":\"j\",\"endpointId\":1,\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1}\r\n{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"x\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":1}\r\n{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"matte\",\"width\":1.5,\"height\":2,\"scale\":1}\r\n{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":\"1\",\"height\":2,\"scale\":1}\r\n{\"jobId\":\"j\",\"endpointId\":\"e\",\"remoteJobId\":\"0123456789abcdef0123456789abcdef\",\"op\":\"decompose\",\"width\":1.5,\"height\":2,\"scale\":null}",
+    "output": {
+     "jobId": "j",
+     "endpointId": "e",
+     "remoteJobId": "0123456789abcdef0123456789abcdef",
+     "op": "decompose",
+     "width": 1.5,
+     "height": 2,
+     "scale": 1
+    }
+   }
+  ],
+  "texts": [
+   {
+    "input": "",
+    "output": ""
+   },
+   {
+    "input": "  a  ",
+    "output": "a"
+   },
+   {
+    "input": "a\tb\nc",
+    "output": "a b c"
+   },
+   {
+    "input": "\ta",
+    "output": "a"
+   },
+   {
+    "input": "a  b",
+    "output": "a  b"
+   },
+   {
+    "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx y",
+    "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx "
+   },
+   {
+    "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "output": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+   },
+   {
+    "input": "z﻿",
+    "output": "z"
+   }
+  ],
+  "images": [
+   {
+    "input": [],
+    "output": {
+     "ok": false,
+     "error": "The image is empty."
+    }
+   },
+   {
+    "input": [
+     137,
+     80,
+     78,
+     71,
+     13,
+     10,
+     26,
+     10,
+     0,
+     0,
+     0,
+     13,
+     73,
+     72,
+     68,
+     82,
+     0,
+     0,
+     0,
+     8,
+     0,
+     0,
+     0,
+     6,
+     8,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "output": {
+     "ok": true,
+     "width": 8,
+     "height": 6,
+     "format": "png"
+    }
+   },
+   {
+    "input": [
+     137,
+     80,
+     78,
+     71,
+     13,
+     10,
+     26,
+     10,
+     0,
+     0,
+     0,
+     13,
+     73,
+     72,
+     68,
+     82,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     6,
+     8,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "output": {
+     "ok": false,
+     "error": "The image header does not state its size."
+    }
+   },
+   {
+    "input": [
+     137,
+     80,
+     78,
+     71,
+     13,
+     10,
+     26,
+     10,
+     0,
+     0,
+     0,
+     13,
+     73,
+     72,
+     68,
+     82,
+     0,
+     1,
+     17,
+     112,
+     0,
+     0,
+     0,
+     1,
+     8,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "output": {
+     "ok": false,
+     "error": "png is 70000x1, over the 65535 px side limit"
+    }
+   },
+   {
+    "input": [
+     137,
+     80,
+     78,
+     71,
+     13,
+     10,
+     26,
+     10,
+     0,
+     0,
+     0,
+     13,
+     73,
+     72,
+     68,
+     82,
+     0,
+     0,
+     78,
+     32,
+     0,
+     0,
+     78,
+     32,
+     8,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "output": {
+     "ok": false,
+     "error": "png needs 400000000 pixels (20000x20000), over the 268435456 pixel budget"
+    }
+   },
+   {
+    "input": [
+     71,
+     73,
+     70,
+     56,
+     57,
+     97,
+     4,
+     0,
+     4,
+     0,
+     0,
+     0,
+     0,
+     59
+    ],
+    "output": {
+     "ok": true,
+     "width": 4,
+     "height": 4,
+     "format": "gif"
+    }
+   },
+   {
+    "input": [
+     60,
+     115,
+     118,
+     103,
+     47,
+     62
+    ],
+    "output": {
+     "ok": false,
+     "error": "The vision service takes PNG, JPEG, WebP, BMP, or GIF (first frame), not svg."
+    }
+   },
+   {
+    "input": [
+     104,
+     101,
+     108,
+     108,
+     111
+    ],
+    "output": {
+     "ok": false,
+     "error": "The vision service takes PNG, JPEG, WebP, BMP, or GIF (first frame), not unknown."
+    }
+   }
+  ],
+  "b64": [
+   {
+    "input": {
+     "v": "QUJD",
+     "max": 3
+    },
+    "output": {
+     "ok": true,
+     "bytes": [
+      65,
+      66,
+      67
+     ]
+    }
+   },
+   {
+    "input": {
+     "v": "QUJD",
+     "max": 0
+    },
+    "output": {
+     "ok": true,
+     "bytes": [
+      65,
+      66,
+      67
+     ]
+    }
+   },
+   {
+    "input": {
+     "v": "QR==",
+     "max": 8
+    },
+    "output": {
+     "ok": true,
+     "bytes": [
+      65
+     ]
+    }
+   },
+   {
+    "input": {
+     "v": "Q===",
+     "max": 8
+    },
+    "output": {
+     "ok": false,
+     "error": "not valid base64"
+    }
+   },
+   {
+    "input": {
+     "v": "QUJ",
+     "max": 8
+    },
+    "output": {
+     "ok": false,
+     "error": "not valid base64"
+    }
+   },
+   {
+    "input": {
+     "v": "QUJDQUJDQUJDQUJD",
+     "max": 3
+    },
+    "output": {
+     "ok": false,
+     "error": "over the 0 MB limit"
+    }
+   },
+   {
+    "input": {
+     "v": "",
+     "max": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "v": 5,
+     "max": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "expected base64 data"
+    }
+   },
+   {
+    "input": {
+     "v": "QU J",
+     "max": 8
+    },
+    "output": {
+     "ok": false,
+     "error": "not valid base64"
+    }
+   },
+   {
+    "input": {
+     "v": "=",
+     "max": 8
+    },
+    "output": {
+     "ok": false,
+     "error": "not valid base64"
+    }
+   },
+   {
+    "input": {
+     "v": "AAAAAAAAAAAA",
+     "max": 2097152
+    },
+    "output": {
+     "ok": true,
+     "bytes": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   }
+  ]
+ },
  "creator_drift": {
   "path": [
    {

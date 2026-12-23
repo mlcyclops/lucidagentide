@@ -851,6 +851,19 @@ Differences:
 
 Tests: `tests/ts_creator_dgx_avatar.rs` and `tests/ts_creator_dgx_cad.rs` (11 of 11 TS tests of `creator_dgx_clients.test.ts`, and `char_` tests); differential: health, templates, job, spec, inspect name, model request and result, inspect result.
 
+## creator_dgx_vision
+
+TS: `desktop/creator_dgx_vision.ts`, blob `36ac941b8d19c6de6cdd32c12c87947ffbdd0d67`. Rust: `src/creator_dgx_vision.rs`.
+
+Names are the TS names in snake case. The limits, the image sniffer, the decode budget and the SVG check are `lucid_design`'s (the port of `harness/creator/design/`), so there is one copy; `lucid-media` depends on it. `isRecord` is `Value::is_object`. `VisionHealthCap` keys are the fields of `VisionCapabilities`. `run` takes a `VisionOp` and refuses the two job operations, which `submit` takes as `VisionJobOp`. `png_info` reads the header only; no codec is here.
+
+Differences:
+- Stricter than the original: no request to an address that is not `http(s)` without credentials; the sizes the box reports in a refusal line are stripped and capped.
+- An oversized reply is the transport's `FileTooLarge`, or a body over the limit; TS also reads the `content-length` header.
+- A lone surrogate escape reads as U+FFFD.
+
+Tests: `tests/ts_creator_dgx_vision.rs` (20 of 20 TS tests and 1 `char_`); differential: requests, results, health, job views, the ledger, untrusted text, input images, base64.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

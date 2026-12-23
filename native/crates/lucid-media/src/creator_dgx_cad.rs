@@ -564,7 +564,7 @@ impl DgxCadClient {
             timeout_ms: self.timeouts.artifact,
             max_bytes: MAX_MEDIA_BYTES,
         };
-        let reply = send(transport, &call).ok_or_else(|| {
+        let reply = send(transport, &call).map_err(|_| {
             ClientError::new(format!(
                 "{} did not answer the artifact download.",
                 shown(&self.base)

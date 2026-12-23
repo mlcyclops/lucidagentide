@@ -18,6 +18,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::creator_dgx_vision::untrusted_text;
 use crate::creator_hyperframes::{
     ChildEnv, DirEntryKind, HyperframesDeclared, HyperframesFormat, HyperframesSpawn,
     HyperframesSpawnOptions, RenderFiles, add_ref, allowed_env, argv_unsafe, check_project_dir,
@@ -28,7 +29,7 @@ use crate::creator_image::{
     ArtifactIo, ArtifactKind, CreatorArtifact, MAX_MEDIA_BYTES, StoreArtifactInput, store_artifact,
 };
 use crate::creator_jobs::{JobIo, JobOutcome, finish_job, record_job_artifact};
-use crate::jsutil::{is_js_ws, js_num_string, js_trim, slice_utf16, to_fixed, untrusted_text};
+use crate::jsutil::{is_js_ws, js_num_string, js_trim, slice_utf16, to_fixed};
 
 /// The launcher an endpoint declares.
 pub type OpenfilmDeclared<'a> = HyperframesDeclared<'a>;

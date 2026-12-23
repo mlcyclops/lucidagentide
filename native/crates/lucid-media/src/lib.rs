@@ -9,6 +9,7 @@ pub mod comfy_stream;
 pub mod creator_blender;
 pub mod creator_dgx_avatar;
 pub mod creator_dgx_cad;
+pub mod creator_dgx_vision;
 pub mod creator_drift;
 pub mod creator_editor;
 pub mod creator_hyperframes;

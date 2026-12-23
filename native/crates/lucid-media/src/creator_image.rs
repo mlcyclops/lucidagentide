@@ -896,7 +896,7 @@ pub trait ComfyTransport {
     ///
     /// # Errors
     ///
-    /// No answer, a timeout, or a reply over the limit.
+    /// No answer or a timeout; [`io::ErrorKind::FileTooLarge`] for a reply over the limit.
     fn send(&mut self, request: &ComfyRequest<'_>) -> io::Result<ComfyResponse>;
 }
 
