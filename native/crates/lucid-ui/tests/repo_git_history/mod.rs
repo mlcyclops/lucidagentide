@@ -137,6 +137,8 @@ pub(crate) struct State {
     pub(crate) hidden: bool,
     /// The area asked for the shell's dialog slot on the last frame.
     pub(crate) floated: bool,
+    /// Toasts wait undrawn and do not age.
+    pub(crate) hold_toasts: bool,
 }
 
 impl State {
@@ -165,6 +167,7 @@ pub(crate) fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Screen {
         palette: theme::palette(theme_id).expect("theme"),
         hidden: false,
         floated: false,
+        hold_toasts: false,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -209,7 +212,9 @@ pub(crate) fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Screen {
                 for t in s.requests.take_toasts() {
                     s.toasts.push(t);
                 }
-                s.toasts.show(ui.ctx(), s.palette);
+                if !s.hold_toasts {
+                    s.toasts.show(ui.ctx(), s.palette);
+                }
             },
             state,
         );
