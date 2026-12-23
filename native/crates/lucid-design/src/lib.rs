@@ -9,6 +9,7 @@ pub mod anim;
 pub mod blend;
 pub mod color;
 pub mod doc;
+pub mod geom;
 mod jsnum;
 pub mod limits;
 pub mod sniff;
