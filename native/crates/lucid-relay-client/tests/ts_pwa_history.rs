@@ -171,6 +171,14 @@ fn a_lone_surrogate_does_not_reject_the_envelope() {
 }
 
 #[test]
+fn stricter_than_the_original_an_oversized_envelope_is_not_parsed() {
+    let body = r#"{"v":1,"roomId":"room-abc","since":1,"items":[]}"#;
+    let at = format!("{body}{}", " ".repeat(HISTORY_MAX_BYTES - body.len()));
+    assert!(parse_history(Some(&at), ROOM).is_some());
+    assert_eq!(parse_history(Some(&format!("{at} ")), ROOM), None);
+}
+
+#[test]
 fn debug_prints_counts_not_the_transcript() {
     let raw = save(&items(), 3.0, Some(&open())).expect("stored");
     let printed = format!("{:?}", back(&raw));

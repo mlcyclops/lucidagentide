@@ -648,8 +648,11 @@ and `Debug` redaction).
   escaped lone surrogate.
 - `bound_transcript` measures a shed code body by its own JSON instead of re-serializing the turn; same sizes.
 
-Kept: the number of gate blocks per turn is not capped, and `no-response` settles an empty answer even after
-streamed text.
+Kept as in the original: `no-response` settles an empty answer even after streamed text.
+
+Stricter than the original: at most `MAX_BLOCKS_PER_TURN` gate blocks per turn; block texts, tool names,
+intents, paths and author names are clipped to 1024 units; an in-flight answer holds no more than its clip
+needs. Tests `stricter_than_the_original_*` in tests/ts_turn_journal.rs.
 
 Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
 exact size). Long strings are written as repeats and long outputs compared by SHA-256.
@@ -667,6 +670,7 @@ Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (
 - `parse_history` reads with `lucid_policy::json` (`JSON.parse` rules), which stops at 512 levels of nesting. A
   lone surrogate becomes U+FFFD and a non-finite number inside a kept item becomes `null`.
 - A `null` in the list given to `serialize_history` is skipped; the TS throws.
+- Stricter than the original: `parse_history` does not parse an envelope over `HISTORY_MAX_BYTES`.
 
 Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
 shedding and dropping), parse 28.
@@ -679,15 +683,13 @@ Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_e
 - `RELAY_NOT_ENTITLED_REASON` is defined here until `relay_client.ts` is ported; the differential pins it to the
   TS export.
 - `remoteGate(bool, bool)` takes `Account` and `Admission`.
-- The checkout request has a 30 s timeout (`CHECKOUT_TIMEOUT_MS`); the TS has none. Bounding the response size is
-  the `Fetch` implementation's job.
+- Stricter than the original: checkout needs an `https://` base URL and returns only an `https://` URL; any `error`
+  member refuses; a reply over 64 KiB is not read; the request has a 30 s timeout. Tests
+  `stricter_than_the_original_*` in tests/ts_remote_entitlement.rs.
 - A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
 
-Kept: the checkout URL is returned whatever its scheme, and a falsy `error` (`false`, `0`, `""`, `null`) is not an
-error.
-
 Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
-checkout 47 with every recorded request.
+checkout 40 with every recorded request.
 
 # fanout_host mapping
 

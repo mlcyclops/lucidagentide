@@ -41,12 +41,13 @@ export async function cases(): Promise<unknown[]> {
   }
   for (const signedIn of [true, false]) for (const denied of [true, false]) out.push({ fn: "gate", signedIn, denied, output: remoteGate(signedIn, denied) });
 
+  // Both sides agree on these; the port's stricter rules are tested in tests/ts_remote_entitlement.rs.
   const ok = '{"result":{"url":"https://c.example/s"}}';
   const bodies = [
     ok, "", "not json", "null", "[]", "1", '"s"', "{}", '{"result":null}', '{"result":[]}', '{"result":{}}', '{"result":{"url":""}}',
-    '{"result":{"url":5}}', '{"result":{"url":true}}', '{"result":{"url":" "}}', "\ufeff" + ok,
+    '{"result":{"url":5}}', '{"result":{"url":true}}', "\ufeff" + ok,
   ];
-  for (const error of ["null", "false", "0", "-0", '""', "true", "1", "1e400", '"x"', "{}", "[]"]) bodies.push(`{"error":${error},"result":{"url":"u"}}`);
+  for (const error of ["true", "1", "1e400", '"x"', "{}", "[]"]) bodies.push(`{"error":${error},"result":{"url":"https://c.example/s"}}`);
   const run = async (base: string, token: string | null, packId: string | undefined, status: number, body: string | null) => {
     const calls: unknown[] = [];
     const fetchImpl = (async (u: string, init: RequestInit) => {
@@ -59,7 +60,7 @@ export async function cases(): Promise<unknown[]> {
   };
   for (const body of bodies) await run("https://f.example", "tok", undefined, 200, body);
   for (const status of [200, 201, 299, 300, 400, 401, 403, 500]) await run("https://f.example", "tok", undefined, status, ok);
-  for (const base of ["", "/", "https://f.example/", "https://f.example//", "https://f.example/a/b"]) await run(base, "tok", undefined, 200, ok);
+  for (const base of ["", "https://f.example/", "https://f.example//", "https://f.example/a/b"]) await run(base, "tok", undefined, 200, ok);
   for (const token of [null, "", " ", "a b"]) await run("https://f.example", token, undefined, 200, ok);
   for (const packId of ["", "other\"pack\\"]) await run("https://f.example", "tok", packId, 200, ok);
   await run("https://f.example", "tok", undefined, 200, null);

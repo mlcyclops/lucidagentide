@@ -164,12 +164,12 @@ fn convert(value: &Js) -> Value {
     }
 }
 
-/// Parse a stored envelope for `room_id`. `None` for anything malformed (not JSON, another version or room,
-/// a bad cursor): the phone then starts empty and asks for the whole window. An entry of unknown kind, or
+/// Parse a stored envelope for `room_id`. `None` for anything malformed (over [`HISTORY_MAX_BYTES`], not
+/// JSON, another version or room, a bad cursor): the phone then starts empty and asks for the whole window. An entry of unknown kind, or
 /// of the wrong shape, or newer than the cursor, is dropped.
 #[must_use]
 pub fn parse_history(raw: Option<&str>, room_id: &str) -> Option<History> {
-    let raw = raw.filter(|r| !r.is_empty())?;
+    let raw = raw.filter(|r| !r.is_empty() && r.len() <= HISTORY_MAX_BYTES)?;
     if room_id.is_empty() {
         return None;
     }

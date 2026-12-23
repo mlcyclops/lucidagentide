@@ -9,9 +9,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lucid_policy::json::Value;
 use lucid_relay_client::remote_entitlement::{
-    Account, Admission, RELAY_NOT_ENTITLED_REASON, REMOTE_ACCESS_ID, RemoteClaims, RemoteGate,
-    create_remote_checkout, decode_claims, entitlement_active, has_remote_access,
-    is_entitlement_denied, remote_gate,
+    Account, Admission, CHECKOUT_REPLY_MAX_BYTES, RELAY_NOT_ENTITLED_REASON, REMOTE_ACCESS_ID,
+    RemoteClaims, RemoteGate, create_remote_checkout, decode_claims, entitlement_active,
+    has_remote_access, is_entitlement_denied, remote_gate,
 };
 use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 
@@ -297,6 +297,52 @@ fn ts_remote_entitlement_checkout_fail_closed_when_fetch_fails() {
         calls: RefCell::new(Vec::new()),
     };
     assert_eq!(checkout(&f), None);
+}
+
+#[test]
+fn stricter_than_the_original_checkout_uses_https_only() {
+    for base in [
+        "http://fns.example.com",
+        "fns.example.com",
+        "https://",
+        "/",
+        "https://a b",
+    ] {
+        let f = Script::ok();
+        let got = create_remote_checkout(&f, base, Some("tok"), REMOTE_ACCESS_ID);
+        assert_eq!(got, None, "{base}");
+        assert!(f.calls.borrow().is_empty(), "{base}");
+    }
+    for url in [
+        "http://c.example/s",
+        "javascript:alert(1)",
+        "file:///x",
+        "https://",
+        " ",
+        "https://c.example/a b",
+    ] {
+        let body = format!(r#"{{"result":{{"url":"{url}"}}}}"#);
+        assert_eq!(checkout(&Script::new(200, &body)), None, "{url}");
+    }
+}
+
+#[test]
+fn stricter_than_the_original_checkout_refuses_any_error_member() {
+    for error in ["null", "false", "0", r#""""#] {
+        let body = format!(r#"{{"error":{error},"result":{{"url":"{OK_URL}"}}}}"#);
+        assert_eq!(checkout(&Script::new(200, &body)), None, "{error}");
+    }
+}
+
+#[test]
+fn stricter_than_the_original_checkout_reads_a_bounded_reply() {
+    let body = format!(r#"{{"result":{{"url":"{OK_URL}"}}}}"#);
+    let at = format!(
+        "{body}{}",
+        " ".repeat(CHECKOUT_REPLY_MAX_BYTES - body.len())
+    );
+    assert_eq!(checkout(&Script::new(200, &at)).as_deref(), Some(OK_URL));
+    assert_eq!(checkout(&Script::new(200, &format!("{at} "))), None);
 }
 
 // Not in the TS file: Debug never prints the claims' values.

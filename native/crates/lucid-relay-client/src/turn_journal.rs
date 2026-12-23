@@ -23,10 +23,12 @@ pub const THINKING_CLIP: usize = 4_000;
 pub const TOOL_CODE_CLIP: usize = 16 * 1024;
 /// Cap on a recorded tool call's arguments.
 pub const TOOL_INPUT_CLIP: usize = 4 * 1024;
-/// Cap on the compact detail line of a recorded tool call.
-const TOOL_DETAIL_CLIP: usize = 1_024;
+/// Cap on each short text of a turn: a tool's detail, name, intent and path, a gate block, an author name.
+const FIELD_CLIP: usize = 1_024;
 /// Tool calls recorded per turn; later calls in the same turn are not recorded.
 pub const MAX_TOOLS_PER_TURN: usize = 64;
+/// Gate blocks recorded per turn; later ones in the same turn are not recorded.
+pub const MAX_BLOCKS_PER_TURN: usize = 64;
 /// Settled turns retained by default.
 pub const DEFAULT_MAX_TURNS: usize = 80;
 /// Target JSON size of one replay: well under the relay's 512 KiB sealed-frame cap.
@@ -362,11 +364,26 @@ pub struct Replay {
     pub complete: bool,
 }
 
+/// The TS appends a whole delta while `text` is under `cap` units. Stop at the first char past `cap`: [`clip`]
+/// cuts the same prefix, and no more is held.
+fn append_up_to(text: &mut String, units: &mut usize, delta: &str, cap: usize) {
+    if *units >= cap {
+        return;
+    }
+    for c in delta.chars() {
+        text.push(c);
+        *units += c.len_utf16();
+        if *units > cap {
+            break;
+        }
+    }
+}
+
 #[derive(Default)]
 struct LiveTurn {
     seq: u64,
     text: String,
-    /// UTF-16 length of `text`, so a huge delta is measured once.
+    /// UTF-16 length of `text`.
     text_units: usize,
     thinking: String,
     thinking_units: usize,
@@ -445,7 +462,9 @@ impl TurnJournal {
         let seq = self.mint();
         let mut turn = TranscriptTurn::new(Role::User, clip(text, TRANSCRIPT_CLIP));
         turn.seq = Some(seq);
-        turn.from = from.filter(|f| !f.is_empty()).map(str::to_owned);
+        turn.from = from
+            .filter(|f| !f.is_empty())
+            .map(|f| clip(f, FIELD_CLIP).into_owned());
         self.push(turn);
         seq
     }
@@ -456,18 +475,17 @@ impl TurnJournal {
         match event {
             JournalEvent::Token(text) => {
                 let live = self.ensure_live();
-                if live.text_units < TRANSCRIPT_CLIP {
-                    live.text_units += utf16_len(&text);
-                    live.text.push_str(&text);
-                }
+                append_up_to(&mut live.text, &mut live.text_units, &text, TRANSCRIPT_CLIP);
                 Some(live.seq)
             }
             JournalEvent::Thinking(text) => {
                 let live = self.ensure_live();
-                if live.thinking_units < THINKING_CLIP {
-                    live.thinking_units += utf16_len(&text);
-                    live.thinking.push_str(&text);
-                }
+                append_up_to(
+                    &mut live.thinking,
+                    &mut live.thinking_units,
+                    &text,
+                    THINKING_CLIP,
+                );
                 Some(live.seq)
             }
             JournalEvent::Tool(start) => {
@@ -489,7 +507,12 @@ impl TurnJournal {
             }
             JournalEvent::Block { reason, severity } => {
                 let live = self.ensure_live();
-                live.blocks.push(GateBlock { reason, severity });
+                if live.blocks.len() < MAX_BLOCKS_PER_TURN {
+                    live.blocks.push(GateBlock {
+                        reason: clip_owned(reason, FIELD_CLIP),
+                        severity: clip_owned(severity, FIELD_CLIP),
+                    });
+                }
                 Some(live.seq)
             }
             JournalEvent::Done { text } => {
@@ -582,17 +605,17 @@ fn tool_record(start: ToolStart) -> ToolRecord {
     let cap = |text: Option<String>| text.map(|t| clip_owned(t, TOOL_CODE_CLIP));
     ToolRecord {
         id: start.id.filter(|id| !id.is_empty()),
-        name: start.name,
-        detail: clip_owned(start.detail, TOOL_DETAIL_CLIP),
+        name: clip_owned(start.name, FIELD_CLIP),
+        detail: clip_owned(start.detail, FIELD_CLIP),
         code: start.code.map(|c| LaneToolCode {
-            path: c.path,
+            path: clip_owned(c.path, FIELD_CLIP),
             content: cap(c.content),
             old_text: cap(c.old_text),
             new_text: cap(c.new_text),
             patch: cap(c.patch),
         }),
         input: start.input.map(|t| clip_owned(t, TOOL_INPUT_CLIP)),
-        intent: start.intent,
+        intent: start.intent.map(|t| clip_owned(t, FIELD_CLIP)),
         ok: None,
         elapsed_ms: None,
         add: diff.map(|d| d.add),

@@ -5,9 +5,9 @@
 
 use lucid_relay_client::lane_transcript::LaneToolCode;
 use lucid_relay_client::turn_journal::{
-    GateBlock, JournalEvent, MAX_TOOLS_PER_TURN, Role, THINKING_CLIP, TOOL_CODE_CLIP,
-    TOOL_INPUT_CLIP, TRANSCRIPT_CLIP, ToolRecord, ToolStart, TranscriptTurn, TurnJournal,
-    bound_transcript, clip,
+    GateBlock, JournalEvent, MAX_BLOCKS_PER_TURN, MAX_TOOLS_PER_TURN, Role, THINKING_CLIP,
+    TOOL_CODE_CLIP, TOOL_INPUT_CLIP, TRANSCRIPT_CLIP, ToolRecord, ToolStart, TranscriptTurn,
+    TurnJournal, bound_transcript, clip,
 };
 use serde_json::Value;
 
@@ -379,6 +379,46 @@ fn clip_counts_utf16_units_and_a_split_pair_shows_the_replacement_char() {
     assert_eq!(clip("ab\u{1f600}", 4), "ab\u{1f600}");
     assert_eq!(clip("ab\u{1f600}", 3), "ab\u{fffd}\u{2026}");
     assert_eq!(clip("\u{1f600}\u{1f600}", 2), "\u{1f600}\u{2026}");
+}
+
+#[test]
+fn stricter_than_the_original_every_journal_field_is_bounded() {
+    let long = "x".repeat(5_000);
+    let mut j = TurnJournal::default();
+    j.user("q", Some(&long));
+    let mut t = tool("t1", &long, &long);
+    t.intent = Some(long.clone());
+    t.code = Some(LaneToolCode {
+        path: long.clone(),
+        ..LaneToolCode::default()
+    });
+    j.fold(JournalEvent::Tool(t));
+    for _ in 0..MAX_BLOCKS_PER_TURN + 5 {
+        j.fold(JournalEvent::Block {
+            reason: long.clone(),
+            severity: long.clone(),
+        });
+    }
+    let turns = j.since(None).turns;
+    let short = Some(1_025);
+    assert_eq!(turns[0].from.as_deref().map(units), short);
+    let rec = &tools_of(&turns[1])[0];
+    assert_eq!(Some(units(&rec.name)), short);
+    assert_eq!(rec.intent.as_deref().map(units), short);
+    assert_eq!(rec.code.as_ref().map(|c| units(&c.path)), short);
+    let blocks = turns[1].blocks.as_deref().expect("blocks");
+    assert_eq!(blocks.len(), MAX_BLOCKS_PER_TURN);
+    assert_eq!(Some(units(&blocks[0].reason)), short);
+    assert_eq!(Some(units(&blocks[0].severity)), short);
+}
+
+#[test]
+fn kept_as_in_the_original_a_delta_that_fills_the_clip_exactly_ends_the_answer_unmarked() {
+    let mut j = TurnJournal::default();
+    j.fold(token(&"a".repeat(TRANSCRIPT_CLIP)));
+    assert_eq!(j.live().map(|t| units(&t.text)), Some(TRANSCRIPT_CLIP));
+    j.fold(token("b"));
+    assert_eq!(j.live().map(|t| units(&t.text)), Some(TRANSCRIPT_CLIP));
 }
 
 #[test]
