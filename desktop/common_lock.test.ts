@@ -90,7 +90,7 @@ test("a second try in the same process is refused and does not drop the lock", a
 
 test("the files are owner-only and nothing is written to the lock file", async () => {
   const dir = tempDir();
-  const lock = await appLock(dir, [], () => {});
+  const lock = await appLock(dir, [], () => true);
   if (process.platform !== "win32") for (const f of [APP_LOCK, APP_ENDPOINT]) expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
   expect(statSync(join(dir, APP_LOCK)).size).toBe(0);
   if (lock.kind !== "primary") throw new Error(lock.kind);
@@ -102,8 +102,28 @@ test("the files are owner-only and nothing is written to the lock file", async (
 test("bad input and an unusable lock file are errors, never a won lock", async () => {
   const dir = tempDir();
   for (const g of ["", "../x", "A", "a/b", "a\n", "a".repeat(65)]) await expect(groupLock(dir, g, 0)).rejects.toThrow("bad lock group name");
-  await expect(appLock(dir, ["x".repeat(64 * 1024)], () => {}, 0)).rejects.toThrow("too long");
   writeFileSync(join(dir, "bad.lock"), "x".repeat(4096));
   await expect(tryFileLock(join(dir, "bad.lock"))).rejects.toThrow();
   await expect(tryFileLock(join(dir, "missing", "x.lock"))).rejects.toThrow();
+});
+
+test("long arguments stop a start only when there is somebody to hand them to", async () => {
+  const dir = tempDir(), long = ["x".repeat(64 * 1024)];
+  const first = await appLock(dir, long, () => true, 0);
+  if (first.kind !== "primary") throw new Error(first.kind);
+  await expect(appLock(dir, long, () => true, 0)).rejects.toThrow("too long");
+  first.release();
+});
+
+test("a clock that is set back does not make the wait longer", async () => {
+  const dir = tempDir(), now = Date.now;
+  const lock = await groupLock(dir, "x", 0);
+  const start = performance.now();
+  try {
+    const second = groupLock(dir, "x", 100);
+    Date.now = () => now() - 10_000;
+    expect(await second).toBeNull();
+  } finally { Date.now = now; }
+  expect(performance.now() - start).toBeLessThan(5_000);
+  lock!.release();
 });

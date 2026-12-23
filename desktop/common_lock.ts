@@ -8,14 +8,14 @@
 //
 // The lock is an operating system lock on a file, so it ends with the process, however that ends. Node has no call for
 // one, but SQLite takes one: an open BEGIN EXCLUSIVE on an empty database holds a write lock on fixed bytes of the file
-// (fcntl on Linux and macOS, LockFileEx on Windows), and nothing is ever written to it. The Rust side locks all bytes.
+// (fcntl on Linux and macOS, LockFileEx on Windows), and nothing is ever written to it. The Rust side locks the same bytes.
 //
 // - Never delete a lock file: a second file under the same name is a second lock.
 // - Never open a held lock file elsewhere in the holding process: on Linux and macOS closing it drops the lock.
 //
 // Runs under Bun, Node and Electron: no Bun globals here.
 
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -27,11 +27,14 @@ export const APP_ENDPOINT = "lucid-app.endpoint";
 const ANSWER_MS = 1000;
 /** Largest message with arguments. */
 const MESSAGE_MAX = 64 * 1024;
+/** Largest address file worth reading; ours has about 170 bytes. */
+const ENDPOINT_MAX = 4096;
 
 export interface FileLock { release(): void }
 export type AppLock =
-  /** This process is the app. */
-  | { kind: "primary"; release(): void }
+  /** This process is the app. `unreachable` says why later launches cannot hand over and get "held": the address could
+   *  not be published, on a full disk say. */
+  | { kind: "primary"; unreachable?: Error; release(): void }
   /** Another app holds the lock and has taken our arguments: quit. */
   | { kind: "handed-over" }
   /** Another app holds the lock and did not answer in time: do not start, tell the user. */
@@ -54,7 +57,9 @@ export async function tryFileLock(path: string): Promise<FileLock | null> {
   try { closeSync(openSync(path, "wx", 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
   const db = await openDb(path);
   try {
-    db.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE");
+    // SQLite opens a read-only file too, and BEGIN EXCLUSIVE then takes no lock and says nothing. The change is an error
+    // there; elsewhere it stays in memory, because nobody commits it.
+    db.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE; PRAGMA user_version=1");
   } catch (e) {
     db.close();
     const { errcode, errno } = e as { errcode?: number; errno?: number };
@@ -73,27 +78,30 @@ const pause = () => new Promise<void>((r) => setTimeout(r, 5 + Math.random() * 2
 export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
   if (!/^[a-z0-9-]{1,64}$/.test(group)) throw new Error(`bad lock group name ${JSON.stringify(group)}`);
   mkdirSync(join(folder, "locks"), { recursive: true });
-  for (const deadline = Date.now() + waitMs; ;) {
+  for (const deadline = performance.now() + waitMs; ;) {
     const lock = await tryFileLock(join(folder, "locks", `${group}.lock`));
-    if (lock || Date.now() >= deadline) return lock;
+    if (lock || performance.now() >= deadline) return lock;
     await pause();
   }
 }
 
-/** Become the one app of `dataDir`, or hand `argv` to the one that is running. `onSecond` gets the arguments of later launches. */
-export async function appLock(dataDir: string, argv: string[], onSecond: (argv: string[]) => void, waitMs = 5000): Promise<AppLock> {
+/** Become the one app of `dataDir`, or hand `argv` to the one that is running. `onSecond` gets the arguments of later
+ *  launches and returns whether it took them. On false (still starting, already quitting) or a throw the later launch gets
+ *  no answer and tries again until its time is up, so it takes over if this process ends meanwhile. */
+export async function appLock(dataDir: string, argv: string[], onSecond: (argv: string[]) => boolean, waitMs = 5000): Promise<AppLock> {
   // A lone surrogate is not valid JSON for the Rust side.
   const message = JSON.stringify({ argv: argv.map((a) => a.toWellFormed()) });
-  if (Buffer.byteLength(message) > MESSAGE_MAX) throw new Error("arguments too long to hand over");
+  const fits = Buffer.byteLength(message) <= MESSAGE_MAX;
   mkdirSync(dataDir, { recursive: true });
   const endpoint = join(dataDir, APP_ENDPOINT);
-  for (const deadline = Date.now() + waitMs; ;) {
+  for (const deadline = performance.now() + waitMs; ;) {
     const lock = await tryFileLock(join(dataDir, APP_LOCK));
-    if (lock) {
-      try { return await serve(lock, endpoint, onSecond); } catch (e) { lock.release(); throw e; }
+    if (lock) return serve(lock, endpoint, onSecond);
+    if (fits && await handOver(endpoint, message, deadline)) return { kind: "handed-over" };
+    if (performance.now() >= deadline) {
+      if (!fits) throw new Error("arguments too long to hand over");
+      return { kind: "held" };
     }
-    if (await handOver(endpoint, message, deadline)) return { kind: "handed-over" };
-    if (Date.now() >= deadline) return { kind: "held" };
     await pause();
   }
 }
@@ -103,8 +111,7 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-async function serve(lock: FileLock, endpoint: string, onSecond: (argv: string[]) => void): Promise<AppLock> {
-  rmSync(endpoint, { force: true }); // what a crashed holder left
+async function serve(lock: FileLock, endpoint: string, onSecond: (argv: string[]) => boolean): Promise<AppLock> {
   const hello = randomBytes(32).toString("hex"), key = randomBytes(32).toString("hex");
   const open = new Set<Socket>();
   const server = createServer((s) => {
@@ -122,29 +129,62 @@ async function serve(lock: FileLock, endpoint: string, onSecond: (argv: string[]
       s.removeAllListeners("data");
       const argv = parseArgv(message!);
       if (!argv) return void s.destroy();
-      onSecond(argv);
-      s.end("ok\n");
+      let taken = false;
+      try { taken = onSecond(argv); } catch (e) { console.error("onSecond failed:", e); }
+      if (taken) s.end("ok\n"); else s.destroy();
     });
     s.write(`${hello}\n`);
   });
-  await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", ok); });
-  server.unref(); // the lock does not keep the process alive
   const stop = () => { server.close(); for (const s of open) s.destroy(); };
+  // From here on this process is the app, whether or not later launches can reach it.
+  let text: string | undefined, unreachable: Error | undefined;
   try {
-    const tmp = `${endpoint}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ v: 1, port: (server.address() as AddressInfo).port, hello, key }), { mode: 0o600 });
-    renameSync(tmp, endpoint);
-  } catch (e) { stop(); throw e; }
+    // The listener for errors stays: one after the start must not end the process.
+    await new Promise<void>((ok, fail) => { server.on("error", fail); server.listen(0, "127.0.0.1", ok); });
+    server.unref(); // the lock does not keep the process alive
+    text = JSON.stringify({ v: 1, port: (server.address() as AddressInfo).port, hello, key });
+    await publish(endpoint, text);
+  } catch (e) { stop(); text = undefined; unreachable = e as Error; }
   let released = false;
   return {
     kind: "primary",
+    unreachable,
     release() {
       if (released) return;
       released = true;
-      // The lock goes last: until then no other holder can have published an endpoint for us to delete.
-      try { rmSync(endpoint, { force: true }); } finally { stop(); lock.release(); }
+      // The lock goes last: until then nobody else can publish an address in this folder. In a folder that was replaced
+      // the address belongs to the next holder.
+      try { if (text !== undefined && readEndpoint(endpoint) === text) rmSync(endpoint, { force: true }); } finally { stop(); lock.release(); }
     },
   };
+}
+
+async function publish(endpoint: string, text: string): Promise<void> {
+  const tmp = `${endpoint}.${process.pid}.tmp`;
+  try {
+    try { rmSync(endpoint, { force: true }); } catch { /* what a crashed holder left; the rename replaces it or fails */ }
+    writeFileSync(tmp, text, { mode: 0o600 });
+    for (let left = 9; ; left--) {
+      try { return renameSync(tmp, endpoint); } catch (e) {
+        // Windows refuses for a moment while another start has the old file open.
+        if (left === 0 || !["EPERM", "EBUSY", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
+
+/** The address file, or null when it is missing or not a small regular file. Never waits, whatever lies there. */
+function readEndpoint(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    // Without O_NONBLOCK (Windows has none) the open of a pipe without a writer would block.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    if (!fstatSync(fd).isFile()) return null;
+    const buf = Buffer.alloc(ENDPOINT_MAX + 1);
+    const n = readSync(fd, buf);
+    return n > ENDPOINT_MAX ? null : buf.toString("utf8", 0, n);
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 function parseArgv(message: string): string[] | null {
@@ -157,12 +197,12 @@ function parseArgv(message: string): string[] | null {
 /** True once the holder has confirmed it took `message`. */
 function handOver(endpoint: string, message: string, deadline: number): Promise<boolean> {
   let to: { v: number; port: number; hello: string; key: string };
-  try { to = JSON.parse(readFileSync(endpoint, "utf8")); } catch { return Promise.resolve(false); } // not published yet
+  try { to = JSON.parse(readEndpoint(endpoint) ?? "null"); } catch { return Promise.resolve(false); } // not published yet
   if (to?.v !== 1 || !Number.isInteger(to.port) || to.port < 1 || to.port > 65535 || typeof to.hello !== "string" || typeof to.key !== "string") return Promise.resolve(false);
   return new Promise((resolve) => {
     const s = connect(to.port, "127.0.0.1");
     const done = (ok: boolean) => { clearTimeout(timer); s.destroy(); resolve(ok); };
-    const left = () => Math.max(1, deadline - Date.now());
+    const left = () => Math.max(1, deadline - performance.now());
     let timer = setTimeout(() => done(false), Math.min(ANSWER_MS, left()));
     s.on("error", () => done(false));
     s.on("close", () => done(false));
@@ -171,7 +211,8 @@ function handOver(endpoint: string, message: string, deadline: number): Promise<
     s.on("data", (d) => {
       got += d;
       if (!greeted) {
-        // The port may belong to a stranger by now: it learns nothing until it has shown the greeting from the file.
+        // The port may belong to a stranger by now: it learns nothing unless it shows the greeting from the file.
+        // That keeps out programs that do not know us; it is no proof against one that has once asked the old holder.
         if (got.length > to.hello.length + 1) return done(false);
         if (!got.endsWith("\n")) return;
         if (!same(got.slice(0, -1), to.hello)) return done(false);

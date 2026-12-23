@@ -8,11 +8,11 @@
 //! prints the systems it ran on.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lucid_base::common_lock::{APP_ENDPOINT, APP_LOCK, AppLock, FileLock, app_lock, group_lock};
@@ -176,24 +176,47 @@ fn child() {
         Path::new(dir),
         Duration::from_millis(ms.parse().expect("ms")),
     );
+    let then = Arc::new(Mutex::new("take".to_owned()));
     let mut group: Option<FileLock> = None;
     let mut app: Option<AppLock> = None;
     say("ready");
     for line in std::io::stdin().lines().map_while(Result::ok) {
         match (line.as_str(), mode) {
-            ("go", "group") => {
-                group = group_lock(dir, value, wait).expect("group lock");
-                say(if group.is_some() { "primary" } else { "held" });
-            }
+            ("go", "group") => match group_lock(dir, value, wait) {
+                Ok(got) => {
+                    say(if got.is_some() { "primary" } else { "held" });
+                    group = got;
+                }
+                Err(e) => say(&format!("error {e}")),
+            },
             ("go", _) => {
-                let on_second = move |argv: Vec<String>| say(&format!("second {}", argv.join(" ")));
-                let got = app_lock(dir, &[value.to_owned()], wait, on_second).expect("app lock");
-                say(match got {
-                    AppLock::Primary(_) => "primary",
-                    AppLock::HandedOver => "handed-over",
-                    AppLock::Held => "held",
-                });
-                app = Some(got);
+                let then = Arc::clone(&then);
+                let on_second = move |argv: Vec<String>| {
+                    let then = then.lock().expect("then").clone();
+                    assert_ne!(then, "throw", "asked to");
+                    let taken = then == "take";
+                    let word = if taken { "second" } else { "refused" };
+                    say(&format!("{word} {}", argv.join(" ")));
+                    taken
+                };
+                match app_lock(dir, &[value.to_owned()], wait, on_second) {
+                    Ok(got) => {
+                        say(match &got {
+                            AppLock::Primary(g) if g.unreachable().is_some() => {
+                                "primary unreachable"
+                            }
+                            AppLock::Primary(_) => "primary",
+                            AppLock::HandedOver => "handed-over",
+                            AppLock::Held => "held",
+                        });
+                        app = Some(got);
+                    }
+                    Err(e) => say(&format!("error {e}")),
+                }
+            }
+            (what @ ("take" | "refuse" | "throw"), _) => {
+                what.clone_into(&mut then.lock().expect("then"));
+                say(what);
             }
             ("release", _) => {
                 drop((group.take(), app.take()));
@@ -385,23 +408,270 @@ fn a_bad_endpoint_is_not_a_free_lock() {
     }
 }
 
-/// A caller without the key is not heard, and a silent one does not block the next launch.
+/// Where the holder listens, and its key.
+fn address(dir: &Path) -> (String, String) {
+    let text = std::fs::read_to_string(dir.join(APP_ENDPOINT)).expect("endpoint");
+    let to: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let key = to["key"].as_str().expect("key").to_owned();
+    (format!("127.0.0.1:{}", to["port"]), key)
+}
+
+/// A caller of our own that has been greeted.
+fn greeted(addr: &str) -> BufReader<TcpStream> {
+    let s = TcpStream::connect(addr).expect("connect");
+    s.set_read_timeout(Some(PATIENCE)).expect("timeout");
+    let mut s = BufReader::new(s);
+    let n = s.read_line(&mut String::new()).expect("greeting");
+    assert_eq!(n, 65, "64 characters and the line end");
+    s
+}
+
+/// Sends the key and a message; what the holder answers.
+fn send(s: &mut BufReader<TcpStream>, key: &str, message: &str) -> String {
+    // The holder may close before it has read all: what counts is its answer.
+    let _ = s
+        .get_mut()
+        .write_all(format!("{key}\n{message}\n").as_bytes());
+    let mut got = String::new();
+    let _ = s.read_line(&mut got);
+    got
+}
+
+/// A holder that has released says `ok` to nobody, however far the caller had come.
+#[test]
+fn a_released_holder_takes_no_arguments() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        let (addr, key) = address(&dir.0);
+        let mut late = greeted(&addr);
+        first.say("release");
+        assert_eq!(first.hear(), "released");
+        assert_eq!(send(&mut late, &key, r#"{"argv":["late"]}"#), "", "{r:?}");
+        first.say("go");
+        assert_eq!(first.hear(), "primary", "{r:?} did not hear the late one");
+    }
+}
+
+/// While the holder starts or quits it refuses, and the second one takes over as soon as it can.
+#[test]
+fn a_holder_can_refuse_and_the_second_takes_over_when_it_ends() {
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(a, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        first.say("refuse");
+        assert_eq!(first.hear(), "refuse");
+        let (_gave_up, got) = Proc::ask(b, "app", &dir.0, SHORT, "short");
+        assert_eq!(got, "held", "{b:?} refused by {a:?}");
+        let mut second = Proc::new(b, "app", &dir.0, LONG, "second");
+        second.say("go");
+        while first.hear() != "refused second" {}
+        first.say("release");
+        while first.hear() != "released" {}
+        assert_eq!(second.hear(), "primary", "{b:?} after {a:?}");
+    }
+}
+
+/// A failure in the app's own code does not count as taken, and later launches are still heard.
+#[test]
+fn a_failing_callback_does_not_end_the_listening() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (mut first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        first.say("throw");
+        assert_eq!(first.hear(), "throw");
+        let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, SHORT, "second");
+        assert_eq!(got, "held", "{r:?}");
+        first.say("take");
+        assert_eq!(first.hear(), "take");
+        let (_third, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "third");
+        assert_eq!(got, "handed-over", "{r:?}");
+        assert_eq!(first.hear(), "second third", "{r:?}");
+    }
+}
+
+/// The app may let go while it is being asked; the caller then becomes the app.
+#[test]
+fn the_guard_can_be_dropped_inside_the_callback() {
+    let dir = Dir::new();
+    let guard = Arc::new(Mutex::new(None));
+    let to_drop = Arc::clone(&guard);
+    let first = app_lock(&dir.0, &[], LONG, move |_| {
+        drop(to_drop.lock().expect("guard").take());
+        true
+    });
+    *guard.lock().expect("guard") = Some(first.expect("first"));
+    let second = app_lock(&dir.0, &[], LONG, |_| true).expect("second");
+    assert!(matches!(second, AppLock::Primary(_)), "{second:?}");
+}
+
+/// The largest message arrives, one byte more does not, even with the key.
+#[test]
+fn a_message_over_the_limit_is_dropped() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        let (addr, key) = address(&dir.0);
+        let frame = r#"{"argv":[""]}"#.len();
+        for (extra, answer) in [(1, ""), (0, "ok\n")] {
+            let text = "x".repeat(64 * 1024 - frame + extra);
+            let message = format!(r#"{{"argv":["{text}"]}}"#);
+            assert_eq!(send(&mut greeted(&addr), &key, &message), answer, "{r:?}");
+        }
+        // The first thing heard is the one that fits.
+        let heard = first.hear();
+        assert_eq!(heard.len(), "second ".len() + 64 * 1024 - frame, "{r:?}");
+    }
+}
+
+/// Winning the lock is enough to be the app, even when no later launch can find it.
+#[test]
+fn without_an_address_the_winner_still_starts() {
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        // A folder with something in it: it can be neither removed nor replaced.
+        std::fs::create_dir_all(dir.0.join(APP_ENDPOINT).join("x")).expect("mkdir");
+        let (_first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary unreachable", "{r:?}");
+        let (_second, got) = Proc::ask(r, "app", &dir.0, SHORT, "second");
+        assert_eq!(got, "held", "{r:?}");
+        let mut left: Vec<_> = std::fs::read_dir(&dir.0)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, [APP_ENDPOINT, APP_LOCK], "{r:?} left nothing else");
+    }
+}
+
+/// A lock file that cannot be written is an error for everybody, never a lock for everybody.
+#[test]
+fn a_read_only_lock_file_is_an_error() {
+    let dir = Dir::new();
+    let path = dir.0.join(APP_LOCK);
+    let file = std::fs::File::create(&path).expect("create");
+    let mut mode = file.metadata().expect("stat").permissions();
+    mode.set_readonly(true);
+    file.set_permissions(mode).expect("chmod");
+    drop(file);
+    // Root may write to it all the same; nothing to check there.
+    if std::fs::OpenOptions::new().write(true).open(&path).is_ok() {
+        note("skipped: this user can write to a read-only file");
+        return;
+    }
+    for &r in RUNTIMES.iter() {
+        let (_p, got) = Proc::ask(r, "app", &dir.0, Duration::ZERO, "x");
+        assert!(got.starts_with("error "), "{r:?}: {got}");
+    }
+}
+
+/// A folder that was swapped while held has two owners, like a deleted lock file. The old one leaves the new one's
+/// address alone. Windows does not let the folder of an open file go.
+#[cfg(unix)]
+#[test]
+fn an_old_holder_leaves_the_address_of_a_new_folder() {
+    for &r in RUNTIMES.iter() {
+        let top = Dir::new();
+        let dir = top.0.join("data");
+        std::fs::create_dir(&dir).expect("mkdir");
+        let (mut old, got) = Proc::ask(r, "app", &dir, LONG, "old");
+        assert_eq!(got, "primary");
+        std::fs::rename(&dir, top.0.join("moved")).expect("rename");
+        std::fs::create_dir(&dir).expect("mkdir");
+        let (new, got) = Proc::ask(r, "app", &dir, LONG, "new");
+        assert_eq!(got, "primary");
+        old.say("release");
+        assert_eq!(old.hear(), "released");
+        let (_third, got) = Proc::ask(r, "app", &dir, SHORT, "third");
+        assert_eq!(got, "handed-over", "{r:?}");
+        assert_eq!(new.hear(), "second third", "{r:?}");
+    }
+}
+
+/// Something that is no small file in place of the address does not make a start wait.
+#[cfg(unix)]
+#[test]
+fn a_pipe_or_a_huge_file_is_no_address() {
+    let dir = Dir::new();
+    let _lock = FileLock::try_acquire(&dir.0.join(APP_LOCK))
+        .expect("lock")
+        .expect("free");
+    let stranger = TcpListener::bind("127.0.0.1:0").expect("bind");
+    stranger.set_nonblocking(true).expect("nonblocking");
+    let port = stranger.local_addr().expect("addr").port();
+    let path = dir.0.join(APP_ENDPOINT);
+    let pad = " ".repeat(4096);
+    let huge = format!(r#"{{"v":1,"port":{port},"hello":"h","key":"k"}}{pad}"#);
+    std::fs::write(&path, huge).expect("write");
+    for pipe in [false, true] {
+        if pipe {
+            std::fs::remove_file(&path).expect("remove");
+            let made = Command::new("mkfifo").arg(&path).status().expect("mkfifo");
+            assert!(made.success());
+        }
+        for &r in RUNTIMES.iter() {
+            let (_p, got) = Proc::ask(r, "app", &dir.0, SHORT, "x");
+            assert_eq!(got, "held", "{r:?}, pipe: {pipe}");
+        }
+    }
+    assert!(stranger.accept().is_err(), "nobody used the huge file");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_files_are_owner_only_and_the_lock_file_stays_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    for &r in RUNTIMES.iter() {
+        let dir = Dir::new();
+        let (_first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
+        assert_eq!(got, "primary");
+        for file in [APP_LOCK, APP_ENDPOINT] {
+            let m = std::fs::metadata(dir.0.join(file)).expect("stat");
+            assert_eq!(m.permissions().mode() & 0o777, 0o600, "{r:?} {file}");
+            assert_eq!(m.len() == 0, file == APP_LOCK, "{r:?} {file}");
+        }
+    }
+}
+
+/// Why this side does not use `File::try_lock` on Windows: that locks the whole file, and `SQLite` must read it. The
+/// log says what each runtime makes of it; it must not be a won lock.
+#[cfg(windows)]
+#[test]
+fn a_lock_on_the_whole_file_is_never_won_by_the_other_side() {
+    for &r in &RUNTIMES[1..] {
+        let dir = Dir::new();
+        std::fs::create_dir(dir.0.join("locks")).expect("mkdir");
+        let file = std::fs::File::create(dir.0.join("locks/x.lock")).expect("create");
+        file.try_lock().expect("free");
+        let start = Instant::now();
+        let (_p, got) = Proc::ask(r, "group", &dir.0, Duration::ZERO, "x");
+        let took = start.elapsed();
+        note(&format!(
+            "whole file locked, {r:?} says {got:?} after {took:?}"
+        ));
+        assert_ne!(got, "primary", "{r:?}");
+    }
+}
+
+/// A caller without the key is not heard, and silent ones do not block the next launch.
 #[test]
 fn the_holder_only_takes_arguments_with_the_key() {
     for &r in RUNTIMES.iter() {
         let dir = Dir::new();
         let (first, got) = Proc::ask(r, "app", &dir.0, LONG, "first");
         assert_eq!(got, "primary");
-        let text = std::fs::read_to_string(dir.0.join(APP_ENDPOINT)).expect("endpoint");
-        let port = text
-            .split("\"port\":")
-            .nth(1)
-            .and_then(|t| t.split(',').next());
-        let addr = format!("127.0.0.1:{}", port.expect("port"));
-        let mut forged = std::net::TcpStream::connect(&addr).expect("connect");
+        let (addr, _) = address(&dir.0);
+        let mut forged = TcpStream::connect(&addr).expect("connect");
         let line = format!("{}\n{{\"argv\":[\"forged\"]}}\n", "0".repeat(64));
         forged.write_all(line.as_bytes()).expect("send");
-        let _silent = std::net::TcpStream::connect(&addr).expect("connect");
+        // More than are answered side by side.
+        let _silent: Vec<_> = (0..40)
+            .map(|_| TcpStream::connect(&addr).expect("connect"))
+            .collect();
         let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "real");
         assert_eq!(got, "handed-over", "{r:?}");
         assert_eq!(first.hear(), "second real", "{r:?}");
@@ -465,11 +735,15 @@ fn bad_input_is_an_error() {
         );
     }
     let long = ["x".repeat(64 * 1024)];
-    assert!(app_lock(&dir.0, &long, Duration::ZERO, |_| {}).is_err());
+    // Only a problem when there is somebody to hand them to.
+    let first = app_lock(&dir.0, &long, Duration::ZERO, |_| true).expect("first");
+    assert!(matches!(first, AppLock::Primary(_)), "{first:?}");
+    let e = app_lock(&dir.0, &long, Duration::ZERO, |_| true).expect_err("second");
+    assert_eq!(e.to_string(), "arguments too long to hand over");
     // A data folder that is a file.
     let file = dir.0.join("file");
     std::fs::write(&file, "").expect("write");
-    assert!(app_lock(&file, &[], Duration::ZERO, |_| {}).is_err());
+    assert!(app_lock(&file, &[], Duration::ZERO, |_| true).is_err());
 }
 
 /// A folder this user may not write to is an error, never a won lock.
@@ -482,7 +756,7 @@ fn a_foreign_folder_is_an_error() {
         std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).expect("chmod");
     };
     set(0o500);
-    let got = app_lock(&dir.0, &[], Duration::ZERO, |_| {});
+    let got = app_lock(&dir.0, &[], Duration::ZERO, |_| true);
     set(0o700);
     // Root ignores the mode; nothing to check there.
     if !dir.0.join(APP_LOCK).exists() {

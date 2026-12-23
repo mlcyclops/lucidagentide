@@ -4,7 +4,8 @@
 // One process under test for the common lock, run with bun or node by desktop/common_lock.test.ts and
 // native/crates/lucid-base/tests/common_lock.rs (whose Rust child speaks the same lines).
 // Arguments: app|group <dir> <waitMs> <argument or group name>.
-// It says @@ready, starts on "go", says the outcome, releases on "release" and ends when stdin closes.
+// It says @@ready, starts on "go", says the outcome, releases on "release" and ends when stdin closes. "take" (the start
+// value), "refuse" and "throw" set what it does with the arguments of later launches.
 
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -14,6 +15,13 @@ import { appLock, groupLock, tryFileLock } from "../common_lock.ts";
 const [mode, dir, wait, value] = process.argv.slice(2) as [string, string, string, string];
 const say = (s: string) => process.stdout.write(`@@${s}\n`);
 let release = () => { /* nothing held */ };
+let then = "take";
+
+function onSecond(argv: string[]): boolean {
+  if (then === "throw") throw new Error("asked to");
+  say(`${then === "take" ? "second" : "refused"} ${argv.join(" ")}`);
+  return then === "take";
+}
 
 async function take(): Promise<string> {
   if (mode === "group") {
@@ -21,15 +29,16 @@ async function take(): Promise<string> {
     if (lock) release = lock.release;
     return lock ? "primary" : "held";
   }
-  const lock = await appLock(dir, [value], (argv) => say(`second ${argv.join(" ")}`), Number(wait));
+  const lock = await appLock(dir, [value], onSecond, Number(wait));
   if (lock.kind === "primary") release = lock.release;
-  return lock.kind;
+  return lock.kind === "primary" && lock.unreachable ? "primary unreachable" : lock.kind;
 }
 
 createInterface({ input: process.stdin })
   .on("line", (line) => {
     if (line === "go") take().then(say, (e) => say(`error ${e}`));
     if (line === "release") { release(); say("released"); }
+    if (["take", "refuse", "throw"].includes(line)) { then = line; say(line); }
   })
   .on("close", () => process.exit(0));
 // Load SQLite before "ready", so that two processes told to go at once really try at once.

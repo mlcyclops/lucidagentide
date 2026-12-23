@@ -876,9 +876,11 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 ### common_lock
 
-Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens.
+Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens, `windows-sys` for `LockFileEx` on a part of the file (std locks all of it, and SQLite must be able to read the start).
 
-- The Rust side blocks and answers on a thread; the TypeScript side is asynchronous.
+- The Rust side blocks and answers each connection on its own thread, at most 32 at a time (one more closes the oldest); the TypeScript side is asynchronous.
+- `on_second` returns whether it took the arguments. False, a panic or a dropped guard means no `ok`. Dropping the guard does not wait for a running `on_second`, so the callback itself may drop it.
+- A won lock always means `Primary`. When the address cannot be published, `AppGuard::unreachable` has the reason.
 - `fcntl` locks belong to the process, so the Rust side keeps a list of the files it has locked. In TypeScript SQLite does that.
 
 ## Security review notes (parity kept)

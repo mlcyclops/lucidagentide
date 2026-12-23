@@ -102,7 +102,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 |---|---|---|---|---|---|
 | `atomic_file.ts` | 46 | 0 | none | - | attention_center, engine_vault, fleet_boards, kgw_assets, secret_intake, settings_store, vault_env_import |
 | `build_capabilities.ts` | 184 | 0 | 15 in build_capabilities.test.ts | - | build_flavor, dev, main |
-| `common_lock.ts` | 186 | 0 | 12 in common_lock.test.ts | - | scripts/common_lock_child |
+| `common_lock.ts` | 227 | 0 | 8 in common_lock.test.ts | - | scripts/common_lock_child |
 | `crash_dumps.ts` | 126 | 0 | 31 in crash_dumps.test.ts, crash_dumps_installer.test.ts | - | dev, main |
 | `exe_path.ts` | 118 | 0 | 8 in exe_path.test.ts | - | acp, addon_seam, browser_relay_host, compliance_report, dev, engine_pf_smoke, headroom, kg_device_unlock (+18) |
 | `git_url.ts` | 115 | 0 | 8 in git_url.test.ts | - | cred_env, env_file, repo_identity, repo_probe, workspace |
