@@ -14,6 +14,10 @@ mod blend;
 mod color;
 #[path = "diff/doc.rs"]
 mod doc;
+#[path = "diff/sniff.rs"]
+mod sniff;
+#[path = "diff/svg_check.rs"]
+mod svg_check;
 
 use serde_json::Value;
 
@@ -35,4 +39,14 @@ fn color_matches_typescript() {
 #[test]
 fn doc_matches_typescript() {
     doc::run(&fixture("doc"));
+}
+
+#[test]
+fn sniff_matches_typescript() {
+    sniff::run(&fixture("sniff"));
+}
+
+#[test]
+fn svg_check_matches_typescript() {
+    svg_check::run(&fixture("svg_check"));
 }

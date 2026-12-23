@@ -57,9 +57,28 @@ pub(crate) fn index(v: i64) -> usize {
     usize::try_from(v).expect("clipped to the buffer")
 }
 
+/// The longest prefix of at most `max` UTF-16 units (`slice(0, max)`), never splitting a character.
+pub(crate) fn utf16_prefix(s: &str, max: usize) -> &str {
+    let mut units = 0;
+    let end = s.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > max
+    });
+    end.map_or(s, |(i, _)| &s[..i])
+}
+
 /// `String.prototype.trim`: unlike [`str::trim`] it strips U+FEFF and keeps U+0085.
 pub(crate) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
+    s.trim_matches(is_js_space)
+}
+
+/// `String.prototype.trimStart`.
+pub(crate) fn js_trim_start(s: &str) -> &str {
+    s.trim_start_matches(is_js_space)
+}
+
+fn is_js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
 }
 
 /// Growable byte sink for the encoders.

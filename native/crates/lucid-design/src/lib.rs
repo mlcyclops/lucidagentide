@@ -10,6 +10,8 @@ pub mod color;
 pub mod doc;
 mod jsnum;
 pub mod limits;
+pub mod sniff;
+pub mod svg_check;
 pub mod tiles;
 pub mod types;
 pub mod util;
