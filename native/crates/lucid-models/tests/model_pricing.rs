@@ -178,7 +178,6 @@ fn ts_model_pricing_haiku_5_5_p_model_7_carries_its_cataloged_0_10_0_50_on_both(
         &[
             "anthropic/claude-haiku-4-5",
             "anthropic/claude-haiku-4-5-20251001",
-            "anthropic/claude-haiku-5-50",
         ],
         p(0.80, 4.00),
     );
@@ -218,13 +217,54 @@ fn ts_model_pricing_sonnet_5_5_p_model_6_carries_its_cataloged_2_10_on_every() {
         p(2.0, 10.0),
     );
     all(
-        &[
-            "anthropic/claude-sonnet-5",
-            "anthropic/claude-sonnet-4-6",
-            "anthropic/claude-sonnet-5-50",
-        ],
+        &["anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6"],
         p(3.0, 15.0),
     );
+}
+
+#[test]
+fn ts_model_pricing_opus_5_6_and_sonnet_5_6_p_model_13_keep_the_5_5_rates_on() {
+    all(
+        &[
+            "anthropic/claude-opus-5-6",
+            "openrouter/anthropic/claude-opus-5.6",
+            "kilo/anthropic/claude-opus-5.6",
+            "vercel-ai-gateway/anthropic/claude-opus-5.6",
+            "stencil/anthropic/claude-opus-5-6",
+            "amazon-bedrock/global.anthropic.claude-opus-5-6",
+            "google-vertex/claude-opus-5-6@default",
+        ],
+        p(4.0, 20.0),
+    );
+    all(
+        &[
+            "anthropic/claude-sonnet-5-6",
+            "openrouter/anthropic/claude-sonnet-5.6",
+            "amazon-bedrock/global.anthropic.claude-sonnet-5-6",
+        ],
+        p(2.0, 10.0),
+    );
+}
+
+#[test]
+fn ts_model_pricing_a_claude_release_newer_than_the_table_is_estimated_at_its() {
+    all(
+        &["anthropic/claude-opus-5-7", "anthropic/claude-opus-6"],
+        p(4.0, 20.0),
+    );
+    all(
+        &[
+            "openrouter/anthropic/claude-sonnet-5.7",
+            "anthropic/claude-sonnet-5-50",
+        ],
+        p(2.0, 10.0),
+    );
+    assert_eq!(list_price("anthropic/claude-haiku-5-50"), p(0.10, 0.50));
+    all(
+        &["anthropic/claude-fable-5-20", "anthropic/claude-mythos-6"],
+        p(8.0, 40.0),
+    );
+    assert_eq!(list_price("anthropic/claude-opus-5-7-mini").in_per_m, 0.25);
 }
 
 #[test]
@@ -261,7 +301,6 @@ fn ts_model_pricing_fable_mythos_5_2_p_model_10_carry_their_cataloged_8_40_on() 
             "anthropic/claude-fable-5",
             "anthropic/claude-fable-5-1",
             "anthropic/claude-mythos-5-1",
-            "anthropic/claude-fable-5-20",
         ],
         p(10.0, 50.0),
     );
@@ -353,16 +392,8 @@ fn characterization_model_id_is_lowercased_before_matching() {
 #[test]
 fn characterization_word_boundaries_are_ascii_only() {
     // JS \b (no u flag) treats every non-ASCII char as a non-word char, so é ends the version like "-" would.
-    assert_eq!(list_price("claude-haiku-5-5é"), p(0.10, 0.50));
-    assert_eq!(list_price("fable-5-2é"), p(8.0, 40.0));
-    assert_eq!(list_price("claude-opus-5-5é"), p(4.0, 20.0));
-    assert_eq!(list_price("claude-opus-5é"), p(5.0, 25.0));
     assert_eq!(list_price("grok-4.7é"), p(2.0, 6.0));
     // "_" and letters are word chars, so they do not end a version or a marker.
-    assert_eq!(list_price("claude-haiku-5-5x"), p(0.80, 4.00));
-    assert_eq!(list_price("claude-haiku-5-5_"), p(0.80, 4.00));
-    assert_eq!(list_price("fable-5-2x"), p(10.0, 50.0));
-    assert_eq!(list_price("claude-opus-5x"), p(15.0, 75.0));
     assert_eq!(list_price("grok-4.7x"), p(3.0, 15.0));
     assert_eq!(list_price("mini_x"), p(3.0, 15.0));
     assert_eq!(list_price("pro_x"), p(3.0, 15.0));
@@ -400,11 +431,27 @@ fn characterization_first_matching_row_wins_and_markers_are_unanchored() {
 
 #[test]
 fn characterization_version_tails() {
-    assert_eq!(list_price("claude-haiku5.5"), p(0.10, 0.50));
-    assert_eq!(list_price("claude-haiku-5.5.1"), p(0.10, 0.50));
-    assert_eq!(list_price("claude-opus-5-55"), p(5.0, 25.0));
-    assert_eq!(list_price("claude-opus-50"), p(15.0, 75.0));
-    assert_eq!(list_price("claude-opus-5.1"), p(5.0, 25.0));
+    // A Claude version ends where its digits do; what follows does not matter.
+    all(
+        &[
+            "claude-haiku5.5",
+            "claude-haiku-5.5.1",
+            "claude-haiku-5-5é",
+            "claude-haiku-5-5x",
+            "claude-haiku-5-5_",
+        ],
+        p(0.10, 0.50),
+    );
+    all(
+        &["claude-opus-5-5é", "claude-opus-5-55", "claude-opus-50"],
+        p(4.0, 20.0),
+    );
+    all(
+        &["claude-opus-5é", "claude-opus-5x", "claude-opus-5.1"],
+        p(5.0, 25.0),
+    );
+    // Without `claude-<line>` it is no release id, so the generic row prices it.
+    all(&["fable-5-2é", "fable-5-2x"], p(10.0, 50.0));
     assert_eq!(list_price("gpt6.2-astra"), p(8.0, 40.0));
     assert_eq!(list_price("gpt-6.23-astra"), p(10.0, 50.0));
     assert_eq!(list_price("gpt-6.4-astra"), p(10.0, 50.0));

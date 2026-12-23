@@ -5,6 +5,8 @@
 
 /// ACP client capability constants (port of `desktop/acp_client_caps.ts`).
 pub mod acp_client_caps;
+/// Claude releases LUCID has reviewed: price and context window (port of `desktop/claude_releases.ts`).
+pub mod claude_releases;
 /// Engine executable naming and spawn resolution (port of `desktop/engine_launch.ts`).
 pub mod engine_launch;
 mod js;

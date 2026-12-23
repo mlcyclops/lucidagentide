@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // tools/parity_engine_boundary.ts: applies the engine boundary of ADR-R001 amendment 1 to desktop/ and keeps
-// docs/parity/modules.md in step with it. A desktop module stays TypeScript in the Bun engine when its value-import
-// closure reaches `@oh-my-pi/*` or a harness module that registers or implements a hook, a custom tool, the
-// quarantine gate, the scanner client, prompt assembly or the DuckDB event log, or when it is `dev.ts` or a
-// `*_routes.ts` file. `import type` edges never count. Everything else is portable.
+// docs/parity/modules.md in step with it. A desktop module stays TypeScript in the Bun engine when its OWN value
+// imports include (a) `@oh-my-pi/*` or (b) a harness module that registers or implements a hook, a custom tool, the
+// quarantine gate, the scanner client, prompt assembly or the DuckDB event log; when it is (c) `dev.ts`, or a
+// `*_routes.ts` file that value-imports a module that stays; or when (d) it acts on a gate or scanner verdict or a
+// trust label (GATE_DECIDERS, kept by review). Desktop modules are judged by their own imports, not the closure.
+// `import type` edges never count. Everything else is portable.
 // Usage: bun tools/parity_engine_boundary.ts [--check | --write | --json] [repo root]
 //   (no flag) prints the counts; --check exits 1 when modules.md disagrees with the code; --write rewrites it.
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -31,6 +33,7 @@ export const BOUNDARY_SEEDS: RegExp[] = [
 export const GATE_DECIDERS: Record<string, string> = {
   "ask_lucid_service.ts": "withholds a block the injected scan blocked",
   "ask_lucid_shot.ts": "sends a picture only when its text passed the scan",
+  "automations.ts": "suspends a scheduled agent whose trust label is not trusted",
   "plugins/restore.ts": "quarantines bytes the install gate refused",
   "session_transfer.ts": "imports or refuses a session on a GateDecision",
   "skills_gov.ts": "a trust label decides whether a skill can be enabled",

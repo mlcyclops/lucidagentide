@@ -1,6 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
+use crate::claude_releases::claude_release_for;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -17,23 +18,23 @@ const fn p(in_per_m: f64, out_per_m: f64) -> Price {
     }
 }
 
-/// Order-sensitive (first match wins), as in the TS table. `(?-u:\b)` is JS's ASCII `\b`; `[0-9]` is JS's `\d`.
-const TABLE_SRC: &[(&str, Price)] = &[
+/// The TS table's rows before its Claude release row: a small-tier marker prices a Claude id first.
+const BEFORE_CLAUDE_SRC: &[(&str, Price)] = &[
     (r"^apple/", p(0.0, 0.0)),
     (r"nano", p(0.05, 0.40)),
     (r"lite", p(0.10, 0.40)),
     (r"(?-u:\b)mini(?-u:\b)", p(0.25, 2.00)),
-    (r"haiku-?5[-.]5((?-u:\b)|[-.])", p(0.10, 0.50)),
+];
+
+/// The rows after it. Order-sensitive (first match wins), as in the TS table. `(?-u:\b)` is JS's ASCII `\b`;
+/// `[0-9]` is JS's `\d`.
+const AFTER_CLAUDE_SRC: &[(&str, Price)] = &[
     (r"haiku", p(0.80, 4.00)),
     (r"flash", p(0.30, 2.50)),
     (r"oss", p(0.10, 0.40)),
     (r"spark", p(0.25, 2.00)),
-    (r"(?:fable|mythos)-?5[-.]2((?-u:\b)|[-.])", p(8.0, 40.0)),
     (r"fable|mythos", p(10.0, 50.0)),
-    (r"opus-?5[-.]5((?-u:\b)|[-.])", p(4.0, 20.0)),
-    (r"opus-?5((?-u:\b)|[-.])", p(5.0, 25.0)),
     (r"opus", p(15.0, 75.0)),
-    (r"sonnet-?5[-.]5((?-u:\b)|[-.])", p(2.0, 10.0)),
     (r"sonnet", p(3.00, 15.0)),
     (r"(?-u:\b)pro(?-u:\b)", p(1.25, 10.0)),
     (r"(?-u:\b)o[34](?-u:\b)|o3|o4", p(2.00, 8.00)),
@@ -53,12 +54,20 @@ const TABLE_SRC: &[(&str, Price)] = &[
     (r"gemini", p(1.25, 10.0)),
 ];
 
-static TABLE: LazyLock<Vec<(Regex, Price)>> = LazyLock::new(|| {
-    TABLE_SRC
-        .iter()
+type Rows = Vec<(Regex, Price)>;
+
+fn compile(src: &[(&str, Price)]) -> Rows {
+    src.iter()
         .map(|(re, pr)| (Regex::new(re).expect("static pattern"), *pr))
         .collect()
-});
+}
+
+fn first_match(rows: &Rows, id: &str) -> Option<Price> {
+    rows.iter().find(|(re, _)| re.is_match(id)).map(|(_, p)| *p)
+}
+
+static BEFORE_CLAUDE: LazyLock<Rows> = LazyLock::new(|| compile(BEFORE_CLAUDE_SRC));
+static AFTER_CLAUDE: LazyLock<Rows> = LazyLock::new(|| compile(AFTER_CLAUDE_SRC));
 
 /// USD price per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,10 +88,10 @@ pub fn list_price(model: &str) -> Price {
             out_per_m: p.out_per_m / 2.0,
         };
     }
-    TABLE
-        .iter()
-        .find(|(re, _)| re.is_match(&n))
-        .map_or(DEFAULT_PRICE, |(_, p)| *p)
+    first_match(&BEFORE_CLAUDE, &n)
+        .or_else(|| claude_release_for(&n).map(|r| p(r.in_per_m, r.out_per_m)))
+        .or_else(|| first_match(&AFTER_CLAUDE, &n))
+        .unwrap_or(DEFAULT_PRICE)
 }
 
 /// An input/output pair, used for both token counts and costs.
