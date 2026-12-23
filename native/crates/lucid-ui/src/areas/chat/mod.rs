@@ -905,7 +905,6 @@ impl Area for ChatArea {
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::Recovery(e) => self.on_recovery(e, ctx),
-            ShellEvent::WorkspaceOpened(_) => self.reset(),
             // The Editor's "Send to chat" (`setIdeHooks`, app.ts): append to the draft, never
             // replace it.
             ShellEvent::SendToChat(text) => {
@@ -926,7 +925,8 @@ impl Area for ChatArea {
                     .timeout(2500.0),
                 );
             }
-            ShellEvent::SessionSwitching
+            ShellEvent::WorkspaceOpened(_)
+            | ShellEvent::SessionSwitching
             | ShellEvent::SessionOpened { .. }
             | ShellEvent::SessionReset
             | ShellEvent::SessionKept => self.on_session_event(event, ctx),

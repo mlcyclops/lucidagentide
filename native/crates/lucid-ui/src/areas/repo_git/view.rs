@@ -16,6 +16,7 @@ use lucid_api::sessions::Lanes;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
 
+use super::archive::Unread;
 use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
@@ -180,7 +181,33 @@ pub(super) enum Act {
     /// The search box's content changed.
     Typed,
     ToggleSpokes,
+    Archive(String),
+    Restore(String),
+    Delete(String),
+    ToggleIngest,
+    ToggleArchived,
+    ClearIngest,
 }
+
+/// The two groups under the chats.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Groups<'a> {
+    pub(super) ingest_open: bool,
+    pub(super) archived_open: bool,
+    /// The Archived group's rows; `None` while they load.
+    pub(super) archived: Option<&'a Result<Listing, Unread>>,
+}
+
+const ARCHIVED_LOADING: &str = "Loading archived sessions\u{2026}";
+const ARCHIVED_EMPTY: &str = "Nothing archived yet.";
+const ARCHIVED_ERROR: &str =
+    "Couldn't load archived sessions. Close and open the group to try again.";
+/// Side of a row's action button, the gap between two and their inset in the card.
+const ACTION: f32 = 24.0;
+const ACTION_GAP: f32 = 6.0;
+const ACTION_INSET: f32 = 6.0;
+/// Height of a group's header.
+const HEADER: f32 = 30.0;
 
 const SEARCH_NAME: &str = "Search sessions by title or by what was said";
 const SEARCH_ERROR: &str =
@@ -189,7 +216,13 @@ const SEARCH_ERROR: &str =
 const GLYPH: f32 = 14.0;
 const TOGGLE: f32 = 28.0;
 
-pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_>) -> Option<Act> {
+pub(super) fn draw(
+    ui: &mut Ui,
+    palette: &Palette,
+    bar: Bar<'_>,
+    state: State<'_>,
+    groups: Groups<'_>,
+) -> Option<Act> {
     let mut act = None;
     ui.horizontal(|ui| {
         ui.heading("Sessions");
@@ -213,9 +246,6 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_
                 State::Failed => {
                     ui.add(Label::new(RichText::new(ERROR).weak()).wrap());
                 }
-                State::Ready { list, .. } if list.rows.is_empty() => {
-                    ui.add(Label::new(RichText::new(EMPTY).weak()).wrap());
-                }
                 State::Ready {
                     list,
                     active,
@@ -228,10 +258,19 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_
                         names,
                         now_ms,
                     };
-                    for row in &list.rows {
-                        if session_row(ui, palette, row, style) {
-                            act = Some(Act::Open(row.id.clone()));
-                        }
+                    let bare = list.rows.is_empty() && list.ingest.is_empty();
+                    if bare {
+                        note(ui, EMPTY);
+                    }
+                    rows(ui, palette, &list.rows, style, &mut act);
+                    let style = RowStyle {
+                        active: None,
+                        ..style
+                    };
+                    ingest_group(ui, palette, list, groups, style, &mut act);
+                    // Archiving the last chat must not hide the group that restores it.
+                    if !bare || list.archived > 0 {
+                        archived_group(ui, palette, list.archived, groups, style, &mut act);
                     }
                 }
                 State::SearchFailed => note(ui, SEARCH_ERROR),
@@ -263,11 +302,7 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_
                         names,
                         now_ms,
                     };
-                    for row in &found.listing.rows {
-                        if session_row(ui, palette, row, style) {
-                            act = Some(Act::Open(row.id.clone()));
-                        }
-                    }
+                    rows(ui, palette, &found.listing.rows, style, &mut act);
                     let narrow = if total > shown {
                         "Add a word to narrow it."
                     } else {
@@ -281,6 +316,219 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_
             }
         });
     act
+}
+
+fn rows(
+    ui: &mut Ui,
+    palette: &Palette,
+    rows: &[SessionRow],
+    style: RowStyle<'_>,
+    act: &mut Option<Act>,
+) {
+    for row in rows {
+        if let Some(pressed) = session_row(ui, palette, row, style) {
+            *act = Some(pressed);
+        }
+    }
+}
+
+fn ingest_group(
+    ui: &mut Ui,
+    palette: &Palette,
+    list: &Listing,
+    groups: Groups<'_>,
+    style: RowStyle<'_>,
+    act: &mut Option<Act>,
+) {
+    let open = groups.ingest_open;
+    let count = list.ingest.len();
+    if count == 0 {
+        return;
+    }
+    let header = Header {
+        label: "Knowledge Graph Ingest",
+        count: u64::try_from(count).unwrap_or(u64::MAX),
+        open,
+        tip: "Throwaway model-extraction sessions from imports + AI learning. Grouped so they don't clutter your chats.",
+    };
+    let size = vec2(ui.available_width(), HEADER);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            let tip = format!(
+                "Clear ingest sessions|Delete all {count} throwaway extraction sessions from disk. Your chats and knowledge graph are untouched."
+            );
+            let at = ui.allocate_exact_size(Vec2::splat(ACTION), Sense::hover()).0;
+            let id = ui.scope_id().with("clear-ingest");
+            if action_button(ui, palette, at, id, Glyph::Trash, "Clear ingest sessions", &tip) {
+                *act = Some(Act::ClearIngest);
+            }
+            if group_header(ui, palette, header) {
+                *act = Some(Act::ToggleIngest);
+            }
+    });
+    if open {
+        ui.indent("ingest-rows", |ui| {
+            rows(ui, palette, &list.ingest, style, act);
+        });
+    }
+}
+
+fn archived_group(
+    ui: &mut Ui,
+    palette: &Palette,
+    count: u64,
+    groups: Groups<'_>,
+    style: RowStyle<'_>,
+    act: &mut Option<Act>,
+) {
+    let header = Header {
+        label: "Archived",
+        count,
+        open: groups.archived_open,
+        tip: "Archived sessions|Moved out of the way so the list and startup stay fast. Nothing is deleted; search finds them and opening one restores it.",
+    };
+    if group_header(ui, palette, header) {
+        *act = Some(Act::ToggleArchived);
+    }
+    if !groups.archived_open {
+        return;
+    }
+    ui.indent("archived-rows", |ui| match groups.archived {
+        None => note(ui, ARCHIVED_LOADING),
+        Some(Err(Unread)) => note(ui, ARCHIVED_ERROR),
+        Some(Ok(list)) if list.rows.is_empty() => note(ui, ARCHIVED_EMPTY),
+        Some(Ok(list)) => rows(ui, palette, &list.rows, style, act),
+    });
+}
+
+/// The fold line of a group.
+#[derive(Debug, Clone, Copy)]
+struct Header<'a> {
+    label: &'a str,
+    count: u64,
+    open: bool,
+    tip: &'a str,
+}
+
+/// Chevron, name and count, filling the width. True when pressed.
+fn group_header(ui: &mut Ui, palette: &Palette, header: Header<'_>) -> bool {
+    let Header {
+        label,
+        count,
+        open,
+        tip,
+    } = header;
+    let size = vec2(ui.available_width(), HEADER);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let name = format!("{label} ({count})");
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, &name));
+    let dim = color(palette, "txt-2", ui);
+    if response.hovered() {
+        let fill = color(palette, "bg-2", ui);
+        ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
+    }
+    if response.has_focus() {
+        let stroke = Stroke::new(1.0, color(palette, "accent", ui));
+        ui.painter()
+            .rect_stroke(rect, CornerRadius::same(7), stroke, StrokeKind::Inside);
+    }
+    let c = rect.left_center() + vec2(12.0, 0.0);
+    let tip_at = if open {
+        [vec2(-4.0, -2.0), vec2(0.0, 2.5), vec2(4.0, -2.0)]
+    } else {
+        [vec2(-2.0, -4.0), vec2(2.5, 0.0), vec2(-2.0, 4.0)]
+    };
+    ui.painter().add(egui::Shape::line(
+        tip_at.map(|d| c + d).to_vec(),
+        Stroke::new(1.4, dim),
+    ));
+    let font = TextStyle::Body.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, dim);
+    let at = rect.left_center() + vec2(24.0, -text.size().y / 2.0);
+    ui.painter().with_clip_rect(rect).galley(at, text, dim);
+    ui.painter().text(
+        rect.right_center() - vec2(8.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        count,
+        TextStyle::Small.resolve(ui.style()),
+        color(palette, "txt-3", ui),
+    );
+    let clicked = response.clicked();
+    tooltip(response, tip);
+    clicked
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Glyph {
+    Archive,
+    Restore,
+    Trash,
+}
+
+/// A painted icon button at `rect` (the UI fonts have no such glyphs).
+fn action_button(
+    ui: &mut Ui,
+    palette: &Palette,
+    rect: Rect,
+    id: egui::Id,
+    glyph: Glyph,
+    name: &str,
+    tip: &str,
+) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let hot = response.hovered() || response.has_focus();
+    let token = match glyph {
+        _ if !hot => "txt-3",
+        Glyph::Trash => "red",
+        Glyph::Archive | Glyph::Restore => "accent",
+    };
+    let tint = color(palette, token, ui);
+    let painter = ui.painter();
+    if hot {
+        painter.rect(
+            rect,
+            CornerRadius::same(7),
+            tint.gamma_multiply(0.16),
+            if response.has_focus() {
+                Stroke::new(1.0, tint)
+            } else {
+                Stroke::NONE
+            },
+            StrokeKind::Inside,
+        );
+    }
+    let c = rect.center();
+    let stroke = Stroke::new(1.3, tint);
+    let line = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|&(x, y)| c + vec2(x, y)).collect();
+        painter.add(egui::Shape::line(points, stroke));
+    };
+    match glyph {
+        Glyph::Archive => {
+            line(&[
+                (-6.0, -5.0),
+                (6.0, -5.0),
+                (6.0, -2.0),
+                (-6.0, -2.0),
+                (-6.0, -5.0),
+            ]);
+            line(&[(-5.0, -2.0), (-5.0, 5.5), (5.0, 5.5), (5.0, -2.0)]);
+            line(&[(-2.0, 1.0), (2.0, 1.0)]);
+        }
+        Glyph::Restore => {
+            line(&[(-5.0, 1.0), (-5.0, 5.5), (5.0, 5.5), (5.0, 1.0)]);
+            line(&[(0.0, 2.0), (0.0, -5.5)]);
+            line(&[(-3.5, -2.0), (0.0, -5.5), (3.5, -2.0)]);
+        }
+        Glyph::Trash => {
+            line(&[(-6.0, -3.5), (6.0, -3.5)]);
+            line(&[(-2.0, -3.5), (-2.0, -6.0), (2.0, -6.0), (2.0, -3.5)]);
+            line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
+        }
+    }
+    let clicked = response.clicked();
+    tooltip(response, tip);
+    clicked
 }
 
 /// A wrapped quiet paragraph (`.side-empty`).
@@ -483,7 +731,14 @@ struct RowText<'a> {
 }
 
 /// The lines of a row's card.
-fn row_body(ui: &mut Ui, palette: &Palette, row: &SessionRow, query: &str, said: &RowText<'_>) {
+fn row_body(
+    ui: &mut Ui,
+    palette: &Palette,
+    row: &SessionRow,
+    query: &str,
+    said: &RowText<'_>,
+    taken: f32,
+) {
     let RowText {
         active,
         ref badge,
@@ -501,17 +756,21 @@ fn row_body(ui: &mut Ui, palette: &Palette, row: &SessionRow, query: &str, said:
         format.background = amber.gamma_multiply(0.28);
         format
     };
-    if query.is_empty() {
-        line(ui, RichText::new(&row.title).strong().color(title_color));
-    } else {
-        let font = TextStyle::Body.resolve(ui.style());
-        let title = TextFormat::simple(font, title_color);
-        let width = ui.available_width();
-        line(
-            ui,
-            marked(&row.title, query, &title, &mark(title.clone()), 1, width),
-        );
-    }
+    ui.scope(|ui| {
+        // The title ends before the row's buttons.
+        let width = ui.available_width() - taken;
+        ui.set_max_width(width);
+        if query.is_empty() {
+            line(ui, RichText::new(&row.title).strong().color(title_color));
+        } else {
+            let font = TextStyle::Body.resolve(ui.style());
+            let title = TextFormat::simple(font, title_color);
+            line(
+                ui,
+                marked(&row.title, query, &title, &mark(title.clone()), 1, width),
+            );
+        }
+    });
     let font = TextStyle::Small.resolve(ui.style());
     let mut meta = LayoutJob::default();
     meta.append(
@@ -526,14 +785,14 @@ fn row_body(ui: &mut Ui, palette: &Palette, row: &SessionRow, query: &str, said:
     );
     line(ui, meta);
     if let Some(badge) = badge {
-        let token = match badge.tone {
+        let tone = match badge.tone {
             BadgeTone::Work => "cyan",
             BadgeTone::Ask => "red",
             BadgeTone::Ready => "amber",
             BadgeTone::Done => "green",
             BadgeTone::Dim => "txt-3",
         };
-        let tone = color(palette, token, ui);
+        let tone = color(palette, tone, ui);
         line(ui, RichText::new(&badge.text).small().strong().color(tone));
     } else if let Some(agent) = row.agent_line() {
         line(ui, RichText::new(agent).small().strong().color(dim));
@@ -560,7 +819,23 @@ fn row_body(ui: &mut Ui, palette: &Palette, row: &SessionRow, query: &str, said:
     }
 }
 
-fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle<'_>) -> bool {
+/// The row's buttons, right to left: Delete, then Archive or Restore.
+fn row_actions(row: &SessionRow) -> [Option<Glyph>; 2] {
+    // A live session cannot move.
+    let shelve = match (row.badge(), row.archived) {
+        (Some(_), _) => None,
+        (None, true) => Some(Glyph::Restore),
+        (None, false) => Some(Glyph::Archive),
+    };
+    [Some(Glyph::Trash), shelve]
+}
+
+fn session_row(
+    ui: &mut Ui,
+    palette: &Palette,
+    row: &SessionRow,
+    style: RowStyle<'_>,
+) -> Option<Act> {
     let RowStyle {
         active,
         query,
@@ -581,7 +856,25 @@ fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle
         details: row.details(now_ms),
     };
 
-    let frame = card(fill, stroke).show(ui, |ui| row_body(ui, palette, row, query, &said));
+    let id = ui.scope_id().with(("session", &row.id));
+    let ids = [id.with("delete"), id.with("shelve")];
+    // Buttons show on the row the pointer or the keyboard is on.
+    let shown = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|r| ui.rect_contains_pointer(r.rect))
+        || ui.memory(|m| [id, ids[0], ids[1]].into_iter().any(|i| m.has_focus(i)));
+    let actions = if shown {
+        row_actions(row)
+    } else {
+        [None, None]
+    };
+    let taken = actions
+        .iter()
+        .flatten()
+        .fold(0.0, |w, _| w + ACTION + ACTION_GAP);
+
+    let frame = card(fill, stroke).show(ui, |ui| row_body(ui, palette, row, query, &said, taken));
 
     let rect = frame.response.rect;
     if active {
@@ -589,11 +882,7 @@ fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle
         bar.set_width(2.5);
         ui.painter().rect_filled(bar, CornerRadius::same(2), accent);
     }
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with(("session", &row.id)),
-        Sense::click(),
-    );
+    let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| {
         WidgetInfo::selected(
             Role::Button,
@@ -610,7 +899,7 @@ fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle
             StrokeKind::Inside,
         );
     }
-    let clicked = response.clicked();
+    let mut act = response.clicked().then(|| Act::Open(row.id.clone()));
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_ui(|ui| {
@@ -622,5 +911,34 @@ fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle
                 .map_or_else(String::new, |b| format!(" \u{b7} {}", b.text));
             ui.label(format!("{} \u{b7} {}{live}", said.model, said.details));
         });
-    clicked
+    // After the row, so a press on a button is not a press on the row.
+    let mut right = rect.right() - ACTION_INSET;
+    for (glyph, id) in actions.into_iter().zip(ids) {
+        let Some(glyph) = glyph else { continue };
+        let at = Rect::from_min_size(
+            egui::pos2(right - ACTION, rect.top() + ACTION_INSET),
+            Vec2::splat(ACTION),
+        );
+        right -= ACTION + ACTION_GAP;
+        let (name, tip) = match glyph {
+            Glyph::Archive => (
+                "Archive session",
+                "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
+            ),
+            Glyph::Restore => (
+                "Restore session",
+                "Restore|Back to the sessions list. Opening it does the same.",
+            ),
+            Glyph::Trash => ("Delete session", "Delete session"),
+        };
+        if action_button(ui, palette, at, id, glyph, name, tip) {
+            let id = row.id.clone();
+            act = Some(match glyph {
+                Glyph::Archive => Act::Archive(id),
+                Glyph::Restore => Act::Restore(id),
+                Glyph::Trash => Act::Delete(id),
+            });
+        }
+    }
+    act
 }

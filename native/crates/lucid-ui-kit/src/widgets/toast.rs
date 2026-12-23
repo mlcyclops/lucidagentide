@@ -6,12 +6,15 @@
 //! and a fading toast the pointer reaches stays until dismissed. Layout and life rules are
 //! [`super::toast_stack`].
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use egui::{
     Area, Color32, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind,
     pos2, vec2,
 };
 
-use super::controls::icon_button;
+use super::controls::{CONTROL_H, icon_button};
 use super::toast_stack::{CLOSE_MS, Life, Phase, collapsed_slots, expanded_slots, overflow};
 use crate::theme::Palette;
 
@@ -46,6 +49,58 @@ impl ToastTone {
     }
 }
 
+/// A button under a toast's text (`ui.ts` `ToastAction`). Pressing it closes the toast. Clones
+/// share the press, so whoever pushed the toast keeps one and asks it [`ToastAction::take_press`].
+#[derive(Clone, Debug, Default)]
+pub struct ToastAction {
+    label: String,
+    danger: bool,
+    pressed: Arc<AtomicBool>,
+}
+
+impl ToastAction {
+    /// A button reading `label`.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Color it as destructive.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Its text.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Press it, as a click on it does.
+    pub fn press(&self) {
+        self.pressed.store(true, Ordering::Release);
+    }
+
+    /// Whether it was pressed since the last ask.
+    pub fn take_press(&self) -> bool {
+        self.pressed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether a toast, queued or on screen, still holds a clone of this action.
+    pub fn is_offered(&self) -> bool {
+        Arc::strong_count(&self.pressed) > 1
+    }
+}
+
+impl PartialEq for ToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pressed, &other.pressed)
+    }
+}
+
 /// What a toast says.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -62,6 +117,8 @@ pub struct ToastOpts {
     pub tone: ToastTone,
     /// A toast replaces the earlier one with the same key.
     pub key: Option<&'static str>,
+    /// Buttons under the text, left to right.
+    pub actions: Vec<ToastAction>,
 }
 
 impl ToastOpts {
@@ -85,6 +142,13 @@ impl ToastOpts {
     #[must_use]
     pub fn key(mut self, key: &'static str) -> Self {
         self.key = Some(key);
+        self
+    }
+
+    /// Add a button after the earlier ones.
+    #[must_use]
+    pub fn action(mut self, action: ToastAction) -> Self {
+        self.actions.push(action);
         self
     }
 
@@ -307,12 +371,28 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&t.opts.title).strong().color(accent));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        closed = icon_button(ui, "x", "Dismiss notification").clicked();
+                        closed |= icon_button(ui, "x", "Dismiss notification").clicked();
                     });
                 });
                 ui.label(&t.opts.desc);
                 if let Some(meta) = &t.opts.meta {
                     ui.label(RichText::new(meta).small().weak());
+                }
+                if !t.opts.actions.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for action in &t.opts.actions {
+                            let mut label = RichText::new(&action.label);
+                            if action.danger {
+                                label = label.color(palette.color("red").unwrap_or(Color32::RED));
+                            }
+                            let button = egui::Button::new(label).min_size(vec2(0.0, CONTROL_H));
+                            if ui.add(button).clicked() {
+                                action.press();
+                                closed = true;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
                 }
                 if t.life.ticking() && t.life.phase == Phase::Live {
                     let (r, _) = ui

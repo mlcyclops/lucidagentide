@@ -3,10 +3,11 @@
 
 //! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
 //! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`), the session list
-//! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session and starting a
-//! new one.
+//! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session, starting a new
+//! one, archiving, restoring and deleting, and the Archived and ingest groups.
 //! See `PORTING.md`.
 
+mod archive;
 mod chip;
 mod glyph;
 mod repo;
@@ -23,6 +24,7 @@ use egui::{Rect, Ui};
 use lucid_api::sessions::Lanes;
 use serde_json::Value;
 
+use self::archive::Shelf;
 use self::repo::RepoState;
 use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
@@ -90,6 +92,7 @@ pub struct RepoGitArea {
     main_session: Option<String>,
     switcher: Switcher,
     search: Search,
+    shelf: Shelf,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -110,6 +113,7 @@ impl Default for RepoGitArea {
             main_session: None,
             switcher: Switcher::default(),
             search: Search::default(),
+            shelf: Shelf::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -264,6 +268,16 @@ impl RepoGitArea {
         self.refresh();
     }
 
+    /// Every listing a row on screen can come from.
+    fn known<'a>(
+        list: Option<&'a Listing>,
+        search: &'a Search,
+        shelf: &'a Shelf,
+    ) -> switch::Known<'a> {
+        let archived = shelf.archived.as_ref().and_then(|a| a.as_ref().ok());
+        [list, search.hits(), archived]
+    }
+
     /// The row to highlight: Main's session when listed, else the newest (the first).
     fn active<'a>(&'a self, list: &'a Listing) -> Option<&'a str> {
         let main = self.main_session.as_deref();
@@ -337,16 +351,37 @@ impl Area for RepoGitArea {
             spokes: show_spokes,
             hidden,
         };
-        let act = view::draw(ui, ctx.palette(), bar, state);
+        let groups = view::Groups {
+            ingest_open: self.shelf.ingest_open,
+            archived_open: self.shelf.archived_open,
+            archived: self.shelf.archived.as_ref(),
+        };
+        let act = view::draw(ui, ctx.palette(), bar, state, groups);
         self.search.text = text;
         match act {
             Some(view::Act::Open(id)) => {
-                let known = [self.list.as_ref(), self.search.hits()];
+                let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
                 self.switcher.click(&id, known, ctx);
             }
             Some(view::Act::New) => self.switcher.new_session(ctx),
             Some(view::Act::Typed) => {
                 self.search.typed(ui.input(|i| i.time));
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::Archive(id)) => self.shelf.archive(&id, ctx),
+            Some(view::Act::Restore(id)) => self.shelf.restore(&id, ctx),
+            Some(view::Act::Delete(id)) => {
+                let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
+                let title = switch::row(known, &id).map_or("this session", |r| r.title.as_str());
+                self.shelf.delete(&id, title, ctx);
+            }
+            Some(view::Act::ClearIngest) => self.shelf.clear_ingest(ctx),
+            Some(view::Act::ToggleIngest) => {
+                self.shelf.ingest_open = !self.shelf.ingest_open;
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ToggleArchived) => {
+                self.shelf.toggle_archived();
                 ui.ctx().request_repaint();
             }
             Some(view::Act::ToggleSpokes) => {
@@ -359,13 +394,17 @@ impl Area for RepoGitArea {
 
     /// A switch finishes even after the user moved to another screen.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
-        let known = [self.list.as_ref(), self.search.hits()];
-        let reload = self.switcher.land(known, ctx);
+        let known = Self::known(self.list.as_ref(), &self.search, &self.shelf);
+        let mut reload = self.switcher.land(known, ctx);
         if let Some(switch::Landed(main)) = self.switcher.take_landed() {
             self.main_session = main;
         }
+        reload |= self.shelf.land(ctx);
         if reload {
             self.refresh();
+        }
+        if let Some(list) = &self.list {
+            self.shelf.follow(list.archived, ctx);
         }
     }
 

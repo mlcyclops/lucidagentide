@@ -184,13 +184,14 @@ pub(super) struct Switcher {
     height: Option<f32>,
 }
 
-/// The sessions on screen: the list, then the search hits, which may be older than it holds.
-pub(super) type Known<'a> = [Option<&'a Listing>; 2];
+/// The sessions on screen: the list, then the search hits, which may be older than it holds,
+/// then the Archived group.
+pub(super) type Known<'a> = [Option<&'a Listing>; 3];
 
-fn row<'a>(list: Known<'a>, id: &str) -> Option<&'a SessionRow> {
+pub(super) fn row<'a>(list: Known<'a>, id: &str) -> Option<&'a SessionRow> {
     list.into_iter()
         .flatten()
-        .flat_map(|l| &l.rows)
+        .flat_map(|l| l.rows.iter().chain(&l.ingest))
         .find(|r| r.id == id)
 }
 

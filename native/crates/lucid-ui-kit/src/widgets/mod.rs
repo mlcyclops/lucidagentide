@@ -29,7 +29,7 @@ pub use controls::{button, icon_button, one_line_label, tooltip};
 pub use palette::CommandPalette;
 pub use popover::Popover;
 pub use text_field::{secret_field, secret_field_hint, text_field, text_field_hint};
-pub use toast::{ToastOpts, ToastStack, ToastTone};
+pub use toast::{ToastAction, ToastOpts, ToastStack, ToastTone};
 
 #[cfg(test)]
 mod fixtures;

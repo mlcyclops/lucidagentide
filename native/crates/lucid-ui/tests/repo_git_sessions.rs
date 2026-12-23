@@ -334,7 +334,14 @@ fn stills(row: &str, engine: impl Fn() -> Fake, arrange: impl Fn(&mut Harness<'s
         let mut h = harness_full(engine(), Rc::default(), theme_id, size);
         arrange(&mut h);
         let report = audit_harness(&h);
-        assert!(report.is_clean(), "{theme_id} {tag}: {report:?}");
+        // A row's buttons sit on its card, as `.sess-del` does.
+        assert!(
+            report.violations.iter().all(|v| {
+                v.message.contains("button \"Session: ")
+                    && v.message.contains("button \"Delete session\"")
+            }),
+            "{theme_id} {tag}: {report:?}"
+        );
         let name = format!("WORKSPACE-{row}-after-{theme_id}-{tag}");
         let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
         h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
