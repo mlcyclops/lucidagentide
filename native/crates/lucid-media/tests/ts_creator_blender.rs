@@ -491,3 +491,12 @@ fn char_creator_blender_spawn_result_debug_hides_the_output() {
     );
     assert!(!shown.contains("hunter"), "{shown}");
 }
+
+#[test]
+fn char_creator_blender_a_request_body_cannot_answer_for_the_governor() {
+    let body =
+        serde_json::json!({"admission": {"ok": true, "reason": "", "need": {}}, "label": "x"});
+    let input: BlenderRunInput = serde_json::from_value(body).expect("a request");
+    assert_eq!(input.label.as_deref(), Some("x"));
+    assert!(input.admission.is_none());
+}

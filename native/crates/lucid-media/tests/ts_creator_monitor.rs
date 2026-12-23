@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Ported from `desktop/creator_monitor.test.ts`.
+use std::fmt::Write as _;
 use std::io;
 
 use lucid_base::system_profile::{CpuInfo, ProfileIo};
@@ -565,4 +566,17 @@ fn char_creator_monitor_resources_serialize_with_the_route_names_and_whole_numbe
         })
         .to_string()
     );
+}
+
+#[test]
+fn char_creator_monitor_many_dcgm_devices_fold_in_linear_time() {
+    let text = (0..200_000).fold(String::new(), |mut text, i| {
+        writeln!(text, "DCGM_FI_DEV_GPU_UTIL{{gpu=\"{i}\"}} 1")
+            .expect("writing to a String cannot fail");
+        text
+    });
+    let started = std::time::Instant::now();
+    let g = gpu_from_dcgm(&text);
+    assert_eq!(g.devices.len(), 200_000);
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }

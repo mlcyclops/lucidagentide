@@ -81,7 +81,7 @@ pub(super) fn run(f: &Value) {
         let mut client = DriftClient::new("http://127.0.0.1:1", "t", None);
         let got = client.call(&mut transport, " tool ", &json!({}), None);
         let want = &case["output"];
-        // Stricter here: a 2xx without a `result` is refused, where TS reads it as an empty success.
+        // Stricter here: a 2xx without a `result` is refused.
         if status == 200 && want["ok"] == true && !text(i, "body").contains("\"result\"") {
             assert!(!got.ok, "call {i}");
             continue;

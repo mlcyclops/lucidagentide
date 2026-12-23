@@ -176,3 +176,16 @@ fn char_a_job_id_that_would_climb_and_a_bad_address_send_nothing() {
     }
     assert!(http.seen.is_empty());
 }
+
+#[test]
+fn char_a_job_id_that_could_not_be_polled_is_not_accepted_from_the_service() {
+    let spec =
+        build_avatar_spec(&json!({"engine": "musetalk", "templatePath": "t.mp4"})).expect("a spec");
+    for id in [".", "..", ""] {
+        let mut http = Http::new([reply(200, &json!({"jobId": id}))]);
+        let error = client(BASE)
+            .submit(&mut http, b"RIFF", &spec)
+            .expect_err("refused");
+        assert!(error.error.contains("no usable job id"), "{id}: {error}");
+    }
+}

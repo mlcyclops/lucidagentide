@@ -698,3 +698,84 @@ fn char_creator_image_only_a_plain_http_address_is_contacted() {
         "{shown}"
     );
 }
+
+#[test]
+fn char_creator_image_half_an_emoji_does_not_hide_a_reply_or_a_ledger_row() {
+    let mut info = object_info();
+    info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"] =
+        json!([["a.safetensors", "cafHALF.safetensors"]]);
+    let mut server = always(info.clone());
+    server.rest = server.rest.map(|mut r| {
+        r.body = info.to_string().replace("HALF", "\\udce9").into_bytes();
+        r
+    });
+    let probe = ComfyClient::new("http://h", "", None).probe_models(&mut server);
+    assert!(probe.ok, "{}", probe.note);
+    assert!(
+        probe
+            .models
+            .iter()
+            .any(|m| m.id == "caf\u{fffd}.safetensors")
+    );
+
+    let done = br#"{"p":{"outputs":{"1":{"text":["\udce9"]},"2":{"images":[{"filename":"a.png","subfolder":"","type":"output"}]}}}}"#;
+    let mut server = always(json!({}));
+    server.rest = server.rest.map(|mut r| {
+        r.body = done.to_vec();
+        r
+    });
+    let found = ComfyClient::new("http://h", "", None).wait_for_images(
+        &mut server,
+        "p",
+        WaitLimits::default(),
+        &mut FakeWait::default(),
+    );
+    assert_eq!(found.expect("images")[0].filename, "a.png");
+    assert_eq!(server.seen.len(), 1);
+
+    let mut io = FakeIo::default();
+    io.files.insert(
+        artifact_ledger("/creator"),
+        br#"{"id":"a1","file":"a1.png","kind":"image","prompt":"cat \ud83d"}"#.to_vec(),
+    );
+    let rows = fold_artifacts(&io.ledger());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].prompt, "cat \u{fffd}");
+}
+
+#[test]
+fn char_creator_image_a_history_that_cannot_be_held_stops_the_wait() {
+    let deep = format!("{}{}", "[".repeat(130), "]".repeat(130));
+    for body in [
+        format!(r#"{{"p":{{"x":{deep}}}}}"#),
+        r#"{"p":{"x":1e999}}"#.to_string(),
+    ] {
+        let mut server = always(json!({}));
+        server.rest = server.rest.map(|mut r| {
+            r.body = body.clone().into_bytes();
+            r
+        });
+        let got = ComfyClient::new("http://h", "", None).wait_for_images(
+            &mut server,
+            "p",
+            WaitLimits::default(),
+            &mut FakeWait::default(),
+        );
+        assert_eq!(
+            got,
+            Err("that server sent a reply that cannot be read".to_string())
+        );
+        assert_eq!(server.seen.len(), 1);
+    }
+}
+
+#[test]
+fn char_creator_image_an_address_without_a_scheme_is_not_repeated() {
+    for base in ["admin:hunter2@10.0.0.5:8188", "ftp://admin:hunter2@h"] {
+        let mut server = always(object_info());
+        let r = ComfyClient::new(base, "tok", None).probe_models(&mut server);
+        assert!(!r.ok, "{base}");
+        assert_eq!(server.seen.len(), 0, "{base}");
+        assert!(!r.note.contains("hunter2"), "{}", r.note);
+    }
+}

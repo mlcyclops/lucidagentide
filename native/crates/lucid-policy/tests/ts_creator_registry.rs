@@ -10,8 +10,8 @@ use lucid_policy::creator_registry::{
     CreatorCapabilityStatus as Status, CreatorCapabilitySurface as Surface, CreatorEndpointDef,
     CreatorGroup, CreatorIntegrationSpec, CreatorKind, CreatorProviderContext,
     CreatorProviderId as Id, CreatorProviderState as State, CreatorTransport as Transport,
-    CuiPosture, creator_registry_status, fold_provider_status, scan_for_inline_secret,
-    validate_creator_endpoint,
+    CuiPosture, creator_registry_status, creator_spec, cui_provider_verdict, cui_refusal,
+    fold_provider_status, scan_for_inline_secret, validate_creator_endpoint,
 };
 use serde_json::json;
 
@@ -758,4 +758,103 @@ fn char_debug_shows_no_free_text_of_a_declaration() {
     assert!(!format!("{def:?}").contains("hidden"));
     let row = fold(Id::ComfyUi, &[def], true, &[], false);
     assert!(!format!("{:?}", row.endpoints).contains("hidden"));
+}
+
+#[test]
+fn char_the_enclave_flag_does_not_cover_what_is_unknown_under_lockdown() {
+    for (provider, url, zone, spec) in [
+        ("dgx-cad", "http://10.0.0.5:1", "moon", Id::DgxCad),
+        ("dgx-cad", "http://10.0.0.5:1", "", Id::DgxCad),
+        ("dgx-cad", "not a url", "local", Id::DgxCad),
+        ("comfyui", "file:///x", "local", Id::ComfyUi),
+        ("suno", "https://evil.example", "internal", Id::DgxCad),
+    ] {
+        let def = CreatorEndpointDef {
+            id: "box".into(),
+            provider_id: provider.into(),
+            label: "L".into(),
+            base_url: Some(url.into()),
+            zone: zone.into(),
+            enclave: Some(json!(true)),
+            enabled: true,
+            ..CreatorEndpointDef::default()
+        };
+        let v = cui_provider_verdict(true, creator_spec(spec), Some(&def));
+        assert!(!v.allowed, "{provider} {url} {zone}: {}", v.reason);
+        assert!(cui_provider_verdict(false, creator_spec(spec), Some(&def)).allowed);
+    }
+}
+
+#[test]
+fn char_an_unknown_zone_or_provider_is_refused_without_an_address_too() {
+    let spec = creator_spec(Id::Blender);
+    for (provider, zone) in [("blender", "moon"), ("suno", "local")] {
+        let def = CreatorEndpointDef {
+            provider_id: provider.into(),
+            command: Some("/usr/bin/blender".into()),
+            zone: zone.into(),
+            ..CreatorEndpointDef::default()
+        };
+        assert!(
+            !cui_provider_verdict(true, spec, Some(&def)).allowed,
+            "{provider} {zone}"
+        );
+    }
+}
+
+#[test]
+fn char_an_ordinary_credential_name_with_sk_inside_a_word_is_accepted() {
+    for name in ["task-elevenlabs-key", "desk-comfyui-token", "xi-api-key"] {
+        let def = CreatorEndpointDef {
+            id: "box".into(),
+            provider_id: "comfyui".into(),
+            label: "L".into(),
+            base_url: Some("http://127.0.0.1:8188".into()),
+            zone: "local".into(),
+            vault_ref: Some(name.into()),
+            ..CreatorEndpointDef::default()
+        };
+        assert_eq!(
+            validate_creator_endpoint(&def).errors,
+            Vec::<String>::new(),
+            "{name}"
+        );
+        let pasted = CreatorEndpointDef {
+            vault_ref: Some("sk-abcdefghijklmnop".into()),
+            ..def
+        };
+        assert!(!validate_creator_endpoint(&pasted).ok);
+    }
+}
+
+#[test]
+fn char_debug_of_a_verdict_or_a_row_shows_no_label() {
+    let def = CreatorEndpointDef {
+        id: "box".into(),
+        provider_id: "dgx-cad".into(),
+        label: "private-label".into(),
+        base_url: Some("http://10.0.0.5:1".into()),
+        zone: "internal".into(),
+        enclave: Some(json!(true)),
+        enabled: true,
+        ..CreatorEndpointDef::default()
+    };
+    let spec = creator_spec(Id::DgxCad);
+    let verdict = cui_provider_verdict(true, spec, Some(&def));
+    assert!(verdict.reason.contains("private-label"));
+    let row = fold_provider_status(
+        spec,
+        &CreatorProviderContext {
+            endpoints: std::slice::from_ref(&def),
+            locked: true,
+            ..CreatorProviderContext::default()
+        },
+    );
+    for shown in [
+        format!("{verdict:?}"),
+        format!("{row:?}"),
+        format!("{:?}", cui_refusal(verdict)),
+    ] {
+        assert!(!shown.contains("private-label"), "{shown}");
+    }
 }

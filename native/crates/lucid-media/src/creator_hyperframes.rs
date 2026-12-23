@@ -9,7 +9,7 @@
 //! composition that references an external URL is refused. The runner never fails: every refusal is a value
 //! naming its stage.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
@@ -24,7 +24,7 @@ use crate::creator_image::{
 };
 use crate::creator_jobs::{JobIo, JobOutcome, finish_job, record_job_artifact};
 use crate::creator_openfilm::scan_project;
-use crate::jsutil::{js_trim, slice_utf16, tail_utf16};
+use crate::jsutil::{JS_WS, js_trim, prefix_utf16, slice_utf16, tail_utf16};
 
 /// Subcommands that reach a cloud service. Never run, wherever they appear.
 pub const HYPERFRAMES_REFUSED_WORDS: [&str; 8] = [
@@ -370,43 +370,50 @@ pub fn plan_hyperframes_render(
     })
 }
 
-/// JS `\s` as class members.
-const WS: &str = r"\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
-
 static EXTERNAL_REFS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
     [
         // An attribute.
         format!(
-            r#"(?i-u:\b(?:src|href|poster|data-src|srcset|action|xlink:href))[{WS}]*=[{WS}]*["']?[{WS}]*((?:(?i-u:https?:))?//[^"'{WS}>]+)"#
+            r#"(?i-u:\b(?:src|href|poster|data-src|srcset|action|xlink:href))[{JS_WS}]*=[{JS_WS}]*["']?[{JS_WS}]*((?:(?i-u:https?:))?//[^"'{JS_WS}>]+)"#
         ),
         // CSS `url()`.
-        format!(r#"(?i-u:url)\([{WS}]*["']?[{WS}]*((?:(?i-u:https?:))?//[^"'){WS}]+)"#),
+        format!(r#"(?i-u:url)\([{JS_WS}]*["']?[{JS_WS}]*((?:(?i-u:https?:))?//[^"'){JS_WS}]+)"#),
         // CSS `@import`.
-        format!(r#"(?i-u:@import)[{WS}]+["']((?:(?i-u:https?:))?//[^"']+)"#),
+        format!(r#"(?i-u:@import)[{JS_WS}]+["']((?:(?i-u:https?:))?//[^"']+)"#),
         // A script import.
-        format!(r#"(?i-u:\bimport)[{WS}]*\(?[{WS}]*["']((?:(?i-u:https?:))?//[^"']+)"#),
+        format!(r#"(?i-u:\bimport)[{JS_WS}]*\(?[{JS_WS}]*["']((?:(?i-u:https?:))?//[^"']+)"#),
     ]
     .map(|p| Regex::new(&p).expect("a constant pattern compiles"))
 });
 
-/// Add `url` unless it is there, keeping first-seen order.
-pub(crate) fn add_ref(out: &mut Vec<String>, url: &str) {
-    let url = slice_utf16(url, 200);
-    if !out.contains(&url) {
-        out.push(url);
+/// URLs or paths, each once, in first-seen order.
+#[derive(Debug, Default)]
+pub(crate) struct Refs {
+    pub(crate) list: Vec<String>,
+    seen: HashSet<String>,
+}
+
+impl Refs {
+    /// Add `url`, cut at 200 units, unless it is there.
+    pub(crate) fn add(&mut self, url: &str) {
+        let url = prefix_utf16(url, 200);
+        if !self.seen.contains(url) {
+            self.seen.insert(url.to_string());
+            self.list.push(url.to_string());
+        }
     }
 }
 
 /// Every external http(s) or protocol-relative URL an HTML composition references in an attribute, CSS
 /// `url()` or an import. A `data:` or relative URL is local and not reported.
 pub fn find_external_refs(html: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = Refs::default();
     for pattern in EXTERNAL_REFS.iter() {
         for found in pattern.captures_iter(html) {
-            add_ref(&mut out, &found[1]);
+            out.add(&found[1]);
         }
     }
-    out
+    out.list
 }
 
 /// How to run one argv.
@@ -587,7 +594,7 @@ pub fn preflight_hyperframes(
     if refs.is_empty() {
         // Stricter than the original: under lockdown the rest of the project is scanned as OpenFilm's is.
         if locked {
-            scan_project(files, &normal(dir))
+            scan_project(files, &normal(dir), true)
                 .refuse_locked("the project", "Headless Chrome", "render")
                 .map_err(|error| HyperframesRefusal {
                     stage: HyperframesStage::ExternalRefs,

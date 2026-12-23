@@ -28,8 +28,10 @@ use crate::imaging::{
     sprite_css,
 };
 use crate::jsutil::{
-    join, js_entries, js_num, js_num_string, js_round, js_trim, safe_name, ser_num, slice_utf16,
+    JS_WS, join, js_entries, js_num, js_num_string, js_round, js_trim, parse_json, read_json,
+    safe_name, ser_num, slice_utf16,
 };
+use lucid_base::json;
 
 // ── ComfyUI capability probe ─────────────────────────────────────────────────
 
@@ -140,14 +142,12 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a constant pattern compiles")
 }
 
-/// JS `\s` as a character class.
-const WS: &str = r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
 const TOKEN: &str = r"([a-zA-Z][a-zA-Z0-9_]*(?::[^}]+)?)";
 
 static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| regex(&format!(r"\{{\{{{WS}*{TOKEN}{WS}*\}}\}}")));
+    LazyLock::new(|| regex(&format!(r"\{{\{{[{JS_WS}]*{TOKEN}[{JS_WS}]*\}}\}}")));
 static WHOLE_PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| regex(&format!(r"^\{{\{{{WS}*{TOKEN}{WS}*\}}\}}$")));
+    LazyLock::new(|| regex(&format!(r"^\{{\{{[{JS_WS}]*{TOKEN}[{JS_WS}]*\}}\}}$")));
 
 struct Template<'a> {
     spec: &'a CompositionSpec,
@@ -421,7 +421,7 @@ pub fn artifact_ledger(base: &str) -> String {
 
 /// A ledger row: any object with a string `id` and `file`. Other fields default.
 fn artifact_row(line: &str) -> Option<CreatorArtifact> {
-    let rec: Value = serde_json::from_str(line).ok()?;
+    let rec = json::parse(line).ok()?;
     let text = |k: &str| rec[k].as_str().unwrap_or("").to_string();
     let number = |k: &str| rec[k].as_f64().unwrap_or(0.0);
     Some(CreatorArtifact {
@@ -891,8 +891,9 @@ impl fmt::Debug for ComfyResponse {
 
 /// The HTTP the clients need.
 pub trait ComfyTransport {
-    /// Send one request. The implementor keeps to `timeout_ms` and `max_bytes`, and never carries the
-    /// request's headers (`authorization`, `xi-api-key`) over a redirect to another origin.
+    /// Send one request. The implementor keeps to `timeout_ms` and `max_bytes`, and never follows a redirect:
+    /// a 3xx is the reply. The caller has checked only the address it gave, and both the headers
+    /// (`authorization`, `xi-api-key`) and the body are meant for that address alone.
     ///
     /// # Errors
     ///
@@ -990,14 +991,17 @@ pub(crate) fn may_contact(url: &str) -> bool {
 
 /// The address as it may appear in a message: without credentials.
 fn shown(base: &str) -> String {
+    let unnamed = || "the declared address".to_string();
     match Url::parse(base) {
+        // `user:password@host` parses as a URL of the scheme `user`, with no user name.
+        Ok(u) if !matches!(u.scheme(), "http" | "https") && base.contains('@') => unnamed(),
         Ok(mut u) if !u.username().is_empty() || u.password().is_some() => {
             // Neither setter fails on a URL that has credentials.
             let _ = u.set_username("");
             let _ = u.set_password(None);
             u.as_str().trim_end_matches('/').to_string()
         }
-        Err(_) if base.contains('@') => "the declared address".to_string(),
+        Err(_) if base.contains('@') => unnamed(),
         _ => base.to_string(),
     }
 }
@@ -1015,11 +1019,8 @@ pub(crate) fn encode_uri_component(text: &str) -> String {
     out
 }
 
-/// `response.json()`: invalid UTF-8 becomes U+FFFD and a byte order mark is skipped.
-fn reply_json(body: &[u8]) -> Option<Value> {
-    let text = String::from_utf8_lossy(body);
-    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
-}
+/// The error for JSON the server meant and a [`Value`] cannot hold. Asking again gets the same reply.
+const UNREADABLE: &str = "that server sent a reply that cannot be read";
 
 fn is_ok(status: u16) -> bool {
     (200..300).contains(&status)
@@ -1098,7 +1099,10 @@ impl ComfyClient {
         if !is_ok(reply.status) {
             return Err(format!("that server answered {}", reply.status));
         }
-        reply_json(&reply.body).ok_or_else(silent)
+        read_json(&reply.body).map_err(|error| match error {
+            json::Error::Unheld(_) => UNREADABLE.to_string(),
+            _ => silent(),
+        })
     }
 
     /// A live read of the server's model loaders.
@@ -1150,7 +1154,7 @@ impl ComfyClient {
         if !is_ok(reply.status) {
             return Err(format!("upload was refused with {}", reply.status));
         }
-        let body = reply_json(&reply.body).ok_or_else(incomplete)?;
+        let body = parse_json(&reply.body).ok_or_else(incomplete)?;
         Ok(body["name"].as_str().unwrap_or(name).to_string())
     }
 
@@ -1225,10 +1229,11 @@ impl ComfyClient {
         let path = format!("/history/{}", encode_uri_component(prompt_id));
         let deadline = now(waiter) + max_wait;
         loop {
-            if let Ok(body) = self.json(transport, ComfyMethod::Get, &path, ComfyBody::None)
-                && is_prompt_finished(&body, prompt_id)
-            {
-                return Ok(body);
+            match self.json(transport, ComfyMethod::Get, &path, ComfyBody::None) {
+                Ok(body) if is_prompt_finished(&body, prompt_id) => return Ok(body),
+                // Only a finished prompt has a history to send.
+                Err(error) if error == UNREADABLE => return Err(error),
+                _ => {}
             }
             if now(waiter) >= deadline {
                 return Err(format!(

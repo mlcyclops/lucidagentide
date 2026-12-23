@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::creator_dgx_vision::untrusted_text;
 use crate::creator_hyperframes::{
     ChildEnv, DirEntryKind, HyperframesDeclared, HyperframesFormat, HyperframesSpawn,
-    HyperframesSpawnOptions, RenderFiles, add_ref, allowed_env, argv_unsafe, check_project_dir,
+    HyperframesSpawnOptions, Refs, RenderFiles, allowed_env, argv_unsafe, check_project_dir,
     exit_words, find_external_refs, first_refs, is_absolute, is_shell_launcher, last_lines, normal,
     run_timeout_ms, said,
 };
@@ -29,7 +29,7 @@ use crate::creator_image::{
     ArtifactIo, ArtifactKind, CreatorArtifact, MAX_MEDIA_BYTES, StoreArtifactInput, store_artifact,
 };
 use crate::creator_jobs::{JobIo, JobOutcome, finish_job, record_job_artifact};
-use crate::jsutil::{is_js_ws, js_num_string, js_trim, slice_utf16, to_fixed};
+use crate::jsutil::{JS_WS, is_js_ws, js_num_string, js_trim, slice_utf16, to_fixed};
 
 /// The launcher an endpoint declares.
 pub type OpenfilmDeclared<'a> = HyperframesDeclared<'a>;
@@ -369,9 +369,6 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a constant pattern compiles")
 }
 
-/// JS `\s` as class members.
-const WS: &str = r"\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
-
 /// Namespace URIs name a vocabulary; nothing fetches them.
 static NAMESPACE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -380,25 +377,161 @@ static NAMESPACE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static URL_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r#"["'`][{WS}]*((?:(?i-u:https?:))?//[^"'`{WS}]+)"#
+        r#"["'`][{JS_WS}]*((?:(?i-u:https?:))?//[^"'`{JS_WS}]+)"#
     ))
 });
-/// A `<script>` or `<style>` element and its text.
-static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    regex(&format!(
-        r"(?i-u:<script\b)[^>]*>((?s).*?)(?i-u:</script)[{WS}]*>|(?i-u:<style\b)[^>]*>((?s).*?)(?i-u:</style)[{WS}]*>"
-    ))
+static INLINE_OPEN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i-u:<(script|style)\b)"));
+/// The end tags of `<script>` and `<style>`, in that order.
+static INLINE_CLOSE: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    ["script", "style"].map(|name| regex(&format!(r"(?i-u:</{name})[{JS_WS}]*>")))
 });
 
 /// Every quoted absolute or protocol-relative URL literal in script or stylesheet text.
 pub fn find_url_literals(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = Refs::default();
     for found in URL_LITERAL.captures_iter(text) {
         if !NAMESPACE.is_match(&found[1]) {
-            add_ref(&mut out, &found[1]);
+            out.add(&found[1]);
         }
     }
-    out
+    out.list
+}
+
+/// The text of every `<script>` and `<style>` element. An element without its end tag has none. Each end tag
+/// is searched for once past the last one found, so unclosed elements cost no more than closed ones.
+fn inline_code(html: &str) -> Vec<&str> {
+    let mut code = Vec::new();
+    // Where the last element ended, and the first `>` at or after the last opening tag.
+    let (mut resume, mut gt) = (0, 0);
+    let mut unclosed = [false; 2];
+    for found in INLINE_OPEN.captures_iter(html) {
+        let open = found.get(0).expect("the whole match");
+        let kind = usize::from(found[1].eq_ignore_ascii_case("style"));
+        if open.start() < resume || unclosed[kind] {
+            continue;
+        }
+        if gt < open.end() {
+            let Some(at) = html[open.end()..].find('>') else {
+                break;
+            };
+            gt = open.end() + at;
+        }
+        match INLINE_CLOSE[kind].find_at(html, gt + 1) {
+            Some(close) => {
+                code.push(&html[gt + 1..close.start()]);
+                resume = close.end();
+            }
+            None => unclosed[kind] = true,
+        }
+    }
+    code
+}
+
+/// A URL with its scheme, or a protocol-relative one, wherever it stands.
+static URL_ANYWHERE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r#"(?:(?i-u:https?:))?//(?:[A-Za-z0-9%\[_]|[^\x00-\x7F{JS_WS}])[^"'`<>(),\\{JS_WS}]*"#
+    ))
+});
+/// A `data:` URI of a binary type: its base64 may spell `//`.
+static BINARY_DATA: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i-u:data:(?:image/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon)|(?:font|audio|video)/[a-z0-9.+-]+|application/(?:octet-stream|(?:x-)?font-[a-z0-9.+-]+));base64,)[A-Za-z0-9+/=]*",
+    )
+});
+
+/// Whether `before` ends inside the opening quote of a namespace declaration, whose value nothing fetches.
+fn names_a_namespace(before: &str) -> bool {
+    let Some(rest) = before.strip_suffix(['"', '\'']) else {
+        return false;
+    };
+    let Some(rest) = rest.trim_end_matches(is_js_ws).strip_suffix('=') else {
+        return false;
+    };
+    let name = rest
+        .trim_end_matches(is_js_ws)
+        .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "_.-:".contains(c)))
+        .next()
+        .unwrap_or("");
+    name == "xmlns" || name.starts_with("xmlns:")
+}
+
+/// Every URL anywhere in a page or stylesheet, whatever surrounds it: what a locked run counts.
+fn urls_anywhere(text: &str, out: &mut Refs) {
+    let text = BINARY_DATA.replace_all(text, "");
+    for found in URL_ANYWHERE.find_iter(&text) {
+        let url = found.as_str();
+        let before = &text[..found.start()];
+        // `a//b` is a path with an empty step.
+        let inside_a_path = url.starts_with("//")
+            && before.ends_with(|c: char| c.is_ascii_alphanumeric() || "._~%-".contains(c));
+        let document_type = url.starts_with("http://www.w3.org/")
+            && url
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension == "dtd");
+        if !(inside_a_path || document_type || NAMESPACE.is_match(url) || names_a_namespace(before))
+        {
+            out.add(&untrusted_text(url, 200));
+        }
+    }
+}
+
+/// A quoted string, an attribute value or a `url()` value.
+static PATH_REF: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r#"(?:(["'`])|(?i-u:\b(?:src|href|srcset|poster|action|data))[{JS_WS}]*=|(?i-u:url)[{JS_WS}]*[(=])[{JS_WS}]*["']?[{JS_WS}]*([^"'`()<>,;{JS_WS}]+)"#
+    ))
+});
+
+/// Whether `path` leads into what the walk skips. A slashless name is a file only as an attribute or `url()`
+/// value: under a quote alone it is a selector or an extension.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "what kind of place the path stands in"
+)]
+fn is_skipped_path(path: &str, reference: bool) -> bool {
+    if path.contains("://") || path.starts_with("//") || path.starts_with("data:") {
+        return false;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    // `\.` is an escape in a script's pattern, not a folder.
+    let separators: &[char] = if path.contains("\\.") {
+        &['/']
+    } else {
+        &['/', '\\']
+    };
+    if !path.contains(separators) {
+        return reference && path.starts_with('.') && path.trim_start_matches('.').contains('.');
+    }
+    let mut parts = path.split(separators).peekable();
+    while let Some(part) = parts.next() {
+        if part.eq_ignore_ascii_case("node_modules") {
+            return true;
+        }
+        let Some(name) = part.strip_prefix('.') else {
+            continue;
+        };
+        // `12px/.9` is a line height.
+        let number = parts.peek().is_none()
+            && name.starts_with(|c: char| c.is_ascii_digit())
+            && !name.contains('.');
+        if !(name.is_empty() || name == "." || number) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The paths `text` refers to in a dot folder or `node_modules`, which the walk does not read.
+fn skipped_paths(text: &str, out: &mut Refs) {
+    for found in PATH_REF.captures_iter(text) {
+        let reference = found.get(1).is_none();
+        for path in found[2].split('=') {
+            if is_skipped_path(path, reference) {
+                out.add(path);
+            }
+        }
+    }
 }
 
 /// How a project file is read for URLs.
@@ -420,46 +553,61 @@ fn kind_of(name: &str) -> Option<Kind> {
     })
 }
 
+/// A markup file a browser opens as a page, read by locked runs.
+fn is_markup(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["svg", "xhtml", "xht", "xml"]
+            .iter()
+            .any(|markup| extension.eq_ignore_ascii_case(markup))
+    })
+}
+
 /// The external URLs one project file references, by its kind.
 pub fn find_openfilm_external_refs(name: &str, text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut add = |urls: Vec<String>| urls.iter().for_each(|u| add_ref(&mut out, u));
-    match kind_of(name) {
-        Some(Kind::Html) => {
+    refs_of(kind_of(name).unwrap_or(Kind::Script), text)
+}
+
+fn refs_of(kind: Kind, text: &str) -> Vec<String> {
+    let mut out = Refs::default();
+    let mut add = |urls: Vec<String>| urls.iter().for_each(|u| out.add(u));
+    match kind {
+        Kind::Html => {
             add(find_external_refs(text));
-            for found in INLINE_CODE.captures_iter(text) {
-                let code = found.get(1).or_else(|| found.get(2));
-                add(find_url_literals(code.map_or("", |m| m.as_str())));
+            for code in inline_code(text) {
+                add(find_url_literals(code));
             }
         }
-        Some(Kind::Css) => {
+        Kind::Css => {
             add(find_external_refs(text));
             add(find_url_literals(text));
         }
-        _ => add(find_url_literals(text)),
+        Kind::Script => add(find_url_literals(text)),
     }
-    out
+    out.list
 }
 
 /// What a walk of the project found.
 pub(crate) struct ProjectScan {
-    refs: Vec<String>,
-    /// Every quoted URL anywhere in a page; only a locked run looks at these.
-    literals: Vec<String>,
+    refs: Refs,
     unscanned: Vec<String>,
     truncated: bool,
 }
 
 /// Walk the project and collect external references. Dot folders and `node_modules` are skipped.
 ///
-/// Stricter than the original: a locked run also counts every quoted URL anywhere in a page.
-pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str) -> ProjectScan {
+/// Stricter than the original: a locked run also reads markup files, counts every URL anywhere in a page or
+/// stylesheet, and lists a path that leads into a skipped folder as not scanned.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "`locked` is the lockdown flag, as in the TS signature"
+)]
+pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str, locked: bool) -> ProjectScan {
     let mut scan = ProjectScan {
-        refs: Vec::new(),
-        literals: Vec::new(),
+        refs: Refs::default(),
         unscanned: Vec::new(),
         truncated: false,
     };
+    let mut skipped = Refs::default();
     let mut count = 0;
     let mut dirs = 0;
     let mut queue = VecDeque::from([root.to_string()]);
@@ -482,7 +630,9 @@ pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str) -> ProjectS
                 DirEntryKind::Dir => queue.push_back(path),
                 DirEntryKind::Other => scan.unscanned.push(path),
                 DirEntryKind::File => {
-                    let Some(kind) = kind_of(&entry.name) else {
+                    let kind = kind_of(&entry.name)
+                        .or_else(|| (locked && is_markup(&entry.name)).then_some(Kind::Html));
+                    let Some(kind) = kind else {
                         continue;
                     };
                     count += 1;
@@ -494,13 +644,14 @@ pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str) -> ProjectS
                         scan.unscanned.push(path);
                         continue;
                     };
-                    if kind == Kind::Html {
-                        for url in find_url_literals(&text) {
-                            add_ref(&mut scan.literals, &untrusted_text(&url, 200));
-                        }
+                    for url in refs_of(kind, &text) {
+                        scan.refs.add(&untrusted_text(&url, 200));
                     }
-                    for url in find_openfilm_external_refs(&entry.name, &text) {
-                        add_ref(&mut scan.refs, &untrusted_text(&url, 200));
+                    if locked {
+                        if kind != Kind::Script {
+                            urls_anywhere(&text, &mut scan.refs);
+                        }
+                        skipped_paths(&text, &mut skipped);
                     }
                 }
             }
@@ -510,12 +661,12 @@ pub(crate) fn scan_project(files: &mut impl RenderFiles, root: &str) -> ProjectS
         .unscanned
         .iter()
         .map(|p| {
-            let shown = p
-                .strip_prefix(root)
+            p.strip_prefix(root)
                 .and_then(|rest| rest.strip_prefix('/'))
-                .unwrap_or(p);
-            untrusted_text(shown, 120)
+                .unwrap_or(p)
         })
+        .chain(skipped.list.iter().map(String::as_str))
+        .map(|p| untrusted_text(p, 120))
         .collect();
     scan
 }
@@ -546,7 +697,7 @@ impl ProjectScan {
             let shown = first_refs(&self.unscanned);
             let mb = OPENFILM_SCAN_MAX_FILE_BYTES / 1024 / 1024;
             return Err(format!(
-                "CUI lockdown: {items} could not be scanned for external URLs ({shown}): a link, an unreadable file, or a file over {mb} MB. Nothing was started."
+                "CUI lockdown: {items} could not be scanned for external URLs ({shown}): a link, an unreadable file, a file over {mb} MB, or a path into a dot folder or node_modules. Nothing was started."
             ));
         }
         if self.truncated {
@@ -554,13 +705,10 @@ impl ProjectScan {
                 "CUI lockdown: the project holds more than {OPENFILM_SCAN_MAX_FILES} pages, scripts, and stylesheets (or {OPENFILM_SCAN_MAX_DIRS} folders), so it could not be fully scanned for external URLs. Nothing was started."
             ));
         }
-        let mut all = self.refs.clone();
-        for url in &self.literals {
-            add_ref(&mut all, url);
-        }
+        let all = &self.refs.list;
         if !all.is_empty() {
             let urls = plural(all.len(), "external URL");
-            let shown = first_refs(&all);
+            let shown = first_refs(all);
             return Err(format!(
                 "CUI lockdown: {subject} references {urls} ({shown}). {browser} would fetch them while {when}; vendor the assets into the project first."
             ));
@@ -639,15 +787,15 @@ pub fn preflight_openfilm(
             format!("There is no film.html in {project_dir}. Nothing was started."),
         ));
     }
-    let scan = scan_project(files, &root);
+    let scan = scan_project(files, &root, locked);
     if locked {
         scan.refuse_locked("the film", "Chromium", "drawing")
             .map_err(|error| refusal(OpenfilmStage::ExternalRefs, error))?;
         return Ok(String::new());
     }
     let mut notes = Vec::new();
-    if !scan.refs.is_empty() {
-        let shown = first_refs(&scan.refs);
+    if !scan.refs.list.is_empty() {
+        let shown = first_refs(&scan.refs.list);
         notes.push(format!(
             "The film references external URLs ({shown}); it is not offline and not deterministic until they are vendored."
         ));

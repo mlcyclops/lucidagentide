@@ -677,7 +677,7 @@ impl DgxAvatarClient {
             })?;
         body["jobId"]
             .as_str()
-            .filter(|id| !id.is_empty() && !has_control(id) && utf16_len(id) <= 80)
+            .filter(|id| segment(id).is_ok() && !has_control(id) && utf16_len(id) <= 80)
             .map(str::to_string)
             .ok_or_else(|| {
                 ClientError::new(

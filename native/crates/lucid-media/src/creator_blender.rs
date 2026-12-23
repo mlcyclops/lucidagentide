@@ -91,7 +91,9 @@ pub struct BlenderRunInput {
     /// What to render.
     #[serde(flatten)]
     pub render: BlenderRenderInput,
-    /// The governor's verdict. `None` means nobody asked, which is a refusal.
+    /// The governor's verdict. `None` means nobody asked, which is a refusal. The engine sets it: a request
+    /// body cannot.
+    #[serde(skip)]
     pub admission: Option<JobAdmissionSnapshot>,
     /// The line shown in the job list.
     pub label: Option<String>,

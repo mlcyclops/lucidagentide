@@ -70,14 +70,46 @@ fn loopback() {
     }
 }
 
+/// The reason of a locked refusal where this is stricter than the original: the declaration is another
+/// provider's, or its address has another scheme, or an attested one does not parse. A cloud service without
+/// an authorization is refused before any of these.
+fn stricter(case: &Value) -> Option<&'static str> {
+    let (input, expected) = (&case["input"], &case["output"]);
+    let endpoint = input["endpoint"].as_object()?;
+    if expected["posture"] == "cloud" && expected["allowed"] == false {
+        return None;
+    }
+    if endpoint["providerId"] != input["provider"] {
+        return Some(
+            "That declaration belongs to another provider, so it is refused under CUI lockdown.",
+        );
+    }
+    match endpoint.get("baseUrl")?.as_str()? {
+        "localhost:8188" | "foo://127.0.0.1" => Some(
+            "That endpoint URL is not http, https, ws or wss, so it is refused under CUI lockdown.",
+        ),
+        "not a url" if endpoint.get("enclave") == Some(&json!(true)) => {
+            Some("That endpoint URL does not parse, so it is refused under CUI lockdown.")
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn verdict() {
     for case in fixture("verdict") {
         let input = &case["input"];
         let endpoint: Option<CreatorEndpointDef> = parse(&input["endpoint"]);
         let id = input["provider"].as_str().expect("a provider");
-        let got = cui_provider_verdict(true, spec(id), endpoint.as_ref());
-        assert_eq!(to_value(got), case["output"], "{input}");
+        let got = to_value(cui_provider_verdict(true, spec(id), endpoint.as_ref()));
+        match stricter(&case) {
+            Some(reason) => assert_eq!(
+                (&got["allowed"], &got["reason"]),
+                (&json!(false), &json!(reason)),
+                "{input}"
+            ),
+            None => assert_eq!(got, case["output"], "{input}"),
+        }
     }
 }
 

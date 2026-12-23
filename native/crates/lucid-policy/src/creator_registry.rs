@@ -1109,7 +1109,8 @@ pub fn creator_spec(id: CreatorProviderId) -> &'static CreatorIntegrationSpec {
 /// One endpoint or executable the user registered.
 ///
 /// The fields are as loose as the settings file they come from, so that [`validate_creator_endpoint`] can say
-/// what is wrong with each. `Debug` hides every free text field: before validation any of them may hold a
+/// what is wrong with each. A `null` in `id`, `provider_id`, `label`, `zone` or `enabled` fails to
+/// deserialize, so decode a list entry by entry. `Debug` hides every free text field: before validation any of them may hold a
 /// pasted secret.
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1190,6 +1191,8 @@ static SECRET_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ENDPOINT_ID: LazyLock<Regex> = LazyLock::new(|| regex("^[a-z0-9][a-z0-9_-]{1,48}$"));
 static VAULT_REF: LazyLock<Regex> = LazyLock::new(|| regex("^[a-z0-9][a-z0-9_-]{1,64}$"));
+/// A pasted key where a name belongs. Anchored: `task-key` is a name.
+static PASTED_KEY: LazyLock<Regex> = LazyLock::new(|| regex("^sk-[a-z0-9-]{12,}"));
 
 const SHELL_META: [char; 11] = [';', '&', '|', '`', '$', '>', '<', '\n', '\r', '"', '\''];
 const MAX_WORKFLOW_UNITS: usize = 512_000;
@@ -1284,7 +1287,7 @@ pub fn validate_creator_endpoint(def: &CreatorEndpointDef) -> CreatorValidation 
         fail("zone must be local, internal, or external");
     }
     if let Some(name) = given(def.vault_ref.as_ref())
-        && (!VAULT_REF.is_match(name) || looks_like_secret(name))
+        && (!VAULT_REF.is_match(name) || PASTED_KEY.is_match(name))
     {
         fail("vaultRef must be a credential NAME, not a value");
     }
@@ -1329,8 +1332,8 @@ pub fn scan_for_inline_secret(def: &CreatorEndpointDef) -> Option<&'static str> 
 
 // ── the CUI lockdown (desktop/cui_policy.ts) ─────────────────────────────────
 
-/// May this provider be reached right now, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// May this provider be reached right now, and why. `Debug` hides the reason, which names a declaration's label.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct CuiVerdict {
     /// Allowed.
     pub allowed: bool,
@@ -1338,6 +1341,15 @@ pub struct CuiVerdict {
     pub posture: CuiPosture,
     /// One line the UI shows and the audit records. Never a credential.
     pub reason: String,
+}
+
+impl fmt::Debug for CuiVerdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CuiVerdict")
+            .field("allowed", &self.allowed)
+            .field("posture", &self.posture)
+            .finish_non_exhaustive()
+    }
 }
 
 fn allow(posture: CuiPosture, reason: impl Into<String>) -> CuiVerdict {
@@ -1373,6 +1385,48 @@ pub fn is_cui_loopback_host(hostname: &str) -> bool {
         })
 }
 
+/// Why a declaration cannot be judged: it is another provider's, or its zone or address is not one that is
+/// known. Under lockdown that refuses it, whatever it attests.
+fn unknown_declaration(
+    spec: &CreatorIntegrationSpec,
+    endpoint: &CreatorEndpointDef,
+) -> Option<String> {
+    if endpoint.provider_id != spec.id.as_str() {
+        return Some(
+            "That declaration belongs to another provider, so it is refused under CUI lockdown."
+                .to_string(),
+        );
+    }
+    let base_url = endpoint.base_url.as_deref().map_or("", js_trim);
+    let url = if base_url.is_empty() {
+        None
+    } else {
+        let Ok(url) = Url::parse(base_url) else {
+            return Some(
+                "That endpoint URL does not parse, so it is refused under CUI lockdown."
+                    .to_string(),
+            );
+        };
+        if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
+            return Some(
+                "That endpoint URL is not http, https, ws or wss, so it is refused under CUI lockdown."
+                    .to_string(),
+            );
+        }
+        Some(url)
+    };
+    if matches!(endpoint.zone.as_str(), "local" | "internal" | "external") {
+        return None;
+    }
+    let what = url
+        .as_ref()
+        .and_then(Url::host_str)
+        .unwrap_or("That declaration");
+    Some(format!(
+        "{what} has no known network zone, so it is refused under CUI lockdown."
+    ))
+}
+
 /// The verdict for one provider, optionally through one declaration. `locked` is the CUI lockdown
 /// (`asksageLocked()` in the engine).
 #[expect(
@@ -1389,18 +1443,20 @@ pub fn cui_provider_verdict(
     if !locked {
         return allow(posture, "CUI lockdown is off.");
     }
+    let auth = js_trim(spec.cui.authorization.unwrap_or(""));
+    if posture == CuiPosture::Cloud && auth.is_empty() {
+        return refuse(
+            posture,
+            format!(
+                "{name} is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
+            ),
+        );
+    }
+    if let Some(reason) = endpoint.and_then(|e| unknown_declaration(spec, e)) {
+        return refuse(posture, reason);
+    }
     if posture == CuiPosture::Cloud {
-        let auth = js_trim(spec.cui.authorization.unwrap_or(""));
-        return if auth.is_empty() {
-            refuse(
-                posture,
-                format!(
-                    "{name} is a cloud service with no CUI authorization, so it is refused under CUI lockdown."
-                ),
-            )
-        } else {
-            allow(posture, format!("{name} is CUI-authorized ({auth})."))
-        };
+        return allow(posture, format!("{name} is CUI-authorized ({auth})."));
     }
 
     let base_url = endpoint
@@ -1425,13 +1481,8 @@ pub fn cui_provider_verdict(
         );
     }
 
-    let Ok(url) = Url::parse(base_url) else {
-        return refuse(
-            posture,
-            "That endpoint URL does not parse, so it is refused under CUI lockdown.",
-        );
-    };
-    let host = url.host_str().unwrap_or("");
+    let url = Url::parse(base_url).ok();
+    let host = url.as_ref().and_then(Url::host_str).unwrap_or("");
     match endpoint.zone.as_str() {
         "local" => {}
         "external" => {
@@ -1442,18 +1493,13 @@ pub fn cui_provider_verdict(
                 ),
             );
         }
-        "internal" => {
+        // `internal`: `unknown_declaration` has refused every other word.
+        _ => {
             return refuse(
                 posture,
                 format!(
                     "{host} is an internal endpoint not attested as a DGX enclave host, so it is refused under CUI lockdown. Mark it as an enclave only if it is one."
                 ),
-            );
-        }
-        _ => {
-            return refuse(
-                posture,
-                format!("{host} has no known network zone, so it is refused under CUI lockdown."),
             );
         }
     }
@@ -1479,8 +1525,8 @@ pub fn cui_provider_verdict(
     )
 }
 
-/// What the gate hands the audit sink on a refusal. Metadata only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What the gate hands the audit sink on a refusal. Metadata only. `Debug` shows the provider.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CuiRefusalAudit {
     /// The provider.
@@ -1489,6 +1535,14 @@ pub struct CuiRefusalAudit {
     pub endpoint_id: String,
     /// The verdict's reason.
     pub reason: String,
+}
+
+impl fmt::Debug for CuiRefusalAudit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CuiRefusalAudit")
+            .field("provider_id", &self.provider_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Get the verdict before a provider is reached and report a refusal to `audit`. A failing sink leaves the
@@ -1522,8 +1576,8 @@ pub struct CuiRefusalData {
     pub cui: CuiVerdict,
 }
 
-/// The route body for a refusal: the creator `{ ok, error, data }` envelope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The route body for a refusal: the creator `{ ok, error, data }` envelope. `Debug` shows no reason.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct CuiRefusal {
     /// Always `false`.
     pub ok: bool,
@@ -1531,6 +1585,14 @@ pub struct CuiRefusal {
     pub error: String,
     /// The verdict.
     pub data: CuiRefusalData,
+}
+
+impl fmt::Debug for CuiRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CuiRefusal")
+            .field("data", &self.data)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Build the route body for a refusal.

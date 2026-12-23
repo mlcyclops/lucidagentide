@@ -333,3 +333,29 @@ fn char_no_request_leaves_for_an_address_that_is_not_http_without_credentials() 
     let with_password = r#"{"port":1,"token":"t","pid":1,"url":"http://u:p@127.0.0.1:1/mcp"}"#;
     assert!(parse_drift_session(with_password).is_none());
 }
+
+#[test]
+fn char_a_tool_payload_that_cannot_be_held_is_an_error_and_plain_text_is_not() {
+    let deep = format!(
+        r#"{{"ok":false,"error":"nope","x":{}{}}}"#,
+        "[".repeat(130),
+        "]".repeat(130)
+    );
+    let mut client = DriftClient::new(BASE, "x", None);
+    let text =
+        |t: &str| rpc_reply(&json!({"content": [{"type": "text", "text": t}], "isError": false}));
+    for tool_text in [r#"{"ok":false,"error":"nope","x":1e999}"#, &deep] {
+        let mut http = Http::new([text(tool_text)]);
+        let result = client.call(&mut http, "inspect", &json!({}), None);
+        assert!(!result.ok && result.is_error, "{tool_text:.40}");
+        assert_eq!(
+            result.error.as_deref(),
+            Some("inspect returned a result that cannot be read.")
+        );
+        assert_eq!(result.text, tool_text);
+    }
+    for tool_text in ["done", "{half", "1.e999"] {
+        let mut http = Http::new([text(tool_text)]);
+        assert!(client.call(&mut http, "inspect", &json!({}), None).ok);
+    }
+}

@@ -79,11 +79,11 @@ Names are the TS names in snake case. `creatorSpec`, `validateCreatorEndpoint` (
 Dependencies added: `serde`, `serde_json` (the declarations come from and the rows go to JSON) and `url` (WHATWG parsing as `new URL`, including userinfo).
 
 Differences:
-- Stricter than the original: under lockdown, a zone that is not `local`, `internal` or `external` is refused. A `vaultRef` shaped like a secret is refused.
+- Stricter than the original: under lockdown, a declaration is refused when it belongs to another provider, when its zone is not `local`, `internal` or `external`, or when it gives an address that does not parse or is not `http`, `https`, `ws` or `wss`; the enclave flag is read after these. A `vaultRef` that starts like an `sk-` key is refused.
 - `CreatorEndpointDef` keeps `args`, `enclave` and `workflow` as JSON values so the validator can report them; `provider_id` and `zone` are strings for the same reason. A wrong JSON type in any other field (a number for `label`) fails to deserialize, where TS reaches the validator.
-- A `null` in `args`, `enabled` or a text field: TS treats it as absent; `args: null` and text fields do too, `enabled: null` fails to deserialize.
+- A `null` in `baseUrl`, `command`, `vaultRef` or `args` is read as absent, as in TS. A `null` in `id`, `providerId`, `label`, `zone` or `enabled` fails to deserialize, so a reader of the settings list decodes it entry by entry and one odd entry costs only itself.
 - The workflow JSON check is `serde_json`'s skipping parser, which has no depth limit, like `JSON.parse`.
 - `gate_creator_provider` takes a sink that returns a `Result`; TS catches a throwing one.
-- `Debug` of a declaration or its row view shows no free text.
+- `Debug` of a declaration, a row view, a verdict or a refusal shows no free text.
 
-Tests: `tests/ts_creator_registry.rs` (34 of 34 TS tests, plus 3 `char_`), `tests/ts_cui_policy.rs` (16 of 16), `tests/diff_creator_registry.rs` over `tests/fixtures/creator_registry.json` (catalog, validator, loopback, verdicts, rows).
+Tests: `tests/ts_creator_registry.rs` (34 of 34 TS tests, plus 7 `char_`), `tests/ts_cui_policy.rs` (16 of 16), `tests/diff_creator_registry.rs` over `tests/fixtures/creator_registry.json` (catalog, validator, loopback, verdicts, rows); the verdict cases where this is stricter are listed in that test with their reason.

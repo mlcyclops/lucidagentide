@@ -11,7 +11,7 @@
 //! and a remote target's text or JSON is handed in by the caller.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::LazyLock;
 
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use url::Url;
 
-use crate::jsutil::{js_round, js_trim, ser_num, ser_opt_num, slice_utf16};
+use crate::jsutil::{JS_WS, js_round, js_trim, ser_num, ser_opt_num, slice_utf16};
 use crate::whisper_manager::js_number;
 
 /// Older than this and a reading is labeled stale.
@@ -534,17 +534,14 @@ pub struct PromSample {
     pub value: f64,
 }
 
-/// JS `\s` as a character class.
-const WS: &str = r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
-
 static PROM_LINE: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{{[^}}]*\}})?{WS}+(-?[0-9.eE+]+|[+-]?Inf|NaN){WS}*(?:[0-9]+)?$"
+        r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{{[^}}]*\}})?[{JS_WS}]+(-?[0-9.eE+]+|[+-]?Inf|NaN)[{JS_WS}]*(?:[0-9]+)?$"
     ))
 });
 static PROM_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r#"^{WS}*([a-zA-Z_][a-zA-Z0-9_]*){WS}*={WS}*"((?:[^"\\]|\\[^\n\r\u{{2028}}\u{{2029}}])*)"{WS}*$"#
+        r#"^[{JS_WS}]*([a-zA-Z_][a-zA-Z0-9_]*)[{JS_WS}]*=[{JS_WS}]*"((?:[^"\\]|\\[^\n\r\u{{2028}}\u{{2029}}])*)"[{JS_WS}]*$"#
     ))
 });
 
@@ -597,13 +594,18 @@ struct DcgmGpu {
     power: Option<f64>,
 }
 
-/// The device a sample belongs to, by the exporter's `gpu` label, in first-seen order.
-fn dcgm_gpu<'a>(gpus: &'a mut Vec<DcgmGpu>, labels: &BTreeMap<String, String>) -> &'a mut DcgmGpu {
+/// The device a sample belongs to, by the exporter's `gpu` label, in first-seen order. `index` is the place
+/// of each key in `gpus`.
+fn dcgm_gpu<'a>(
+    gpus: &'a mut Vec<DcgmGpu>,
+    index: &mut HashMap<String, usize>,
+    labels: &BTreeMap<String, String>,
+) -> &'a mut DcgmGpu {
     let key = ["gpu", "GPU", "device"]
         .iter()
         .find_map(|k| labels.get(*k))
         .map_or("0", String::as_str);
-    let at = if let Some(at) = gpus.iter().position(|g| g.key == key) {
+    let at = if let Some(&at) = index.get(key) {
         let gpu = &mut gpus[at];
         if gpu.name.is_empty()
             && let Some(model) = labels.get("modelName")
@@ -616,6 +618,7 @@ fn dcgm_gpu<'a>(gpus: &'a mut Vec<DcgmGpu>, labels: &BTreeMap<String, String>) -
             .get("modelName")
             .or_else(|| labels.get("model_name"))
             .map_or_else(|| format!("GPU {key}"), String::clone);
+        index.insert(key.to_string(), gpus.len());
         gpus.push(DcgmGpu {
             key: key.to_string(),
             name,
@@ -633,13 +636,15 @@ fn by_number(a: &str, b: &str) -> Ordering {
         .unwrap_or_else(|| x.is_nan().cmp(&y.is_nan()))
 }
 
-/// Fold a DCGM exporter scrape into GPU telemetry.
+/// Fold a DCGM exporter scrape into GPU telemetry. The caller bounds the text, as a [`GpuExec`] bounds the
+/// output it captures.
 pub fn gpu_from_dcgm(text: &str) -> GpuTelemetry {
     let metrics = parse_prometheus_text(text, &DCGM_FIELDS);
     let mut gpus: Vec<DcgmGpu> = Vec::new();
+    let mut index = HashMap::new();
     for (field, name) in DCGM_FIELDS.iter().enumerate() {
         for sample in metrics.get(*name).into_iter().flatten() {
-            let gpu = dcgm_gpu(&mut gpus, &sample.labels);
+            let gpu = dcgm_gpu(&mut gpus, &mut index, &sample.labels);
             let slot = match field {
                 0 => &mut gpu.util,
                 1 => &mut gpu.used,

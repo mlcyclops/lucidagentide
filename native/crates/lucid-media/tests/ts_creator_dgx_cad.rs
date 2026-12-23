@@ -174,3 +174,10 @@ fn char_a_script_is_bounded_in_utf16_units() {
     assert!(sized(200_000).is_ok());
     assert!(sized(200_001).expect_err("refused").contains("over 200000"));
 }
+
+#[test]
+fn char_a_wrong_output_that_is_a_long_number_is_cut_in_the_message() {
+    let error = build_cad_model_request(&json!({"script": "result = 1", "outputs": [1e300]}))
+        .expect_err("refused");
+    assert!(error.len() < 120, "{error}");
+}

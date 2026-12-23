@@ -3,6 +3,7 @@
 
 //! JS string and number helpers shared by the creator modules.
 
+use lucid_base::json;
 use serde::Serializer;
 use serde_json::Value;
 
@@ -48,50 +49,20 @@ pub(crate) fn tail_utf16(s: &str, max: usize) -> &str {
     s
 }
 
-/// `JSON.parse` of a reply's bytes: invalid UTF-8 replaced and a BOM skipped. A lone surrogate escape, which
-/// Rust text cannot hold, reads as U+FFFD so that one odd string does not lose the whole reply.
-pub(crate) fn parse_json(body: &[u8]) -> Option<Value> {
+/// `JSON.parse` of a reply's or a file's bytes: invalid UTF-8 replaced and a BOM skipped, the rest as
+/// [`json::from_slice`].
+pub(crate) fn read_json(body: &[u8]) -> Result<Value, json::Error> {
     let text = String::from_utf8_lossy(body);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    serde_json::from_str(text)
-        .ok()
-        .or_else(|| serde_json::from_str(&without_lone_surrogates(text)?).ok())
+    json::from_slice(text.strip_prefix('\u{feff}').unwrap_or(&text).as_bytes())
 }
 
-/// `text` with every unpaired `\uD8xx` or `\uDCxx` escape written as `\ufffd`, or `None` when there is none.
-fn without_lone_surrogates(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let unit = |at: usize| {
-        let hex = bytes.get(at..at + 6)?.strip_prefix(b"\\u")?;
-        u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
-    };
-    let mut lone = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] != b'\\' {
-            at += 1;
-            continue;
-        }
-        at += match unit(at) {
-            Some(0xd800..=0xdbff) if matches!(unit(at + 6), Some(0xdc00..=0xdfff)) => 12,
-            Some(0xd800..=0xdfff) => {
-                lone.push(at);
-                6
-            }
-            Some(_) => 6,
-            None => 2,
-        };
-    }
-    if lone.is_empty() {
-        return None;
-    }
-    let mut out = text.to_string();
-    for at in lone {
-        // An escape is six ASCII bytes, so the offsets stay put.
-        out.replace_range(at..at + 6, "\\ufffd");
-    }
-    Some(out)
+/// [`read_json`] where a reply that cannot be read is no reply.
+pub(crate) fn parse_json(body: &[u8]) -> Option<Value> {
+    read_json(body).ok()
 }
+
+/// JS `\s` as regex class members.
+pub(crate) const JS_WS: &str = r"\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
 
 /// JS `Math.round`: ties go towards positive infinity.
 pub(crate) fn js_round(x: f64) -> f64 {

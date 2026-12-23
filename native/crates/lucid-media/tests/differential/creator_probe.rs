@@ -114,7 +114,7 @@ pub(super) fn run(f: &Value) {
             Vec::new()
         };
         let got = json!(probe_provider(&mut host, id, &endpoints));
-        // Stricter here: Drift's 2xx without a JSON-RPC `result` is not an answer; TS reads it as success.
+        // Stricter here: Drift's 2xx without a JSON-RPC `result` is not an answer.
         let answered = input["reply"]["body"]
             .as_str()
             .is_some_and(|b| b.contains("\"result\""));

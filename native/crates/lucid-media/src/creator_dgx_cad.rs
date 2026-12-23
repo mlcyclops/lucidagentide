@@ -202,10 +202,10 @@ impl fmt::Debug for CadModelRequest {
 
 /// `JSON.stringify` of one wrong output, for the message.
 fn shown_output(value: &Value) -> String {
-    match value.as_f64() {
-        Some(n) => js_num_string(n),
-        None => slice_utf16(&value.to_string(), 40),
-    }
+    let text = value
+        .as_f64()
+        .map_or_else(|| value.to_string(), js_num_string);
+    slice_utf16(&text, 40)
 }
 
 /// Check a model run request. No script, an unknown output or a bad timeout refuses it.

@@ -11,10 +11,11 @@ use std::io;
 
 use lucid_media::creator_blender::SpawnResult;
 use lucid_media::creator_hyperframes::{
-    DirEntry, HyperframesDeclared, HyperframesDeps, HyperframesPlan, HyperframesPlanInput,
-    HyperframesRunOptions, HyperframesRunResult, HyperframesSpawn, HyperframesSpawnOptions,
-    HyperframesStage, RenderFiles, find_external_refs, hyperframes_env, hyperframes_version_argv,
-    plan_hyperframes_render, preflight_hyperframes, run_hyperframes_render,
+    DirEntry, DirEntryKind, HyperframesDeclared, HyperframesDeps, HyperframesPlan,
+    HyperframesPlanInput, HyperframesRunOptions, HyperframesRunResult, HyperframesSpawn,
+    HyperframesSpawnOptions, HyperframesStage, RenderFiles, find_external_refs, hyperframes_env,
+    hyperframes_version_argv, plan_hyperframes_render, preflight_hyperframes,
+    run_hyperframes_render,
 };
 use lucid_media::creator_jobs::CreatorJobState;
 use support::{Artifacts, BASE, Jobs};
@@ -258,8 +259,18 @@ impl RenderFiles for Files {
     fn file_size(&mut self, _path: &str) -> io::Result<u64> {
         Ok(1)
     }
-    fn list_dir(&mut self, _dir: &str) -> io::Result<Vec<DirEntry>> {
-        Ok(Vec::new())
+    fn list_dir(&mut self, dir: &str) -> io::Result<Vec<DirEntry>> {
+        let prefix = format!("{dir}/");
+        Ok(self
+            .texts
+            .keys()
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .filter(|name| !name.contains('/'))
+            .map(|name| DirEntry {
+                name: name.to_string(),
+                kind: DirEntryKind::File,
+            })
+            .collect())
     }
 }
 
@@ -476,4 +487,21 @@ fn a_killed_render_code_null_fails_with_its_stage() {
     assert_eq!(r.result.stage, HyperframesStage::Render);
     assert!(r.result.error.contains("killed"));
     assert!(r.result.error.contains("timed out"));
+}
+
+#[test]
+fn char_locked_the_index_page_is_read_as_every_page_is() {
+    for index in [
+        r#"<img srcset="a.png 1x, https://x.example/b.png 2x">"#,
+        r#"<meta http-equiv="refresh" content="0;url=https://x.example/">"#,
+        r#"<script src=".x/a.js"></script>"#,
+        r#"<script src="node_modules/a.js"></script>"#,
+    ] {
+        let mut d = files(&[
+            (NODE.to_string(), ""),
+            (format!("{PROJECT}/index.html"), index),
+        ]);
+        let locked = preflight_hyperframes(&mut d, &plan(), NODE, true);
+        assert!(locked.is_err(), "{index}: {locked:?}");
+    }
 }

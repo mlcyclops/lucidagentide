@@ -733,7 +733,7 @@ TS: `desktop/creator_monitor.ts`, sha `b3242159a7dbc1f9817b47849aef1fa6210a9616`
 
 Every export is ported under its snake_case name; `ExecIo` is `trait GpuExec` (any `FnMut(&[&str]) -> io::Result<String>`), `ProfileIo`, `cpu_totals`, `busy_pct`, `fmt_mb` and `ProcGroup` come from `lucid_base::system_profile`, and `CreatorJobNeed` is a struct. TS default arguments (`linePct`, `sustainMs`, `delayMs`, `platform`) are plain arguments. The structs serialize with the TS names, and whole numbers without `.0`.
 
-TS tests: all 28 are `ts_creator_monitor_*`; 2 `char_` tests (refusal messages and the redacted `Debug`, the route's JSON). Differential: every export is compared as JSON (`parseNvidiaSmi` 12, `parsePrometheusText` 9, `gpuFromDcgm` 7, `telemetryFromAgentJson` 11, `validateRemoteTarget` 12, `creatorAdmission` and the window functions).
+TS tests: all 28 are `ts_creator_monitor_*`; 3 `char_` tests (refusal messages and the redacted `Debug`, the route's JSON, a scrape of many devices). Differential: every export is compared as JSON (`parseNvidiaSmi` 12, `parsePrometheusText` 9, `gpuFromDcgm` 7, `telemetryFromAgentJson` 11, `validateRemoteTarget` 12, `creatorAdmission` and the window functions).
 
 Differences:
 - `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
@@ -752,7 +752,7 @@ TS tests: all 45 are `ts_blender_cli_*`. Differential (in `creator_blender.ts`):
 
 Differences:
 - An exit code is an integer, so the TS refusal of a non-integer one has no Rust form.
-- Numbers of 1e21 and up print in full in refusals.
+- Numbers of 1e21 and up print in full, in refusals and in the argv (`-f`), where TS writes `1e+21`.
 
 ## creator_blender
 
@@ -760,12 +760,13 @@ TS: `desktop/creator_blender.ts`, sha `458bb604156ddf2fa24f8034c6b40334724f2f67`
 
 `SpawnLike` is `trait BlenderSpawn`, `runBlenderRender(deps, base, input)` is `run_blender_render(&mut BlenderDeps, base, &BlenderRunInput)`, synchronous like the crate's other injected deps; `blenderJobNeed` returns `creator_monitor::CreatorJobNeed`.
 
-TS tests: all 23 are `ts_creator_blender_*`; 1 `char_` test (redacted `Debug`). Differential: blenderJobNeed 5, runBlenderRender 11 (result, spawn options, ledger lines).
+TS tests: all 23 are `ts_creator_blender_*`; 2 `char_` tests (redacted `Debug`, `admission` in a body). Differential: blenderJobNeed 5, runBlenderRender 11 (result, spawn options, ledger lines).
 
 Differences:
 - A runner cannot "return nothing"; an empty error string gives that message.
 - A failed run's error text is the runner's string; TS writes `String(err)`, which puts `Error: ` before an `Error`'s message.
 - `SpawnResult`'s `Debug` shows only the output lengths.
+- `BlenderRunInput` does not deserialize `admission`: the engine sets it, as the TS route does.
 - The process, its kill on timeout and the output capture stay with the caller, as in TS (`dev.ts` `blenderSpawn`, not ported).
 
 ## imaging
@@ -792,15 +793,17 @@ TS: `desktop/creator_image.ts`, sha `f2b0fe2482543723c61f59cf7aae94175565cb12`.
 
 Every export is ported under its snake_case name. `ComfyClient` takes the HTTP through `trait ComfyTransport` (the upload form is `ComfyBody::Upload`) and its poll takes `trait Waiter`; it is synchronous like the crate's other injected deps. `Result<_, String>` stands for the TS `{ ok, error }`. A real transport is not in this crate.
 
-TS tests: all 26 are `ts_creator_image_*`; 3 `char_` tests. Differential: model discovery, templating, history parsing, `/view` URLs, request URLs, headers and bodies, the ledger fold, stores, wire frames, data URLs and both builders.
+TS tests: all 26 are `ts_creator_image_*`; 6 `char_` tests. Differential: model discovery, templating, history parsing, `/view` URLs, request URLs, headers and bodies, the ledger fold, stores, wire frames, data URLs and both builders.
 
 Differences:
-- Stricter than the original: only `http` and `https` addresses without user info are contacted, and a note shows the address without it (`char_creator_image_only_a_plain_http_address_is_contacted`).
+- Stricter than the original: only `http` and `https` addresses without user info are contacted, and a note shows the address without it and does not repeat an address of another scheme that holds `@` (`char_creator_image_only_a_plain_http_address_is_contacted`, `char_creator_image_an_address_without_a_scheme_is_not_repeated`).
+- Stricter than the original: `ComfyTransport::send` never follows a redirect and returns the 3xx, which every client takes as a failure.
 - Stricter than the original: replies are capped at `MAX_JSON_BYTES` (32 MiB) and `MAX_MEDIA_BYTES` (512 MiB), and only the listed media types are stored.
 - A ledger append that fails is an error (`char_creator_image_a_failed_write_refuses_and_a_missing_sidecar_does_not`).
 - `is_prompt_finished` counts only keys the reply holds.
 - A ledger row's missing or mistyped fields fold as empty or 0.
-- A reply or ledger row with an unpaired `\uD800`-`\uDFFF` escape is not read. Use `lucid_base::json` when it lands.
+- Replies and ledger rows are read with `lucid_base::json`, so an unpaired surrogate escape reads as U+FFFD. A reply that cannot be held (`1e999`, nesting past 127) ends the call, the history poll too, with `that server sent a reply that cannot be read`; TS reads it. Such a ledger row is skipped.
+- An inline `{{seed}}` of 1e21 and up prints in full, where TS writes `1e+21`.
 
 ## creator_hyperframes
 
@@ -811,10 +814,10 @@ Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and p
 Differences:
 - Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed; `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
 - A URL or an error tail cut inside a surrogate pair drops the dangling half.
-- Stricter than the original: under lockdown, when `index.html` itself is clean, the whole project is scanned with the OpenFilm walk, and an external URL or an item that cannot be scanned refuses the run.
+- Stricter than the original: under lockdown, when `index.html` itself is clean, the project is scanned as `creator_openfilm` describes, and an external URL or an item that cannot be scanned refuses the run.
 - `format` and `quality` are text, checked by the planner as in TS.
 
-Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests); differential: plan, version argv, external refs, env and preflight.
+Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests and 1 `char_`); differential: plan, version argv, external refs, env and preflight.
 
 ## creator_openfilm
 
@@ -823,11 +826,12 @@ TS: `desktop/creator_openfilm.ts`, blob `0be31c83ff0fe4e30df69eeb04be31cf9e44bca
 Names are the TS names in snake case. `OpenfilmDeclared` is `HyperframesDeclared`, the format enum is `HyperframesFormat` and the spawn trait is `HyperframesSpawn` (TS `OpenfilmSpawn = HyperframesSpawn`). The file calls are `RenderFiles` plus `OpenfilmFiles` (`ensure_dir`, and `create_marker` for the TS `writeText(marker, "")`). `OPENFILM_SCAN_LIMITS` is three constants. `preflight_openfilm` takes the project folder, the only plan field it reads.
 
 Differences:
-- Stricter than the original: under lockdown every quoted URL anywhere in a page counts. A launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
+- Stricter than the original: the locked scan (both renderers use it) reads the `.html`, `.htm`, `.svg`, `.xhtml`, `.xht`, `.xml`, `.css`, `.js` and `.mjs` files of the project folder, outside dot folders and `node_modules`. In pages, markup and stylesheets every `http://`, `https://` and `//host` URL counts wherever it stands (a `//word` comment too), except XML namespace names and declarations, W3C document types and the inside of a binary `data:` URI. In scripts, quoted URLs count. It refuses what it cannot follow: a link, an unreadable file, a file over the size limit, more files or folders than the limits, and a path in a quoted string, an attribute or `url()` that leads into a dot folder or `node_modules`.
+- Stricter than the original: a launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
 - Text cut at a UTF-16 limit drops half a surrogate pair.
 - Unlocked behaviour and notes are as in TS.
 
-Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 1 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
+Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 5 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
 
 ## creator_drift
 
@@ -837,10 +841,11 @@ Names are the TS names in snake case. `DriftFetch` is the crate's one HTTP seam,
 
 Differences:
 - Stricter than the original: a 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
+- A tool text that is JSON and cannot be held (`1e999`, nesting past 127) makes the call an error, since it may say the call failed. Text that is not JSON is a success without a payload, as in TS.
 - A session file or a reply with a BOM or a lone surrogate escape is read (the surrogate as U+FFFD); `JSON.parse` of the file refuses a BOM.
 - Kept: `latest(0)` gives every entry, as `slice(-0)` does.
 
-Tests: `tests/ts_creator_drift.rs` (12 of 12 TS tests and 2 `char_`); differential: session path, session parsing, executable paths, library import, tool call replies.
+Tests: `tests/ts_creator_drift.rs` (12 of 12 TS tests and 3 `char_`); differential: session path, session parsing, executable paths, library import, tool call replies.
 
 ## creator_dgx_avatar, creator_dgx_cad
 
@@ -849,7 +854,7 @@ TS: `desktop/creator_dgx_avatar.ts` (blob `7aaf8b867f4b9ba7f04551f5766998a2f40b5
 Names are the TS names in snake case. `ClientResult<T>` is `Result<T, ClientError>`. `FetchLike` is `ComfyTransport`, which gained `ComfyBody::Bytes`, `ComfyBody::Form` and the reply's `content-disposition`. `modelRunBody(req, true)` is `model_run_body(req, ExecApproved)`, and only it builds a `CadModelRunBody`. The TS input objects stay JSON values, so each wrong type gets its TS message.
 
 Differences:
-- Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
+- Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused, from the caller and from the service that accepts a job; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
 - A lone surrogate escape in a reply reads as U+FFFD.
 - An address holding `@` is not repeated in an error line.
 

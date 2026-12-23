@@ -70,7 +70,11 @@ impl BlenderSpawn for Spawner {
 }
 
 fn run_input(v: &Value) -> BlenderRunInput {
-    serde_json::from_value(v.clone()).expect("run input")
+    let mut input: BlenderRunInput = serde_json::from_value(v.clone()).expect("run input");
+    // The engine sets the verdict; a request body cannot.
+    input.admission =
+        serde_json::from_value(v.get("admission").cloned().unwrap_or_default()).expect("admission");
+    input
 }
 
 fn check_argv(fixture: &Value) {

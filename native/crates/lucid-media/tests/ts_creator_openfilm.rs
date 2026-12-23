@@ -7,6 +7,7 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io;
 
 use lucid_media::creator_blender::SpawnResult;
@@ -903,5 +904,135 @@ fn char_under_lockdown_every_quoted_url_in_a_page_counts() {
     assert_eq!(
         preflight_openfilm(&mut t, PROJECT, NODE, false),
         Ok(String::new())
+    );
+}
+
+#[test]
+fn char_locked_a_url_the_page_loads_refuses_the_run_however_it_is_written() {
+    let external = r#"<svg><image href="https://x.example/i.png"/></svg>"#;
+    for (name, pages) in [
+        (
+            "srcset",
+            &[(
+                "a.html",
+                r#"<img srcset="a.png 1x, https://x.example/b.png 2x">"#,
+            )][..],
+        ),
+        (
+            "meta refresh",
+            &[(
+                "a.html",
+                r#"<meta http-equiv="refresh" content="0;url=https://x.example/">"#,
+            )],
+        ),
+        ("host only", &[("a.css", "a{}\n/* //x.example/a */")]),
+        ("svg", &[("a.svg", external)]),
+        ("xhtml", &[("a.xhtml", external)]),
+        ("xht", &[("a.xht", external)]),
+        ("xml", &[("a.xml", external)]),
+        (
+            "dot folder",
+            &[("a.html", r#"<script src=".x/a.js"></script>"#)],
+        ),
+        (
+            "node_modules",
+            &[("a.html", r#"<script src="node_modules/a.js"></script>"#)],
+        ),
+        (
+            "parent node_modules",
+            &[("p/a.html", r"<script src=../Node_Modules/a.js></script>")],
+        ),
+        (
+            "backslash",
+            &[("a.html", r#"<script src="node_modules\a.js"></script>"#)],
+        ),
+        (
+            "dot file",
+            &[("a.html", r#"<script src=".a.js"></script>"#)],
+        ),
+        (
+            "import map",
+            &[(
+                "a.html",
+                r#"<script type="importmap">{"imports":{"t":"./node_modules/t.js"}}</script>"#,
+            )],
+        ),
+        (
+            "style url",
+            &[("a.css", "a{background:url(.hidden/a.png)}")],
+        ),
+        ("script import", &[("a.js", r#"import "./.x/a.js";"#)]),
+    ] {
+        let mut files = vec![("film.html", r#"<iframe src="a.html"></iframe>"#)];
+        files.extend_from_slice(pages);
+        let mut t = tree(&files);
+        let locked = preflight_openfilm(&mut t, PROJECT, NODE, true);
+        assert!(locked.is_err(), "{name}: {locked:?}");
+    }
+}
+
+#[test]
+fn char_locked_local_content_that_only_looks_like_a_url_is_clean() {
+    let page = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ink="http://www.inkscape.org/namespaces/inkscape">
+<image href="data:image/png;base64,iVBOR+//8AAAB//abc=="/></svg>"#;
+    let script = r#"<script>
+    // a comment
+    //----------
+    const sel = document.querySelector(".item");
+    const js = name.endsWith(".js") && new RegExp("\\.css$");
+    const half = x*.5/t + import.meta.url;
+    img.src = "images//logo.png";
+    </script>"#;
+    let mut t = tree(&[
+        ("film.html", r#"<img src="a.svg"><a href="./b.html">b</a>"#),
+        ("a.svg", page),
+        ("b.html", script),
+    ]);
+    assert_eq!(
+        preflight_openfilm(&mut t, PROJECT, NODE, true),
+        Ok(String::new())
+    );
+}
+
+#[test]
+fn char_many_urls_and_unclosed_inline_elements_are_scanned_in_linear_time() {
+    let started = std::time::Instant::now();
+    let urls = (0..200_000).fold(String::new(), |mut text, i| {
+        write!(text, "'//h/{i}' ").expect("writing to a String cannot fail");
+        text
+    });
+    assert_eq!(find_openfilm_external_refs("a.js", &urls).len(), 200_000);
+    let open = "<script><style></style>".repeat(100_000);
+    assert_eq!(
+        find_openfilm_external_refs("a.html", &open),
+        Vec::<String>::new()
+    );
+    let tags = "<script".repeat(200_000);
+    assert_eq!(
+        find_openfilm_external_refs("a.html", &format!("{tags}>")),
+        Vec::<String>::new()
+    );
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}
+
+#[test]
+fn char_inline_code_is_read_between_its_tags() {
+    let refs = |text: &str| find_openfilm_external_refs("a.html", text);
+    assert_eq!(
+        refs("<SCRIPT type=x>a('//a.example/1')</script \n><style>b{c:'//b.example/2'}</STYLE>"),
+        strings(&["//a.example/1", "//b.example/2"])
+    );
+    // An unclosed script does not hide a style that follows it, or one inside its opening tag.
+    for text in [
+        "<script> <style>'//b.example/2'</style>",
+        "<script <style>'//b.example/2'</style>",
+    ] {
+        assert_eq!(refs(text), strings(&["//b.example/2"]), "{text}");
+    }
+    assert_eq!(
+        refs("<scripts>'//a.example/1'</script>"),
+        Vec::<String>::new()
     );
 }
