@@ -5,14 +5,13 @@
 //! chips, search, zoom, the bell, Ask Lucid and the window buttons. The window has no frame of
 //! its own (`frame: false`, desktop/main.ts:722), so the bar moves and maximizes it.
 
-use std::sync::Arc;
-
 use egui::{
     Align, Area as EguiArea, Color32, CursorIcon, FontId, Id, Key, Layout, Order, PointerButton,
     Rect, Response, Role, Sense, Ui, UiBuilder, ViewportCommand, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::paint::paint_svg;
 use lucid_ui_kit::theme::{self, Palette};
+use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::icons::PI_MARK;
 use lucid_ui_kit::widgets::tooltip;
 
@@ -182,24 +181,17 @@ fn window_buttons(ui: &Ui, p: &Palette, bar: Rect, right: f32) -> f32 {
 /// `.brand`: the wordmark and the pi. Returns its response.
 fn brand(ui: &mut Ui, p: &Palette, sense: Sense) -> Response {
     let accent = color(p, "accent");
-    let word = paint::line(
-        ui,
-        "LUCID",
-        FontId::proportional(14.0),
-        accent,
-        2.5,
-        f32::INFINITY,
-    );
+    let style = TypeStyle::new(14.0).weight(800.0).spacing(2.5);
+    let word = style.one_line(ui.ctx(), "LUCID", accent, f32::INFINITY);
     let size = vec2(word.size().x + 8.0 + 16.0, CHIP_H);
     let (rect, r) = ui.allocate_exact_size(size, sense);
     let painter = ui.painter();
-    // Weight 800 until the kit brings a bold face: the word twice, a third of a pixel apart.
-    paint::put(
-        painter,
-        rect.left() + 0.35,
-        rect.center().y,
-        Arc::clone(&word),
+    // `lucidGlow` at rest: `text-shadow: 0 0 10px`, which egui cannot blur; a soft light behind.
+    let glow = Rect::from_center_size(
+        pos2(rect.left() + word.size().x / 2.0, rect.center().y),
+        vec2(word.size().x, 4.0),
     );
+    paint::shadow(painter, glow, 2, (0, 18, 0.0), accent.gamma_multiply(0.14));
     paint::put(painter, rect.left(), rect.center().y, word);
     let pi = pos2(rect.right() - 8.0, rect.center().y);
     let pi = Rect::from_center_size(pi, vec2(16.0, 16.0));

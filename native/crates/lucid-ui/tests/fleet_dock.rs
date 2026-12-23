@@ -572,6 +572,7 @@ fn fleet_dock_focus_one_folded_headings_sit_in_the_strip() {
     h.run();
     // Switch to Focus one; the engine answers with docs large.
     h.state_mut().engine.post_reply = Some(FOCUS.to_owned());
+    h.state_mut().engine.boards = FOCUS.to_owned();
     h.get_by_label("More").click();
     h.run();
     h.get_by_label("Focus one").click();

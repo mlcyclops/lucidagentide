@@ -1,0 +1,59 @@
+{
+ "id": "S08",
+ "title": "Bell, Needs you menu",
+ "old": {
+  "manifest": "SECURITY",
+  "entry": "SECURITY-BELL-OPEN"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "contains": "Needs you",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "bell",
+   "old": {
+    "css": "#tbAttn"
+   },
+   "new": {
+    "contains": "Needs you",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "bell.menu",
+   "old": {
+    "css": ".attn-pop.show"
+   },
+   "new": {
+    "contains": "Needs you"
+   }
+  },
+  {
+   "name": "bell.row",
+   "old": {
+    "css": ".attn-row"
+   },
+   "new": {
+    "contains": "sample-platform",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "bell.clear",
+   "old": {
+    "css": ".attn-clear"
+   },
+   "new": {
+    "label": "Clear all",
+    "role": "Button"
+   }
+  }
+ ]
+}

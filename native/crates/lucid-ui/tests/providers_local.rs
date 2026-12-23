@@ -231,6 +231,8 @@ enum Mode {
     Fail,
 }
 
+const CONFIRM_REFUSAL: &str = "confirm http://x.lan first: new host for vault entry DGX_KEY";
+
 /// Records every call and replies synchronously from the fixture.
 #[derive(Debug, Clone)]
 struct FakeEngine {
@@ -279,6 +281,11 @@ impl Engine for FakeEngine {
         match path.as_str() {
             "/api/local-providers" if body["provider"]["name"] == "Rejected" => {
                 reply(Ok(json!({ "ok": false, "error": "a GitHub token looks pasted into a text field" }).to_string()));
+            }
+            "/api/local-providers" if body["provider"]["name"] == "Moved" => {
+                reply(Ok(
+                    json!({ "ok": false, "error": CONFIRM_REFUSAL }).to_string()
+                ));
             }
             "/api/local-providers" if self.providers.is_some() => {
                 reply(Ok(ok(
@@ -900,6 +907,18 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
         h.query_by_label(PH_URL).is_some(),
         "a refused save keeps the form"
     );
+    // The engine's host-confirm gate answers in the same envelope (`desktop/dev.ts`).
+    h.get_by_label(PH_NAME).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.key_press(egui::Key::Backspace);
+    h.run();
+    type_into(&mut h, PH_NAME, "Moved");
+    let t = click(&mut h, "Add provider");
+    assert!(
+        has(&t, "Couldn't save the provider", CONFIRM_REFUSAL),
+        "{t:?}"
+    );
     h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
@@ -910,7 +929,7 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
     assert_eq!(engine.posts("/api/vault/put").len(), 1);
     assert_eq!(
         engine.posts("/api/local-providers").len(),
-        1,
+        2,
         "no save after a failed store"
     );
     assert_eq!(

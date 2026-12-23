@@ -70,8 +70,8 @@ pub const BROKERED_SUBCOMMANDS: &[&str] = &[
     "whatchanged",
 ];
 
-/// The SUBCOMMANDS spec of `sub`: (repo, network, unheld). Only own keys of the table: the TS object lookup
-/// would also accept inherited names such as `constructor`; that is not reproduced (see PORTING.md).
+/// The SUBCOMMANDS spec of `sub`: (repo, network, unheld). Stricter than the original: only own keys of the table
+/// (see PORTING.md).
 fn sub_spec(sub: &str) -> Option<(SubRepo, bool, bool)> {
     if !BROKERED_SUBCOMMANDS.contains(&sub) {
         return None;

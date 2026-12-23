@@ -21,8 +21,8 @@ export interface CreatorMailboxIo {
   readText(path: string): string;
   /** The current declarations. */
   endpoints(): CreatorEndpointDef[];
-  /** Validates and stores one declaration (settings_store.upsertCreatorEndpoint). */
-  upsert(def: CreatorEndpointDef): { ok: boolean; errors: string[] };
+  /** Validates and stores one declaration (settings_store.upsertCreatorEndpoint); resolves when it is on disk. */
+  upsert(def: CreatorEndpointDef): Promise<{ ok: boolean; errors: string[] }>;
 }
 
 export interface CreatorMailboxReport {
@@ -35,7 +35,7 @@ export function creatorEndpointFromConfig(cfg: CreatorEndpointConfig, enabled = 
   return { id: cfg.id, providerId: cfg.provider, label: cfg.label, baseUrl: cfg.url, zone: "internal", enclave: true, enabled };
 }
 
-export function scanCreatorMailbox(io: CreatorMailboxIo, dir: string): CreatorMailboxReport {
+export async function scanCreatorMailbox(io: CreatorMailboxIo, dir: string): Promise<CreatorMailboxReport> {
   const report: CreatorMailboxReport = { imported: [], rejected: [] };
   let files: string[];
   try { files = io.listJson(dir).filter((f) => f.endsWith(".json")).sort(); } catch { return report; } // no mailbox yet
@@ -52,7 +52,7 @@ export function scanCreatorMailbox(io: CreatorMailboxIo, dir: string): CreatorMa
     }
     if (existing && existing.baseUrl === r.config.url && existing.enclave === true && existing.zone === "internal" && existing.label === r.config.label) continue; // already current
     const def = creatorEndpointFromConfig(r.config, existing ? existing.enabled : true);
-    const saved = io.upsert(def);
+    const saved = await io.upsert(def);
     if (!saved.ok) { report.rejected.push({ file, reason: saved.errors.join("; ") }); continue; }
     report.imported.push(def.id);
   }

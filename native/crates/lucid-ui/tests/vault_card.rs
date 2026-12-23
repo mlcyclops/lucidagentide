@@ -14,7 +14,8 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::vault::VaultArea;
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, DialogTicket, Engine, EngineCall, EngineError, EngineReply, FileDialog,
+    FileDialogResult, Method, Requests,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{Palette, apply, palette};
@@ -107,6 +108,8 @@ struct World {
     engine: FakeEngine,
     palette: &'static Palette,
     toasts: Vec<ToastOpts>,
+    /// The area is not the one shown, so it is not drawn.
+    hidden: bool,
 }
 
 fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, World> {
@@ -116,6 +119,7 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
         engine: engine.clone(),
         palette: palette(theme).expect("theme"),
         toasts: Vec::new(),
+        hidden: false,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -130,7 +134,9 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
                 }
                 apply(ui.ctx(), w.palette);
                 let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
-                w.area.ui(ui, &actx);
+                if !w.hidden {
+                    w.area.ui(ui, &actx);
+                }
                 w.toasts.extend(w.req.take_toasts());
             },
             world,
@@ -391,10 +397,15 @@ fn restore_shows_summary_and_refreshes() {
         r#"{"ok":true,"data":{"added":2,"updated":1,"skipped":3}}"#,
     );
     engine.reply("/api/vault/list", LIST);
-    type_into(&mut h, "Backup file path", &file.display().to_string());
+    choose(&mut h, &file);
     type_into(&mut h, "Restore passphrase", RESTORE_PASS);
     click_button(&mut h, "Restore", 0);
     std::fs::remove_file(&file).expect("cleanup");
+    h.get_by_label(
+        "Newer wins: an entry missing here is added, one the backup holds a newer copy of is \
+         updated, anything else is kept as is. A wrong passphrase or an altered file restores \
+         nothing.",
+    );
     let summary = "2 added \u{b7} 1 updated \u{b7} 3 kept (not newer)";
     let t = last_toast(&h);
     assert_eq!(
@@ -462,78 +473,143 @@ fn toast_pair(h: &Harness<'_, World>) -> (String, String) {
 
 const BACKUP_REPLY: &str = r#"{"ok":true,"data":{"file":"{\"fake\":\"ciphertext\"}","filename":"lucid-vault-x.lucidvault","count":4}}"#;
 
-/// Types a strong passphrase twice and a save path, then presses Back up now.
-fn back_up(h: &mut Harness<'_, World>, path: &str) {
+/// Types a strong passphrase twice, then presses Back up now.
+fn back_up(h: &mut Harness<'_, World>) {
     type_into(h, "Backup passphrase", BACKUP_PASS);
     type_into(h, "Confirm backup passphrase", BACKUP_PASS);
-    type_into(h, "Save backup to", path);
     h.get_by_label("Strong");
     click_button(h, "Back up now", 0);
 }
 
+/// The one dialog the card asked for.
+fn asked(h: &Harness<'_, World>) -> (DialogTicket, FileDialog) {
+    let mut d = h.state().req.take_dialogs();
+    assert_eq!(d.len(), 1, "one dialog");
+    d.remove(0)
+}
+
+fn answer(h: &mut Harness<'_, World>, ticket: DialogTicket, r: FileDialogResult) {
+    h.state().req.deliver_dialog(ticket, r);
+    h.run();
+    h.run();
+}
+
+/// Presses "Choose file" and picks `file` in the dialog.
+fn choose(h: &mut Harness<'_, World>, file: &std::path::Path) {
+    click_button(h, "Choose file", 0);
+    let (ticket, dialog) = asked(h);
+    assert!(matches!(dialog, FileDialog::PickFile { .. }), "{dialog:?}");
+    answer(h, ticket, FileDialogResult::Picked(file.to_owned()));
+}
+
 #[test]
-fn backup_success_writes_private_file_and_clears_fields() {
-    let dir = TempDir::new("backup-ok");
-    let path = dir.file("out.lucidvault");
+fn backup_asks_where_to_save_and_clears_fields() {
     let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
     engine.reply("/api/vault/backup", BACKUP_REPLY);
-    back_up(&mut h, &path);
+    back_up(&mut h);
+    let (ticket, dialog) = asked(&h);
+    let FileDialog::SaveText {
+        title,
+        default_name,
+        filters,
+        text,
+        ..
+    } = dialog
+    else {
+        panic!("not a save dialog: {dialog:?}");
+    };
+    assert_eq!(title, "Save the encrypted vault backup");
+    assert_eq!(default_name, "lucid-vault-x.lucidvault");
+    assert_eq!(filters[0].name, "LUCID vault backup");
+    assert_eq!(text, r#"{"fake":"ciphertext"}"#);
+    answer(
+        &mut h,
+        ticket,
+        FileDialogResult::Picked("/x/out.lucidvault".into()),
+    );
     assert_eq!(
         toast_pair(&h),
         (
             "Vault backed up".into(),
-            format!("4 secrets encrypted to {path}.")
+            "4 secrets encrypted to /x/out.lucidvault.".into()
         )
     );
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("written"),
-        r#"{"fake":"ciphertext"}"#
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "owner-only backup");
-    }
     assert!(h.query_by_label("Strong").is_none(), "passphrases cleared");
     let body = engine.calls()[1].body.clone().expect("body");
     assert!(body.contains(BACKUP_PASS), "passphrase sent once");
 }
 
 #[test]
-fn backup_refuses_existing_file() {
-    let dir = TempDir::new("backup-exists");
-    let path = dir.file("out.lucidvault");
-    std::fs::write(&path, "keep me").expect("existing");
-    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+fn backup_save_cancelled_or_failed() {
+    // Cancel stays up as long as the original's, and both keep the passphrases for a second try.
+    for (result, desc, tone) in [
+        (
+            FileDialogResult::Cancelled,
+            "The save dialog was canceled.",
+            ToastTone::Info,
+        ),
+        (
+            FileDialogResult::Failed("disk full".into()),
+            "disk full",
+            ToastTone::Danger,
+        ),
+    ] {
+        let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+        engine.reply("/api/vault/backup", BACKUP_REPLY);
+        back_up(&mut h);
+        let (ticket, _) = asked(&h);
+        let ms = if result == FileDialogResult::Cancelled {
+            3200.0
+        } else {
+            5200.0
+        };
+        answer(&mut h, ticket, result);
+        let t = last_toast(&h);
+        assert_eq!(
+            (t.title.as_str(), t.desc.as_str(), t.tone, t.timeout_ms),
+            ("Backup not saved", desc, tone, Some(ms))
+        );
+        retry_sends_the_same_passphrase(&mut h, &engine);
+    }
+}
+
+/// Presses "Back up now" again without retyping.
+fn retry_sends_the_same_passphrase(h: &mut Harness<'_, World>, engine: &FakeEngine) {
     engine.reply("/api/vault/backup", BACKUP_REPLY);
-    back_up(&mut h, &path);
-    let t = last_toast(&h);
-    assert_eq!(
-        (t.title.as_str(), t.desc.as_str()),
-        ("Backup not saved", "a file with that name already exists")
-    );
-    assert_eq!(t.tone, ToastTone::Danger);
-    assert_eq!(std::fs::read_to_string(&path).expect("read"), "keep me");
+    click_button(h, "Back up now", 0);
+    let calls = engine.calls();
+    let body = calls.last().and_then(|c| c.body.as_deref()).expect("body");
+    assert!(body.contains(BACKUP_PASS), "{body}");
+}
+
+#[test]
+fn a_reopened_area_reads_the_list_again() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/list", EMPTY_LIST);
+    h.state_mut().hidden = true;
+    h.step();
+    h.step();
+    h.state_mut().hidden = false;
+    h.run();
+    h.get_by_label_contains("No secrets in the vault yet.");
 }
 
 #[test]
 fn backup_not_made() {
-    let dir = TempDir::new("backup-fail");
-    let path = dir.file("out.lucidvault");
     let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
     engine.reply(
         "/api/vault/backup",
         r#"{"ok":false,"error":"the vault is locked"}"#,
     );
-    back_up(&mut h, &path);
+    back_up(&mut h);
     assert_eq!(
         toast_pair(&h),
         ("Backup not made".into(), "the vault is locked".into())
     );
+    retry_sends_the_same_passphrase(&mut h, &engine);
     let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
     engine.reply("/api/vault/backup", r#"{"ok":true,"data":{"count":1}}"#);
-    back_up(&mut h, &path);
+    back_up(&mut h);
     assert_eq!(
         toast_pair(&h),
         (
@@ -541,7 +617,7 @@ fn backup_not_made() {
             "The engine answered without a backup file.".into()
         )
     );
-    assert!(!std::path::Path::new(&path).exists(), "nothing written");
+    assert!(h.state().req.take_dialogs().is_empty(), "nothing to save");
 }
 
 #[test]
@@ -561,7 +637,7 @@ fn restore_checks_before_sending() {
         .expect("create")
         .set_len(16 * 1024 * 1024 + 1)
         .expect("sparse");
-    type_into(&mut h, "Backup file path", &big);
+    choose(&mut h, std::path::Path::new(&big));
     click_button(&mut h, "Restore", 0);
     assert_eq!(
         toast_pair(&h),
@@ -592,7 +668,7 @@ fn restore_failure_shows_line_and_toast() {
         "/api/vault/restore",
         r#"{"ok":false,"error":"wrong passphrase"}"#,
     );
-    type_into(&mut h, "Backup file path", &file);
+    choose(&mut h, std::path::Path::new(&file));
     type_into(&mut h, "Restore passphrase", RESTORE_PASS);
     click_button(&mut h, "Restore", 0);
     assert_eq!(

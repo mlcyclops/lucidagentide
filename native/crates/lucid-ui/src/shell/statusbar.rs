@@ -120,14 +120,14 @@ impl Shell {
             ground,
             egui::epaint::RectShape::new(
                 rect,
-                9,
+                6,
                 fill,
                 Stroke::new(1.0, color(p, "line")),
                 egui::StrokeKind::Inside,
             ),
         );
         if r.has_focus() {
-            paint::focus_ring(ui.painter(), p, rect, 9);
+            paint::focus_ring(ui.painter(), p, rect, 6);
         }
         let mut open = net.open;
         let act = Popover::new("lucid-net-pop")

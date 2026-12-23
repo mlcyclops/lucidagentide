@@ -27,10 +27,23 @@ use super::activate::takeover::{
 };
 use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
-use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, Relocate, RemovedAgent};
+use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
 pub(super) use art::hsl;
 pub(super) use store::norm_folder;
+
+pub(crate) use store::Purpose;
+
+/// What the Agents rail was told `folder` is for (`purposeOf`).
+pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
+    let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
+    let id = store::norm_folder(folder);
+    store::load_doc(raw.as_deref())
+        .agents
+        .into_iter()
+        .find(|a| a.id == id)?
+        .purpose
+}
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
 const POLL_S: f64 = 2.5;

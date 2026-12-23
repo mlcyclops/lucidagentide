@@ -8,11 +8,13 @@
 mod support;
 
 use egui::accesskit::Role;
-use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotResults};
 use lucid_ui::areas::Method;
-use lucid_ui_kit::theme::lucid_dark;
-use support::{FakeEngine, NARROW, St, WIDE, audit_card, fixture, harness, panel, show_card};
+use lucid_ui_kit::theme::{lucid_dark, lucid_light};
+use support::{
+    FakeEngine, NARROW, St, WIDE, audit_card, evidence, fixture, harness, panel, show_card,
+};
 
 const LIST: &str = r#"{"ok":true,"data":{"status":{"state":"ok","custody":"keychain","entries":2},"entries":[
 {"ref":"key:openai","label":"OpenAI API key","kind":"apikey","source":"typed","addedAt":1796000000000,"updatedAt":1797000000000,"last4":"WXYZ"},
@@ -34,12 +36,11 @@ fn personal(status: &str) -> Harness<'static, St> {
 }
 
 #[test]
-fn the_vault_card_counts_while_closed_and_lists_when_open() {
+fn the_vault_card_lists_when_open_and_fits_its_card() {
     let mut h = harness(lucid_dark(), WIDE, vault(), |a| {
         a.show_category("security");
     });
     h.run();
-    assert_eq!(h.state().engine.calls_to("/api/vault/list").len(), 1);
     assert!(h.query_by_label("OpenAI API key").is_none(), "closed");
     h.get_by_role_and_label(Role::Button, "Credential vault")
         .click();
@@ -91,4 +92,24 @@ fn personalization_opens_by_itself_until_a_passphrase_is_set() {
     let mut h = harness(lucid_dark(), WIDE, e, |a| a.show_category("workspace"));
     h.run();
     assert!(!h.state().area.is_open("personal"), "the read failed");
+}
+
+#[test]
+fn personalization_open_by_itself_stills() {
+    let mut stills = SnapshotResults::new();
+    for (palette, theme) in [(lucid_dark(), "dark"), (lucid_light(), "light")] {
+        for (size, wide) in [(WIDE, "wide"), (NARROW, "narrow")] {
+            let e =
+                FakeEngine::default().get("/api/personal", &fixture("workspace/personal_off.json"));
+            let mut h = harness(palette, size, e, |a| {
+                if size == NARROW {
+                    panel(a);
+                }
+                a.show_category("workspace");
+            });
+            h.run();
+            evidence(&mut h, &format!("APPB-410-after-lucid-{theme}-{wide}"));
+            stills.extend(h.take_snapshot_results());
+        }
+    }
 }

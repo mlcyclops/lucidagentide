@@ -371,6 +371,30 @@ fn an_import_result_shows_after_leaving_the_screen() {
     assert!(!h.state().floated && !has(&h, "Nothing imported"));
 }
 
+/// One dialog slot for both: the offer comes back when the import result is closed.
+#[test]
+fn the_setup_offer_waits_for_the_import_result() {
+    let file = TempFile::new("offer.json");
+    std::fs::write(&file.0, "{}").expect("write");
+    let engine = engine();
+    engine.set(IMPORT, r#"{"ok":false,"stage":"integrity","error":"The sessions do not match the payload hash.","imported":[],"skipped":[],"conflicts":[],"blocked":[],"failed":[]}"#);
+    engine.set("/api/workspace/setup-profile", r#"{"path":"/work/app","isGit":false,"isEmpty":true,"hasCode":false,"stack":[],"hasAgentsFramework":false,"fileCount":0,"asked":false}"#);
+    let mut h = harness(engine);
+    h.state_mut().folder_opened("/work/app");
+    h.run_steps(8);
+    let offer = h.state_mut().dialog_name().expect("no setup offer");
+    assert!(offer.1 && has(&h, &offer.0), "{offer:?}");
+    import(&mut h, &file);
+    assert!(has(&h, "Nothing imported") && !has(&h, &offer.0));
+    assert_eq!(
+        h.state_mut().dialog_name(),
+        Some(("Nothing imported".to_owned(), false))
+    );
+    click(&mut h, "OK");
+    assert!(has(&h, &offer.0) && !has(&h, "Nothing imported"));
+    assert_eq!(h.state_mut().dialog_name(), Some(offer));
+}
+
 #[test]
 fn a_long_import_report_lays_out_only_the_rows_on_screen() {
     let file = TempFile::new("long.json");

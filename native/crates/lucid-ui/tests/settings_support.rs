@@ -32,19 +32,18 @@ pub(crate) struct FakeEngine {
     pub(crate) calls: RefCell<Vec<EngineCall>>,
     /// `(method, path)` that are recorded and never answered, as a call still under way.
     pub(crate) silent: Vec<(Method, String)>,
-    /// `(method, path)` whose replies wait for [`FakeEngine::release`].
+    /// `(method, path)` answered only by [`FakeEngine::release`].
     pub(crate) held: Vec<(Method, String)>,
-    /// The waiting replies.
-    pub(crate) waiting: Waiting,
+    parked: RefCell<Parked>,
 }
 
-/// Replies kept back by a held route.
+/// Replies waiting for [`FakeEngine::release`].
 #[derive(Default)]
-pub(crate) struct Waiting(RefCell<Vec<(EngineReply, Result<String, EngineError>)>>);
+struct Parked(Vec<(EngineReply, Result<String, EngineError>)>);
 
-impl std::fmt::Debug for Waiting {
+impl std::fmt::Debug for Parked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} waiting", self.0.borrow().len())
+        write!(f, "Parked({})", self.0.len())
     }
 }
 
@@ -83,16 +82,23 @@ impl FakeEngine {
         self
     }
 
-    /// Keeps back the reply of `method path` until [`FakeEngine::release`].
-    #[must_use]
-    pub(crate) fn hold(mut self, method: Method, path: &str) -> Self {
+    /// Keeps the answer to `method path` until [`FakeEngine::release`].
+    pub(crate) fn hold(&mut self, method: Method, path: &str) {
         self.held.push((method, path.to_owned()));
+    }
+
+    /// [`FakeEngine::hold`] while building the engine.
+    #[must_use]
+    pub(crate) fn holding(mut self, method: Method, path: &str) -> Self {
+        self.hold(method, path);
         self
     }
 
-    /// Answers every held call.
+    /// Answers every held call, oldest first.
     pub(crate) fn release(&self) {
-        for (reply, r) in self.waiting.0.take() {
+        let parked = std::mem::take(&mut self.parked.borrow_mut().0);
+        assert!(!parked.is_empty(), "nothing was held");
+        for (reply, r) in parked {
             reply(r);
         }
     }
@@ -119,17 +125,14 @@ impl Engine for FakeEngine {
                 || Err(EngineError::Failed(format!("no route {}", call.path))),
                 |(_, _, r)| r.clone(),
             );
-        let silent = self
-            .silent
-            .iter()
-            .any(|(m, p)| *m == call.method && *p == call.path);
-        let held = self
-            .held
-            .iter()
-            .any(|(m, p)| *m == call.method && *p == call.path);
+        let listed = |list: &[(Method, String)]| {
+            list.iter()
+                .any(|(m, p)| *m == call.method && *p == call.path)
+        };
+        let (silent, held) = (listed(&self.silent), listed(&self.held));
         self.calls.borrow_mut().push(call);
         if held {
-            self.waiting.0.borrow_mut().push((reply, r));
+            self.parked.borrow_mut().0.push((reply, r));
         } else if !silent {
             reply(r);
         }
@@ -212,8 +215,22 @@ pub(crate) fn audit_card(h: &Harness<'_, St>, title: &str, name: &str) {
         .iter()
         .find(|(n, _, _)| *n == want)
         .unwrap_or_else(|| panic!("{name}: no card {want} drawn"));
-    let mut boxes = lucid_ui_kit::audit::collect_boxes(h);
-    boxes.retain(|b| card.contains_rect(b.rect) && b.rect != *card);
+    let all = lucid_ui_kit::audit::collect_boxes(h);
+    let inside = |i: usize| card.contains_rect(all[i].rect) && all[i].rect != *card;
+    // `parent` is an index into the list, so it follows the boxes that are dropped.
+    let kept: Vec<usize> = (0..all.len()).filter(|&i| inside(i)).collect();
+    let boxes: Vec<_> = kept
+        .iter()
+        .map(|&i| {
+            let mut b = all[i].clone();
+            let mut at = b.parent;
+            while let Some(p) = at.filter(|&p| !inside(p)) {
+                at = all[p].parent;
+            }
+            b.parent = at.and_then(|p| kept.binary_search(&p).ok());
+            b
+        })
+        .collect();
     let report = lucid_ui_kit::audit::audit_boxes(&boxes, lucid_ui_kit::audit::MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
 }

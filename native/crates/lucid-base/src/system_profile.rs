@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::exe_path::powershell_exe;
-use crate::jsnode::{is_js_space, js_trim};
+use crate::jsnode::{is_js_space, js_round, js_trim};
 
 /// One machine reading, TS `SystemSnapshot`. Zeroed fields mean unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -49,11 +49,6 @@ pub struct CpuTotals {
     pub busy: f64,
     /// All states, in ms.
     pub total: f64,
-}
-
-/// JS `Math.round`: halves go toward +infinity.
-fn js_round(x: f64) -> f64 {
-    (x + 0.5).floor()
 }
 
 /// u64 into a JS Number (f64), as TS holds every byte or MB count.

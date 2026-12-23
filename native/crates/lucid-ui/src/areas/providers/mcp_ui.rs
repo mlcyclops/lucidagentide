@@ -826,7 +826,7 @@ fn named(resp: egui::Response, role: Role, name: &str) -> egui::Response {
 fn hint(ui: &Ui, r: &egui::Response, value: &str, text: &str, c: Color32) {
     if value.is_empty() {
         ui.painter().text(
-            r.rect.left_center() + vec2(6.0, 0.0),
+            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
             egui::Align2::LEFT_CENTER,
             text,
             egui::FontId::proportional(12.5),

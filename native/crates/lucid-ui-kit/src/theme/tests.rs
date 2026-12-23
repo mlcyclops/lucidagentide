@@ -245,7 +245,7 @@ fn apply_sets_visuals_from_tokens() {
         light.color("txt").expect("txt")
     );
     assert_eq!(
-        v.widgets.hovered.bg_fill,
+        v.widgets.hovered.weak_bg_fill,
         light.color("bg-4").expect("bg-4")
     );
     assert_eq!(

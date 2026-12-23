@@ -29,6 +29,8 @@ export interface StoredAccount {
   name: string;
   kind: "key" | "oauth";
   key?: string;
+  /** The key's name in the vault; absent: `account:<id>`, "": no key (docs/parity/settings-path.md, "Secrets"). */
+  keyRef?: string;
   identityKey?: string;
   createdAt: number;
 }

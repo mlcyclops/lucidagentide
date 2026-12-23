@@ -1,78 +1,102 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The Security & secrets cards the `vault` area implements: Credential vault, Vault destinations
-//! and Import from .env (`vault_settings.ts`, `vault_dest_ui.ts`, `vault_env_panel.ts`). The cards
-//! here only place them under a Settings header.
+//! The `vault`, `vaultDest` and `vaultEnv` cards of Security & secrets (`SET_SHELL` in
+//! `desktop/renderer/app.ts`): the vault area's cards, drawn under the Settings card headers.
 
 use std::borrow::Cow;
 
 use egui::Ui;
 
 use super::{Card, CardReq};
-use crate::areas::AreaCtx;
 use crate::areas::vault::VaultArea;
 use crate::areas::vault::dest_card::DestCard;
 use crate::areas::vault::env_card::EnvCard;
+use crate::areas::{Area as _, AreaCtx};
 
-/// Creates the `vault` card.
-pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
-    Box::new(Vault(VaultArea::new()))
+/// The "Credential vault" card.
+pub(super) fn credentials() -> Box<dyn Card> {
+    Box::new(Credentials {
+        card: VaultArea::new(),
+        drawn_pass: None,
+    })
 }
 
-/// Creates the `vaultDest` card.
-pub(in crate::areas::settings) fn create_dest() -> Box<dyn Card> {
-    Box::new(Dest(DestCard::new()))
+/// The "Vault destinations (Enterprise)" card.
+pub(super) fn destinations() -> Box<dyn Card> {
+    Box::new(Destinations {
+        card: DestCard::new(),
+        drawn_pass: None,
+    })
 }
 
-/// Creates the `vaultEnv` card.
-pub(in crate::areas::settings) fn create_env() -> Box<dyn Card> {
-    Box::new(Env(EnvCard::new()))
+/// The "Import from .env" card.
+pub(super) fn env_import() -> Box<dyn Card> {
+    Box::new(EnvImport(EnvCard::new()))
+}
+
+/// Records this pass as the last one the body drew in; true after a gap (it was expanded again).
+fn expanded_again(drawn_pass: &mut Option<u64>, ui: &Ui) -> bool {
+    let pass = ui.ctx().cumulative_pass_nr();
+    drawn_pass.replace(pass).is_some_and(|last| pass > last + 1)
 }
 
 #[derive(Debug)]
-struct Vault(VaultArea);
+struct Credentials {
+    card: VaultArea,
+    drawn_pass: Option<u64>,
+}
 
-impl Card for Vault {
+impl Card for Credentials {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        self.0.embed(ui, ctx);
+        if expanded_again(&mut self.drawn_pass, ui) {
+            self.card.retry_failed_load(ui.ctx(), ctx.engine());
+        }
+        self.card.card_body(ui, ctx);
     }
 
-    /// Reads the list while the card is still closed, for the header's count.
-    fn shown(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
-        self.0.warm(ui.ctx(), ctx);
-        true
-    }
-
-    // Kept while a call is under way, so its answer is still reported.
-    fn reopen(&mut self) -> bool {
-        self.0.pending()
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.card.background(ctx);
     }
 
     fn sub(&self) -> Option<Cow<'static, str>> {
-        self.0.count_line().map(Cow::Owned)
-    }
-}
-
-#[derive(Debug)]
-struct Dest(DestCard);
-
-impl Card for Dest {
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        self.0.embed(ui, ctx);
+        self.card.header_sub().map(Cow::Owned)
     }
 
     fn reopen(&mut self) -> bool {
-        self.0.pending()
+        self.card.is_busy()
     }
 }
 
 #[derive(Debug)]
-struct Env(EnvCard);
+struct Destinations {
+    card: DestCard,
+    drawn_pass: Option<u64>,
+}
 
-impl Card for Env {
+impl Card for Destinations {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        self.0.embed(ui, ctx);
+        if expanded_again(&mut self.drawn_pass, ui) {
+            self.card.shown_again(ui, ctx);
+        }
+        self.card.card_body(ui, ctx);
+    }
+
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.card.background(ctx);
+    }
+
+    fn reopen(&mut self) -> bool {
+        self.card.is_busy()
+    }
+}
+
+#[derive(Debug)]
+struct EnvImport(EnvCard);
+
+impl Card for EnvImport {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        self.0.card_body(ui, ctx);
     }
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {
@@ -80,6 +104,6 @@ impl Card for Env {
     }
 
     fn reopen(&mut self) -> bool {
-        self.0.pending()
+        self.0.is_busy()
     }
 }
