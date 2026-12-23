@@ -454,7 +454,7 @@ pub(in crate::areas::fleet) fn body(
             }
         }
         // A grip drag on the large card ends here too; it never reorders a later layout.
-        finish_reorder(ui, d, &[]);
+        finish_drag(ui, d, &[]);
         return;
     }
     let shown: Vec<Vec<String>> = secs
@@ -513,7 +513,7 @@ pub(in crate::areas::fleet) fn body(
             }
         }
     }
-    finish_reorder(ui, d, &rects);
+    finish_drag(ui, d, &rects);
 }
 
 /// Re-runs this frame with a measurement that changed, unless the frame carries a pointer press
@@ -1007,12 +1007,16 @@ fn drag_share(
     }
 }
 
-/// Drops a dragged grip: the card lands in the slot nearest the pointer (`snapSlot`).
-fn finish_reorder(ui: &Ui, d: &mut Dock, rects: &[(String, Rect)]) {
+/// Ends a released drag. A dragged grip drops its card in the slot nearest the pointer
+/// (`snapSlot`); an edge drag already applied its size, and ending it lets it be written.
+fn finish_drag(ui: &Ui, d: &mut Dock, rects: &[(String, Rect)]) {
+    let (released, down) = ui.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
     let Some(Drag::Reorder(id)) = d.drag.clone() else {
+        if !down {
+            d.drag = None;
+        }
         return;
     };
-    let (released, down) = ui.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
     if !released {
         // A release this area never saw (outside the window) strands no drag.
         if !down {
