@@ -9,6 +9,7 @@
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
 | src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/goal_memory.rs | desktop/goal_memory.ts | 113bc357b1a01e37f1aafdc20fe44d23d2ddb4af |
 | src/loop_runlog.rs | desktop/loop_runlog.ts | 45245b3ff543f5766bf02b3e540f4c32680ed549 |
 | src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
 
@@ -87,6 +88,12 @@ All 25 TS tests, `ts_loop_report_<describe>_<name>`. `char_` tests: redacting `D
 All 13 TS tests, `ts_loop_runlog_<describe>_<name>`. `char_` tests: a lone surrogate escape, redacting `Debug`.
 Differential cases: `diff/cases_loop_runlog.ts` (`runlog_parse`: coerced and malformed lines; `runlog_record`).
 
+### desktop/goal_memory.test.ts -> tests/ts_goal_memory.rs
+
+All 13 TS tests, `ts_goal_memory_<area>_<name>`. `char_` tests: the delete guard, traversal, the 1200-unit summary
+cut, listing order and limit, the run log (order, size cap), a relative workspace, FIFOs. Differential cases:
+`diff/cases_goal_memory.ts` (`goal_parse`, `goal_summary` on any platform; `goal_files`, `goal_ops` unix only).
+
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
 Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
@@ -132,6 +139,10 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 - loop_report: the regexes are written out by hand (`.?` in `web.?search` takes one UTF-16 unit, `\b` after `rm` is ASCII). `render_blocks`, `bar` and the Mermaid helpers take typed values; TS default arguments (`cap` 50, `width` 20, `yTitle` "Count") are passed by the caller. Counts are `u32` (saturating in `parse_numstat`, where JS adds doubles). Tool tallies are a `Vec<(String, u32)>` in first-seen order; JS would list an integer-like tool name ("7") first among equal counts. `LoopBlock`, `LoopError`, `IterStat` and `LoopMetrics` have hand-written `Debug` that leaves out free text. Report text is not sanitized beyond the TS (the goal and command go in as they are).
 
 - loop_runlog: lines are read with `lucid_policy::json::Value` (a lone surrogate becomes U+FFFD; `serde_json` would drop the line). `run_record_line` writes what `JSON.stringify` writes, except that JS lists integer-like `toolsByType` keys first. A parsed record holds `toolsByType` values already coerced with `Number(v) || 0` (the TS keeps them raw and coerces in `aggregateRuns`), so it merges in first-seen order where JS moves index keys (an array `toolsByType`) first. An object with its own `toString` key as `outcomeReason` skips the line in JS; here it prints `[object Object]`. `normalize_budget_str` now shares the `Number()` emulation (`js::string_to_number`).
+
+- goal_memory: `GoalStore::new(workspace)` replaces the `workspace` argument (a relative path is made absolute once). Where the TS returns `null` / `false` the store returns `io::Result`; the two memory appends stay best effort and take a `GoalVerdict`. `archived` is the `Shelf` enum.
+- goal_memory, stricter than TS: `delete_report` also requires the resolved path to be inside the archive. The TS checks only the spelling of `rel`, so `.omp/loops/archived/../x.report.md` deletes an active report. Memory and reports are written by temp file and rename (0600, a symlink at the target is replaced); appends create 0600 and refuse anything but a regular file. Reads take regular files of at most 8 MiB (`MAX_BRIEF_BYTES`), opened `O_NONBLOCK` on Linux and macOS. `read_run_log` reads the newest `MAX_RUN_LOG_BYTES` (8 MiB) and drops the cut first line (TS: the whole file).
+- goal_memory, kept: containment is lexical (symlinks inside the folder are followed). A report's id is the file name up to its first `-` (the TS regex differs only for names holding line breaks). A move creates the target folder before the rename.
 
 ## Preserved quirks
 

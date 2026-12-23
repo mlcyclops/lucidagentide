@@ -86,7 +86,7 @@ impl BriefStore {
     ///
     /// `id` escapes the folder, or the folder or file cannot be written.
     pub fn save(&self, id: &str, role: &str, markdown: &str) -> io::Result<String> {
-        let file = format!("{id}-{}.md", slug(role));
+        let file = format!("{id}-{}.md", slug(role, SLUG_BYTES, "brief"));
         let target = self.confined(&file, Shelf::Active)?;
         create_parent(&target)?;
         write_atomic(&target, markdown.as_bytes())?;
@@ -173,20 +173,26 @@ impl BriefStore {
     }
 }
 
-fn create_parent(path: &Path) -> io::Result<()> {
+pub(crate) fn create_parent(path: &Path) -> io::Result<()> {
     path.parent().map_or(Ok(()), fs::create_dir_all)
 }
 
+/// Opening a FIFO with no peer blocks; `O_NONBLOCK` returns at once, and the caller's type check
+/// refuses it. No effect on a regular file.
+pub(crate) fn no_block(options: &mut OpenOptions) {
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(options, 0o4000);
+    #[cfg(target_os = "macos")]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(options, 0x4);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = options;
+}
+
 /// The text (lossy UTF-8, as Node) and modification time of a regular file of bounded size.
-fn read_bounded(path: &Path) -> io::Result<(String, SystemTime)> {
+pub(crate) fn read_bounded(path: &Path) -> io::Result<(String, SystemTime)> {
     let mut options = OpenOptions::new();
     options.read(true);
-    // Opening a FIFO with no writer blocks; `O_NONBLOCK` returns at once, and the type check
-    // below refuses it. No effect on a regular file.
-    #[cfg(target_os = "linux")]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, 0o4000);
-    #[cfg(target_os = "macos")]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, 0x4);
+    no_block(&mut options);
     let file = options.open(path)?;
     let meta = file.metadata()?;
     let refuse = |why| Err(io::Error::new(io::ErrorKind::InvalidData, why));
@@ -197,44 +203,39 @@ fn read_bounded(path: &Path) -> io::Result<(String, SystemTime)> {
     // One byte over the cap, so a file that grows while it is read is refused too.
     file.take(MAX_BRIEF_BYTES + 1).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).map_or(true, |n| n > MAX_BRIEF_BYTES) {
-        return refuse("brief is too large");
+        return refuse("file is too large");
     }
     let markdown = String::from_utf8(bytes)
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     Ok((markdown, meta.modified()?))
 }
 
-fn epoch_ms(t: SystemTime) -> f64 {
+pub(crate) fn epoch_ms(t: SystemTime) -> f64 {
     match t.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_secs_f64() * 1e3,
         Err(e) => -e.duration().as_secs_f64() * 1e3,
     }
 }
 
-/// Lowercase ASCII letters and digits, other runs as one `-`, at most 24 bytes.
-fn slug(role: &str) -> String {
-    let lower = role.to_lowercase();
+/// Lowercase ASCII letters and digits, other runs as one `-`, at most `max_bytes`; `fallback`
+/// when nothing is left.
+pub(crate) fn slug(text: &str, max_bytes: usize, fallback: &str) -> String {
+    let lower = text.to_lowercase();
     let mut out = lower
         .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    out.truncate(SLUG_BYTES); // ASCII only, so every byte is a boundary.
+    out.truncate(max_bytes); // ASCII only, so every byte is a boundary.
     if out.is_empty() {
-        out.push_str("brief");
+        out.push_str(fallback);
     }
     out
 }
 
 /// The trimmed capture of the first match of `/^#\s+(.+)$/m`.
 fn title_of(markdown: &str) -> Option<&str> {
-    let line_starts = std::iter::once(0).chain(
-        markdown
-            .char_indices()
-            .filter(|&(_, c)| js::is_line_end(c))
-            .map(|(i, c)| i + c.len_utf8()),
-    );
-    for start in line_starts {
+    for start in js::line_starts(markdown) {
         let Some(rest) = markdown[start..].strip_prefix('#') else {
             continue;
         };

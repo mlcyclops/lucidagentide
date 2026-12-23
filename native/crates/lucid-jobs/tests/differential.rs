@@ -4,13 +4,18 @@
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use lucid_jobs::cron::*;
+use lucid_jobs::goal_memory::*;
+#[cfg(unix)]
+use lucid_jobs::goal_verdict::GoalVerdict;
 use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
 use lucid_jobs::loop_estimate::*;
 use lucid_jobs::loop_report::*;
 use lucid_jobs::loop_runlog::*;
 #[cfg(unix)]
-use lucid_jobs::report_store::{BriefStore, Shelf};
+use lucid_jobs::report_store::BriefStore;
+#[cfg(unix)]
+use lucid_jobs::report_store::Shelf;
 use lucid_policy::exec_policy::{DialType, LoopDial};
 use lucid_policy::managed_config::RiskTier;
 use serde_json::Value;
@@ -663,5 +668,162 @@ fn diff_runlog_to_record() {
     run("runlog_record", |c| {
         let r = to_run_record(&loop_metrics(&c["metrics"]), text(&c["id"]), num(&c["ts"]));
         eq(run_record_line(&r), text(&c["expected"]).to_owned())
+    });
+}
+
+// ---- goal_memory ---------------------------------------------------------------------------------
+
+#[test]
+fn diff_goal_parsers() {
+    run("goal_parse", |c| {
+        let got = parse_goal_memory(text(&c["content"])).map_or(Value::Null, |p| {
+            let mut o = serde_json::json!({"goal": p.goal, "condition": p.condition, "iterations": p.iterations, "succeeded": p.succeeded});
+            // `JSON.stringify` leaves out undefined fields.
+            for (key, value) in [("command", p.command), ("result", p.result)] {
+                if let Some(value) = value {
+                    o[key] = Value::from(value);
+                }
+            }
+            o
+        });
+        eq(got, c["expected"].clone())
+    });
+    run("goal_summary", |c| {
+        let s = summarize_report(text(&c["markdown"]));
+        eq(
+            serde_json::json!({"goal": s.goal, "outcome": s.outcome}),
+            c["expected"].clone(),
+        )
+    });
+}
+
+/// A workspace in a fresh temp folder, removed on drop.
+#[cfg(unix)]
+struct Workspace(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Workspace {
+    fn new(tag: &str) -> Self {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lucid-jobs-diff-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp workspace");
+        Self(dir)
+    }
+
+    /// Every file under `.omp/loops`, sorted by path, with its text.
+    fn tree(&self) -> Value {
+        let root = self.0.join(".omp").join("loops");
+        let mut rows = Vec::new();
+        for dir in ["", "archived"] {
+            let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
+                continue;
+            };
+            let mut names: Vec<String> = entries
+                .map(|e| e.expect("entry"))
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().into_string().expect("name"))
+                .collect();
+            names.sort_unstable();
+            for name in names {
+                let body = std::fs::read_to_string(root.join(dir).join(&name)).expect("read");
+                let shown = if dir.is_empty() {
+                    name
+                } else {
+                    format!("{dir}/{name}")
+                };
+                rows.push(Value::from(vec![shown, body]));
+            }
+        }
+        Value::from(rows)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_goal_files() {
+    run("goal_files", |c| {
+        let ws = Workspace::new("files");
+        let store = GoalStore::new(&ws.0);
+        let (id, goal) = (text(&c["id"]), text(&c["goal"]));
+        let memory = store
+            .start_memory(id, goal, text(&c["condition"]), c["command"].as_str())
+            .ok();
+        for it in items(&c["iterations"]) {
+            let verdict = GoalVerdict {
+                done: it["done"].as_bool().expect("done"),
+                reason: text(&it["reason"]).to_owned(),
+            };
+            append_goal_iteration(
+                memory.as_ref(),
+                small(&it["n"]),
+                text(&it["summary"]),
+                &verdict,
+            );
+        }
+        finish_goal_memory(memory.as_ref(), text(&c["result"]));
+        eq(Value::from(memory.map(|m| m.rel)), c["rel"].clone())?;
+        eq(
+            Value::from(store.save_report(id, goal, "R").ok()),
+            c["report"].clone(),
+        )?;
+        eq(
+            Value::from(store.save_preflight_report(id, goal, "P").ok()),
+            c["preflight"].clone(),
+        )?;
+        eq(ws.tree(), c["tree"].clone())
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn diff_goal_ops() {
+    run("goal_ops", |c| {
+        let ws = Workspace::new("ops");
+        let loops = ws.0.join(".omp").join("loops");
+        std::fs::create_dir_all(&loops).expect("loops");
+        std::fs::write(loops.join("a-g.report.md"), "report").expect("write");
+        std::fs::write(loops.join("a-g.md"), "# Goal loop: g\n").expect("write");
+        std::fs::write(ws.0.join("outside.txt"), "secret").expect("write");
+        let store = GoalStore::new(&ws.0);
+        let results: Vec<Value> = items(&c["ops"])
+            .iter()
+            .map(|op| {
+                let rel = text(&op[1]);
+                match text(&op[0]) {
+                    "read" => Value::from(store.read_report(rel).ok()),
+                    "archive" => Value::from(store.archive_report(rel).is_ok()),
+                    "restore" => Value::from(store.restore_report(rel).is_ok()),
+                    "delete" => Value::from(store.delete_report(rel).is_ok()),
+                    "resume" => Value::from(store.resume(rel).ok().map(|(_, prior)| prior)),
+                    "list" => {
+                        let shelf = if rel == "archived" {
+                            Shelf::Archived
+                        } else {
+                            Shelf::Active
+                        };
+                        Value::from(
+                            store
+                                .list_reports(50, shelf)
+                                .into_iter()
+                                .map(|r| vec![r.rel, r.id])
+                                .collect::<Vec<_>>(),
+                        )
+                    }
+                    other => panic!("bad op {other}"),
+                }
+            })
+            .collect();
+        eq(Value::from(results), c["expected"].clone())?;
+        eq(ws.tree(), c["tree"].clone())
     });
 }

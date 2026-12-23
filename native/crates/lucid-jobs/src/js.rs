@@ -23,6 +23,15 @@ pub(crate) fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
+/// The byte offsets where `^` matches with the `m` flag.
+pub(crate) fn line_starts(s: &str) -> impl Iterator<Item = usize> {
+    std::iter::once(0).chain(
+        s.char_indices()
+            .filter(|&(_, c)| is_line_end(c))
+            .map(|(i, c)| i + c.len_utf8()),
+    )
+}
+
 pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(is_ws)
 }
