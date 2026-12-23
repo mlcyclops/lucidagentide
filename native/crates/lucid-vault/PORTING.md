@@ -91,7 +91,7 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `SafeStorage` and `VaultIo` are traits, as in TS (main.ts wires Electron and `node:fs`); no real implementation here. `SafeStorage` errors carry no detail. `VaultIo` methods return `io::Result`; `exists` is gone: a missing file is `NotFound` from `read_file` or `remove`, so nothing is checked by name before it is opened.
 - `derive_last4` counts UTF-16 units like `slice(-4)`, but drops a surrogate half the cut would leave (JS keeps a lone surrogate).
 - `CredMeta.kind` is `Option<AuthKind>`: a metadata file naming no known kind lists with `None` (TS passes the string through). Other fields of the wrong JSON type read as absent.
-- `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object (TS spreads a number or array into the new metadata, and throws a `TypeError` on `null`).
+- Stricter than the original: `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object.
 - A lone surrogate escape in stored metadata reads as U+FFFD and is rewritten as that character.
 - A ref minted from a fractional `created_at` truncates it (TS mints a ref with a `.` and then throws `invalid-ref`). `created_at` is `Date.now()` in every caller.
 - `CredMeta`'s `Debug` omits `last4`.
@@ -102,30 +102,30 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - The TS promise and `setInterval` are a `FallbackSession` with a timer thread: `wait` / `try_wait` hand the value out once, `poll` is one tick, `Ticker::Manual` is the TS `ticker` seam, and dropping the session disposes it. `timeoutMs` is `timeout`.
 - The default editor is spawned and reaped on a thread. No shell.
 - Stricter than TS, on purpose:
-  - A directory owned by another user is never entered by the sweep (counted `kept`). In a shared sticky temp folder its owner could swap it for a link between the `lstat` and the `readdir`, and TS would then zero files of ours through it.
+  - A directory owned by another user is never entered by the sweep (counted `kept`).
   - A file in an orphan directory is wiped only if the opened handle is the same file (`dev`, `ino`) the `lstat` saw.
-  - The workspace check compares path components, so a child named like `..cache` counts as inside (TS `rel.startsWith("..")` calls it outside).
-  - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD): a FIFO in place of the secret file cannot hang the watcher.
+  - The workspace check compares path components.
+  - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD).
   - `Debug` of the session and of `UserOnlyFile` prints no path, since the path never reaches the agent.
-- A file or folder that cannot be removed when the session ends: TS throws out of the poll and never settles. Here the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
+- Stricter than the original: when a file or folder cannot be removed as the session ends, the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
 - `create_user_only_dir` and `create_user_only_file` ignore a failure to remove what they created before refusing: the files are still empty.
-- As in TS, only the named file is zeroed when a session ends. Editor backup or swap files in the folder are deleted without zeroing; the orphan sweep zeroes every regular file.
+- Kept as in the original: a session end zeroes the named file and deletes the rest of its folder; the orphan sweep zeroes every regular file.
 - `HostEnv::current` reads text that is not UTF-8 lossily, as JS does, and never includes `LUCID_MEETING_HUB_TOKEN`.
 - Not tested: the sweep's refusal of another user's directory needs a second uid.
 - UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
 - A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
 - The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
-- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. CI runs Linux and macOS only, so it needs one manual Windows run before a Windows build uses it. `whoami` and `icacls` get a 10 s and 256 KiB limit (TS has none). A trustee removal order is sorted, not listing order.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. CI runs Linux and macOS only, so it needs one manual Windows run before a Windows build uses it. Stricter than the original: `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
 
 ## meetings_hub
 
-- The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe (TS probes with a redirect-following `HEAD`; here the 3xx itself proves the Hub is there).
+- The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe, where the 3xx itself proves the Hub is there.
 - Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot (in any letter case on Windows, as Node reads `process.env`); the endpoint file is read per call.
 - TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the process that receives the credential env (the future Rust engine) must call `unsafe take_env_token()` as the first statement of a synchronous `main`: before `HostEnv::current()`, logging setup, any thread and any child, and not inside `#[tokio::main]`, whose workers already run. Nothing calls it yet.
-- A reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable (TS has no limit). The endpoint file is read once, bounded to 64 KiB, regular files only.
-- `meeting_detail` also refuses the ids `.` and `..`, which a URL parser folds out of the path.
+- Stricter than the original: a reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable. The endpoint file is read once, bounded to 64 KiB, regular files only.
+- Stricter than the original: `meeting_detail` also refuses the ids `.` and `..`.
 - A lone surrogate escape in a reply or the endpoint file reads as U+FFFD; a `q` cut through a surrogate pair drops the pair.
-- A 200 open-items reply that does not parse gives `open_todos: None` (unknown). TS reads a body that is not JSON as `[]`, which the panel shows as all done. `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
+- Stricter than the original: a 200 open-items reply that does not parse gives `open_todos: None` (unknown). `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
 - A panic in any of the three view calls, or a thread the OS refuses, reads as no answer. `MeetingsQuery`'s `Debug` omits the search text.
 - `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
 - Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
@@ -139,7 +139,7 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 ## delete_credential
 
-As in TS, `delete_credential` answers `true` when the blob exists but could not be removed, and still deletes the metadata; its first caller must not show that as deleted.
+Kept as in the original: `delete_credential` answers `true` and deletes the metadata also when removing the blob failed.
 
 ## auth_vault
 
@@ -161,12 +161,12 @@ Differences from TS:
 - Error texts other than `vault not found` differ from TS, which passes SQLite's message through.
 - A disconnect that matches nothing answers the reason `no matching sign-in` (TS: `removed: 0` alone). A real case: omp fills in a missing `identity_key` later, so a row listed without identity no longer matches `None`. Re-read after a disconnect.
 - Every read is read-only; TS opens the reads of `clear_disabled_credential` and `enforce_one_active_oauth` read-write. A crashed writer's pending rollback journal (not WAL, which omp uses) then fails the read instead of being recovered.
-- `secure_delete` is on for deletes (off in Bun's SQLite): the deleted token is overwritten in the pages of `agent.db`; older WAL frames keep it until they are reused.
+- Stricter than the original: `secure_delete` is on for deletes.
 - Foreign keys are on in the bundled SQLite (`SQLITE_DEFAULT_FOREIGN_KEYS=1`) and off in Bun's. omp declares none today; a future one would make the two delete differently.
 - `rows` returns `id`, `credential_type`, `identity_key`, `disabled_cause` of one provider; the rest of each TS `WHERE` clause is a Rust predicate. Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
 - `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
 - `exitedOk: boolean` is `BrokerExit`.
-- Quirk kept: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider, API-key rows and accounts the user parked included. Do not use it after a login; `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
+- Kept as in the original: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider. After a login, `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
 - `vault_path` takes the home directory from the caller.
 
 `diff/cases_auth_vault.ts` runs the TS against real SQLite files and `tests/differential.rs` runs the adapter against files seeded the same way, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).

@@ -1233,7 +1233,7 @@ impl Shared {
             return;
         }
         state.done = true;
-        // The value is still handed over (TS throws and never settles); the caller reads `left_behind`.
+        // Stricter than the original: the value is still handed over; the caller reads `left_behind`.
         state.left_behind = !self.remove_files();
         state.read = Some(read);
         self.settled.notify_all();
