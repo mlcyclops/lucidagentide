@@ -739,6 +739,83 @@ fn check_len(what: &str, bytes: &[u8], want: usize) -> Outcome<()> {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    //! A module that passes its self-test and breaks later.
+
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+    use super::*;
+
+    /// What is broken now.
+    #[derive(Default)]
+    pub(crate) struct Faults {
+        /// Decryption fails for a reason that is not the tag.
+        pub(crate) decrypt: AtomicBool,
+        /// Encryption gives other bytes than it should.
+        pub(crate) encrypt: AtomicBool,
+    }
+
+    struct Breakable(RustCrypto, Arc<Faults>);
+
+    impl Module for Breakable {
+        fn module(&self) -> CryptoModule {
+            self.0.module()
+        }
+        fn fips(&self) -> bool {
+            false
+        }
+        fn detail(&self) -> &str {
+            self.0.detail()
+        }
+        fn random(&self, out: &mut [u8]) -> Outcome<()> {
+            self.0.random(out)
+        }
+        fn gcm_encrypt(&self, key: &[u8], iv: &[u8], plain: &[u8], aad: &[u8]) -> Outcome<Sealed> {
+            let mut sealed = self.0.gcm_encrypt(key, iv, plain, aad)?;
+            sealed.tag[0] ^= u8::from(self.1.encrypt.load(SeqCst));
+            Ok(sealed)
+        }
+        fn gcm_decrypt(
+            &self,
+            key: &[u8],
+            iv: &[u8],
+            ct: &[u8],
+            tag: &[u8],
+            aad: &[u8],
+        ) -> Outcome<Vec<u8>> {
+            if self.1.decrypt.load(SeqCst) {
+                return Err(CryptoError::Module("the module is gone".into()));
+            }
+            self.0.gcm_decrypt(key, iv, ct, tag, aad)
+        }
+        fn pbkdf2(&self, pw: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) -> Outcome<()> {
+            self.0.pbkdf2(pw, salt, rounds, out)
+        }
+        fn sha256(&self, data: &[u8]) -> Outcome<[u8; 32]> {
+            self.0.sha256(data)
+        }
+        fn hmac(&self, key: &[u8], data: &[u8]) -> Outcome<[u8; 32]> {
+            self.0.hmac(key, data)
+        }
+    }
+
+    pub(crate) fn breakable() -> (Arc<FipsCrypto>, Arc<Faults>) {
+        let faults = Arc::new(Faults::default());
+        let detail = String::new();
+        let module = Breakable(RustCrypto { detail }, Arc::clone(&faults));
+        let crypto = FipsCrypto::from_probe(
+            Probe {
+                module: Some(Box::new(module)),
+                os_fips_policy: None,
+                reason: String::new(),
+            },
+            FipsPolicy::new(None, None, None),
+        );
+        (Arc::new(crypto), faults)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

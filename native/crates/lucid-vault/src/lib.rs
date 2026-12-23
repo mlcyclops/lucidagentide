@@ -9,6 +9,7 @@ pub mod auth_vault;
 pub mod cred_env;
 pub mod cred_vault;
 pub mod device_code;
+pub mod engine_vault;
 pub mod env_file;
 pub mod env_name_policy;
 mod files;

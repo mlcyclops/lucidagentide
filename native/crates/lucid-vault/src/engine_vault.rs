@@ -1,0 +1,1440 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The sealed file that holds every secret of the engine (port of `engine_vault.ts`, ADR-0472, ADR-0474).
+//!
+//! # Files
+//!
+//! One vault is one directory, user-only (0700), beside the settings file ([`engine_vault_dir`]). Several
+//! engines share it: the installed app, a dev engine, fleet lanes, the TypeScript engine and this one.
+//!
+//! | File | Holds |
+//! | --- | --- |
+//! | `secrets.v1.json` | the sealed entries, format v1 or v2 (the name never changed) |
+//! | `secrets.v1.json.unreadable-<ms>` | a former file this account's key could not open, byte for byte |
+//! | `secrets.v1.json.<pid>.<random>.tmp` | a write in progress, or left by a crash: ciphertext only |
+//! | `secrets.lock` | who is writing ([`with_file_lock`]) |
+//! | `master.lock` | who is creating the master key |
+//! | `*.lock.takeover` | empty; made when a dead owner's lock was taken over |
+//! | `master.dpapi` | Windows only: the master key, encrypted by DPAPI |
+//!
+//! # Format
+//!
+//! `{"v","alg":"A256GCM","kid","iv","tag","ct"}`, binary fields in base64: AES-256-GCM with a fresh random
+//! 12-byte `iv` per write. `kid` is the first 16 hex digits of SHA-256(master key).
+//!
+//! - **v1**: the plaintext is `{ref: value}`, the associated data `lucid-engine-vault-v1`. Read only; its
+//!   entries get metadata made up from the ref, and the first write that changes something makes it v2.
+//! - **v2**: the plaintext is `{"entries": {ref: {metadata.., "value"}}}`, the associated data
+//!   `lucid-engine-vault-v2`, so a v2 record relabeled v1 does not open.
+//! - Any other `v` or `alg`: another build owns it. It does not open here and is never touched.
+//!
+//! # Keys
+//!
+//! One random 32-byte master key per directory, kept by the operating system for the current user
+//! ([`OsKeyStore`]) and in this process's memory once read. It is created on the first write, and only when
+//! the store says there is no record and the directory holds no sealed data. [`EngineVault::derived_key`]
+//! gives other parts of the engine keys of their own, never this one.
+//!
+//! # Locks
+//!
+//! `secrets.lock` covers every read-change-write; a change is computed from what is on disk inside the lock,
+//! so no engine drops what another wrote. `master.lock` covers looking for and creating the master key. It
+//! is only taken inside `secrets.lock`. Reads take no lock: a file is replaced whole, by rename.
+//!
+//! # A crash at each step of a write
+//!
+//! 1. After `secrets.lock` is made: nothing changed. The lock is taken over once it is 60 s old.
+//! 2. After the master key is created: an unused key, used by the next write.
+//! 3. After an unopenable file was set aside: it is there under its new name; the vault reads as empty.
+//! 4. While the temporary file is written, synced or checked: the old file stands. A `.tmp` file stays.
+//! 5. After the rename: the new file stands, whole; it was opened and compared before the rename.
+//! 6. Before the directory is synced: after a power cut either file, whole. The write has not returned yet,
+//!    so the caller still has its own copy.
+//!
+//! A file with a changed byte, a cut file and a file under another key do not open and are reported by
+//! [`EngineVault::read`], which changes nothing. A write sets such a file aside, as in the original. A write
+//! is refused, and the file left where it is, when the format is unknown, when the content was
+//! authenticated but is not understood, when the master key is missing or unreadable, and when a policy
+//! refuses the cryptography.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use lucid_base::atomic_file::{with_retry, write_atomic_with};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use crate::cred_vault::{AuthKind, derive_last4};
+use crate::files::{open_regular, read_bounded, read_open};
+use crate::fips_crypto::{CryptoError, FipsCrypto, IV_LEN, TAG_LEN, wipe};
+use crate::js;
+use crate::secret_fallback::resolve;
+pub use crate::vault_types::{Secret, VaultKey, VaultKind, VaultSource, is_env_name};
+
+mod key_store;
+mod lock;
+
+#[cfg(windows)]
+pub use key_store::dpapi;
+pub use key_store::{
+    KeychainStore, LibsecretStore, MasterMiss, MasterRead, OsKeyStore, VaultBackendKind,
+};
+pub use lock::{LockOptions, with_file_lock};
+
+/// Associated data of a v1 record, and the DPAPI entropy. Never changes: every existing key is bound to it.
+pub const VAULT_AAD: &str = "lucid-engine-vault-v1";
+/// Associated data of a v2 record.
+pub const VAULT_AAD_V2: &str = "lucid-engine-vault-v2";
+/// The sealed file.
+pub const SECRETS_FILE: &str = "secrets.v1.json";
+/// The newest format this build reads.
+pub const VAULT_FORMAT_MAX: u32 = 2;
+/// Set in the environment, names the vault directory.
+pub const VAULT_DIR_ENV: &str = "LUCID_ENGINE_VAULT_DIR";
+const ALG: &str = "A256GCM";
+/// Larger files are neither read nor written.
+const MAX_VAULT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The vault directory of a settings file: `dir_env` ([`VAULT_DIR_ENV`]) when set, else beside the file, so
+/// an isolated settings file has an isolated vault.
+pub fn engine_vault_dir(settings_file: &Path, dir_env: Option<&OsStr>) -> PathBuf {
+    match dir_env.filter(|d| !d.is_empty()) {
+        Some(dir) => resolve(Path::new(dir)),
+        None => resolve(
+            &settings_file
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("lucid-engine-vault"),
+        ),
+    }
+}
+
+// ---- errors ----
+
+/// Why the vault was not opened or not written.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum VaultError {
+    /// This platform has no key store.
+    NoBackend,
+    /// The cryptography was refused by policy or failed. Says nothing about the file.
+    Crypto(CryptoError),
+    /// The file's format version is newer than [`VAULT_FORMAT_MAX`].
+    FormatTooNew(String),
+    /// The file names a format or algorithm no build this one knows of wrote.
+    UnknownFormat,
+    /// The file is not a sealed record.
+    NotARecord,
+    /// The file was sealed under another master key.
+    WrongKey {
+        /// Key id in the file.
+        file: String,
+        /// Key id of this account's key.
+        ours: String,
+    },
+    /// The nonce or tag has the wrong length.
+    Malformed,
+    /// The file was altered or cut.
+    Tampered,
+    /// The content is authentic but not what this build understands.
+    NotUnderstood(&'static str),
+    /// Sealed data is there but its master key record is not.
+    MasterMissing(String),
+    /// The master key is not in hand.
+    Master(MasterMiss),
+    /// The lock could not be had.
+    Lock(String),
+    /// An empty secret for this ref.
+    EmptyValue(String),
+    /// The vault would be larger than this build reads.
+    TooLarge,
+    /// What was written does not open to what was sealed; the old file stands.
+    NotReadBack,
+    /// Refused by the store above; the text says why.
+    Refused(String),
+    /// The file system failed at the named step.
+    Io(&'static str, io::Error),
+}
+
+impl VaultError {
+    /// The file cannot be opened with this account's key, now or later: a write may set it aside.
+    fn may_set_aside(&self) -> bool {
+        matches!(
+            self,
+            Self::NotARecord | Self::WrongKey { .. } | Self::Malformed | Self::Tampered
+        )
+    }
+}
+
+impl fmt::Display for VaultError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoBackend => write!(f, "no OS vault backend on {}", std::env::consts::OS),
+            Self::Crypto(CryptoError::FipsRequired(why)) => {
+                write!(f, "FIPS mode refused the operation: {why}")
+            }
+            Self::Crypto(e) => e.fmt(f),
+            Self::FormatTooNew(v) => write!(
+                f,
+                "{SECRETS_FILE} was written by a newer LUCID build (vault format v{v}; this build reads up to v{VAULT_FORMAT_MAX}): it is left untouched and this build refuses to write to it; update LUCID"
+            ),
+            Self::UnknownFormat => write!(
+                f,
+                "{SECRETS_FILE} is in a format this LUCID build does not know: it is left untouched and this build refuses to write to it"
+            ),
+            Self::NotARecord => f.write_str("not a v1 or v2 sealed secrets record"),
+            Self::WrongKey { file, ours } => write!(
+                f,
+                "sealed under a different master key (kid {file}, this account's key is {ours})"
+            ),
+            Self::Malformed => f.write_str("malformed iv or tag"),
+            Self::Tampered => {
+                f.write_str("authentication failed (the record was altered or truncated)")
+            }
+            Self::NotUnderstood(what) => write!(f, "the sealed content is not understood: {what}"),
+            Self::MasterMissing(files) => write!(
+                f,
+                "{MASTER_MISSING} ({files}): a new master key is never minted over sealed data; restore the OS key record, or move those files out of the directory to start an empty vault (ADR-0474)"
+            ),
+            Self::Master(miss) => {
+                write!(f, "the vault master key is {}", miss.as_str())?;
+                miss.detail().map_or(Ok(()), |d| write!(f, " ({d})"))
+            }
+            Self::Lock(why) | Self::Refused(why) => f.write_str(why),
+            Self::EmptyValue(reference) => {
+                write!(f, "refusing to store an empty value for {reference}")
+            }
+            Self::TooLarge => f.write_str("the vault would be too large"),
+            Self::NotReadBack => f.write_str("the vault did not read back what was written"),
+            Self::Io(step, e) => write!(f, "cannot {step} ({e})"),
+        }
+    }
+}
+
+impl std::error::Error for VaultError {}
+
+impl From<CryptoError> for VaultError {
+    fn from(e: CryptoError) -> Self {
+        Self::Crypto(e)
+    }
+}
+
+const MASTER_MISSING: &str = "master key missing for an existing vault";
+
+// ---- entries ----
+
+/// What the UI may see of an entry. Never the value. Times are epoch ms, as JS numbers.
+#[derive(Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct VaultEntryMeta {
+    /// The entry's name (TS `ref`).
+    pub reference: String,
+    /// Shown to the user.
+    pub label: String,
+    /// What it holds.
+    pub kind: VaultKind,
+    /// How it came in.
+    pub source: VaultSource,
+    /// The workspace it is limited to (TS `scope.workspace`).
+    pub workspace: Option<String>,
+    /// The environment variable it is for.
+    pub env_name: Option<String>,
+    /// When it was first stored.
+    pub added_at: f64,
+    /// When it last changed.
+    pub updated_at: f64,
+    /// When its value was last replaced.
+    pub rotated_at: Option<f64>,
+    /// Hard expiry.
+    pub expires_at: Option<f64>,
+    /// Rotate every N days.
+    pub rotation_interval_days: Option<f64>,
+    /// The last four characters of a secret of twelve or more.
+    pub last4: Option<String>,
+}
+
+impl fmt::Debug for VaultEntryMeta {
+    /// Without `last4`, which is part of the secret.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultEntryMeta")
+            .field("reference", &self.reference)
+            .field("kind", &self.kind)
+            .field("source", &self.source)
+            .field("updated_at", &self.updated_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An entry with its secret.
+#[derive(Clone, PartialEq, Debug)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct VaultEntry {
+    /// Everything but the secret.
+    pub meta: VaultEntryMeta,
+    /// The secret.
+    pub value: Secret,
+}
+
+/// Every entry by ref.
+pub type VaultEntries = BTreeMap<String, VaultEntry>;
+
+/// Metadata to set. `None` keeps what is stored, or takes the default for a new ref. A value that is not
+/// valid (a time that is not a number, an empty text) replaces the stored one by the default.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS type")]
+pub struct VaultMetaPatch {
+    /// What it holds.
+    pub kind: Option<VaultKind>,
+    /// Shown to the user.
+    pub label: Option<String>,
+    /// How it came in.
+    pub source: Option<VaultSource>,
+    /// The workspace it is limited to.
+    pub workspace: Option<String>,
+    /// The environment variable it is for.
+    pub env_name: Option<String>,
+    /// When it was first stored.
+    pub added_at: Option<f64>,
+    /// When it last changed.
+    pub updated_at: Option<f64>,
+    /// When its value was last replaced.
+    pub rotated_at: Option<f64>,
+    /// Hard expiry.
+    pub expires_at: Option<f64>,
+    /// Rotate every N days.
+    pub rotation_interval_days: Option<f64>,
+}
+
+impl VaultMetaPatch {
+    /// `{...base, ...self}`.
+    fn over(self, base: VaultMetaPatch) -> VaultMetaPatch {
+        VaultMetaPatch {
+            kind: self.kind.or(base.kind),
+            label: self.label.or(base.label),
+            source: self.source.or(base.source),
+            workspace: self.workspace.or(base.workspace),
+            env_name: self.env_name.or(base.env_name),
+            added_at: self.added_at.or(base.added_at),
+            updated_at: self.updated_at.or(base.updated_at),
+            rotated_at: self.rotated_at.or(base.rotated_at),
+            expires_at: self.expires_at.or(base.expires_at),
+            rotation_interval_days: self.rotation_interval_days.or(base.rotation_interval_days),
+        }
+    }
+
+    /// The metadata fields of a JSON entry. A field of the wrong type is present but not valid; an unknown
+    /// source reads as `fallback`.
+    pub(crate) fn from_json(entry: &Map<String, Value>, fallback: VaultSource) -> VaultMetaPatch {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let time = |k: &str| entry.get(k).map(|v| v.as_f64().unwrap_or(f64::NAN));
+        VaultMetaPatch {
+            kind: entry
+                .get("kind")
+                .and_then(Value::as_str)
+                .and_then(VaultKind::from_name),
+            label: entry.get("label").map(text),
+            source: entry.get("source").map(|s| {
+                s.as_str()
+                    .and_then(VaultSource::from_name)
+                    .unwrap_or(fallback)
+            }),
+            workspace: entry.get("scope").map(|s| text(&s["workspace"])),
+            env_name: entry.get("envName").map(text),
+            added_at: time("addedAt"),
+            // `patch.updatedAt ?? now`: null is "not given" here only.
+            updated_at: time("updatedAt").filter(|_| !entry["updatedAt"].is_null()),
+            rotated_at: time("rotatedAt"),
+            expires_at: time("expiresAt"),
+            rotation_interval_days: time("rotationIntervalDays"),
+        }
+    }
+}
+
+impl From<&VaultEntryMeta> for VaultMetaPatch {
+    fn from(m: &VaultEntryMeta) -> Self {
+        VaultMetaPatch {
+            kind: Some(m.kind),
+            label: Some(m.label.clone()),
+            source: Some(m.source),
+            workspace: m.workspace.clone(),
+            env_name: m.env_name.clone(),
+            added_at: Some(m.added_at),
+            updated_at: Some(m.updated_at),
+            rotated_at: m.rotated_at,
+            expires_at: m.expires_at,
+            rotation_interval_days: m.rotation_interval_days,
+        }
+    }
+}
+
+/// The last four characters for the UI, never of a secret shorter than twelve.
+pub fn vault_last4(value: &str, kind: VaultKind) -> Option<String> {
+    if value.encode_utf16().take(12).count() < 12 {
+        return None;
+    }
+    let pem = (kind == VaultKind::Pem).then_some(AuthKind::Pem);
+    Some(derive_last4(value, pem)).filter(|l| !l.is_empty())
+}
+
+/// What a ref says about its entry when nothing else does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InferredMeta {
+    /// Kind by prefix.
+    pub kind: VaultKind,
+    /// Label by prefix.
+    pub label: String,
+    /// The variable in a `key:` or `ws:` ref.
+    pub env_name: Option<String>,
+}
+
+/// The defaults a ref implies (`inferMeta`).
+pub fn infer_meta(reference: &str) -> InferredMeta {
+    let meta = |kind, label: &str, env: Option<&str>| InferredMeta {
+        kind,
+        label: label.to_owned(),
+        env_name: env.map(str::to_owned),
+    };
+    if let Some(env) = reference.strip_prefix("key:") {
+        return meta(VaultKind::Apikey, env, Some(env).filter(|e| is_env_name(e)));
+    }
+    if reference.starts_with("account:") {
+        return meta(VaultKind::Apikey, reference, None);
+    }
+    if reference.starts_with("mcp:") {
+        return meta(VaultKind::Bearer, reference, None);
+    }
+    if reference == "turn:credential" {
+        return meta(VaultKind::Password, "TURN credential", None);
+    }
+    if reference.starts_with("oauth:") {
+        return meta(VaultKind::Oauth, reference, None);
+    }
+    if let Some((hash, env)) = reference
+        .strip_prefix("ws:")
+        .and_then(|r| r.split_once(':'))
+        && hash.len() == 16
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && is_env_name(env)
+    {
+        return meta(VaultKind::Apikey, env, Some(env));
+    }
+    meta(VaultKind::Other, reference, None)
+}
+
+/// Builds one entry, every field valid (`canonEntry`).
+fn canonical(
+    reference: &str,
+    value: &Secret,
+    m: VaultMetaPatch,
+    fallback_at: f64,
+    fallback_source: VaultSource,
+) -> VaultEntry {
+    let finite = |n: Option<f64>| n.filter(|n| n.is_finite());
+    let inferred = infer_meta(reference);
+    let kind = m.kind.unwrap_or(inferred.kind);
+    let added_at = finite(m.added_at).unwrap_or(fallback_at);
+    // What is left out reads back as the default, so only what survives a round trip counts as given.
+    let label = m
+        .label
+        .map(|l| js::utf16_head(&l, 200).to_owned())
+        .filter(|l| !crate::js_trim(l).is_empty())
+        .unwrap_or(inferred.label);
+    let env_name = m.env_name.filter(|n| is_env_name(n)).or(inferred.env_name);
+    VaultEntry {
+        meta: VaultEntryMeta {
+            reference: reference.to_owned(),
+            label,
+            kind,
+            source: m.source.unwrap_or(fallback_source),
+            workspace: m.workspace.filter(|w| !w.is_empty()),
+            env_name,
+            added_at,
+            updated_at: finite(m.updated_at).unwrap_or(added_at),
+            rotated_at: finite(m.rotated_at),
+            expires_at: finite(m.expires_at),
+            rotation_interval_days: finite(m.rotation_interval_days).filter(|d| *d > 0.0),
+            last4: vault_last4(value.expose(), kind),
+        },
+        value: value.clone(),
+    }
+}
+
+// ---- sealing ----
+
+#[derive(Serialize)]
+struct ScopeOut<'a> {
+    workspace: &'a str,
+}
+
+/// An entry as JSON: the TS fields in the TS order, absent ones left out.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EntryOut<'a> {
+    r#ref: &'a str,
+    label: &'a str,
+    kind: &'static str,
+    source: &'static str,
+    added_at: Value,
+    updated_at: Value,
+    value: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<ScopeOut<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    env_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rotated_at: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rotation_interval_days: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last4: Option<&'a str>,
+}
+
+impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
+    fn from(e: &'a VaultEntry) -> Self {
+        let m = &e.meta;
+        EntryOut {
+            r#ref: &m.reference,
+            label: &m.label,
+            kind: m.kind.as_str(),
+            source: m.source.as_str(),
+            added_at: js::number_value(m.added_at),
+            updated_at: js::number_value(m.updated_at),
+            value: e.value.expose(),
+            scope: m
+                .workspace
+                .as_deref()
+                .map(|workspace| ScopeOut { workspace }),
+            env_name: m.env_name.as_deref(),
+            rotated_at: m.rotated_at.map(js::number_value),
+            expires_at: m.expires_at.map(js::number_value),
+            rotation_interval_days: m.rotation_interval_days.map(js::number_value),
+            last4: m.last4.as_deref(),
+        }
+    }
+}
+
+/// The first 16 hex digits of SHA-256(key): tells a wrong key from a damaged file.
+fn kid(crypto: &FipsCrypto, key: &VaultKey) -> Result<String, CryptoError> {
+    Ok(js::hex(&crypto.sha256(key.expose())?[..8]))
+}
+
+fn seal(
+    crypto: &FipsCrypto,
+    key: &VaultKey,
+    version: u32,
+    content: &impl Serialize,
+) -> Result<Value, VaultError> {
+    let mut iv = [0u8; IV_LEN];
+    crypto.random(&mut iv)?;
+    let mut plain = serde_json::to_vec(content)
+        .map_err(|_| VaultError::NotUnderstood("the entries cannot be written as JSON"))?;
+    let aad = if version == 2 {
+        VAULT_AAD_V2
+    } else {
+        VAULT_AAD
+    };
+    let sealed = crypto.aes_gcm_encrypt(key.expose(), &iv, &plain, aad.as_bytes());
+    wipe(&mut plain);
+    let sealed = sealed?;
+    Ok(json!({
+        "v": version,
+        "alg": ALG,
+        "kid": kid(crypto, key)?,
+        "iv": js::to_base64(&iv),
+        "tag": js::to_base64(&sealed.tag),
+        "ct": js::to_base64(&sealed.ct),
+    }))
+}
+
+/// Seals a v1 record. The engine writes v2 only; tests and tools make the format of older vaults with this.
+///
+/// # Errors
+/// [`VaultError::Crypto`].
+pub fn seal_secrets(
+    crypto: &FipsCrypto,
+    key: &VaultKey,
+    secrets: &BTreeMap<String, String>,
+) -> Result<Value, VaultError> {
+    seal(crypto, key, 1, secrets)
+}
+
+/// Seals a v2 record.
+///
+/// # Errors
+/// [`VaultError::Crypto`].
+pub fn seal_entries(
+    crypto: &FipsCrypto,
+    key: &VaultKey,
+    entries: &VaultEntries,
+) -> Result<Value, VaultError> {
+    let out: BTreeMap<&str, EntryOut<'_>> = entries
+        .iter()
+        .map(|(r, e)| (r.as_str(), EntryOut::from(e)))
+        .collect();
+    seal(crypto, key, 2, &BTreeMap::from([("entries", out)]))
+}
+
+/// An opened record.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct OpenedVault {
+    /// Format version of the record, 1 or 2.
+    pub version: u32,
+    /// Its entries.
+    pub entries: VaultEntries,
+}
+
+/// The JSON of an authenticated plaintext.
+///
+/// A text with an unpaired surrogate escape, which JavaScript can hold and Rust cannot, reads with U+FFFD
+/// in its place. That is fine for a label, but it would change a secret, so a value may not hold one then.
+fn content(plain: &[u8]) -> Result<(Value, bool), VaultError> {
+    let text = std::str::from_utf8(plain).map_err(|_| VaultError::NotUnderstood("not UTF-8"))?;
+    match serde_json::from_str(text) {
+        Ok(v) => Ok((v, false)),
+        Err(_) => js::parse_json(text)
+            .map(|v| (v, true))
+            .ok_or(VaultError::NotUnderstood("not JSON")),
+    }
+}
+
+/// Opens a sealed v1 or v2 record. v1 entries get metadata stamped `upgrade_at`.
+///
+/// # Errors
+/// [`VaultError`]: an unknown format before the key is looked at, then a wrong key, then a changed record.
+pub fn open_vault(
+    crypto: &FipsCrypto,
+    key: &VaultKey,
+    sealed: &Value,
+    upgrade_at: f64,
+) -> Result<OpenedVault, VaultError> {
+    let version = &sealed["v"];
+    let number = version.as_f64();
+    if let Some(v) = number
+        && v.fract() == 0.0
+        && v > f64::from(VAULT_FORMAT_MAX)
+    {
+        return Err(VaultError::FormatTooNew(js::number_text(v)));
+    }
+    let v2 = number == Some(2.0);
+    let known = v2 || number == Some(1.0);
+    let text = |k: &str| sealed[k].as_str();
+    if (!known && (version.is_number() || version.is_string()))
+        || (known && text("alg").is_some_and(|a| a != ALG))
+    {
+        return Err(VaultError::UnknownFormat);
+    }
+    let (true, Some(_), Some(file_kid), Some(iv), Some(tag), Some(ct)) = (
+        known,
+        text("alg"),
+        text("kid"),
+        text("iv"),
+        text("tag"),
+        text("ct"),
+    ) else {
+        return Err(VaultError::NotARecord);
+    };
+    let ours = kid(crypto, key)?;
+    if file_kid != ours {
+        return Err(VaultError::WrongKey {
+            file: js::utf16_head(file_kid, 16).to_owned(),
+            ours,
+        });
+    }
+    let part = |s: &str, len: usize| js::from_base64(s).filter(|b| b.len() == len);
+    let (Some(iv), Some(tag)) = (part(iv, IV_LEN), part(tag, TAG_LEN)) else {
+        return Err(VaultError::Malformed);
+    };
+    let ct = js::from_base64(ct).ok_or(VaultError::Tampered)?;
+    let aad = if v2 { VAULT_AAD_V2 } else { VAULT_AAD };
+    let mut plain = crypto
+        .aes_gcm_decrypt(key.expose(), &iv, &ct, &tag, aad.as_bytes())
+        .map_err(|e| match e {
+            CryptoError::Auth => VaultError::Tampered,
+            other => VaultError::Crypto(other),
+        })?;
+    let parsed = content(&plain);
+    wipe(&mut plain);
+    let (parsed, repaired) = parsed?;
+    let Value::Object(mut parsed) = parsed else {
+        return Err(VaultError::NotUnderstood("not a map"));
+    };
+    let map = if v2 {
+        match parsed.shift_remove("entries") {
+            Some(Value::Object(m)) => m,
+            _ => return Err(VaultError::NotUnderstood("no entries map")),
+        }
+    } else {
+        parsed
+    };
+    let mut entries = VaultEntries::new();
+    for (reference, entry) in map {
+        let (value, meta) = match entry {
+            Value::String(s) if !v2 => (s, VaultMetaPatch::default()),
+            Value::Object(mut e) if v2 => match e.shift_remove("value") {
+                Some(Value::String(s)) => (
+                    s,
+                    VaultMetaPatch::from_json(&e, VaultSource::MigratedSettings),
+                ),
+                _ => return Err(VaultError::NotUnderstood("an entry has no string value")),
+            },
+            _ => return Err(VaultError::NotUnderstood("an entry has no string value")),
+        };
+        let value = Secret::from(value);
+        if repaired && value.expose().contains('\u{fffd}') {
+            return Err(VaultError::NotUnderstood("a value is not valid Unicode"));
+        }
+        let entry = canonical(
+            &reference,
+            &value,
+            meta,
+            upgrade_at,
+            VaultSource::MigratedSettings,
+        );
+        entries.insert(reference, entry);
+    }
+    Ok(OpenedVault {
+        version: if v2 { 2 } else { 1 },
+        entries,
+    })
+}
+
+// ---- status ----
+
+/// Where secrets are kept: sealed under an operating system key, or in the user-only settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
+pub enum VaultCustody {
+    /// Sealed; the key is in this store.
+    Backend(VaultBackendKind),
+    /// No key store is usable.
+    PlaintextFile,
+}
+
+impl VaultCustody {
+    /// The TS string literal.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Backend(kind) => kind.as_str(),
+            Self::PlaintextFile => "plaintext-file",
+        }
+    }
+}
+
+/// Whether the vault can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
+pub enum VaultState {
+    /// Secrets are, or on the next write will be, sealed.
+    Ok,
+    /// No key store; nothing is lost.
+    Unavailable,
+    /// Sealed data is there and cannot be opened.
+    Unreadable,
+}
+
+impl VaultState {
+    /// The TS string literal.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Unavailable => "unavailable",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// Custody of a vault, for Settings and the logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VaultStatus {
+    /// Where secrets are kept.
+    pub custody: VaultCustody,
+    /// Whether that works.
+    pub state: VaultState,
+    /// Why not.
+    pub detail: Option<String>,
+}
+
+// ---- the vault ----
+
+/// What [`EngineVault::read`] found.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct VaultRead {
+    /// A sealed file is on disk.
+    pub exists: bool,
+    /// Its entries; empty when there is no file or it does not open.
+    pub entries: Arc<VaultEntries>,
+    /// Its format version, when it opened.
+    pub version: Option<u32>,
+    /// The file is there and does not open: leave it alone.
+    pub problem: Option<String>,
+}
+
+/// A change: refs to set and refs to delete. Every other ref keeps what the vault holds.
+#[derive(Debug, Clone, Default)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct VaultDelta {
+    /// New values by ref.
+    pub set: BTreeMap<String, Secret>,
+    /// Refs to delete.
+    pub del: Vec<String>,
+    /// Metadata of refs in `set`.
+    pub meta: BTreeMap<String, VaultMetaPatch>,
+    /// The source of a new ref whose metadata names none; [`VaultSource::Typed`] when `None`.
+    pub source: Option<VaultSource>,
+}
+
+/// What a write left in the vault.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct VaultWritten {
+    /// Every entry now in the vault.
+    pub entries: Arc<VaultEntries>,
+    /// A file that did not open was kept under this name and the vault started empty: tell the user.
+    pub set_aside: Option<PathBuf>,
+}
+
+/// Identifies the bytes of a file without reading them: it is only ever replaced whole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileSig {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl FileSig {
+    fn of(meta: &fs::Metadata) -> FileSig {
+        FileSig {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(meta),
+            #[cfg(not(unix))]
+            inode: 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    /// The key once read. A miss is kept for a while, and only for the file it was seen with: once another
+    /// engine makes a vault, an old "absent" must not hide it.
+    master: Option<(MasterRead, Instant, Option<FileSig>)>,
+    opened: Option<(FileSig, String, u32, Arc<VaultEntries>)>,
+    /// A file this key does not open.
+    failed: Option<(FileSig, String, String)>,
+}
+
+/// One vault directory. Methods block, on other engines' locks and on the operating system's key store,
+/// which may ask the user: never call them on a UI thread.
+pub struct EngineVault {
+    dir: PathBuf,
+    crypto: Arc<FipsCrypto>,
+    store: OnceLock<Option<Box<dyn OsKeyStore>>>,
+    cache: Mutex<Cache>,
+}
+
+impl fmt::Debug for EngineVault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineVault")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EngineVault {
+    /// The vault in `dir` with this machine's key store and cryptography.
+    pub fn system(dir: &Path) -> EngineVault {
+        EngineVault {
+            dir: resolve(dir),
+            crypto: Arc::clone(FipsCrypto::system()),
+            store: OnceLock::new(),
+            cache: Mutex::default(),
+        }
+    }
+
+    /// The vault in `dir` with a given key store; `None` is a platform without one.
+    pub fn with_store(
+        dir: &Path,
+        crypto: Arc<FipsCrypto>,
+        store: Option<Box<dyn OsKeyStore>>,
+    ) -> EngineVault {
+        EngineVault {
+            dir: resolve(dir),
+            crypto,
+            store: OnceLock::from(store),
+            cache: Mutex::default(),
+        }
+    }
+
+    /// The directory.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The cryptography in use.
+    pub fn crypto(&self) -> &Arc<FipsCrypto> {
+        &self.crypto
+    }
+
+    fn cache(&self) -> MutexGuard<'_, Cache> {
+        // Every field is replaced whole, so a panic cannot leave one half changed.
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.dir.join(SECRETS_FILE)
+    }
+
+    fn store(&self) -> Result<Option<&dyn OsKeyStore>, CryptoError> {
+        if self.store.get().is_none() {
+            // The record is named after the directory, as the TypeScript names it.
+            let hash = self.crypto.sha256(self.dir.to_string_lossy().as_bytes())?;
+            let account = format!("master-v1-{}", js::hex(&hash[..8]));
+            // Another thread may have been faster; both made the same store.
+            let _ = self.store.set(key_store::system_store(&self.dir, &account));
+        }
+        Ok(self.store.get().and_then(Option::as_deref))
+    }
+
+    /// The master key for reading, from memory where that is safe.
+    fn master_for_read(&self, store: &dyn OsKeyStore, sig: Option<FileSig>) -> MasterRead {
+        if let Some((read, at, seen)) = &self.cache().master {
+            let ttl = Duration::from_secs(match read {
+                Err(MasterMiss::Absent) => 5,
+                _ => 30,
+            });
+            if read.is_ok() || (*seen == sig && at.elapsed() < ttl) {
+                return read.clone();
+            }
+        }
+        let read = store.read();
+        self.cache().master = Some((read.clone(), Instant::now(), sig));
+        read
+    }
+
+    /// Opens the vault. Creates and changes nothing. Entries of an unchanged file come from memory.
+    pub fn read(&self) -> VaultRead {
+        let problem = |problem: String| VaultRead {
+            exists: true,
+            problem: Some(problem),
+            ..VaultRead::default()
+        };
+        let (file, meta) = match with_retry(|| open_regular(&self.file())) {
+            Ok(opened) => opened,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return VaultRead::default(),
+            Err(e) => return problem(format!("{SECRETS_FILE} cannot be read ({e})")),
+        };
+        match self.read_file(file, &meta) {
+            Ok(read) => read,
+            Err(e) => problem(e.to_string()),
+        }
+    }
+
+    fn read_file(&self, file: fs::File, meta: &fs::Metadata) -> Result<VaultRead, VaultError> {
+        let store = self.store()?.ok_or(VaultError::NoBackend)?;
+        let sig = FileSig::of(meta);
+        let mut master = self.master_for_read(store, Some(sig));
+        if let Ok(key) = &master {
+            // Asked every time, so a policy that starts to require FIPS is not passed by from memory.
+            let id = kid(&self.crypto, key)?;
+            let cache = self.cache();
+            if let Some((s, k, version, entries)) = &cache.opened
+                && (*s, k) == (sig, &id)
+            {
+                return Ok(VaultRead {
+                    exists: true,
+                    entries: Arc::clone(entries),
+                    version: Some(*version),
+                    problem: None,
+                });
+            }
+            if let Some((s, k, why)) = &cache.failed
+                && (*s, k) == (sig, &id)
+            {
+                return Err(VaultError::Refused(why.clone()));
+            }
+        }
+        let bytes = read_open(file, MAX_VAULT_BYTES)
+            .map_err(|e| VaultError::Refused(format!("{SECRETS_FILE} cannot be read ({e})")))?;
+        let sealed = parse_record(&bytes);
+        let modified = sig.modified.map_or_else(js::now_ms, js::epoch_ms);
+        let mut second = false;
+        loop {
+            let key = match &master {
+                Ok(key) => key,
+                Err(MasterMiss::Absent) => {
+                    return Err(VaultError::Refused(
+                        "the master key for this vault is missing".to_owned(),
+                    ));
+                }
+                Err(miss) => {
+                    return Err(VaultError::Refused(format!(
+                        "the master key could not be read ({})",
+                        miss.detail().unwrap_or(miss.as_str())
+                    )));
+                }
+            };
+            match open_vault(&self.crypto, key, &sealed, modified) {
+                Ok(opened) => {
+                    let entries = Arc::new(opened.entries);
+                    let id = kid(&self.crypto, key)?;
+                    self.cache().opened = Some((sig, id, opened.version, Arc::clone(&entries)));
+                    return Ok(VaultRead {
+                        exists: true,
+                        entries,
+                        version: Some(opened.version),
+                        problem: None,
+                    });
+                }
+                Err(
+                    e @ (VaultError::Crypto(_)
+                    | VaultError::FormatTooNew(_)
+                    | VaultError::UnknownFormat),
+                ) => return Err(e),
+                // The key in memory may be an old one: another engine replaced the vault. Asked once more.
+                Err(_) if !second => {
+                    second = true;
+                    self.cache().master = None;
+                    master = self.master_for_read(store, Some(sig));
+                }
+                Err(e) => {
+                    let why = format!("{SECRETS_FILE} could not be decrypted: {e}");
+                    let id = kid(&self.crypto, key)?;
+                    self.cache().failed = Some((sig, id, why.clone()));
+                    return Err(VaultError::Refused(why));
+                }
+            }
+        }
+    }
+
+    /// Applies a change. See [`EngineVault::mutate`].
+    ///
+    /// # Errors
+    /// [`VaultError`]; the vault then holds what it held before.
+    pub fn update(&self, delta: VaultDelta) -> Result<VaultWritten, VaultError> {
+        self.mutate(|_| delta)
+    }
+
+    /// Applies the change `plan` computes from what the vault holds, all under `secrets.lock`. A change that
+    /// changes nothing writes nothing. Creates the master key when the directory holds no sealed data.
+    ///
+    /// # Errors
+    /// [`VaultError`]. The caller may drop its own copy of a secret only after `Ok`.
+    pub fn mutate(
+        &self,
+        plan: impl FnOnce(&VaultEntries) -> VaultDelta,
+    ) -> Result<VaultWritten, VaultError> {
+        let store = self.store()?.ok_or(VaultError::NoBackend)?;
+        self.make_dir()?;
+        with_file_lock(
+            &self.dir.join("secrets.lock"),
+            LockOptions::default(),
+            || self.mutate_locked(store, plan),
+        )
+    }
+
+    fn make_dir(&self) -> Result<(), VaultError> {
+        #[cfg_attr(not(unix), expect(unused_mut, reason = "only unix sets a mode"))]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Not `builder.recursive`, which would make missing parents user-only as well.
+        if let Some(parent) = self.dir.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| VaultError::Io("make the vault directory", e))?;
+        }
+        match builder.create(&self.dir) {
+            Err(e) if !self.dir.is_dir() => Err(VaultError::Io("make the vault directory", e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The master key, created when `store` has none and no sealed data is in the directory. Asked of the
+    /// store itself, never of memory. Runs inside `secrets.lock`, so no sealed file can appear meanwhile.
+    fn master_for_write(&self, store: &dyn OsKeyStore) -> Result<VaultKey, VaultError> {
+        let sealed = sealed_files_in(&self.dir)?;
+        let read = ensure_master_key(store, &self.dir, &self.crypto, sealed.is_empty())?;
+        self.cache().master = None;
+        match read {
+            Ok(key) => {
+                self.cache().master = Some((Ok(key.clone()), Instant::now(), None));
+                Ok(key)
+            }
+            Err(MasterMiss::Absent) if !sealed.is_empty() => {
+                Err(VaultError::MasterMissing(sealed.join(", ")))
+            }
+            Err(miss) => Err(VaultError::Master(miss)),
+        }
+    }
+
+    fn mutate_locked(
+        &self,
+        store: &dyn OsKeyStore,
+        plan: impl FnOnce(&VaultEntries) -> VaultDelta,
+    ) -> Result<VaultWritten, VaultError> {
+        let key = self.master_for_write(store)?;
+        let file = self.file();
+        let now = js::now_ms();
+        let prior = match with_retry(|| read_bounded(&file, MAX_VAULT_BYTES)) {
+            Ok((bytes, _)) => Some(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(VaultError::Io("read the vault", e)),
+        };
+        let mut set_aside = None;
+        let mut current = VaultEntries::new();
+        if let Some(bytes) = &prior {
+            match open_vault(&self.crypto, &key, &parse_record(bytes), now) {
+                Ok(opened) => current = opened.entries,
+                Err(e) if e.may_set_aside() => set_aside = Some(set_file_aside(&file)?),
+                Err(e) => return Err(e),
+            }
+        }
+        let next = apply(&current, plan(&current), now)?;
+        if next == current && (next.is_empty() || (prior.is_some() && set_aside.is_none())) {
+            return Ok(VaultWritten {
+                entries: Arc::new(next),
+                set_aside,
+            });
+        }
+        self.write(&file, &key, &next, now)?;
+        Ok(VaultWritten {
+            entries: Arc::new(next),
+            set_aside,
+        })
+    }
+
+    /// Replaces the file by `next`. The new file is opened and compared before it takes the name.
+    fn write(
+        &self,
+        file: &Path,
+        key: &VaultKey,
+        next: &VaultEntries,
+        now: f64,
+    ) -> Result<(), VaultError> {
+        let sealed = seal_entries(&self.crypto, key, next)?;
+        let text = serde_json::to_vec_pretty(&sealed)
+            .map_err(|_| VaultError::NotUnderstood("the record cannot be written as JSON"))?;
+        if u64::try_from(text.len()).map_or(true, |n| n > MAX_VAULT_BYTES) {
+            return Err(VaultError::TooLarge);
+        }
+        let mut checked = false;
+        let written = write_atomic_with(file, &text, |from, to| {
+            if !checked {
+                let (bytes, _) = read_bounded(from, MAX_VAULT_BYTES)?;
+                let back = open_vault(&self.crypto, key, &parse_record(&bytes), now);
+                if !back.is_ok_and(|b| b.entries == *next) {
+                    return Err(io::Error::from(io::ErrorKind::InvalidData));
+                }
+                checked = true;
+            }
+            fs::rename(from, to)
+        });
+        match written {
+            Ok(_) => sync_dir(&self.dir).map_err(|e| VaultError::Io("sync the vault directory", e)),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(VaultError::NotReadBack),
+            Err(e) => Err(VaultError::Io("write the vault", e)),
+        }
+    }
+
+    /// Custody of the vault.
+    pub fn status(&self) -> VaultStatus {
+        let status = |custody, state, detail| VaultStatus {
+            custody,
+            state,
+            detail,
+        };
+        let store = match self.store() {
+            Ok(store) => store,
+            Err(e) => {
+                return status(
+                    VaultCustody::PlaintextFile,
+                    VaultState::Unreadable,
+                    Some(VaultError::from(e).to_string()),
+                );
+            }
+        };
+        let custody = store.map_or(VaultCustody::PlaintextFile, |s| {
+            VaultCustody::Backend(s.kind())
+        });
+        let read = self.read();
+        if read.problem.is_some() {
+            return status(custody, VaultState::Unreadable, read.problem);
+        }
+        let Some(store) = store else {
+            return status(
+                custody,
+                VaultState::Unavailable,
+                Some(VaultError::NoBackend.to_string()),
+            );
+        };
+        if read.exists {
+            return status(custody, VaultState::Ok, None);
+        }
+        match self.master_for_read(store, None) {
+            Ok(_) => status(custody, VaultState::Ok, None),
+            // Set-aside files without their key: a write would be refused.
+            Err(MasterMiss::Absent) => match sealed_files_in(&self.dir) {
+                Ok(files) if files.is_empty() => status(custody, VaultState::Ok, None),
+                Ok(files) => status(
+                    custody,
+                    VaultState::Unreadable,
+                    Some(format!("{MASTER_MISSING} ({})", files.join(", "))),
+                ),
+                Err(e) => status(custody, VaultState::Unreadable, Some(e.to_string())),
+            },
+            Err(miss) => status(
+                VaultCustody::PlaintextFile,
+                VaultState::Unavailable,
+                Some(
+                    miss.detail()
+                        .map_or_else(|| format!("master key {}", miss.as_str()), str::to_owned),
+                ),
+            ),
+        }
+    }
+
+    /// A 32-byte key for one engine-internal `purpose`, derived from the master key and never stored
+    /// (ADR-0483). `None` when there is no key store or no master key.
+    ///
+    /// # Errors
+    /// [`VaultError`] when the directory, the lock or the cryptography fails.
+    pub fn derived_key(&self, purpose: &str) -> Result<Option<VaultKey>, VaultError> {
+        let Some(store) = self.store()? else {
+            return Ok(None);
+        };
+        self.make_dir()?;
+        let master = with_file_lock(
+            &self.dir.join("secrets.lock"),
+            LockOptions::default(),
+            || match self.master_for_write(store) {
+                Ok(key) => Ok(Some(key)),
+                Err(VaultError::Master(_) | VaultError::MasterMissing(_)) => Ok(None),
+                Err(e) => Err(e),
+            },
+        )?;
+        let Some(master) = master else {
+            return Ok(None);
+        };
+        let label = format!("lucid-engine-vault-derived-key-v1:{purpose}");
+        let key = self.crypto.hmac_sha256(master.expose(), label.as_bytes())?;
+        Ok(Some(VaultKey::from(key)))
+    }
+}
+
+/// The record in a file's bytes, `Null` when they are not JSON.
+fn parse_record(bytes: &[u8]) -> Value {
+    js::parse_json(&String::from_utf8_lossy(bytes)).unwrap_or(Value::Null)
+}
+
+/// `current` with `delta` applied. A ref whose value and metadata come out equal keeps its `updated_at`.
+fn apply(
+    current: &VaultEntries,
+    mut delta: VaultDelta,
+    now: f64,
+) -> Result<VaultEntries, VaultError> {
+    let source = delta.source.unwrap_or(VaultSource::Typed);
+    let mut next = current.clone();
+    for reference in &delta.del {
+        next.remove(reference);
+    }
+    for (reference, value) in delta.set {
+        if value.expose().is_empty() {
+            return Err(VaultError::EmptyValue(reference));
+        }
+        let previous = current.get(&reference);
+        let patch = delta.meta.remove(&reference).unwrap_or_default();
+        let updated_at = patch.updated_at;
+        let base = previous.map_or_else(
+            || VaultMetaPatch {
+                source: Some(source),
+                added_at: Some(now),
+                ..VaultMetaPatch::default()
+            },
+            |p| VaultMetaPatch::from(&p.meta),
+        );
+        let merged = VaultMetaPatch {
+            updated_at: Some(previous.map_or(now, |p| p.meta.updated_at)),
+            ..patch.over(base)
+        };
+        let mut entry = canonical(&reference, &value, merged.clone(), now, source);
+        if previous != Some(&entry) {
+            let stamped = VaultMetaPatch {
+                updated_at: Some(updated_at.unwrap_or(now)),
+                ..merged
+            };
+            entry = canonical(&reference, &value, stamped, now, source);
+        }
+        next.insert(reference, entry);
+    }
+    Ok(next)
+}
+
+/// Names of the sealed files in `dir`: the vault and every one set aside. Only a missing directory counts
+/// as none; any other failure is an error, since a key must never be made on a guess.
+fn sealed_files_in(dir: &Path) -> Result<Vec<String>, VaultError> {
+    let failed = |e| VaultError::Io("list the vault directory", e);
+    let listing = match fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
+    };
+    let mut names = Vec::new();
+    for entry in listing {
+        let name = entry.map_err(failed)?.file_name();
+        let name = name.to_string_lossy();
+        let rest = name.strip_prefix(SECRETS_FILE);
+        if rest.is_some_and(|r| r.is_empty() || r.starts_with(".unreadable-")) {
+            names.push(name.into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Renames a file that does not open to a free `.unreadable-<ms>` name.
+fn set_file_aside(file: &Path) -> Result<PathBuf, VaultError> {
+    let mut stamp = crate::trunc_i64(js::now_ms());
+    loop {
+        let mut name = file.as_os_str().to_owned();
+        name.push(format!(".unreadable-{stamp}"));
+        let aside = PathBuf::from(name);
+        // Inside `secrets.lock` nobody else makes such a name between this look and the rename.
+        if aside.symlink_metadata().is_err() {
+            with_retry(|| fs::rename(file, &aside))
+                .map_err(|e| VaultError::Io("set the unreadable vault aside", e))?;
+            return Ok(aside);
+        }
+        stamp += 1;
+    }
+}
+
+/// Makes a rename in `dir` survive a power cut, where the file system can.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(not(unix)) {
+        return Ok(());
+    }
+    match fs::File::open(dir)?.sync_all() {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(())
+        }
+        synced => synced,
+    }
+}
+
+/// Reads the master key, creating it when there is no record and `may_create`. Creation runs under
+/// `master.lock` and reads the record again, so two engines starting at once agree on one key.
+///
+/// # Errors
+/// [`VaultError`] when the lock or the random source fails. A key that is not there or not readable is the
+/// inner [`MasterMiss`].
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the TS option `mayCreate`"
+)]
+pub fn ensure_master_key(
+    store: &dyn OsKeyStore,
+    dir: &Path,
+    crypto: &FipsCrypto,
+    may_create: bool,
+) -> Result<MasterRead, VaultError> {
+    let first = store.read();
+    if !may_create || !matches!(first, Err(MasterMiss::Absent)) {
+        return Ok(first);
+    }
+    with_file_lock(&dir.join("master.lock"), LockOptions::default(), || {
+        let read = store.read();
+        if !matches!(read, Err(MasterMiss::Absent)) {
+            return Ok(read);
+        }
+        let mut key = [0u8; 32];
+        crypto.random(&mut key)?;
+        let created = store.create(&VaultKey::from(key));
+        wipe(&mut key);
+        let kind = store.kind().as_str();
+        if !created {
+            return Ok(Err(MasterMiss::Unavailable(format!(
+                "{kind} refused to store a new master key"
+            ))));
+        }
+        // What the store holds, not our copy, is what everyone else will read.
+        Ok(match store.read() {
+            Err(MasterMiss::Absent) => Err(MasterMiss::Unavailable(format!(
+                "{kind} stored the master key but cannot read it back"
+            ))),
+            stored => stored,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    use super::*;
+    use crate::fips_crypto::testing::breakable;
+
+    struct Fixed;
+
+    impl OsKeyStore for Fixed {
+        fn kind(&self) -> VaultBackendKind {
+            VaultBackendKind::Dpapi
+        }
+        fn read(&self) -> MasterRead {
+            Ok(VaultKey::from([7; 32]))
+        }
+        fn create(&self, _: &VaultKey) -> bool {
+            false
+        }
+    }
+
+    fn change(value: &str) -> VaultDelta {
+        VaultDelta {
+            set: BTreeMap::from([("a".to_owned(), Secret::from(value))]),
+            ..VaultDelta::default()
+        }
+    }
+
+    /// A cryptography module that breaks while the engine runs must cost nothing that is on disk.
+    #[test]
+    fn a_broken_module_leaves_the_file_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("lucid-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (crypto, faults) = breakable();
+        let vault = EngineVault::with_store(&dir, crypto, Some(Box::new(Fixed)));
+        vault.update(change("one")).expect("stored");
+        let before = fs::read(dir.join(SECRETS_FILE)).expect("file");
+
+        faults.encrypt.store(true, SeqCst);
+        let e = vault.update(change("two")).expect_err("not read back");
+        assert!(matches!(e, VaultError::NotReadBack), "{e}");
+        faults.encrypt.store(false, SeqCst);
+
+        faults.decrypt.store(true, SeqCst);
+        let e = vault.update(change("two")).expect_err("not decrypted");
+        assert!(matches!(e, VaultError::Crypto(_)), "{e}");
+        let names = fs::read_dir(&dir).expect("dir").count();
+        assert_eq!(names, 1, "nothing set aside, no lock, no temporary file");
+        assert_eq!(fs::read(dir.join(SECRETS_FILE)).expect("file"), before);
+        faults.decrypt.store(false, SeqCst);
+        assert_eq!(vault.read().entries["a"].value.expose(), "one");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

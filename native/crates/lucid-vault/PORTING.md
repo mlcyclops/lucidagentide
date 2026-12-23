@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `engine_vault`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -9,7 +9,7 @@ Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
 | `aes-gcm`, `pbkdf2` | `fips_crypto`: the module compiled in for machines without a native one (std has neither; `lucid-relay-client` already uses both). |
 | `libloading` (Linux, macOS) | `fips_crypto`: OpenSSL 3 and `CommonCrypto` are looked up at run time, since a machine may lack them. |
-| `windows-sys` (Windows) | `fips_crypto`: CNG and the registry. |
+| `windows-sys` (Windows) | `fips_crypto`: CNG and the registry. `engine_vault`: DPAPI. |
 | `rusqlite` (`bundled`) | `auth_vault::sqlite` (owner approved). SQLite 3.55.0 is compiled in: omp writes `agent.db` too, a system library can carry the WAL-reset bug (3.7.0 to 3.51.2), and Windows has no standard one. SQLite updates are ours to follow. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
@@ -74,6 +74,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 11 `char_market_auth_store_*`. The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
+| engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 27 `char_engine_vault_*`, 4 unit tests in `src/engine_vault*`. No recorded cases: 6 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). |
 | harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 68 `diff_*`, one per public function, >= 10 cases each |
 
@@ -181,7 +182,7 @@ Differences from TS:
 
 ## env_name_policy
 
-- `vault_types::is_env_name` and `vault_types::VaultKind` are the pure items of `engine_vault.ts`, which is not ported. The `engine_vault` port should take them over or re-export them.
+- `is_env_name` and `VaultKind` live in `vault_types`, which `engine_vault` re-exports.
 - Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
 - The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (not ported yet; when it is, this copy goes and the tables are used from there). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
 - Nothing calls it yet.
@@ -206,7 +207,7 @@ Differences from TS:
 
 ## market_auth_store
 
-- The vault is the `MarketVault` trait (`get`, `put`, `delete`). **No implementation exists:** `vault_store.ts` sits on `engine_vault.ts` and `harness/crypto`, neither ported.
+- The vault is the `MarketVault` trait (`get`, `put`, `delete`). **No implementation exists:** `vault_store.ts` is not ported.
 - Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
 - The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
 - `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
@@ -225,6 +226,41 @@ Differences from TS:
 - Kept as in the original: `requireFips` counts only as a literal `true`; `CryptoRequireFips` in Group Policy wins over the `Json` value beside it.
 - Not tested: the OpenSSL FIPS provider itself (the binding is tested over the default provider), and CNG, which is type-checked only until a Windows runner runs these tests.
 - Nothing in the app calls it yet.
+
+## engine_vault
+
+The file format, who holds which key, the locks and what a crash leaves at each step are in the module's own documentation (`src/engine_vault.rs`).
+
+- The per-directory maps of the TS module become one `EngineVault` value per directory. `EngineVault::system` uses this machine's key store, `with_store` a given one (`_setVaultBackendForTest`).
+- Key stores are the `OsKeyStore` trait. All three of the TS have a real implementation: DPAPI through `windows-sys`, the Keychain through `/usr/bin/security`, the Secret Service through `secret-tool`. The last two run the same commands as the TS and are tested over a stand-in script. **None has been run against a real key store**: `vault-backends.yml` does that for the TS only.
+- `secret-tool` is started by its absolute path on `PATH` (TS: by name). Each command has the 15 s limit of the TS, its output 64 KiB.
+- `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`; the caller must show it.
+- `VaultMetaPatch` is typed. A stored field of the wrong type reads as in TS (present, not valid).
+- Not `unavailable` outside Bun: there is no Electron-main case here.
+- Entries are kept sorted by ref; the TS keeps insertion order. The order is only visible inside the ciphertext.
+
+Stricter than the original:
+
+- A new file is opened and compared before it replaces the old one (TS: after), and the directory is synced after the rename.
+- A record whose `v` or `alg` no known build writes, and authentic content that is not understood, are never set aside: the write is refused.
+- A failure of the cryptography other than a wrong tag never sets a file aside.
+- Among Rust engines only one process at a time takes over a stale lock (`secrets.lock.takeover`). A lock dated in the future is judged by its distance from now. A folder that cannot be written is an error at once (TS waits for the lock timeout, which is right on Windows only).
+- A lock whose body could not be written is removed again.
+- Files over 64 MiB are neither read nor written.
+
+Other differences:
+
+- Metadata that would not read back as given takes the default at once: an `envName` that is no variable name, a label whose first 200 units are blank. The TS write fails its own read-back there.
+- A secret value with a lone surrogate escape makes the vault unreadable (it is left alone); in a label the escape reads as U+FFFD.
+- v1 entries are stamped with the file time in whole milliseconds (TS: with fractions). The stamp is replaced on the first write.
+
+Kept as in the original:
+
+- A write sets a file that does not open with this account's key aside under a new name and starts an empty vault. Reading never does.
+- A lock of a live process is never taken over, so a reused process id holds a dead owner's lock until that process ends.
+- A `.tmp` file left by a crash (ciphertext) is not cleaned up.
+
+Every method blocks, up to 45 s for a lock and for as long as a key store asks the user (15 s per command): a caller runs it off the UI thread. Nothing calls it yet; `settings_store.ts`, which owns the settings keys in this vault, is not ported.
 
 ## Gitignore trap
 

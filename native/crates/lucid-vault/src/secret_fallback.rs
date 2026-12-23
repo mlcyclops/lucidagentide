@@ -259,7 +259,7 @@ pub fn temp_base_candidates(host: &HostEnv) -> Vec<PathBuf> {
 }
 
 /// Node `path.resolve`: absolute, with `.` and `..` folded without touching the file system.
-fn resolve(p: &Path) -> PathBuf {
+pub(crate) fn resolve(p: &Path) -> PathBuf {
     let absolute = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let mut out = PathBuf::new();
     for c in absolute.components() {
@@ -639,7 +639,7 @@ pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
 }
 
 /// Creates a new file the owner alone can read; fails if it exists (TS `"wx"`, 0600).
-fn create_new_private(path: &Path) -> io::Result<File> {
+pub(crate) fn create_new_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -936,7 +936,7 @@ fn marker_pid(dir: &Path) -> Option<i64> {
 }
 
 /// Node `process.kill(pid, 0)`: alive, or not ours to signal.
-fn pid_alive(pid: i64) -> bool {
+pub(crate) fn pid_alive(pid: i64) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
