@@ -5,6 +5,11 @@
 
 pub mod account_policy;
 pub mod creator_registry;
+mod command_words;
+pub mod egress_policy;
+pub mod env_names;
+pub mod exec_policy;
+mod fsread;
 pub mod gate_audit;
 pub mod incident_report;
 pub mod incident_store;
@@ -12,5 +17,6 @@ pub mod json;
 pub(crate) mod jsutil;
 pub mod judgment_policy;
 pub mod lockdown_route;
+pub mod managed_config;
 pub mod network_whitelist;
 pub mod sandbox_control;
