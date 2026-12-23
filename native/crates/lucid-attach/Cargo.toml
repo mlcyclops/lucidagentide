@@ -1,6 +1,6 @@
 [package]
 name = "lucid-attach"
-description = "Attachment kinds, folder browser, preview relay and Visualize artifact gate, ported from desktop/*.ts"
+description = "Attachment kinds and Office text, folder browser, preview relay and Visualize artifact gate, ported from desktop/*.ts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,8 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+flate2 = "1"
 getrandom = "0.4"
 lucid-base.workspace = true
-
-[dev-dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json.workspace = true

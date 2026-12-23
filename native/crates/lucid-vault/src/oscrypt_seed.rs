@@ -66,7 +66,7 @@ fn index_key(k: &str) -> Option<u32> {
 
 /// Rewrites a value the way `JSON.stringify` would see it: integer-valued floats as integers and
 /// integer-like object keys first in ascending order.
-fn js_shape(v: Value) -> Value {
+pub(crate) fn js_shape(v: Value) -> Value {
     match v {
         Value::Array(a) => Value::Array(a.into_iter().map(js_shape).collect()),
         Value::Object(m) => {

@@ -3,14 +3,26 @@
 
 //! Differential harness: loads tests/fixtures/differential.json (written by diff/gen.ts from the TS originals)
 //! and runs each module checker in tests/differential/<module>.rs.
+#[path = "differential/creator_editor.rs"]
+mod creator_editor;
 #[path = "differential/creator_jobs.rs"]
 mod creator_jobs;
 #[path = "differential/creator_library.rs"]
 mod creator_library;
+#[path = "differential/creator_mixer.rs"]
+mod creator_mixer;
 #[path = "differential/creator_preamble.rs"]
 mod creator_preamble;
 #[path = "differential/figma_client.rs"]
 mod figma_client;
+#[path = "differential/mix.rs"]
+mod mix;
+#[path = "differential/resample.rs"]
+mod resample;
+#[path = "differential/timeline.rs"]
+mod timeline;
+#[path = "differential/tts_backend.rs"]
+mod tts_backend;
 #[path = "differential/voice_flags.rs"]
 mod voice_flags;
 #[path = "differential/whisper_binaries.rs"]
@@ -79,4 +91,28 @@ fn differential_whisper_runtime() {
 #[test]
 fn differential_whisper_manager() {
     whisper_manager::run(&load());
+}
+#[test]
+fn differential_resample() {
+    resample::run(&load());
+}
+#[test]
+fn differential_tts_backend() {
+    tts_backend::run(&load());
+}
+#[test]
+fn differential_timeline() {
+    timeline::run(&load());
+}
+#[test]
+fn differential_creator_editor() {
+    creator_editor::run(&load());
+}
+#[test]
+fn differential_creator_mixer() {
+    creator_mixer::run(&load());
+}
+#[test]
+fn differential_mix() {
+    mix::run(&load());
 }

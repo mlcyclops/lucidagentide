@@ -3,6 +3,19 @@
 Source: `desktop/renderer/bridge.ts`, `ndjson_stream.ts`, `stream_end.ts`, `chat_events.ts` (ADR-R001). The
 TypeScript is the specification; quirks are kept and listed below.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/origin_guard.ts` | `5ae401a4af7e2fba9828e10059fc23bd423c7113` | `fec0a00aa9` |
+| `desktop/renderer/bridge.ts` | `8e6b31c972fd685f833cd2a71691789c192bc470` | `525d3fcd93` |
+| `desktop/renderer/chat_events.ts` | `74d40ece242d8f1239057d022fd7f23f3ec28790` | `fec0a00aa9` |
+| `desktop/renderer/ndjson_stream.ts` | `a5fbca8794bf5c4cf77ae0f9c7f5194b2b1a9cc0` | `525d3fcd93` |
+| `desktop/renderer/stream_end.ts` | `66f3c80f249110f3aa92a923625ea7ed14e28230` | `fec0a00aa9` |
+
 ## HTTP crate
 
 `reqwest` 0.13 with `default-features = false`: MIT or Apache-2.0, no TLS, no proxy lookups (`no_proxy()`), only
@@ -27,7 +40,7 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 ## Deliberate differences (flagged)
 
 - `getData`/`post` return `null` on every failure. `Client::get_data`/`post_data` return `Result<Option<T>>` with a
-  typed `ApiError`; `.ok().flatten()` is the old behavior. Like the original they do not check the HTTP status.
+  typed `ApiError`; `.ok().flatten()` is the old behavior. HTTP status handling is kept as in the original.
 - `ndjson_stream.ts` catches an exception thrown by `onEvent`/`onRecovery` and keeps reading. Rust callbacks cannot
   throw; a panic in one is a bug and propagates.
 - A known event type whose fields do not match (`{"type":"token"}` without `text`) becomes `ChatEvent::Other`
@@ -37,8 +50,7 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
   missing `sessionId` as `None`. The engine always sends both (`dev.ts` `/api/chat/status`).
 - `ChatEvent::Error` is typed although `chat_events.ts` has no `error` member: the engine sends `{ type: "error",
   message }` (`dev.ts` `/api/chat` attachment refusal) and `TERMINAL_EVENT_TYPES` names it.
-- Redirects are not followed (`fetch` follows them). The engine's API routes never redirect, and a followed redirect
-  would carry `x-lucid-token` to wherever it points.
+- Redirects are not followed. The engine's API routes never redirect.
 - Enums the engine may extend read an unknown value as `Unknown`. Sending one fails with `ApiError::Decode`
   before any request (`Client::post`): the engine does not refuse an unknown word, it picks a default (Agent mode
   for an unknown composer mode). It never panics.
@@ -56,11 +68,11 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 - After a turn ends, `cancelChat` still names the last turn (`chatIdentity` is not cleared by the reader's
   `finally`); `Chat::cancel` does the same. `ChatStop` (from `Chat::begin_prompt` or `Chat::begin_attach`) is
   stricter: it names one turn for good, so a Stop that arrives late never cancels the next turn.
-- `streamNdjson` with no reattach path has no idle deadline at all (a wedged engine holds the read until Stop).
+- The idle deadline applies only to a stream with a reattach path, kept as in the original.
 - A settings POST refused by policy answers `{ ok: false, error, data }`; `post` keeps only `data`, so the refusal
   words are dropped. `update_settings` keeps that.
 - `/api/chat/status` answers `{ data }` with no `ok`; the client reads `data` the same way.
-- The NDJSON line buffer and JSON bodies have no size cap, as in the original; the peer is the loopback engine.
+- NDJSON line buffer and JSON body sizes are kept as in the original; the peer is the loopback engine.
 
 ## Route families
 

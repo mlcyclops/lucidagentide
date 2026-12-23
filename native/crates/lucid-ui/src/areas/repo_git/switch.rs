@@ -26,7 +26,10 @@ use crate::session_switch::{
 };
 
 /// Widest the dialog draws.
-const DIALOG_W: f32 = 460.0;
+pub(super) const DIALOG_W: f32 = 460.0;
+const CONSENT_TITLE: &str = "Open an imported session?";
+const NEW_TITLE: &str = "Start a new session?";
+const CANNOT_CHECK: &str = "Cannot check the active turn: the engine did not answer";
 /// Its height before it was measured once.
 const DIALOG_H: f32 = 240.0;
 /// Room kept under the dialog, so it sits above the composer.
@@ -157,6 +160,16 @@ enum Dialog {
     CannotCheck { id: String },
 }
 
+pub(super) fn restoring_toast(ctx: &AreaCtx<'_>) {
+    ctx.toast(
+        ToastOpts::new(
+            "Sessions are busy",
+            "LUCID is restoring your previous session. Try again in a moment.",
+        )
+        .tone(ToastTone::Warn),
+    );
+}
+
 /// A button the dialog was answered with.
 #[derive(Debug, Clone, Copy)]
 enum Choice {
@@ -178,6 +191,10 @@ pub(super) struct Switcher {
     dialog: Option<Dialog>,
     /// The conversation was told [`ShellEvent::SessionSwitching`] and not yet how it ended.
     unsettled: bool,
+    /// The startup recovery holds Main: nothing here may change its session.
+    restoring: bool,
+    /// [`ShellEvent::SessionSwitching`]s this flow raised and has not yet heard back.
+    own_holds: u32,
     /// The session Main holds, as this flow last learned it; the list highlights it.
     landed: Option<Landed>,
     /// Height of the dialog at its last draw.
@@ -203,6 +220,20 @@ impl Switcher {
 
     pub(super) fn has_dialog(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    /// The heading of the open dialog.
+    pub(super) fn title(&self) -> Option<String> {
+        Some(
+            match self.dialog.as_ref()? {
+                Dialog::Consent { .. } => CONSENT_TITLE,
+                Dialog::ConfirmNew => NEW_TITLE,
+                Dialog::Sheet { copy, .. } => &copy.title,
+                Dialog::Unconfirmed { .. } => UNCONFIRMED,
+                Dialog::CannotCheck { .. } => CANNOT_CHECK,
+            }
+            .to_owned(),
+        )
     }
 
     /// Starts a new operation: earlier replies and the dialog are dropped.
@@ -238,8 +269,33 @@ impl Switcher {
         });
     }
 
+    /// The conversation was told to wait. If not by this flow, the startup recovery is
+    /// restoring the previous session: what is in flight here is dropped, so a switch cannot
+    /// end that hold or be undone by the restore.
+    pub(super) fn on_switching(&mut self, ctx: &AreaCtx<'_>) {
+        // A switch can end in the frame it starts, so `unsettled` cannot tell whose this is.
+        if self.own_holds > 0 {
+            self.own_holds -= 1;
+            return;
+        }
+        if self.flight.is_some() || self.dialog.is_some() {
+            restoring_toast(ctx);
+        }
+        self.begin();
+        self.restoring = true;
+    }
+
+    /// Whoever held the conversation let go.
+    pub(super) fn on_switch_over(&mut self) {
+        self.restoring = false;
+    }
+
     /// A click on the row of session `id`.
     pub(super) fn click(&mut self, id: &str, list: Known<'_>, ctx: &AreaCtx<'_>) {
+        if self.restoring {
+            restoring_toast(ctx);
+            return;
+        }
         if row(list, id).is_some_and(|r| r.imported) {
             self.begin();
             self.dialog = Some(Dialog::Consent { id: id.to_owned() });
@@ -265,6 +321,10 @@ impl Switcher {
 
     /// The New session button.
     pub(super) fn new_session(&mut self, ctx: &AreaCtx<'_>) {
+        if self.restoring {
+            restoring_toast(ctx);
+            return;
+        }
         self.begin();
         self.flight = Some(Flight::NewCheck);
         self.ask_main(ctx);
@@ -279,6 +339,11 @@ impl Switcher {
             None => ("/api/newSession", json!({ "force": stop })),
         };
         self.unsettled = true;
+        // The startup recovery leaves a thread this takes. With no engine nothing is sent.
+        if ctx.engine().is_running() {
+            ctx.recovery_moved_on();
+        }
+        self.own_holds += 1;
         ctx.raise(ShellEvent::SessionSwitching);
         self.flight = Some(Flight::Switch {
             target,
@@ -637,7 +702,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
         Dialog::Consent { .. } => {
             heading(
                 ui,
-                "Open an imported session?",
+                CONSENT_TITLE,
                 "It came from a history file, so its content is untrusted. It passed the scanner, but opening it gives its turns to the model as context.",
             );
             pick(ui, "Cancel", Choice::Close);
@@ -646,7 +711,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
         Dialog::ConfirmNew => {
             heading(
                 ui,
-                "Start a new session?",
+                NEW_TITLE,
                 "The current conversation leaves the composer view. It stays in Sessions history, so you can reopen it.",
             );
             pick(ui, "Start new session", Choice::StartNew);
@@ -680,11 +745,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
             pick(ui, "Reconnect", Choice::Reconnect);
         }
         Dialog::CannotCheck { .. } => {
-            heading(
-                ui,
-                "Cannot check the active turn: the engine did not answer",
-                "",
-            );
+            heading(ui, CANNOT_CHECK, "");
             pick(ui, "Reconnect", Choice::Reconnect);
             pick(ui, "Stay here", Choice::Close);
         }

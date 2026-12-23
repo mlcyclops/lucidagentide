@@ -4,6 +4,15 @@ Ports the flat view of `desktop/renderer/app.ts` (`renderKnowledge`), `graph.ts`
 `kg_packs.ts` and `kb_graph_data.ts`. Tests: `tests/knowledge_flat.rs`, `tests/leaf_kg_ops.rs`,
 `tests/leaf2_kg_picker.rs`.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/graph.ts` | `6484576c0288b62c75cee703f6f3133e5674f12d` | `912a26fbb0` |
+
 ## Differs on purpose
 - The bundled fonts have no U+2713, U+2192 or U+25BE: the active menu row has a painted check
   mark, relationships read "to X" / "from X", and the menu buttons carry no caret.

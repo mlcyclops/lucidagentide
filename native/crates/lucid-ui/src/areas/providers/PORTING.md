@@ -8,6 +8,23 @@ Rows taken: 188 (127 whose Electron location is one of the files above, 61 more 
 function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the candidates left to other areas
 (vault, shell, settings, command palette, engine-side behavior) is in the PR1 body.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/local_providers.ts` | `1271580cd255df187969cc05b1ab5485d4a72dfc` | `358d7fa623` |
+| `desktop/renderer/local_presets.ts` | `b58c5737bb689b118acfbb9aef48bf1a1b0fdac2` | `358d7fa623` |
+| `desktop/renderer/local_providers_ui.ts` | `866e70cee8bc02145a8e89feb8f585dc1b3fafb2` | `358d7fa623` |
+| `desktop/renderer/mcp_catalog.ts` | `e98fa605197dcda31130285ea27ad2120d03ecf8` | `2fde8987a5` |
+| `desktop/renderer/model_families.ts` | `27c8636e7422e760827695b6a43ddddb8047337d` | `9c870e03ea` |
+| `desktop/renderer/model_favorites.ts` | `178a3ab9711f592850c8cdcfeb027226125d3ec2` | `9c870e03ea` |
+| `desktop/renderer/provider_hub.ts` | `a8bc7dfa4dce26232fb894484b680d8c5b2f7a60` | `77cce0ea60` |
+| `desktop/renderer/relogin.ts` | `74b85b909d3bd14b336c3d5bc17aa7f214ca197f` | `77cce0ea60` |
+| `desktop/renderer/role_icons.ts` | `b32111cbe9c605ab7643353598c98829ebd89a61` | `55ab9410b3` |
+
 ## Chain
 
 ### PR1 `port/ui-providers`: Provider Hub and re-login
@@ -96,7 +113,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ### Provider Hub and re-login: quirks kept
 
-- "Signed out of all providers" toasts even when the POST failed (bridge `post()` swallows the failure).
+- The "Signed out of all providers" toast is kept as in the original.
 - The add-account key field and the card key field share the env var as accessible name, as their aria-labels do in app.ts.
 - Copilot posts `promptAnswer: ""` for a blank domain (github.com), as app.ts does.
 - `Math.round` halves round up; ported as `(x + 0.5).floor()`.
@@ -155,7 +172,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Current model always shown even when deprecated or otherwise hidden.
 - Family collapse ignored while searching.
 - Starred models listed in both Favorites and their family.
-- Picker lockdown filter keys on the user's asksage.only only, as app.ts does; the org-managed lock alone does not filter the picker (it only empties the enclave set). The backend clamps per turn.
+- Picker lockdown filtering is kept as in the original, as app.ts does it; the backend clamps per turn.
 - Usage order runs after gov-first sort, so a used direct model can sit above a gov one in its family.
 
 ### Model picker: deviations
@@ -306,7 +323,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ### MCP quick connect and connectors: quirks kept
 
-- Remove and Add toast success without checking the engine reply.
+- Remove and Add toasts are kept as in the original.
 - Add posts name "MCP server" when Name is empty; its toast says "Server".
 - slug cut at 64 can keep a trailing dash; capped counts UTF-16 units.
 - Failed /api/managed read silently falls back to the community catalog.

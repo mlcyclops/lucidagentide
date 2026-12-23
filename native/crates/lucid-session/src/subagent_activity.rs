@@ -295,8 +295,7 @@ fn trim_assignment(text: &str) -> String {
 /// Parse one subtask transcript into the bounded activity view. Corrupt-tolerant per line.
 ///
 /// # Panics
-/// Panics where the TS throws (a `null` JSON line; a non-string truthy assignment `text`); use
-/// [`try_parse_subagent_transcript`] for the non-panicking form.
+/// Panics where the original throws; use [`try_parse_subagent_transcript`] for the non-panicking form.
 pub fn parse_subagent_transcript(jsonl: &str, max_steps: usize) -> ParsedTranscript {
     try_parse_subagent_transcript(jsonl, max_steps)
         .expect("TypeError: transcript line the TS parser throws on")

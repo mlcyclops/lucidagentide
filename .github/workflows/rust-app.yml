@@ -1,7 +1,8 @@
 name: Rust app
 
 # Gate for the native/ Cargo workspace of the Rust desktop app (ADR-R001). native/lucid-relay and
-# native/lucid-holder are outside this workspace and keep their own workflow.
+# native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
+# too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
 # The Linux and macOS rows run on self-hosted runners, the Windows row and the short checks on GitHub's
 # (free for public repos). The repo is public, so fork pull requests never run here: every job checks
@@ -18,6 +19,7 @@ on:
       - "native/**"
       - "docs/parity/**"
       - "tools/parity_inventory_check*.ts"
+      - "tools/port_drift*.ts"
       - ".github/workflows/rust-app.yml"
   push:
     branches: [staging/rust-integration]
@@ -94,8 +96,9 @@ jobs:
       # lucid-base's addon_seam differential test runs real connectors through bun, as the TS oracle did.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.tests.outputs.scope != 'none'
+      # Not on Windows: cargo passes every file in one command line, longer than Windows allows.
       - name: fmt
-        if: steps.tests.outputs.scope != 'none'
+        if: runner.os != 'Windows' && steps.tests.outputs.scope != 'none'
         run: cargo fmt --all -- --check
       - name: clippy (-D warnings)
         if: steps.tests.outputs.scope != 'none'
@@ -120,6 +123,18 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
+      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
+      - name: lucid-scanner fmt, clippy, test, doc
+        if: steps.tests.outputs.scope != 'none'
+        working-directory: native/lucid-scanner
+        shell: bash
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo doc --no-deps --locked
       - name: lucid-app --version smoke
         if: steps.tests.outputs.smoke != 'false'
         shell: bash
@@ -155,7 +170,9 @@ jobs:
           tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: cargo-deny check
-        run: cargo-deny check advisories licenses bans sources
+        run: |
+          cargo-deny check advisories licenses bans sources
+          cargo-deny --manifest-path lucid-scanner/Cargo.toml check advisories licenses bans sources
 
   parity:
     name: parity counts (report only)
@@ -174,6 +191,34 @@ jobs:
         continue-on-error: true
         shell: bash
         run: set -o pipefail; cargo xtask parity | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Names the Rust ports whose TypeScript moved on (docs/parity/README.md). Report only: the change was made
+  # elsewhere, so it never fails a pull request. A pull request also gets the lines of the crates it touches.
+  port-drift:
+    name: port drift (report only)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # History and origin/master: the report lists the commits between the copied version and master.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun test ./tools/port_drift.test.ts
+      # HEAD of a pull request run is the merge commit, so HEAD^1 is its base.
+      - name: port drift against master
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          since=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then since=(--since HEAD^1); fi
+          { echo '```'; bun tools/port_drift.ts origin/master "${since[@]}"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ci.yml runs only for master, so the BUSL-1.1 header backstop runs here for staging PRs.
   license-headers:
