@@ -224,10 +224,7 @@ pub fn fmt_latency(ms: Option<f64>) -> String {
         return format!("{} ms", js_round(ms));
     }
     let seconds = ms / 1000.0;
-    // `toFixed` rounds an exact tie up, Rust to even: they differ only on a .25 fraction.
-    #[expect(clippy::float_cmp, reason = "an exact binary tie is the case to catch")]
-    let nudge = if seconds.fract() == 0.25 { 0.01 } else { 0.0 };
-    format!("{:.1} s", seconds + nudge)
+    format!("{} s", crate::number::to_fixed(seconds, 1))
 }
 
 /// What the operating system reports about the network (TS `browserOnline`).

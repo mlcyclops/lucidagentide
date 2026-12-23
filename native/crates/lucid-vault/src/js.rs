@@ -56,55 +56,6 @@ pub(crate) fn number_value(n: f64) -> Value {
     }
 }
 
-/// `JSON.parse`, `None` where it throws. Unpaired surrogate escapes, which JS keeps and Rust strings
-/// cannot hold, become U+FFFD instead of failing the whole document.
-pub(crate) fn parse_json(text: &str) -> Option<Value> {
-    serde_json::from_str(text)
-        .or_else(|_| serde_json::from_str(&fix_lone_surrogates(text)))
-        .ok()
-}
-
-/// The code unit of a `\uXXXX` escape at the start of `s`.
-fn escape_unit(s: &str) -> Option<u16> {
-    let hex = s.strip_prefix("\\u")?.get(..4)?;
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u16::from_str_radix(hex, 16).ok()
-}
-
-/// Rewrites every unpaired surrogate escape as `\ufffd`.
-fn fix_lone_surrogates(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.char_indices();
-    while let Some((i, c)) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let rest = &s[i..];
-        // How many ASCII chars after the backslash belong to this step.
-        let (text, skip) = match escape_unit(rest) {
-            Some(0xD800..=0xDBFF)
-                if matches!(rest.get(6..).and_then(escape_unit), Some(0xDC00..=0xDFFF)) =>
-            {
-                (rest.get(..12).unwrap_or(rest), 11)
-            }
-            Some(0xD800..=0xDFFF) => ("\\ufffd", 5),
-            _ => {
-                out.push(c);
-                if let Some((_, next)) = chars.next() {
-                    out.push(next);
-                }
-                continue;
-            }
-        };
-        out.push_str(text);
-        chars.by_ref().take(skip).for_each(drop);
-    }
-    out
-}
-
 /// JS `encodeURIComponent`.
 pub(crate) fn encode_uri_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

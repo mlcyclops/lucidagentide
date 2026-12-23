@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use serde_json::Value;
 
@@ -152,7 +153,7 @@ fn parse_fields(d: &serde_json::Map<String, Value>) -> Option<EngineNonceRecord>
 }
 
 fn parse_object(raw: &str) -> Option<serde_json::Map<String, Value>> {
-    match js::parse_json(raw).ok()? {
+    match json::parse(raw).ok()? {
         Value::Object(m) => Some(m),
         _ => None,
     }
@@ -485,7 +486,7 @@ pub fn verify_discovery_with(
     let Ok(response) = fetch() else { return false };
     let text = String::from_utf8_lossy(&response.body);
     // `res.json()` drops a BOM and throws on anything that is not JSON.
-    let Ok(body) = js::parse_json(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
+    let Ok(body) = json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
         return false;
     };
     health_verdict(nonce, response.ok, Some(&body)) == HealthVerdict::Ours

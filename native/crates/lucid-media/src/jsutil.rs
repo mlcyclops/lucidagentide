@@ -58,15 +58,9 @@ pub(crate) fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// JS `Number(x.toFixed(digits))` for a non-negative `x`: an exact tie rounds up, where Rust's
-/// formatting rounds to even.
+/// JS `Number(x.toFixed(digits))`.
 pub(crate) fn to_fixed(x: f64, digits: u8) -> f64 {
-    let scale = 10_f64.powi(i32::from(digits));
-    // A tie at `digits` places is a binary fraction of at most `digits + 1` bits.
-    let exact = (x * 2_f64.powi(i32::from(digits) + 1)).fract() == 0.0;
-    #[expect(clippy::float_cmp, reason = "an exact binary half")]
-    if exact && (x * scale).fract() == 0.5 {
-        return ((x * scale).floor() + 1.0) / scale;
-    }
-    format!("{x:.*}", usize::from(digits)).parse().unwrap_or(x)
+    lucid_base::number::to_fixed(x, digits.into())
+        .parse()
+        .unwrap_or(x)
 }

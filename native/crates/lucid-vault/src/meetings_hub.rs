@@ -20,6 +20,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac as _};
+use lucid_base::json;
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -188,7 +189,7 @@ impl fmt::Debug for HubEndpoint {
 
 /// The endpoint file's port and key; `None` for anything malformed.
 pub fn parse_hub_endpoint(text: &str) -> Option<HubEndpoint> {
-    let raw = js::parse_json(text)?;
+    let raw = json::parse(text).ok()?;
     let port = raw.get("port")?.as_f64()?;
     if raw.get("v")?.as_f64() != Some(1.0)
         || port.fract() != 0.0
@@ -839,7 +840,7 @@ impl MeetingHub {
         }
         let text = String::from_utf8_lossy(&response.body);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        Some((response.status, js::parse_json(text)))
+        Some((response.status, json::parse(text).ok()))
     }
 
     /// Does the listener hold the endpoint key? Another user's process on the port cannot answer this.

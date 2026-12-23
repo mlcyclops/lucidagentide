@@ -343,7 +343,7 @@ pub fn read_credential(
 
 /// The metadata object in a file's bytes; `None` when it is not a JSON object.
 fn meta_object(bytes: &[u8]) -> Option<Map<String, Value>> {
-    match js::parse_json(&String::from_utf8_lossy(bytes))? {
+    match lucid_base::json::parse(&String::from_utf8_lossy(bytes)).ok()? {
         Value::Object(m) => Some(m),
         _ => None,
     }

@@ -23,8 +23,6 @@ use lucid_session::util::{is_js_ws, js_num, js_trim, len_utf16};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::js::parse_json;
-
 /// The fence tag of the actions block.
 pub const ACTIONS_FENCE: &str = "lucid-actions";
 /// Actions kept from one reply.
@@ -864,7 +862,7 @@ pub fn parse_actions(reply: &str, known: &KnownIds) -> ParsedActions {
     let Some(first) = blocks.first() else {
         return out;
     };
-    let Some(Value::Array(list)) = parse_json(first) else {
+    let Some(Value::Array(list)) = lucid_base::json::parse(first).ok() else {
         out.dropped += 1;
         return out;
     };

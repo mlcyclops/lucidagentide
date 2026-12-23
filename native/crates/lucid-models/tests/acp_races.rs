@@ -406,8 +406,7 @@ fn a_reply_that_arrived_before_the_abort_is_not_lost() {
 
 #[test]
 fn a_reply_nested_too_deep_to_read_ends_the_client_instead_of_leaving_its_request_waiting() {
-    let deep = |depth: usize| {
-        let value = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let reply = |value: String| {
         let link = Arc::new(Link::default());
         let acp = client(Handlers::default());
         assert!(acp.attach_held(&held(&link)));
@@ -420,11 +419,13 @@ fn a_reply_nested_too_deep_to_read_ends_the_client_instead_of_leaving_its_reques
         link.sink().stdout(text.as_bytes(), len(&text));
         pending.wait().map_err(|e| e.to_string())
     };
+    let deep = |depth: usize| reply(format!("{}{}", "[".repeat(depth), "]".repeat(depth)));
     assert!(deep(100).is_ok());
-    assert_eq!(
-        deep(200),
-        Err("acp: the agent sent a message nested too deep to read".into())
+    let unheld = Err(
+        "acp: the agent sent a message nested too deep or with a number too large to read".into(),
     );
+    assert_eq!(deep(200), unheld);
+    assert_eq!(reply("1e999".to_owned()), unheld);
 }
 
 /// A client whose agent asked `ask`, and the answer it is owed.

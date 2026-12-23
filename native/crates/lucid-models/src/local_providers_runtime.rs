@@ -16,6 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use lucid_base::json;
 use lucid_policy::network_whitelist::{
     AuthKind, AuthRef, EntryKind, NetZone, TrustScope, WhitelistEntry, update_whitelist,
     upsert_entry,
@@ -153,7 +154,7 @@ fn read_existing(path: &Path) -> io::Result<String> {
 
 fn read_managed_ids(path: &Path) -> Vec<String> {
     let text = fsio::read_text(path, FILE_CAP).unwrap_or_default();
-    match js::parse_json(&text) {
+    match json::parse(&text) {
         Ok(Value::Array(a)) => a
             .into_iter()
             .filter_map(|v| match v {

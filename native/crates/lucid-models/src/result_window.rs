@@ -11,6 +11,7 @@
 use std::io;
 use std::path::Path;
 
+use lucid_base::number::to_fixed;
 use serde_json::Value;
 
 use crate::fsio;
@@ -140,13 +141,6 @@ pub fn write_result_window_overlay(path: &Path, win: Option<&ResultWindow>) -> i
     fsio::replace_file(path, result_window_overlay_yaml(win).as_bytes(), |_| Ok(()))
 }
 
-/// `toFixed(1)`: an exact tie (`x.25`, `x.75`) goes up, where `{:.1}` would round to even.
-fn fixed1(n: f64) -> String {
-    let quarters = n * 4.0;
-    let tie = quarters.fract() == 0.0 && (quarters / 2.0).fract() != 0.0;
-    format!("{:.1}", if tie { n + 0.01 } else { n })
-}
-
 /// A byte count for a person: `812 B`, `3.7 KB`, `2.1 MB`.
 pub fn human_bytes(n: f64) -> String {
     const KB: f64 = 1024.0;
@@ -155,9 +149,9 @@ pub fn human_bytes(n: f64) -> String {
     } else if n < KB {
         format!("{} B", round(n))
     } else if n < KB * KB {
-        format!("{} KB", fixed1(n / KB))
+        format!("{} KB", to_fixed(n / KB, 1))
     } else {
-        format!("{} MB", fixed1(n / (KB * KB)))
+        format!("{} MB", to_fixed(n / (KB * KB), 1))
     }
 }
 

@@ -6,9 +6,8 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 
 ## Shared
 
-- `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api` exports the same fix-up (`parse_json`, `from_json_slice`), which this crate does not depend on, and `lucid-jobs/src/goal_verdict.rs` holds a private copy; a public one in `lucid-base` would replace all three.
-- `to_fixed` also has copies in `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (two); one in `lucid-base` would replace them.
-- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 128: the whole document fails here.
+- JSON is read with `lucid_base::json::parse` and numbers are rounded with `lucid_base::number::to_fixed`.
+- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)

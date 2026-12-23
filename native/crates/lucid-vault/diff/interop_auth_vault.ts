@@ -34,11 +34,13 @@ if (mode === "seed") {
   insert.run(P, "api_key", "sk-fake", null, null, 1_700_000_002);
   db.close();
 } else if (mode === "read") {
-  const db = new Database(path, { readonly: true });
+  // Read-write, and open until the output is printed: the Mac's system SQLite cannot open a WAL database
+  // read-only without its -shm file, and the vault functions below open it read-only.
+  const db = new Database(path);
   const rows = db.query("select id, credential_type, identity_key, disabled_cause from auth_credentials where provider = ? order by id").all(P);
-  db.close();
   const snapshot = vault.credentialSnapshot(P, path).map((r) => ({ id: r.id, identityKey: r.identityKey, updatedAt: r.updatedAt, active: r.active }));
   console.log(JSON.stringify({ rows, list: vault.listOauthRows(P, path), snapshot }));
+  db.close();
 } else if (mode === "switch") {
   console.log(JSON.stringify(vault.activateOauthIdentity(P, identity ?? null, path)));
 } else if (mode === "hold") {

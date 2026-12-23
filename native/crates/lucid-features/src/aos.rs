@@ -19,15 +19,16 @@
 
 use std::fmt;
 
+use lucid_base::json;
+use lucid_base::number::to_fixed;
 use lucid_session::util::{
     collapse_ws, js_num, js_number, js_string, js_trim, len_utf16, slice_utf16, tail_utf16,
 };
 use serde::Serialize;
-use serde::de::IgnoredAny;
 use serde::ser::{SerializeMap, Serializer};
 use serde_json::Value;
 
-use crate::js::{number, parse_json, to_fixed};
+use crate::js::number;
 
 /// The heartbeat interval in seconds (AOS-1's default is 60): an observer sees a frozen engine in 15 s.
 pub const AOS_INTERVAL_S: u32 = 10;
@@ -965,7 +966,7 @@ fn parse_criterion(c: &Value) -> Option<AosCriterion> {
 /// Reads a persisted goal. Anything malformed is `None` (the orbit offers a new goal); a task that is not
 /// one is left out.
 pub fn parse_goal(text: &str) -> Option<AosGoal> {
-    let g = parse_json(text)?;
+    let g = json::parse(text).ok()?;
     let cap = |k: &str| g["budget"][k].as_f64().filter(|&n| n > 0.0);
     let mut spend = SpendLedger::default();
     for (lane, v) in g["spend"].as_object().into_iter().flatten() {
@@ -1303,8 +1304,8 @@ fn checks_array(text: &str) -> Option<Vec<Value>> {
                     }
                     budget = budget.checked_sub(j - i)?;
                     let object = &text[i..=j];
-                    match parse_json(object) {
-                        Some(mut o) => {
+                    match json::parse(object) {
+                        Ok(mut o) => {
                             if let Some(Value::Array(checks)) = o.get_mut("checks").map(Value::take)
                             {
                                 return Some(checks);
@@ -1312,8 +1313,8 @@ fn checks_array(text: &str) -> Option<Vec<Value>> {
                         }
                         // JSON that `serde_json` cannot hold (a number beyond f64, nesting over 128).
                         // TS may read a failing verdict here, so nothing later may answer for it.
-                        None if serde_json::from_str::<IgnoredAny>(object).is_ok() => return None,
-                        None => {}
+                        Err(json::Error::Unheld(_)) => return None,
+                        Err(_) => {}
                     }
                     break;
                 }

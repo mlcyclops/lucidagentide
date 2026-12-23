@@ -2412,6 +2412,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "image",
+ "lucid-base",
  "pxfm",
  "serde",
  "serde_json",

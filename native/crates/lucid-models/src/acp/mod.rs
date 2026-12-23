@@ -28,6 +28,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use lucid_base::json;
 use serde_json::{Map, Value};
 
 use crate::js;
@@ -575,11 +576,13 @@ impl Inner {
         if line.is_empty() {
             return;
         }
-        let mut message = match js::parse_json(line) {
+        let mut message = match json::parse(line) {
             Ok(Value::Object(message)) => message,
             // It may be a reply, and its request must not wait for ever.
-            Err(error) if line.starts_with('{') && js::nested_too_deep(&error) => {
-                self.abandon("acp: the agent sent a message nested too deep to read");
+            Err(json::Error::Unheld(_)) if line.starts_with('{') => {
+                self.abandon(
+                    "acp: the agent sent a message nested too deep or with a number too large to read",
+                );
                 return;
             }
             _ => return,
