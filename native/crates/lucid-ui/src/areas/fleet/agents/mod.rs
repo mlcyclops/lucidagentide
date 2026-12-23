@@ -11,6 +11,7 @@
 
 mod art;
 mod geom;
+pub(super) mod pop;
 mod store;
 mod view;
 
@@ -29,7 +30,8 @@ use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, Relocate, RemovedAgent};
 
-pub(super) use art::hsl;
+pub(super) use art::{AgentPalette, hsl, palette_of, theme_palette, walker_art};
+pub(super) use store::Theme;
 pub(super) use store::norm_folder;
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
@@ -148,6 +150,8 @@ struct AddFlow {
     purpose: Option<Purpose>,
     /// Select the name field once when step 2 opens.
     select_name: bool,
+    /// The OS folder dialog, while it is open.
+    pick: Option<super::super::DialogTicket>,
 }
 
 /// Whether the first fleet poll has answered (`lanesLoaded`).
@@ -211,6 +215,10 @@ pub(super) struct Agents {
     stopping: Option<StopMain>,
     /// The Change folder form: the agent id and the form.
     folder: Option<(String, FolderForm)>,
+    /// The schedules of the Agent whose module was open last.
+    schedules: Option<(String, super::builder::sched::Panel)>,
+    /// The open schedule form and its Agent.
+    sched: Option<(String, super::builder::sched::Panel)>,
     /// Forms that left the screen while their change ran, kept until its result has landed.
     changing: Vec<(String, FolderForm)>,
 }
@@ -220,6 +228,21 @@ const ADD_ID: &str = "\u{1}add";
 
 impl Agents {
     /// Whether the rail shows the Agents (`view === "agents"`).
+    /// The colors of the Agent of `cwd`: its own record's, else its main checkout's, else the folder's own.
+    pub(super) fn palette_for(&self, cwd: &str) -> AgentPalette {
+        if cwd.is_empty() {
+            return theme_palette(Theme::Lucid);
+        }
+        let ids = store::lane_folder_ids(cwd);
+        let record = ids
+            .iter()
+            .find_map(|id| self.doc.agents.iter().find(|a| a.id == *id));
+        record.map_or_else(
+            || theme_palette(store::default_theme(ids.last().map_or("", String::as_str))),
+            palette_of,
+        )
+    }
+
     pub(super) fn is_shown(&self) -> bool {
         self.shown
     }
@@ -576,6 +599,30 @@ impl Agents {
             None => FolderForm::new(a.path.clone(), self.name_of(&a.id)),
         };
         self.folder = Some((m.id, form));
+    }
+
+    /// Opens the schedule form in place of the module (`openSchedule`).
+    fn open_schedule(&mut self) {
+        self.module = None;
+        self.sched = self.schedules.take();
+    }
+
+    /// The line under "Schedule this Agent" of the Agent `a`; asks the engine when its module opens.
+    fn schedule_line(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &AreaCtx<'_>,
+        a: &store::AgentRecord,
+    ) -> String {
+        use super::builder::sched::Panel;
+        if self.schedules.as_ref().is_none_or(|(id, _)| *id != a.id) {
+            let form = Panel::new(self.name_of(&a.id), a.path.clone());
+            self.schedules = Some((a.id.clone(), form));
+        }
+        self.schedules
+            .as_mut()
+            .map(|(_, p)| p.summary(ui, ctx))
+            .unwrap_or_default()
     }
 
     /// Keeps the open form when its change still runs: it leaves the screen, but its result has

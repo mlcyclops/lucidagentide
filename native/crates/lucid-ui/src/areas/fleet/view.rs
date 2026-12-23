@@ -321,11 +321,18 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     let mut paint =
         |ui: &mut Ui, lane: &Lane, place: dock::Place, extra: &mut dock::HeadExtras<'_>| {
             let r = ui.scope(|ui| card(ui, p, lane, place, extra, acts, lanes, (&models, now)));
-            // A starting lane's spin-up walker rides over its card.
-            spinups.draw(ui, p, &lane.id, r.response.rect, now.1 * 1000.0);
+            // A starting lane's spin-up walker walks along the top of its composer.
+            if let Some(y) = ui.data(|d| d.get_temp(compose_top(&lane.id))) {
+                spinups.draw(ui, &lane.id, r.response.rect, y, now.1 * 1000.0);
+            }
             r.inner
         };
     dock::body(ui, dock, &lay, &shown, &mut paint);
+}
+
+/// Where a card's composer begins, for the walker on its edge.
+fn compose_top(lane: &str) -> egui::Id {
+    egui::Id::unique(("fleet-compose-top", lane))
 }
 
 type CardCtx<'a> = (&'a [String], (f64, f64));
@@ -381,12 +388,15 @@ fn card(
                 card_head(ui, lane, acts, lanes, extra, (models, now));
                 if collapsed {
                     top = ui.cursor().top() - start;
+                    ui.data_mut(|d| d.remove::<f32>(compose_top(&lane.id)));
                     return;
                 }
                 actions::checkin_card(ui, acts, lane, now.0);
                 let pane_h = super::lane::lane_pane(ui, lanes, lane, fit_out);
                 super::shots::draw_strip(ui, p, &lane.id, &lane.name);
                 top = actions::card_body(ui, acts, lane, (start, target), lanes);
+                let y = start + top.max(target);
+                ui.data_mut(|d| d.insert_temp(compose_top(&lane.id), y));
                 let natural = ui.cursor().top() - start - (target - top).max(0.0);
                 let now_chrome = (natural - pane_h, natural - top);
                 let moved = |(c, k): (f32, f32)| {

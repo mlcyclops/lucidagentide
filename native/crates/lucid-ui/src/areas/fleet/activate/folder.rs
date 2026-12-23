@@ -12,13 +12,16 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use egui::{Frame, Key, Label, Margin, RichText, Ui, vec2};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field};
+use egui::{Key, Ui, Vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
+use lucid_ui_kit::type_scale::{CAPTION, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value as Json, json};
 
-use super::super::agents::norm_folder;
-use crate::areas::{AreaCtx, EngineCall};
+use super::super::agents::{norm_folder, pop};
+use super::super::skin::{self, check};
+use crate::areas::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 
 /// `FOLD_POLL_MS`.
 const POLL: Duration = Duration::from_millis(400);
@@ -292,6 +295,10 @@ pub struct FolderForm {
     enter: bool,
     /// The new folder of a change that just landed, handed to the host once.
     changed: Option<String>,
+    /// The Agent's own color, for the choice made.
+    tint: Option<egui::Color32>,
+    /// The OS folder dialog, while it is open.
+    pick: Option<DialogTicket>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -311,6 +318,8 @@ impl FolderForm {
             focus: true,
             enter: false,
             changed: None,
+            tint: None,
+            pick: None,
             inbox: Arc::default(),
         }
     }
@@ -319,6 +328,11 @@ impl FolderForm {
     pub fn set(&mut self, mode: FolderMode, to: impl Into<String>) {
         self.mode = mode;
         self.to = to.into();
+    }
+
+    /// The Agent's color, which marks the choice made.
+    pub(in crate::areas::fleet) fn set_tint(&mut self, g: egui::Color32) {
+        self.tint = Some(g);
     }
 
     /// A change runs: the host keeps the form until the answer landed, on screen or not.
@@ -511,81 +525,107 @@ impl FolderForm {
                 return FolderOutcome::Closed;
             }
         }
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or_default();
-        Frame::new()
-            .fill(col("bg-2"))
-            .stroke(egui::Stroke::new(1.0, col("line")))
-            .corner_radius(10)
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                ui.add(Label::new(RichText::new(&self.name).strong().size(14.0)).truncate());
-                let path = RichText::new(&self.from).monospace().size(11.0);
-                ui.add(Label::new(path.color(col("txt-3"))).truncate());
-                let head = RichText::new("Change folder")
-                    .size(12.0)
-                    .color(col("txt-2"));
-                ui.add(Label::new(head).selectable(false));
-                ui.add_enabled_ui(!running, |ui| self.fields(ui, p));
-                let mut out = ui.horizontal(|ui| self.actions(ui, ctx)).inner;
-                if let Some(done) = self.take_changed() {
-                    out = done;
-                }
-                if let Some((m, good)) = &self.msg {
-                    let c = if *good { col("txt-2") } else { col("red-txt") };
-                    ui.add(Label::new(RichText::new(m).size(11.5).color(c)).wrap());
-                }
-                for w in &self.warn {
-                    let warn = RichText::new(w).size(11.5).color(col("amber-txt"));
-                    ui.add(Label::new(warn).wrap());
-                }
-                out
-            })
-            .inner
+        let l = look(ui.ctx());
+        let mut out = pop::section(ui, (12, 10), true, |ui| {
+            pop::label(ui, "Change folder", "");
+            ui.add_space(8.0);
+            ui.add_enabled_ui(!running, |ui| self.fields(ui, ctx));
+            ui.add_space(8.0);
+            let out = self.actions(ui, ctx);
+            if let Some((m, good)) = &self.msg {
+                ui.add_space(8.0);
+                pop::message(ui, m, *good);
+            }
+            for w in &self.warn {
+                ui.add_space(6.0);
+                CAPTION.line(1.45).label(ui, w, l.amber_txt);
+            }
+            out
+        });
+        if let Some(done) = self.take_changed() {
+            out = done;
+        }
+        out
     }
 
-    /// The mode switch, its note, the folder field and the update-paths box.
-    fn fields(&mut self, ui: &mut Ui, p: &Palette) {
-        let col = |t: &str| p.color(t).unwrap_or_default();
-        ui.horizontal(|ui| {
-            for m in FolderMode::ALL {
-                if ui.selectable_label(self.mode == m, m.label()).clicked() && self.mode != m {
-                    self.mode = m;
-                    self.stage = Stage::Idle;
-                    self.msg = None;
-                }
-            }
-        });
-        let what = RichText::new(self.mode.what())
-            .size(11.5)
-            .color(col("txt-3"));
-        ui.add(Label::new(what).wrap());
+    /// The mode switch, its note, the folder field, the folder dialog and the update-paths box.
+    fn fields(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        const NOTE: TypeStyle = CAPTION.line(1.45);
+        const CHECK: TypeStyle = TypeStyle::new(11.5).line(1.4);
+        let l = look(ui.ctx());
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let g = self.tint.unwrap_or(l.accent);
+        let names = FolderMode::ALL.map(FolderMode::label);
+        let chosen = FolderMode::ALL.iter().position(|m| *m == self.mode);
+        if let Some(i) = pop::segments(ui, g, &names, chosen.unwrap_or(0))
+            && FolderMode::ALL[i] != self.mode
+        {
+            self.mode = FolderMode::ALL[i];
+            self.stage = Stage::Idle;
+            self.msg = None;
+        }
+        ui.add_space(8.0);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(2, 0))
+            .show(ui, |ui| NOTE.label(ui, self.mode.what(), l.txt_3));
+        ui.add_space(8.0);
         let label = if self.mode == FolderMode::Point {
             "Folder to use"
         } else {
             "New folder (LUCID makes it)"
         };
-        ui.add(Label::new(RichText::new(label).size(11.5)).truncate());
-        ui.scope(|ui| {
-            ui.spacing_mut().text_edit_width = ui.available_width();
-            let f = text_field(ui, &mut self.to, label);
-            if std::mem::take(&mut self.focus) {
-                f.request_focus();
-            }
-            // An edited path needs a new confirm (agents_rail.ts input handler).
-            if f.changed() && self.stage == Stage::Confirm {
+        pop::field_label(ui, label);
+        let f = ui.add(TextInput::new(&mut self.to, label).part(&l.spawn_input));
+        if std::mem::take(&mut self.focus) {
+            f.request_focus();
+        }
+        // An edited path needs a new confirm (agents_rail.ts input handler).
+        if f.changed() && self.stage == Stage::Confirm {
+            self.stage = Stage::Idle;
+        }
+        // Enter in the field presses go, or the Move confirm when it shows.
+        if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            self.enter = true;
+        }
+        ui.add_space(8.0);
+        self.pick_row(ui, ctx);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            let text = "Update the folder's path in its AGENTS.md, CLAUDE.md and skills";
+            check(ui, &mut self.rewrite, text, text, (CHECK, l.txt_2));
+        });
+    }
+
+    /// "Choose a folder": the OS dialog; a cancel leaves what is typed alone.
+    fn pick_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let button = Button::new("Choose a folder").icon("folder");
+        if ui.add_enabled(self.pick.is_none(), button).clicked() {
+            let title = if self.mode == FolderMode::Point {
+                "Choose the folder this Agent uses"
+            } else {
+                "Choose where the folder goes"
+            };
+            self.pick = Some(ctx.file_dialog(FileDialog::PickFolder {
+                title: title.to_owned(),
+                default_path: None,
+                button_label: "Use this folder".to_owned(),
+            }));
+        }
+        let Some(answer) = self.pick.and_then(|t| ctx.dialog_result(t)) else {
+            return;
+        };
+        self.pick = None;
+        match answer {
+            FileDialogResult::Picked(path) => {
+                self.to = path.to_string_lossy().into_owned();
                 self.stage = Stage::Idle;
             }
-            // Enter in the field presses go, or the Move confirm when it shows.
-            if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                self.enter = true;
+            FileDialogResult::Failed(why) => {
+                self.msg = Some((format!("The folder dialog did not open: {why}"), false));
             }
-        });
-        ui.checkbox(
-            &mut self.rewrite,
-            "Update the folder's path in its AGENTS.md, CLAUDE.md and skills",
-        );
+            FileDialogResult::Cancelled => {}
+        }
     }
 
     /// The Back and go row, the Move confirm in its place, or Stop while a copy can stop.
@@ -595,10 +635,14 @@ impl FolderForm {
                 cancellable,
                 cancelling,
             } => {
-                let stop = ui.add_enabled_ui(!cancelling, |ui| {
-                    cancellable && button(ui, "Stop").clicked()
-                });
-                if stop.inner {
+                let stop = Button::new("Stop");
+                let mut pressed = false;
+                if cancellable {
+                    pop::ends(ui, stop.measure(ui), |ui| {
+                        pressed = ui.add_enabled(!cancelling, stop).clicked();
+                    });
+                }
+                if pressed {
                     self.stage = Stage::Running {
                         cancellable,
                         cancelling: true,
@@ -618,20 +662,36 @@ impl FolderForm {
                 }
             }
             Stage::Confirm => {
-                ui.add(Label::new("Remove old folder?").truncate());
-                if button(ui, "Move").clicked() || std::mem::take(&mut self.enter) {
+                let l = look(ui.ctx());
+                let ask = "Remove old folder?";
+                skin::line(ui, CAPTION.weight(600.0), ask, l.red_txt, ask);
+                ui.add_space(8.0);
+                let go = Button::new("Move").kind(ButtonKind::Danger);
+                let no = Button::new("Cancel");
+                let (mut yes, mut stay) = (std::mem::take(&mut self.enter), false);
+                pop::ends(ui, go.measure(ui) + no.measure(ui) + 6.0, |ui| {
+                    yes |= ui.add(go).clicked();
+                    stay = ui.add(no).clicked();
+                });
+                if yes || stay {
                     self.stage = Stage::Idle;
-                    self.start(ctx, ui);
                 }
-                if button(ui, "Cancel").clicked() {
-                    self.stage = Stage::Idle;
+                if yes {
+                    self.start(ctx, ui);
                 }
             }
             Stage::Idle => {
-                if button(ui, "Back").clicked() {
+                let back = Button::new("Back");
+                let go = Button::new(self.mode.go()).kind(ButtonKind::Ok);
+                let (mut leave, mut yes) = (false, std::mem::take(&mut self.enter));
+                pop::ends(ui, back.measure(ui) + go.measure(ui) + 6.0, |ui| {
+                    leave = ui.add(back).clicked();
+                    yes |= ui.add(go).clicked();
+                });
+                if leave {
                     return FolderOutcome::Closed;
                 }
-                if button(ui, self.mode.go()).clicked() || std::mem::take(&mut self.enter) {
+                if yes {
                     if self.mode == FolderMode::Move && !self.to.trim().is_empty() {
                         self.stage = Stage::Confirm;
                     } else {

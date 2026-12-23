@@ -2,27 +2,33 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The Agent Builder (`desktop/renderer/agent_builder.ts` and its `app.ts` wiring) and the
-//! "Schedule this Agent" form (`agent_schedule.ts`, `agents_rail.ts` schedHtml), opened from the
-//! Fleet header. `flow` holds the LUCID Agent role rules (`agent_flow.ts`).
+//! "Schedule this Agent" form an Agent's module opens (`agent_schedule.ts`, `agents_rail.ts` schedHtml).
+//! The Builder is a panel at the window's right edge, opened from the Fleet header. `flow` holds the LUCID Agent role rules (`agent_flow.ts`).
 //!
 //! Every read and write goes through the engine exactly as the renderer's bridge sends it; the
 //! engine re-validates and decides trust, this screen only shows what it answered.
 
 pub mod flow;
-mod sched;
+mod graph;
+pub(super) mod sched;
 mod schedule;
 pub mod spec;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Button, Color32, Frame, Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui, vec2};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, icon_button, one_line_label, text_field, tooltip,
+use egui::{
+    Color32, Key, Margin, Modifiers, Rect, Response, Role, ScrollArea, Sense, Stroke, StrokeKind,
+    Ui, Vec2, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::look::{Part, look};
+use lucid_ui_kit::paint::{hairline, mix, paint_icon};
+use lucid_ui_kit::parts::{Chosen, TextInput, surface};
+use lucid_ui_kit::type_scale::{CAPTION, MICRO, NOTE, SMALL, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::{AreaCtx, AreaId, EngineCall};
+use super::skin::{self, IconBtn, area_in, line, line_in, part_button, part_button_width};
 use spec::{list, text};
 
 /// Which engine reply landed.
@@ -119,20 +125,11 @@ enum Cadence {
     Daily,
 }
 
-/// The two screens behind the header button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Tab {
-    #[default]
-    Builder,
-    AgentSchedule,
-}
-
 /// The Builder's state, kept on the Fleet area.
 #[derive(Debug, Default)]
 pub(super) struct Builder {
     /// The panel shows instead of the grid.
     shown: Shown,
-    tab: Tab,
     asked: bool,
     spec: Option<Value>,
     load_error: Option<String>,
@@ -149,7 +146,7 @@ pub(super) struct Builder {
     sched_task: String,
     sched_cadence: Cadence,
     sched_value: String,
-    form: sched::Form,
+    graph: graph::Graph,
     inbox: Inbox,
     repaint: Option<egui::Context>,
     /// The spec as of the last frame, to notice edits (`touch`).
@@ -166,10 +163,6 @@ pub(super) struct Builder {
 
 fn lock(i: &Inbox) -> std::sync::MutexGuard<'_, Vec<(Key2, Result<Value, String>)>> {
     i.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn c(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
 }
 
 fn now_ms() -> i64 {
@@ -259,12 +252,8 @@ impl Builder {
 
     fn land_one(&mut self, ctx: &AreaCtx<'_>, key: Key2, r: Result<Value, String>) {
         match key {
-            Key2::Jobs | Key2::JobCreate | Key2::JobChange => {
-                self.form.land(key, r, now_ms());
-                if key != Key2::Jobs {
-                    self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
-                }
-            }
+            // The schedule form's own (`sched::Panel`).
+            Key2::Jobs | Key2::JobCreate | Key2::JobChange => {}
             Key2::List
             | Key2::Load
             | Key2::Restore
@@ -610,7 +599,8 @@ impl Builder {
         }
     }
 
-    /// Draws the panel; Esc (with no flyout open) or Back sets `open` to false.
+    /// Draws the panel (`.ab-panel`) over the window's right side; Esc (with no flyout open) or its close
+    /// button puts it away.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.repaint = Some(ui.ctx().clone());
         self.touch();
@@ -618,15 +608,12 @@ impl Builder {
         if !self.asked {
             self.asked = true;
             self.call(ctx, Key2::List, EngineCall::get("/api/agent"));
-            self.call(ctx, Key2::Jobs, EngineCall::get("/api/jobs"));
         }
-        let p = ctx.palette();
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // A dropdown closes itself on Esc, and a focused text field takes Esc to drop focus, so
         // neither may also close a layer here.
-        let esc = ui.input(|i| i.key_pressed(Key::Escape))
-            && !egui::Popup::is_any_open(ui.ctx())
-            && !self.text_focus;
+        let esc = !egui::Popup::is_any_open(ui.ctx())
+            && !self.text_focus
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         // egui drops focus at the start of the frame Esc arrives in, so read last frame's.
         self.text_focus = ui.ctx().text_edit_focused();
         if esc {
@@ -639,80 +626,121 @@ impl Builder {
                 return;
             }
         }
-        ui.horizontal(|ui| {
-            if icon_button(ui, "\u{ab}", "Back to the Fleet grid").clicked() {
-                self.shown = Shown::Closing;
-            }
-            ui.add(
-                Label::new(RichText::new("Agent Builder").strong().size(14.0)).selectable(false),
-            );
-            for (t, label) in [
-                (Tab::Builder, "Workflow"),
-                (Tab::AgentSchedule, "Schedule this Agent"),
-            ] {
-                if ui.selectable_label(self.tab == t, label).clicked() {
-                    self.tab = t;
-                }
-            }
-        });
-        ui.separator();
-        if self.tab == Tab::AgentSchedule {
-            for (key, call) in self.form.ui(ui, p, now_ms()) {
-                self.call(ctx, key, call);
-            }
-            return;
+        let rect = panel_rect(ui.ctx().content_rect());
+        egui::Area::new(egui::Id::unique("agent-builder"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .show(ui.ctx(), |ui| {
+                let l = look(ui.ctx());
+                ui.set_min_size(rect.size());
+                ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+                // Nothing under the panel takes a press meant for it.
+                ui.interact(rect, ui.scope_id().with("ground"), Sense::click());
+                ui.painter().rect_filled(rect, 0.0, l.bg_1);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let head = rect.with_max_y(rect.top() + HEAD_H);
+                self.head(ui, ctx, head);
+                let body = rect.with_min_y(head.bottom());
+                let body = egui::UiBuilder::new().id_salt("ab-body").max_rect(body);
+                ui.scope_builder(body, |ui| self.body(ui, ctx));
+                let line = rect.with_max_x(rect.left() + 1.0);
+                ui.painter().rect_filled(line, 0.0, l.line_soft);
+            });
+    }
+
+    /// `.set-head`: the title and the toolbar.
+    fn head(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, head: Rect) {
+        const TITLE: TypeStyle = TypeStyle::new(14.0).weight(600.0);
+        let l = look(ui.ctx());
+        hairline(
+            ui.painter(),
+            head.with_min_y(head.bottom() - 1.0),
+            l.line_soft,
+        );
+        let inner = head.shrink2(vec2(16.0, 0.0));
+        let title = line_in(ui, inner, TITLE, "Agent Builder", l.txt);
+        if self.spec.is_some() {
+            let tools = inner.with_min_x(title.rect.right() + 12.0);
+            self.toolbar(ui, ctx, tools);
         }
-        let Some(spec_name) = self.spec.as_ref().map(|s| text(s, "name").to_owned()) else {
-            match &self.load_error {
-                Some(e) => {
-                    ui.colored_label(c(p, "red"), format!("Couldn't load your agents: {e}"));
-                    if ui.button("Start a new agent").clicked() {
-                        self.fresh();
+    }
+
+    /// Everything under the head: the banners, the canvas, the flyout.
+    fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
+        if self.spec.is_none() {
+            egui::Frame::new()
+                .inner_margin(Margin::same(16))
+                .show(ui, |ui| match &self.load_error {
+                    Some(e) => {
+                        let why = format!("Couldn't load your agents: {e}");
+                        NOTE.label(ui, &why, l.red_txt);
+                        ui.add_space(10.0);
+                        if button(ui, &l.builder_button, "Start a new agent").clicked() {
+                            self.fresh();
+                        }
                     }
-                }
-                None => {
-                    ui.label(RichText::new("Loading your agents...").color(c(p, "txt-3")));
-                }
-            }
-            return;
-        };
-        self.toolbar(ui, ctx);
-        self.banners(ui, p, ctx);
-        let side_w = if ui.available_width() > 1000.0 {
-            340.0
-        } else {
-            280.0
-        };
-        if self.side != Side::None {
-            egui::Panel::right("ab-side")
-                .resizable(false)
-                .exact_size(side_w)
-                .frame(
-                    Frame::new()
-                        .fill(c(p, "bg-2"))
-                        .inner_margin(Margin::same(8)),
-                )
-                .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| self.side_ui(ui, p, ctx));
+                    None => {
+                        NOTE.label(ui, "Loading your agents...", l.txt_3);
+                    }
                 });
+            return;
         }
-        egui::CentralPanel::default()
-            .frame(Frame::new())
-            .show(ui, |ui| self.canvas(ui, p, &spec_name));
+        self.banners(ui, ctx);
+        let main = ui.available_rect_before_wrap();
+        let canvas = if self.side == Side::None {
+            main
+        } else {
+            let side = main.with_min_x(main.right() - SIDE_W);
+            let line = side.with_max_x(side.left() + 1.0);
+            ui.painter().rect_filled(line, 0.0, l.line);
+            let b = egui::UiBuilder::new()
+                .id_salt("ab-side")
+                .max_rect(side.with_min_x(line.right()));
+            ui.scope_builder(b, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("ab-side")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        lucid_ui_kit::clip::report_clip(ui);
+                        egui::Frame::new()
+                            .inner_margin(Margin::same(12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+                                self.side_ui(ui, ctx);
+                            });
+                    });
+            });
+            main.with_max_x(side.left())
+        };
+        let b = egui::UiBuilder::new().id_salt("ab-canvas").max_rect(canvas);
+        ui.scope_builder(b, |ui| self.canvas(ui, canvas));
     }
 
     /// The trust banner and the errors banner.
-    fn banners(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
+    fn banners(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        const LABEL: TypeStyle = MICRO.weight(700.0).spacing(0.63).upper();
+        let l = look(ui.ctx());
         if let Some((label, why)) = self.trust.clone() {
-            Frame::new().fill(c(p, "bg-2")).inner_margin(Margin::same(6)).show(ui, |ui| {
+            let (tone, ink, dim) = match label.as_str() {
+                "quarantined" => (l.red, l.red_txt, l.red_dim),
+                "suspicious" => (l.amber, l.amber_txt, l.amber_dim),
+                _ => (l.blue, l.blue_txt, l.blue_dim),
+            };
+            let held = label == "quarantined";
+            banner(ui, dim, mix(tone, 0.45, l.line), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&label).strong().color(c(p, if label == "quarantined" { "red" } else { "amber" })));
-                    let room = ui.available_width() - if label == "quarantined" { 0.0 } else { 170.0 };
-                    ui.allocate_ui(vec2(room.max(60.0), 24.0), |ui| one_line_label(ui, &why));
-                    if label != "quarantined" {
-                        let b = tooltip(ui.button("Approve after review"), "Approve|Mark this agent trusted so it can run. Only approve after reviewing every step, tool, connection, and credential it declares.");
+                    ui.spacing_mut().item_spacing.x = 9.0;
+                    let ask = "Approve after review";
+                    let w = part_button_width(ui, &l.builder_button, ask, None);
+                    line(ui, LABEL, &label, ink, "");
+                    let room = ui.available_width() - if held { 0.0 } else { w + 9.0 };
+                    let size = vec2(room.max(40.0), NOTE.line_px());
+                    let (at, _) = ui.allocate_exact_size(size, Sense::hover());
+                    line_in(ui, at, NOTE, &why, l.txt_2).on_hover_text(&why);
+                    if !held {
+                        let b = tooltip(button(ui, &l.builder_button, ask), "Approve|Mark this agent trusted so it can run. Only approve after reviewing every step, tool, connection, and credential it declares.");
                         if b.clicked() {
                             let id = self.spec_id();
                             self.post(ctx, Key2::Approve, "/api/agent/trust", &json!({ "id": id }));
@@ -728,19 +756,17 @@ impl Builder {
                 if n > 1 { "s" } else { "" },
                 self.errors.join("; ")
             );
-            ui.add(
-                Label::new(RichText::new(msg).color(c(p, "red")))
-                    .truncate()
-                    .show_tooltip_when_elided(true),
-            );
+            let (fill, edge) = (mix(l.red, 0.16, l.bg_1), mix(l.red, 0.45, l.line));
+            banner(ui, fill, edge, |ui| {
+                line(ui, NOTE, &msg, l.red_txt, &msg);
+            });
         }
     }
 
     /// The Tools flyout (`toolChipsHtml`).
-    fn tools_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
-        let head = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).strong());
-        let note = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).small().color(c(p, "txt-3")));
-        head(ui, "Tool allow-list");
+    fn tools_side(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
+        chip(ui, "Tool allow-list", None);
         note(
             ui,
             "The agent may ONLY call tools on this list. Every other tool call is denied at run time by its compiled allow-list and LUCID's security gate. Remove a tool to block it.",
@@ -753,24 +779,38 @@ impl Builder {
                 "No tools allow-listed. This agent cannot call any tools.",
             );
         }
-        for t in &tools {
-            let uses = list(sp, "nodes")
-                .iter()
-                .filter(|n| text(n, "kind") == "tool" && text(n, "tool") == t)
-                .count();
-            ui.horizontal(|ui| {
-                        let desc = spec::TOOL_CATALOG.iter().find(|x| x.0 == t).map_or("", |x| x.1);
-                        tooltip(one_line_label(ui, t), desc);
-                        if uses > 0 {
-                            let s = if uses > 1 { "s" } else { "" };
-                            tooltip(ui.label(RichText::new(format!("{uses} step{s}")).small()), &format!("Used by {uses} step{s}|Removing it blocks the call and flags the step"));
-                        }
-                        if icon_button(ui, "\u{00d7}", &format!("Remove {t}: the agent will be BLOCKED from calling it")).clicked() {
-                            let n = spec::remove_tool(sp, t);
-                            let desc = if n > 0 { format!("Removed from the allow-list. {n} step{} still reference it. Fix or delete {} (or re-add the tool) before saving.", if n > 1 { "s" } else { "" }, if n > 1 { "them" } else { "it" }) } else { "Removed from the allow-list. This agent can no longer call it.".into() };
-                            toast(ctx, if n > 0 { ToastTone::Warn } else { ToastTone::Ok }, &format!("{t} blocked"), desc);
-                        }
-                    });
+        let mut cut = None;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for t in &tools {
+                    let uses = list(sp, "nodes")
+                        .iter()
+                        .filter(|n| text(n, "kind") == "tool" && text(n, "tool") == t)
+                        .count();
+                    if tool_chip(ui, t, uses) {
+                        cut = Some(t.clone());
+                    }
+                }
+            });
+        });
+        if let Some(t) = cut {
+            let n = spec::remove_tool(sp, &t);
+            let desc = if n > 0 {
+                format!(
+                    "Removed from the allow-list. {n} step{} still reference it. Fix or delete {} (or re-add the tool) before saving.",
+                    if n > 1 { "s" } else { "" },
+                    if n > 1 { "them" } else { "it" }
+                )
+            } else {
+                "Removed from the allow-list. This agent can no longer call it.".into()
+            };
+            let tone = if n > 0 {
+                ToastTone::Warn
+            } else {
+                ToastTone::Ok
+            };
+            toast(ctx, tone, &format!("{t} blocked"), desc);
         }
         let addable: Vec<&(&str, &str)> = spec::TOOL_CATALOG
             .iter()
@@ -778,108 +818,107 @@ impl Builder {
             .collect();
         if !addable.is_empty() {
             // Deliberate: MCP tools (`/api/agent/tools`) are not listed yet; omp tools only.
-            let cb = egui::ComboBox::from_id_salt("ab-tool-add")
-                .selected_text("Add a tool to the allow-list...")
-                .width((ui.available_width() - 8.0).max(40.0))
-                .show_ui(ui, |ui| {
-                    ui.label(RichText::new("omp tools").small());
-                    for (name, desc) in addable {
-                        if tooltip(ui.selectable_label(false, *name), desc).clicked() {
-                            spec::add_tool(sp, name);
-                        }
+            let shown = "Add a tool to the allow-list...";
+            let cb = select(ui, "ab-tool-add", shown, |ui| {
+                MICRO.label(ui, "omp tools", l.txt_3);
+                for (name, desc) in addable {
+                    if tooltip(ui.selectable_label(false, *name), desc).clicked() {
+                        spec::add_tool(sp, name);
                     }
-                });
-            named(ui, &cb.response, "Add a tool to the allow-list");
+                }
+            });
+            named(ui, &cb, "Add a tool to the allow-list");
         }
     }
 
     /// The run reply: output, refusal, error or the approval card (`renderAbRunReply`).
-    fn run_result(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
+    fn run_result(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
         let Some(out) = self.run_out.clone() else {
             return;
+        };
+        let failed = |ui: &mut Ui, why: String| {
+            NOTE.line(1.5).label(ui, &why, l.red_txt);
         };
         match out {
             Ok(d) if d.get("paused").is_some_and(Value::is_object) => {
                 let pz = &d["paused"];
-                Frame::new()
-                    .stroke(egui::Stroke::new(1.0, c(p, "amber")))
-                    .inner_margin(Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.add(
-                            Label::new(
-                                RichText::new(format!(
-                                    "Waiting for your approval: {}",
-                                    text(pz, "label")
-                                ))
-                                .strong(),
-                            )
-                            .truncate(),
-                        );
-                        let so_far = text(pz, "outputSoFar").trim();
-                        if !so_far.is_empty() {
-                            ui.label(so_far);
-                        }
-                        let run_id = text(pz, "runId").to_owned();
-                        ui.horizontal(|ui| {
-                            for (label, approve, tip) in [
-                                (
-                                    "Approve and continue",
-                                    true,
-                                    "Approve|Continue the workflow past this checkpoint",
-                                ),
-                                (
-                                    "Deny and stop",
-                                    false,
-                                    "Deny|Stop the workflow here. The remaining steps never run",
-                                ),
-                            ] {
-                                if tooltip(ui.button(label), tip).clicked() {
-                                    // The card goes at once: the engine reuses the run id for the
-                                    // next checkpoint, so a second press would answer an unseen one.
-                                    self.run_out = None;
-                                    self.post(
-                                        ctx,
-                                        Key2::Run(self.run_seq),
-                                        "/api/agent/run/approve",
-                                        &json!({ "runId": run_id, "approve": approve }),
-                                    );
-                                }
+                surface(ui, &l.builder_ask, &l.builder_ask.rest, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 9.0;
+                    let head = format!("Waiting for your approval: {}", text(pz, "label"));
+                    line(ui, NOTE.weight(600.0), &head, l.txt, &head);
+                    let so_far = text(pz, "outputSoFar").trim();
+                    if !so_far.is_empty() {
+                        output(ui, so_far, 200.0);
+                    }
+                    let run_id = text(pz, "runId").to_owned();
+                    ui.horizontal(|ui| {
+                        for (label, approve, tip) in [
+                            (
+                                "Approve and continue",
+                                true,
+                                "Approve|Continue the workflow past this checkpoint",
+                            ),
+                            (
+                                "Deny and stop",
+                                false,
+                                "Deny|Stop the workflow here. The remaining steps never run",
+                            ),
+                        ] {
+                            let part = if approve {
+                                &l.builder_ok
+                            } else {
+                                &l.builder_button
+                            };
+                            if tooltip(button(ui, part, label), tip).clicked() {
+                                // The card goes at once: the engine reuses the run id for the
+                                // next checkpoint, so a second press would answer an unseen one.
+                                self.run_out = None;
+                                self.post(
+                                    ctx,
+                                    Key2::Run(self.run_seq),
+                                    "/api/agent/run/approve",
+                                    &json!({ "runId": run_id, "approve": approve }),
+                                );
                             }
-                        });
+                        }
                     });
+                });
             }
             Ok(d) if d.get("blocked").and_then(Value::as_bool) == Some(true) => {
-                ui.colored_label(c(p, "red"), format!("Blocked: {}", text(&d, "reason")));
+                failed(ui, format!("Blocked: {}", text(&d, "reason")));
             }
             Ok(d) if !text(&d, "error").is_empty() => {
-                ui.colored_label(c(p, "red"), format!("Error: {}", text(&d, "error")));
+                failed(ui, format!("Error: {}", text(&d, "error")));
             }
             Ok(d) => {
                 let o = text(&d, "output");
-                ui.label(if o.is_empty() {
+                let o = if o.is_empty() {
                     "(the agent produced no output)"
                 } else {
                     o
-                });
+                };
+                output(ui, o, 340.0);
             }
-            Err(e) => {
-                ui.colored_label(c(p, "red"), format!("Error: {e}"));
-            }
+            Err(e) => failed(ui, format!("Error: {e}")),
         }
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// `.ab-tools`: what fits stands at the right end of `room`, the rest is in More.
+    fn toolbar(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, room: Rect) {
+        const GAP: f32 = 6.0;
+        let l = look(ui.ctx());
         let items = toolbar_items();
-        let pad = ui.spacing().button_padding.x * 2.0;
+        let look_of = |act: &Act| match act {
+            Act::Add(_) => &l.builder_add,
+            Act::Save => &l.builder_ok,
+            _ => &l.builder_button,
+        };
+        let on_run = |act: &Act| (*act == Act::Side(Side::Run)).then_some(Vec2::RIGHT);
         let widths: Vec<f32> = items
             .iter()
-            .map(|it| {
-                egui::WidgetText::from(it.label)
-                    .into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button)
-                    .size()
-                    .x
-                    + pad
-            })
+            .map(|it| part_button_width(ui, look_of(&it.act), it.label, on_run(&it.act)))
             .collect();
         let pinned: Vec<usize> = items
             .iter()
@@ -887,50 +926,36 @@ impl Builder {
             .filter(|(_, it)| matches!(it.act, Act::Save | Act::Side(Side::Run)))
             .map(|(i, _)| i)
             .collect();
-        let out = spec::ab_overflow(&widths, ui.available_width() - 4.0, 70.0, 8.0, &pinned);
+        let more_w = part_button_width(ui, &l.builder_button, "More", Some(Vec2::DOWN));
+        let out = spec::ab_overflow(&widths, room.width(), more_w, GAP, &pinned);
+        let used: f32 = widths
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !out.contains(i))
+            .map(|(_, w)| w + GAP)
+            .sum();
+        let used = used + if out.is_empty() { -GAP } else { more_w };
+        let row = room.with_min_x((room.right() - used).max(room.left()));
         let mut picked = None;
-        ui.horizontal(|ui| {
+        skin::at(ui, row, "tools", |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
             for (i, it) in items.iter().enumerate().filter(|(i, _)| !out.contains(i)) {
                 let on = (it.act == Act::Connect && self.connect != Connect::Off)
                     || matches!(&it.act, Act::Side(s) if *s == self.side);
-                let r = tooltip(
-                    ui.add(Button::new(it.label).selected(on).min_size(vec2(0.0, 26.0))),
-                    it.tip,
+                let r = part_button(
+                    ui,
+                    look_of(&it.act),
+                    (it.label, it.label),
+                    None,
+                    on_run(&it.act),
+                    if on { Chosen::Yes } else { Chosen::No },
                 );
-                if r.clicked() {
+                if tooltip(r, it.tip).clicked() {
                     picked = Some(i);
                 }
             }
             if !out.is_empty() {
-                let r = ui.add(
-                    Button::new("More")
-                        .selected(self.more_open)
-                        .min_size(vec2(0.0, 26.0)),
-                );
-                if tooltip(r.clone(), "More actions").clicked() {
-                    self.more_open = !self.more_open;
-                }
-                if self.more_open {
-                    let pop = egui::Area::new(ui.make_persistent_id("ab-more"))
-                        .order(egui::Order::Foreground)
-                        .fixed_pos(r.rect.left_bottom() + vec2(0.0, 6.0));
-                    let inner = pop.show(ui.ctx(), |ui| {
-                        Frame::popup(ui.style()).show(ui, |ui| {
-                            for &i in &out {
-                                if ui
-                                    .add(Button::new(items[i].label).min_size(vec2(160.0, 26.0)))
-                                    .clicked()
-                                {
-                                    picked = Some(i);
-                                    self.more_open = false;
-                                }
-                            }
-                        })
-                    });
-                    if inner.response.clicked_elsewhere() && !r.clicked() {
-                        self.more_open = false;
-                    }
-                }
+                picked = picked.or(self.more(ui, &items, &out));
             }
         });
         if let Some(i) = picked {
@@ -938,81 +963,124 @@ impl Builder {
         }
     }
 
-    fn canvas(&mut self, ui: &mut Ui, p: &Palette, name: &str) {
+    /// The More button and its menu (`.markup-pop.ab-more`); the item picked.
+    fn more(&mut self, ui: &mut Ui, items: &[Item], out: &[usize]) -> Option<usize> {
+        let l = look(ui.ctx());
+        let on = if self.more_open {
+            Chosen::Yes
+        } else {
+            Chosen::No
+        };
+        let arrow = Some(Vec2::DOWN);
+        let r = part_button(ui, &l.builder_button, ("More", "More"), None, arrow, on);
+        let r = tooltip(r, "More actions");
+        if r.clicked() {
+            self.more_open = !self.more_open;
+        }
+        let mut picked = None;
+        let mut open = self.more_open;
+        let width = out
+            .iter()
+            .map(|i| part_button_width(ui, &l.builder_button, items[*i].label, None))
+            .fold(178.0, f32::max);
+        lucid_ui_kit::widgets::Popover::new("ab-more")
+            .width(width + 12.0)
+            .padding(5)
+            .show(ui.ctx(), r.rect, &mut open, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let from = ui.cursor().min;
+                for &i in out {
+                    let on = matches!(&items[i].act, Act::Side(s) if *s == self.side);
+                    let r = more_row(ui, &l.builder_button, items[i].label, on);
+                    if tooltip(r, items[i].tip).clicked() {
+                        picked = Some(i);
+                    }
+                }
+                let all = Rect::from_min_max(from, ui.min_rect().max);
+                lucid_ui_kit::clip::report_tight(ui.ctx(), all, 2.0);
+            });
+        self.more_open = open && picked.is_none();
+        picked
+    }
+
+    /// The workflow over `rect`, the workflow's name in its corner.
+    fn canvas(&mut self, ui: &mut Ui, rect: Rect) {
+        let l = look(ui.ctx());
         let Some(sp) = self.spec.as_mut() else { return };
-        ui.horizontal(|ui| {
-            let mut n = name.to_owned();
-            ui.label("Name");
-            if text_field(ui, &mut n, "Agent name").changed() {
-                sp["name"] = json!(n);
+        let all = list(sp, "nodes");
+        let index = |id: &str| all.iter().position(|n| text(n, "id") == id);
+        let edges = list(sp, "edges");
+        let springs: Vec<(usize, usize)> = edges
+            .iter()
+            .filter_map(|e| Some((index(text(e, "from"))?, index(text(e, "to"))?)))
+            .collect();
+        let picked = match &self.connect {
+            Connect::From(id) => index(id),
+            _ => None,
+        };
+        let nodes: Vec<graph::Node<'_>> = all
+            .iter()
+            .map(|n| {
+                let id = text(n, "id");
+                let next: Vec<String> = edges
+                    .iter()
+                    .filter(|e| text(e, "from") == id)
+                    .map(|e| {
+                        let to =
+                            index(text(e, "to")).map_or(text(e, "to"), |i| text(&all[i], "label"));
+                        format!("{} \u{bb} {to}", spec::edge_label(e))
+                    })
+                    .collect();
+                graph::Node {
+                    id,
+                    label: text(n, "label"),
+                    kind: text(n, "kind"),
+                    next: next.join("\n"),
+                    on: matches!(&self.side, Side::Node(s) if s == id)
+                        || matches!(&self.connect, Connect::From(s) if s == id),
+                }
+            })
+            .collect();
+        let clicked = self.graph.ui(ui, rect, &nodes, &springs, picked);
+        // Not in the original, whose rail button closes the panel.
+        let close = Rect::from_min_size(
+            rect.right_top() + vec2(-12.0 - 26.0, 14.0),
+            Vec2::splat(26.0),
+        );
+        skin::at(ui, close, "close", |ui| {
+            let button = IconBtn {
+                part: &l.sheet_close,
+                icon: ("close", 13.0),
+                name: "Back to the Fleet grid",
+                tip: "Close|The Agent Builder keeps this workflow until you close LUCID",
+                ink: None,
+            };
+            if button.sized(ui, close.size()).clicked() {
+                self.shown = Shown::Closing;
             }
         });
+        // Nor is this: it names a workflow only in the chat.
+        let corner = Rect::from_min_size(
+            rect.min + Vec2::splat(12.0),
+            vec2((rect.width() - 24.0 - 26.0 - 8.0).min(220.0), 80.0),
+        );
         let hint = match &self.connect {
             Connect::Off => None,
             Connect::PickFirst => Some("Connect mode: pick the step to connect from."),
             Connect::From(_) => Some("Connect mode: now pick the next step."),
         };
-        if let Some(hint) = hint {
-            ui.label(RichText::new(hint).color(c(p, "accent")));
-        }
-        let nodes = list(sp, "nodes").to_vec();
-        let edges = list(sp, "edges").to_vec();
-        let mut clicked = None;
-        ScrollArea::vertical()
-            .id_salt("ab-canvas")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for n in &nodes {
-                    let id = text(n, "id");
-                    let sel = self.side == Side::Node(id.to_owned())
-                        || self.connect == Connect::From(id.to_owned());
-                    let stroke = if sel { c(p, "accent") } else { c(p, "line") };
-                    let r = Frame::new()
-                        .fill(c(p, "bg-2"))
-                        .stroke(egui::Stroke::new(1.0, stroke))
-                        .corner_radius(6)
-                        .inner_margin(Margin::same(8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width().min(520.0));
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(spec::kind_label(text(n, "kind")))
-                                        .small()
-                                        .color(c(p, "cyan")),
-                                );
-                                one_line_label(ui, text(n, "label"));
-                            });
-                            for e in edges.iter().filter(|e| text(e, "from") == id) {
-                                let to = nodes
-                                    .iter()
-                                    .find(|m| text(m, "id") == text(e, "to"))
-                                    .map_or(text(e, "to"), |m| text(m, "label"));
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(format!(
-                                            "{} \u{bb} {to}",
-                                            spec::edge_label(e)
-                                        ))
-                                        .small()
-                                        .color(c(p, "txt-3")),
-                                    )
-                                    .truncate(),
-                                );
-                            }
-                        });
-                    let r = r.response.interact(egui::Sense::click());
-                    r.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            format!("Step {}", text(n, "label")),
-                        )
-                    });
-                    if r.clicked() {
-                        clicked = Some(id.to_owned());
-                    }
-                }
-            });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let mut n = text(sp, "name").to_owned();
+            let field = TextInput::new(&mut n, "Agent name").part(&l.builder_input);
+            // Beside an open flyout in a narrow window there is no room for it.
+            if corner.width() > 90.0 && ui.add(field).changed() {
+                sp["name"] = json!(n);
+            }
+            if let Some(hint) = hint {
+                SMALL.label(ui, hint, l.accent_2);
+            }
+        });
         if let Some(id) = clicked {
             match std::mem::take(&mut self.connect) {
                 Connect::Off => self.side = Side::Node(id),
@@ -1029,14 +1097,12 @@ impl Builder {
         }
     }
 
-    fn side_ui(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
-        let head = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).strong());
-        let note = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).small().color(c(p, "txt-3")));
-        let loading = |ui: &mut Ui| ui.label(RichText::new("Loading...").color(c(p, "txt-3")));
+    fn side_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
         match self.side.clone() {
             Side::None => {}
-            Side::Node(id) => self.node_editor(ui, p, &id),
-            Side::Tools => self.tools_side(ui, p, ctx),
+            Side::Node(id) => self.node_editor(ui, &id),
+            Side::Tools => self.tools_side(ui, ctx),
             Side::Runs | Side::History | Side::Templates => {
                 let (title, key, empty) = match self.side {
                     Side::Runs => (
@@ -1055,7 +1121,7 @@ impl Builder {
                         "No templates found in this build.",
                     ),
                 };
-                head(ui, title);
+                chip(ui, title, None);
                 if self.side == Side::Templates {
                     note(
                         ui,
@@ -1064,32 +1130,33 @@ impl Builder {
                 }
                 match self.side_data.clone() {
                     None => {
-                        loading(ui);
+                        note(ui, "Loading...");
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(c(p, "red"), e);
+                        NOTE.label(ui, &e, l.red_txt);
                     }
                     Some(Ok(d)) if list(&d, key).is_empty() => {
                         note(ui, empty);
                     }
                     Some(Ok(d)) => {
+                        ui.spacing_mut().item_spacing.y = 6.0;
                         for row in list(&d, key) {
-                            self.side_row(ui, p, ctx, row);
+                            self.side_row(ui, ctx, row);
                         }
                     }
                 }
             }
             Side::Trace => {
-                if ui.button("\u{ab} Runs").clicked() {
+                if button(ui, &l.builder_button, "\u{ab} Runs").clicked() {
                     self.open_side(ctx, Side::Runs);
                     return;
                 }
                 match self.side_data.clone() {
                     None => {
-                        loading(ui);
+                        note(ui, "Loading...");
                     }
                     Some(Ok(d)) if d.get("trace").is_some_and(Value::is_object) => {
-                        trace_ui(ui, p, &d["trace"]);
+                        trace_ui(ui, &d["trace"]);
                     }
                     Some(_) => {
                         note(
@@ -1099,13 +1166,15 @@ impl Builder {
                     }
                 }
             }
-            Side::Schedule => self.schedule_side(ui, p, ctx),
-            Side::Secrets => self.secrets_side(ui, p, ctx),
-            Side::Run => self.run_side(ui, p, ctx),
+            Side::Schedule => self.schedule_side(ui, ctx),
+            Side::Secrets => self.secrets_side(ui, ctx),
+            Side::Run => self.run_side(ui, ctx),
         }
     }
 
-    fn side_row(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, row: &Value) {
+    /// `.ab-runrow`: a run, a revision or a template.
+    fn side_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, row: &Value) {
+        let l = look(ui.ctx());
         let when = |k: &str| schedule::fmt_when(row.get(k).and_then(Value::as_i64).unwrap_or(0));
         let num = |k: &str| row.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let plural = |n: f64, w: &str| {
@@ -1118,56 +1187,94 @@ impl Builder {
                 }
             )
         };
-        Frame::new().stroke(egui::Stroke::new(1.0, c(p, "line"))).corner_radius(4).inner_margin(Margin::same(6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            match self.side {
-                Side::Runs => {
-                    let fin = num("finished_at");
-                    let dur = if fin > 0.0 { format!("{}s", ((fin - num("started_at")) / 1000.0).round().max(1.0)) } else { "-".into() };
-                    let r = ui.horizontal(|ui| {
-                        ui.label(RichText::new(text(row, "status")).small().strong());
-                        one_line_label(ui, &format!("{} · {} · {dur}", when("started_at"), plural(num("steps"), "step")));
-                    });
-                    if r.response.interact(egui::Sense::click()).clicked() {
-                        let id = enc(text(row, "run_id"));
-                        self.side = Side::Trace;
-                        self.side_data = None;
-                        self.call(ctx, Key2::Trace, EngineCall::get(format!("/api/agent/trace?id={id}")));
-                    }
-                }
-                Side::History => {
-                    ui.horizontal(|ui| {
-                        let ts = num("updated_at");
-                        ui.allocate_ui(vec2((ui.available_width() - 80.0).max(40.0), 24.0), |ui| {
-                            one_line_label(ui, &format!("{} · {} · {} / {}", when("updated_at"), text(row, "name"), plural(num("nodes"), "node"), plural(num("edges"), "edge")));
-                        });
-                        if tooltip(ui.button("Restore"), "Restore this revision as the current spec (the restore itself is versioned; nothing is lost)").clicked() {
-                            let id = self.spec_id();
-                            self.post(ctx, Key2::Restore, "/api/agent/history/restore", &json!({ "id": id, "ts": ts }));
-                        }
-                    });
-                }
-                _ => {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width((ui.available_width() - 60.0).max(40.0));
-                            one_line_label(ui, text(row, "name"));
-                            ui.add(Label::new(RichText::new(text(row, "description")).small()).truncate().show_tooltip_when_elided(true));
-                            let tools: Vec<&str> = list(row, "tools").iter().filter_map(Value::as_str).collect();
-                            let tools = if tools.is_empty() { "none".to_owned() } else { tools.join(", ") };
-                            ui.add(Label::new(RichText::new(format!("{} steps · tools: {tools}", num("steps"))).small().color(c(p, "txt-3"))).truncate());
-                        });
-                        if ui.button("Use").clicked() {
-                            let file = text(row, "file").to_owned();
-                            self.post(ctx, Key2::TemplateUse, "/api/agent/template-use", &json!({ "file": file }));
-                        }
-                    });
+        let part = &l.builder_row;
+        match self.side {
+            Side::Runs => {
+                let fin = num("finished_at");
+                let dur = if fin > 0.0 {
+                    let s = ((fin - num("started_at")) / 1000.0).round().max(1.0);
+                    format!("{s}s")
+                } else {
+                    "-".into()
+                };
+                let size = vec2(ui.available_width(), part.outer_height(NOTE.line_px()));
+                let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+                let words = format!(
+                    "{} · {} · {dur}",
+                    when("started_at"),
+                    plural(num("steps"), "step")
+                );
+                let status = text(row, "status");
+                r.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, format!("{status}, {words}"))
+                });
+                lucid_ui_kit::parts::paint_part(ui, rect, &r, part, Chosen::No);
+                let inner = rect - part.margin();
+                let ink = status_ink(ui, status);
+                let first = line_in(ui, inner, MICRO.weight(700.0), status, ink);
+                let rest = inner.with_min_x(first.rect.right() + 8.0);
+                line_in(ui, rest, NOTE, &words, l.txt_2).on_hover_text(&words);
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let id = enc(text(row, "run_id"));
+                    self.side = Side::Trace;
+                    self.side_data = None;
+                    let call = EngineCall::get(format!("/api/agent/trace?id={id}"));
+                    self.call(ctx, Key2::Trace, call);
                 }
             }
-        });
+            Side::History => {
+                let ts = num("updated_at");
+                let words = format!(
+                    "{} · {} · {} / {}",
+                    when("updated_at"),
+                    text(row, "name"),
+                    plural(num("nodes"), "node"),
+                    plural(num("edges"), "edge")
+                );
+                let tip = "Restore this revision as the current spec (the restore itself is versioned; nothing is lost)";
+                let lines = [(NOTE, words.as_str(), l.txt_2)];
+                if side_card(ui, part, &lines, ("Restore", tip)) {
+                    let id = self.spec_id();
+                    self.post(
+                        ctx,
+                        Key2::Restore,
+                        "/api/agent/history/restore",
+                        &json!({ "id": id, "ts": ts }),
+                    );
+                }
+            }
+            _ => {
+                let tools: Vec<&str> = list(row, "tools")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let tools = if tools.is_empty() {
+                    "none".to_owned()
+                } else {
+                    tools.join(", ")
+                };
+                let foot = format!("{} steps · tools: {tools}", num("steps"));
+                let lines = [
+                    (NOTE.weight(600.0), text(row, "name"), l.txt),
+                    (SMALL, text(row, "description"), l.txt_3),
+                    (CAPTION, foot.as_str(), l.txt_4),
+                ];
+                if side_card(ui, part, &lines, ("Use", "")) {
+                    let file = text(row, "file").to_owned();
+                    self.post(
+                        ctx,
+                        Key2::TemplateUse,
+                        "/api/agent/template-use",
+                        &json!({ "file": file }),
+                    );
+                }
+            }
+        }
     }
 
-    fn node_editor(&mut self, ui: &mut Ui, p: &Palette, id: &str) {
+    /// `nodeEditorHtml`: the step pressed.
+    fn node_editor(&mut self, ui: &mut Ui, id: &str) {
+        let l = look(ui.ctx());
         let timeout_edit = &mut self.timeout_edit;
         let Some(sp) = self.spec.as_mut() else { return };
         let tools: Vec<String> = spec::tools(sp).into_iter().map(str::to_owned).collect();
@@ -1177,61 +1284,58 @@ impl Builder {
             .map(|n| (text(n, "id").to_owned(), text(n, "label").to_owned()))
             .collect();
         let mut add_tool = None;
-        let mut delete = false;
         let mut edge_labels: Vec<(String, String)> = Vec::new();
         let Some(n) = spec::node_mut(sp, id) else {
-            ui.label("That step was removed.");
+            note(ui, "That step was removed.");
             return;
         };
         let kind = text(n, "kind").to_owned();
-        ui.label(
-            RichText::new(spec::kind_label(&kind))
-                .strong()
-                .color(c(p, "cyan")),
-        );
-        let field = |ui: &mut Ui, n: &mut Value, key: &str, name: &str, multi: bool| {
-            ui.label(name);
+        let tint = match kind.as_str() {
+            "prompt" => Some((l.cyan, 0.22)),
+            "tool" => Some((l.accent, 0.24)),
+            "subagent" => Some((l.amber, 0.22)),
+            "approval" => Some((l.green, 0.20)),
+            _ => None,
+        };
+        chip(ui, spec::kind_label(&kind), tint);
+        let edit = |ui: &mut Ui, n: &mut Value, key: &str, name: &str, multi: bool| {
             let mut v = text(n, key).to_owned();
-            let r = if multi {
-                ui.add(
-                    TextEdit::multiline(&mut v)
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                )
-            } else {
-                text_field(ui, &mut v, name)
-            };
+            let r = field(ui, name, |ui| {
+                if multi {
+                    area_in(ui, &l.builder_input, &mut v, (name, ""), AREA)
+                } else {
+                    ui.add(TextInput::new(&mut v, name).part(&l.builder_input))
+                }
+            });
             if r.changed() {
                 n[key] = json!(v);
             }
         };
-        field(ui, n, "label", "Label", false);
+        edit(ui, n, "label", "Label", false);
         match kind.as_str() {
-            "prompt" => field(ui, n, "prompt", "Prompt", true),
-            "subagent" => field(ui, n, "subagentSpecId", "Sub-agent spec id", false),
-            "tool" => add_tool = tool_picker(ui, p, n, &tools),
+            "prompt" => edit(ui, n, "prompt", "Prompt", true),
+            "subagent" => edit(ui, n, "subagentSpecId", "Sub-agent spec id", false),
+            "tool" => add_tool = tool_picker(ui, n, &tools),
             "branch" => edge_labels = branch_choices(ui, id, &edges, &labels),
             _ => {}
         }
         if matches!(kind.as_str(), "prompt" | "tool" | "subagent") {
-            ui.horizontal(|ui| {
-                ui.label("Retries (0 to 3)");
-                let mut r = n.pointer("/retry/max").and_then(Value::as_u64).unwrap_or(0);
-                let dv = ui.add(egui::DragValue::new(&mut r).range(0..=3));
-                named(ui, &dv, "Retries");
-                if dv.changed() {
-                    if r == 0 {
-                        n.as_object_mut().map(|o| o.remove("retry"));
-                    } else {
-                        n["retry"] = json!({ "max": r });
-                    }
-                }
-            });
-            timeout_field(ui, n, id, timeout_edit);
+            let n = std::cell::RefCell::new(n);
+            halves(
+                ui,
+                |ui| retries_field(ui, &mut n.borrow_mut()),
+                |ui| timeout_field(ui, &mut n.borrow_mut(), id, timeout_edit),
+            );
         }
-        if tooltip(ui.button("Delete node"), "Remove this node and its edges").clicked() {
-            delete = true;
-        }
+        let delete = part_button(
+            ui,
+            &l.builder_delete,
+            ("Delete node", "Delete node"),
+            None,
+            None,
+            Chosen::No,
+        );
+        let delete = tooltip(delete, "Remove this node and its edges").clicked();
         if let Some(t) = add_tool {
             spec::add_tool(sp, &t);
         }
@@ -1248,7 +1352,9 @@ impl Builder {
         }
     }
 
-    fn schedule_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
+    /// `schedulePanelHtml`: run the workflow on a cadence.
+    fn schedule_side(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
         let Some(sp) = self.spec.as_ref() else { return };
         let approval = list(sp, "nodes")
             .iter()
@@ -1260,52 +1366,46 @@ impl Builder {
         };
         let name = text(sp, "name").to_owned();
         let id = text(sp, "spec_id").to_owned();
-        ui.add(
-            Label::new(
-                RichText::new(if blocked.is_some() {
-                    "Schedule".into()
-                } else {
-                    format!("Schedule \"{name}\"")
-                })
-                .strong(),
-            )
-            .truncate(),
-        );
         if let Some(why) = blocked {
-            ui.label(RichText::new(why).small().color(c(p, "txt-3")));
+            chip(ui, "Schedule", None);
+            note(ui, &why);
             return;
         }
-        ui.label("Task each run");
-        let task = ui.add(
-            TextEdit::multiline(&mut self.sched_task)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-        named(ui, &task, "Task each run");
-        ui.horizontal(|ui| {
-            ui.label("Cadence");
-            let cb = egui::ComboBox::from_id_salt("ab-sched-kind")
-                .selected_text(if self.sched_cadence == Cadence::Daily {
-                    "Daily at HH:MM"
-                } else {
-                    "Every N minutes"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.sched_cadence,
-                        Cadence::Interval,
-                        "Every N minutes",
-                    );
-                    ui.selectable_value(&mut self.sched_cadence, Cadence::Daily, "Daily at HH:MM");
+        chip(ui, &format!("Schedule \"{name}\""), None);
+        let task = "Task each run";
+        field(ui, task, |ui| {
+            let text = &mut self.sched_task;
+            area_in(ui, &l.builder_input, text, (task, ""), AREA)
+        });
+        let (cadence, value) = (&mut self.sched_cadence, &mut self.sched_value);
+        halves(
+            ui,
+            |ui| {
+                field(ui, "Cadence", |ui| {
+                    let label = |c| match c {
+                        Cadence::Daily => "Daily at HH:MM",
+                        Cadence::Interval => "Every N minutes",
+                    };
+                    let r = select(ui, "ab-sched-kind", label(*cadence), |ui| {
+                        for c in [Cadence::Interval, Cadence::Daily] {
+                            ui.selectable_value(cadence, c, label(c));
+                        }
+                    });
+                    named(ui, &r, "Cadence");
                 });
-            named(ui, &cb.response, "Cadence");
-        });
-        ui.horizontal(|ui| {
-            ui.label("Value");
-            text_field(ui, &mut self.sched_value, "Value");
-        });
-        ui.label(RichText::new("Runs only while LUCID is open, through the same gate, allow-list and trust checks as Run, and each run leaves a trace in Runs. Created DISARMED: arm it in the Goal panel's Automations list. If this agent is ever un-trusted, the schedule suspends itself.").small().color(c(p, "txt-3")));
-        if ui.button("Create schedule (disarmed)").clicked() {
+            },
+            |ui| {
+                field(ui, "Value", |ui| {
+                    ui.add(TextInput::new(value, "Value").part(&l.builder_input));
+                });
+            },
+        );
+        note(
+            ui,
+            "Runs only while LUCID is open, through the same gate, allow-list and trust checks as Run, and each run leaves a trace in Runs. Created DISARMED: arm it in the Goal panel's Automations list. If this agent is ever un-trusted, the schedule suspends itself.",
+        );
+        let create = "Create schedule (disarmed)";
+        if wide_button(ui, &l.builder_ok, create).clicked() {
             let prompt = self.sched_task.trim().to_owned();
             if prompt.is_empty() {
                 toast(
@@ -1337,91 +1437,82 @@ impl Builder {
         }
     }
 
-    fn secrets_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
+    /// `secretsPanelHtml`: the sites the agent may reach and the credentials it names.
+    fn secrets_side(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
         let Some(sp) = self.spec.clone() else { return };
-        let small = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).small().color(c(p, "txt-3")));
-        ui.label(RichText::new("Secrets & connections").strong());
-        small(
+        chip(ui, "Secrets & connections", None);
+        note(
             ui,
             "Credentials are encrypted by your OS keystore and are NEVER given to the agent, the spec, or chat. The agent only sees the name.",
         );
-        ui.label(RichText::new("Connections").strong());
+        section(ui, "Connections");
         let egress: Vec<&str> = list(&sp, "egress")
             .iter()
             .filter_map(Value::as_str)
             .collect();
         if egress.is_empty() {
-            small(ui, "No outbound connections declared.");
+            note(ui, "No outbound connections declared.");
         }
         for host in egress {
-            ui.horizontal(|ui| {
-                ui.allocate_ui(vec2((ui.available_width() - 80.0).max(40.0), 24.0), |ui| one_line_label(ui, host));
-                if ui.button("Approve").clicked() {
-                    self.post(ctx, Key2::Whitelist, "/api/whitelist", &json!({ "kind": "domain", "pattern": host, "zone": "external", "scope": "project" }));
-                }
-            });
+            if side_card(ui, &l.builder_row, &[(NOTE, host, l.cyan)], ("Approve", "")) {
+                self.post(ctx, Key2::Whitelist, "/api/whitelist", &json!({ "kind": "domain", "pattern": host, "zone": "external", "scope": "project" }));
+            }
         }
-        ui.label(RichText::new("Credentials").strong());
+        section(ui, "Credentials");
         let secrets = list(&sp, "secrets");
         if secrets.is_empty() {
-            small(ui, "No credentials required.");
+            note(ui, "No credentials required.");
         }
         for s in secrets {
-            Frame::new().stroke(egui::Stroke::new(1.0, c(p, "line"))).corner_radius(4).inner_margin(Margin::same(6)).show(ui, |ui| {
+            surface(ui, &l.builder_secret, &l.builder_secret.rest, |ui| {
                 ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 6.0;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(text(s, "name")).strong());
-                    ui.label(RichText::new(text(s, "kind")).small());
+                    let kind = text(s, "kind");
+                    let end = skin::text_width(ui, MICRO, kind) + 8.0;
+                    ui.scope(|ui| {
+                        ui.set_max_width((ui.available_width() - end).max(40.0));
+                        line(
+                            ui,
+                            NOTE.weight(600.0),
+                            text(s, "name"),
+                            l.txt,
+                            text(s, "name"),
+                        );
+                    });
+                    line(ui, MICRO, kind, l.txt_4, "");
                 });
-                let purpose = text(s, "purpose");
-                if !purpose.is_empty() {
-                    small(ui, purpose);
-                }
-                let pv = s.get("provisioning").cloned().unwrap_or_default();
-                if let Some(pr) = pv.get("provider") {
-                    small(ui, &format!("Fetched just-in-time from {} ({}) when a run starts. Requires the enterprise KMS connector; no value is stored in LUCID.", text(pr, "kind"), text(pr, "ref")));
-                }
-                if !text(&pv, "instructions").is_empty() {
-                    small(ui, text(&pv, "instructions"));
-                }
-                if text(&pv, "method") == "jit-ticket" {
-                    let sys = pv.pointer("/ticket/system").and_then(Value::as_str).unwrap_or("your IT ticketing system");
-                    small(ui, &format!("Request a Just-In-Time token via {sys}, then paste the issued value below. It goes to the vault, never into the agent."));
-                    if let Some(r) = pv.pointer("/ticket/rationale").and_then(Value::as_str) {
-                        small(ui, &format!("Ticket rationale: {r}"));
-                    }
-                    if let Some(tpl) = pv.pointer("/ticket/template").and_then(Value::as_object) {
-                        for (k, v) in tpl {
-                            small(ui, &format!("{k}: {}", v.as_str().unwrap_or("")));
-                        }
-                    }
+                for t in secret_notes(s) {
+                    SMALL.line(1.45).label(ui, &t, l.txt_3);
                 }
                 // Deliberate: the vault is the shell's (credStore, not an engine route), so its
                 // status and the paste field live in the Vault area this opens.
-                if tooltip(ui.button("Add in the Vault"), "Vault|Store the value in the encrypted vault, never in the agent").clicked() {
+                let add = button(ui, &l.builder_button, "Add in the Vault");
+                if tooltip(
+                    add,
+                    "Vault|Store the value in the encrypted vault, never in the agent",
+                )
+                .clicked()
+                {
                     ctx.open(AreaId::Vault);
                 }
             });
         }
     }
 
-    fn run_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
-        ui.label(RichText::new("Run agent").strong());
-        ui.label("Task for the agent");
-        let task = ui.add(
-            TextEdit::multiline(&mut self.run_task)
-                .hint_text("e.g. What is the capital of France?")
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-        named(ui, &task, "Task for the agent");
+    /// `runPanelHtml`: give the agent a task and read what it said.
+    fn run_side(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let l = look(ui.ctx());
+        chip(ui, "Run agent", None);
+        let (task, hint) = ("Task for the agent", "e.g. What is the capital of France?");
+        field(ui, task, |ui| {
+            let text = &mut self.run_task;
+            area_in(ui, &l.builder_input, text, (task, hint), AREA)
+        });
         let running = self.busy.iter().any(|k| matches!(k, Key2::Run(_)));
-        if tooltip(
-            ui.add_enabled(!running, Button::new("Run agent")),
-            "Run this agent on the task",
-        )
-        .clicked()
-        {
+        let run = ui.add_enabled_ui(!running, |ui| wide_button(ui, &l.builder_ok, "Run agent"));
+        if tooltip(run.inner, "Run this agent on the task").clicked() {
             let task = self.run_task.trim().to_owned();
             if task.is_empty() {
                 toast(
@@ -1443,20 +1534,325 @@ impl Builder {
             }
         }
         if running {
-            ui.label(
-                RichText::new(if self.run_out.is_none() {
+            note(
+                ui,
+                if self.run_out.is_none() {
                     "Running the agent..."
                 } else {
                     "Continuing..."
-                })
-                .color(c(p, "txt-3")),
+                },
             );
         }
-        self.run_result(ui, p, ctx);
+        self.run_result(ui, ctx);
     }
 }
 
-fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
+/// `.set-head` with the toolbar in it, `.ab-side`, and what the shell keeps above and below the panel (its
+/// title bar and status line).
+const HEAD_H: f32 = 56.0;
+const SIDE_W: f32 = 280.0;
+/// `.ab-ta`: rows, least and most height.
+const AREA: (usize, f32, f32) = (4, 70.0, 240.0);
+const SHELL_TOP: f32 = 40.0;
+const SHELL_FOOT: f32 = 30.0;
+
+/// `.kg.ab-panel`: the window's right side, leaving the conversation its room (`--chat-reserve`).
+fn panel_rect(window: Rect) -> Rect {
+    let w = (window.width() - 679.0).clamp(360.0, 900.0);
+    Rect::from_min_max(
+        pos2(
+            (window.right() - w).max(window.left()),
+            window.top() + SHELL_TOP,
+        ),
+        window.max - vec2(0.0, SHELL_FOOT),
+    )
+}
+
+fn button(ui: &mut Ui, part: &Part, label: &str) -> Response {
+    part_button(ui, part, (label, label), None, None, Chosen::No)
+}
+
+/// A button over the whole column.
+fn wide_button(ui: &mut Ui, part: &Part, label: &str) -> Response {
+    let w = Some(ui.available_width());
+    part_button(ui, part, (label, label), w, None, Chosen::No)
+}
+
+/// One row of the More menu: the button's look, its words at the left.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn more_row(ui: &mut Ui, part: &Part, label: &str, on: bool) -> Response {
+    let size = vec2(ui.available_width(), part.outer_height(part.text.line_px()));
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, label));
+    let chosen = if on { Chosen::Yes } else { Chosen::No };
+    let painted = lucid_ui_kit::parts::paint_part(ui, rect, &r, part, chosen);
+    let inner = rect - part.margin();
+    let g = part
+        .text
+        .one_line(ui.ctx(), label, painted.text, inner.width());
+    let at = pos2(inner.left(), inner.center().y - g.size().y / 2.0);
+    painted.painter.galley(at, g, painted.text);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// `.ab-trust`, `.ab-errs`: a band under the head.
+fn banner(ui: &mut Ui, fill: Color32, edge: Color32, add: impl FnOnce(&mut Ui)) {
+    let margin = Margin {
+        left: 12,
+        right: 12,
+        top: 0,
+        bottom: 8,
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, edge))
+        .corner_radius(6)
+        .outer_margin(margin)
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+/// `.ab-kind`: what the flyout is about, on a pill; `tint` is a color and its share of the ground.
+fn chip(ui: &mut Ui, words: &str, tint: Option<(Color32, f32)>) {
+    let l = look(ui.ctx());
+    let style = CAPTION.spacing(0.22);
+    let (fill, ink) = tint.map_or((l.bg_3, l.txt_2), |(c, share)| {
+        (mix(c, share, l.bg_2), l.txt)
+    });
+    let room = ui.available_width();
+    let w = (skin::text_width(ui, style, words) + 16.5).min(room);
+    let size = vec2(w, style.line_px() + 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, size.y / 2.0, fill);
+    line_in(ui, rect.shrink2(vec2(8.0, 0.0)), style, words, ink).on_hover_text(words);
+}
+
+/// `.ab-conn-note`.
+fn note(ui: &mut Ui, words: &str) {
+    SMALL.line(1.5).label(ui, words, look(ui.ctx()).txt_3);
+}
+
+/// `.ab-conn-sec`.
+fn section(ui: &mut Ui, words: &str) {
+    ui.add_space(4.0);
+    let style = CAPTION.spacing(0.44).upper();
+    style.label(ui, words, look(ui.ctx()).txt_4);
+}
+
+/// `.ab-fld`: a field under its name.
+fn field<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        line(ui, SMALL, name, look(ui.ctx()).txt_3, "");
+        add(ui)
+    })
+    .inner
+}
+
+/// `.ab-fld-row`: two fields side by side.
+fn halves<A, B>(
+    ui: &mut Ui,
+    left: impl FnOnce(&mut Ui) -> A,
+    right: impl FnOnce(&mut Ui) -> B,
+) -> (A, B) {
+    let w = (ui.available_width() - 8.0) / 2.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let col = |ui: &mut Ui| ui.set_width(w);
+        let a = ui
+            .vertical(|ui| {
+                col(ui);
+                left(ui)
+            })
+            .inner;
+        let b = ui
+            .vertical(|ui| {
+                col(ui);
+                right(ui)
+            })
+            .inner;
+        (a, b)
+    })
+    .inner
+}
+
+/// A `<select>` over the column, as `.ab-in`.
+fn select(ui: &mut Ui, salt: &str, shown: &str, add: impl FnOnce(&mut Ui)) -> Response {
+    let part = &look(ui.ctx()).builder_input;
+    let size = (ui.available_width(), part.outer_height(part.text.line_px()));
+    skin::select(ui, salt, part, size, shown, add).response
+}
+
+/// `.ab-chip`: a tool the agent may call; true when its remove button was pressed.
+fn tool_chip(ui: &mut Ui, tool: &str, uses: usize) -> bool {
+    let l = look(ui.ctx());
+    let count = (uses > 0).then(|| format!("{uses} step{}", if uses > 1 { "s" } else { "" }));
+    let count_w = count
+        .as_ref()
+        .map_or(0.0, |c| skin::text_width(ui, MICRO, c) + 14.0 + 6.0);
+    let h = NOTE.line_px() + 8.0;
+    let room = ui.max_rect().width();
+    let w = (skin::text_width(ui, NOTE, tool) + 10.0 + count_w + 6.0 + 21.0 + 5.0).min(room);
+    let (rect, _) = ui.allocate_exact_size(vec2(w.ceil(), h), Sense::hover());
+    let edge = Stroke::new(1.0, l.line);
+    ui.painter()
+        .rect(rect, h / 2.0, l.bg_1, edge, StrokeKind::Inside);
+    let cut = Rect::from_center_size(
+        pos2(rect.right() - 5.0 - 10.5, rect.center().y),
+        vec2(21.0, 18.0),
+    );
+    let words = Rect::from_min_max(
+        pos2(rect.left() + 10.0, rect.top()),
+        pos2(cut.left() - 6.0 - count_w, rect.bottom()),
+    );
+    let desc = spec::TOOL_CATALOG
+        .iter()
+        .find(|x| x.0 == tool)
+        .map_or("", |x| x.1);
+    let name = line_in(ui, words, NOTE, tool, l.txt_2);
+    if !desc.is_empty() {
+        tooltip(name, desc);
+    }
+    if let Some(c) = count {
+        let pill = Rect::from_min_max(
+            pos2(words.right() + 6.0, rect.center().y - 8.0),
+            pos2(cut.left() - 6.0, rect.center().y + 8.0),
+        );
+        ui.painter().rect_filled(pill, 8.0, l.bg_2);
+        let r = line_in(ui, pill.shrink2(vec2(7.0, 0.0)), MICRO, &c, l.txt_4);
+        let tip = format!("Used by {c}|Removing it blocks the call and flags the step");
+        tooltip(r, &tip);
+    }
+    let r = ui.interact(cut, ui.scope_id().with(("cut", tool)), Sense::click());
+    let name = format!("Remove {tool}: the agent will be BLOCKED from calling it");
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    let ink = if r.hovered() { l.red } else { l.txt_3 };
+    if r.hovered() {
+        ui.painter().rect_filled(cut, 9.0, l.red_dim);
+    }
+    if r.has_focus() {
+        let ring = Stroke::new(2.0, l.accent);
+        ui.painter()
+            .rect_stroke(cut, 9.0, ring, StrokeKind::Outside);
+    }
+    let mark = Rect::from_center_size(cut.center(), Vec2::splat(11.0));
+    paint_icon(ui.painter(), mark, "close", ink);
+    tooltip(r, &name).clicked()
+}
+
+/// A row with its lines at the left and one button at the right; true when that was pressed.
+fn side_card(
+    ui: &mut Ui,
+    part: &Part,
+    lines: &[(TypeStyle, &str, Color32)],
+    (label, tip): (&str, &str),
+) -> bool {
+    let l = look(ui.ctx());
+    let m = part.margin();
+    let tall: f32 =
+        lines.iter().map(|(s, ..)| s.line_px()).sum::<f32>() + 3.0 * small_count(lines.len() - 1);
+    let b = &l.builder_button;
+    let button_h = b.outer_height(b.text.line_px());
+    let size = vec2(ui.available_width(), tall.max(button_h) + m.sum().y);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    part.rest.paint(ui.painter(), rect);
+    let inner = rect - m;
+    let w = part_button_width(ui, b, label, None);
+    let spot = Rect::from_center_size(
+        pos2(inner.right() - w / 2.0, inner.center().y),
+        vec2(w, button_h),
+    );
+    let mut top = inner.center().y - tall / 2.0;
+    for (style, words, ink) in lines {
+        let row = Rect::from_min_max(
+            pos2(inner.left(), top),
+            pos2(spot.left() - 8.0, top + style.line_px()),
+        );
+        line_in(ui, row, *style, words, *ink).on_hover_text(*words);
+        top = row.bottom() + 3.0;
+    }
+    let b = egui::UiBuilder::new()
+        .id_salt(("card", rect.top().to_bits()))
+        .max_rect(spot);
+    let mut child = ui.new_child(b);
+    let r = button(&mut child, &l.builder_button, label);
+    if tip.is_empty() { r } else { tooltip(r, tip) }.clicked()
+}
+
+fn small_count(n: usize) -> f32 {
+    f32::from(u16::try_from(n).unwrap_or(u16::MAX))
+}
+
+/// `.ab-run-out`: what a run said, at most `most` px high.
+fn output(ui: &mut Ui, words: &str, most: f32) {
+    let l = look(ui.ctx());
+    surface(ui, &l.builder_out, &l.builder_out.rest, |ui| {
+        ui.set_width(ui.available_width());
+        ScrollArea::vertical()
+            .id_salt("ab-out")
+            .max_height(most)
+            .auto_shrink([false, true])
+            .show(ui, |ui| NOTE.line(1.55).label(ui, words, l.txt));
+    });
+}
+
+/// The ink of a run's status.
+fn status_ink(ui: &Ui, status: &str) -> Color32 {
+    let l = look(ui.ctx());
+    match status {
+        "completed" => l.green_txt,
+        "error" | "blocked" | "denied" => l.red_txt,
+        _ => l.amber_txt,
+    }
+}
+
+/// What a credential is for and how to get it.
+fn secret_notes(s: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut add = |t: &str| {
+        if !t.is_empty() {
+            out.push(t.to_owned());
+        }
+    };
+    add(text(s, "purpose"));
+    let pv = s.get("provisioning").cloned().unwrap_or_default();
+    if let Some(pr) = pv.get("provider") {
+        add(&format!(
+            "Fetched just-in-time from {} ({}) when a run starts. Requires the enterprise KMS connector; no value is stored in LUCID.",
+            text(pr, "kind"),
+            text(pr, "ref")
+        ));
+    }
+    add(text(&pv, "instructions"));
+    if text(&pv, "method") == "jit-ticket" {
+        let sys = pv
+            .pointer("/ticket/system")
+            .and_then(Value::as_str)
+            .unwrap_or("your IT ticketing system");
+        add(&format!(
+            "Request a Just-In-Time token via {sys}, then paste the issued value below. It goes to the vault, never into the agent."
+        ));
+        if let Some(r) = pv.pointer("/ticket/rationale").and_then(Value::as_str) {
+            add(&format!("Ticket rationale: {r}"));
+        }
+        if let Some(tpl) = pv.pointer("/ticket/template").and_then(Value::as_object) {
+            for (k, v) in tpl {
+                add(&format!("{k}: {}", v.as_str().unwrap_or("")));
+            }
+        }
+    }
+    out
+}
+
+/// `traceDetailHtml`: one run, step by step.
+fn trace_ui(ui: &mut Ui, t: &Value) {
+    let l = look(ui.ctx());
     let num = |k: &str| t.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let dur = if num("finished_at") > 0.0 {
         format!(
@@ -1469,7 +1865,8 @@ fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
         "still open".into()
     };
     let depth = list(t, "lineage").len();
-    ui.label(RichText::new(text(t, "status")).strong());
+    let status = text(t, "status");
+    chip(ui, status, None);
     let mut meta = format!(
         "{} · {} · {dur} · model {}",
         text(t, "name"),
@@ -1480,38 +1877,35 @@ fn trace_ui(ui: &mut Ui, p: &Palette, t: &Value) {
         meta.push_str(" · depth ");
         meta.push_str(&depth.to_string());
     }
-    ui.add(
-        Label::new(RichText::new(meta).small())
-            .truncate()
-            .show_tooltip_when_elided(true),
-    );
+    note(ui, &meta);
     let steps = list(t, "steps");
     if steps.is_empty() {
-        ui.label("no steps recorded");
+        note(ui, "no steps recorded");
     }
+    ui.spacing_mut().item_spacing.y = 6.0;
     for s in steps {
         let ok = s.get("ok").and_then(Value::as_bool) == Some(true);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if ok { "ok" } else { "fail" })
-                    .color(c(p, if ok { "green" } else { "red" })),
-            );
-            one_line_label(ui, &format!("{} {}", text(s, "kind"), text(s, "label")));
-        });
-        if !text(s, "detail").is_empty() {
-            ui.add(
-                Label::new(
-                    RichText::new(text(s, "detail"))
-                        .small()
-                        .color(c(p, "txt-3")),
-                )
-                .truncate()
-                .show_tooltip_when_elided(true),
-            );
+        let mut face = l.builder_row.rest.clone();
+        if !ok {
+            face.border.color = mix(l.red, 0.40, l.line);
         }
+        surface(ui, &l.builder_row, &face, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
+            ui.horizontal(|ui| {
+                let (word, ink) = if ok { ("ok", l.green) } else { ("fail", l.red) };
+                line(ui, NOTE, word, ink, "");
+                let step = format!("{} {}", text(s, "kind"), text(s, "label"));
+                line(ui, NOTE, &step, l.txt_2, &step);
+            });
+            let detail = text(s, "detail");
+            if !detail.is_empty() {
+                line(ui, SMALL, detail, l.txt_3, detail);
+            }
+        });
     }
     if !text(t, "final_output").is_empty() {
-        ui.label(text(t, "final_output"));
+        output(ui, text(t, "final_output"), 340.0);
     }
 }
 
@@ -1630,40 +2024,64 @@ fn add_label(l: &str) -> &'static str {
     }
 }
 
+/// The Retries field; 0 leaves it out.
+fn retries_field(ui: &mut Ui, n: &mut Value) {
+    let l = look(ui.ctx());
+    field(ui, "Retries (0 to 3)", |ui| {
+        let part = &l.builder_input;
+        let v = &mut ui.style_mut().visuals.widgets;
+        for w in [&mut v.inactive, &mut v.hovered, &mut v.active] {
+            w.weak_bg_fill = l.bg_1;
+            w.bg_fill = l.bg_1;
+            w.bg_stroke = part.rest.border;
+            w.fg_stroke.color = l.txt;
+            w.corner_radius = 6.into();
+            w.expansion = 0.0;
+        }
+        let mut r = n.pointer("/retry/max").and_then(Value::as_u64).unwrap_or(0);
+        let size = vec2(ui.available_width(), part.outer_height(part.text.line_px()));
+        let dv = ui.add_sized(size, egui::DragValue::new(&mut r).range(0..=3));
+        named(ui, &dv, "Retries");
+        if dv.changed() {
+            if r == 0 {
+                n.as_object_mut().map(|o| o.remove("retry"));
+            } else {
+                n["retry"] = json!({ "max": r });
+            }
+        }
+    });
+}
+
 /// The Timeout (s) field. `edit` keeps the typed text between frames; `app.ts` applies the
 /// field on change (commit), clamped to 5..600 s.
 fn timeout_field(ui: &mut Ui, n: &mut Value, id: &str, edit: &mut Option<(String, String)>) {
-    ui.horizontal(|ui| {
-        ui.label("Timeout (s)");
-        if edit.as_ref().is_none_or(|(k, _)| k != id) {
-            let stored = n
-                .get("timeoutMs")
-                .and_then(Value::as_f64)
-                .map_or(String::new(), |ms| format!("{}", (ms / 1000.0).round()));
-            *edit = Some((id.to_owned(), stored));
-        }
-        let Some((_, buf)) = edit.as_mut() else {
-            return;
-        };
-        let r = ui.add(
-            TextEdit::singleline(buf)
-                .hint_text("default")
-                .desired_width(80.0),
-        );
-        named(ui, &r, "Timeout (s)");
-        if !r.lost_focus() {
-            return;
-        }
-        if let Some(ms) = timeout_ms(buf) {
-            n["timeoutMs"] = json!(ms);
-            *buf = format!("{}", ms / 1000.0);
-        } else {
-            if let Some(o) = n.as_object_mut() {
-                o.remove("timeoutMs");
-            }
-            buf.clear();
-        }
+    if edit.as_ref().is_none_or(|(k, _)| k != id) {
+        let stored = n
+            .get("timeoutMs")
+            .and_then(Value::as_f64)
+            .map_or(String::new(), |ms| format!("{}", (ms / 1000.0).round()));
+        *edit = Some((id.to_owned(), stored));
+    }
+    let Some((_, buf)) = edit.as_mut() else {
+        return;
+    };
+    let part = &look(ui.ctx()).builder_input;
+    let r = field(ui, "Timeout (s)", |ui| {
+        let input = TextInput::new(buf, "Timeout (s)").part(part);
+        ui.add(input.hint("default"))
     });
+    if !r.lost_focus() {
+        return;
+    }
+    if let Some(ms) = timeout_ms(buf) {
+        n["timeoutMs"] = json!(ms);
+        *buf = format!("{}", ms / 1000.0);
+    } else {
+        if let Some(o) = n.as_object_mut() {
+            o.remove("timeoutMs");
+        }
+        buf.clear();
+    }
 }
 
 /// The step timeout a Timeout entry commits (`app.ts` abTimeout): whole seconds clamped to
@@ -1710,26 +2128,25 @@ fn export_toast(ctx: &AreaCtx<'_>, r: Result<Value, String>) {
 }
 
 /// The tool step's picker; the catalog tool picked, which the caller allow-lists.
-fn tool_picker(ui: &mut Ui, p: &Palette, n: &mut Value, tools: &[String]) -> Option<String> {
+fn tool_picker(ui: &mut Ui, n: &mut Value, tools: &[String]) -> Option<String> {
+    let l = look(ui.ctx());
     let mut add_tool = None;
-    ui.label("Tool");
     let cur = text(n, "tool").to_owned();
     let shown = if cur.is_empty() {
         "(choose a tool)"
     } else {
         cur.as_str()
     };
-    let cb = egui::ComboBox::from_id_salt("ab-tool")
-        .selected_text(shown)
-        .width((ui.available_width() - 8.0).max(40.0))
-        .show_ui(ui, |ui| {
-            ui.label(RichText::new("In the allow-list").small());
+    field(ui, "Tool", |ui| {
+        let cb = select(ui, "ab-tool", shown, |ui| {
+            MICRO.label(ui, "In the allow-list", l.txt_3);
             for t in tools {
                 if ui.selectable_label(*t == cur, t).clicked() {
                     n["tool"] = json!(t);
                 }
             }
-            ui.label(RichText::new("omp tools (picking one adds it to the allow-list)").small());
+            let rest = "omp tools (picking one adds it to the allow-list)";
+            MICRO.label(ui, rest, l.txt_3);
             for (t, d) in spec::TOOL_CATALOG
                 .iter()
                 .filter(|x| !tools.iter().any(|t| t == x.0))
@@ -1740,8 +2157,12 @@ fn tool_picker(ui: &mut Ui, p: &Palette, n: &mut Value, tools: &[String]) -> Opt
                 }
             }
         });
-    named(ui, &cb.response, "Tool");
-    ui.label(RichText::new("This agent may only call allow-listed tools; choosing a tool here allow-lists it automatically.").small().color(c(p, "txt-3")));
+        named(ui, &cb, "Tool");
+    });
+    note(
+        ui,
+        "This agent may only call allow-listed tools; choosing a tool here allow-lists it automatically.",
+    );
     add_tool
 }
 
@@ -1752,28 +2173,33 @@ fn branch_choices(
     edges: &[Value],
     labels: &[(String, String)],
 ) -> Vec<(String, String)> {
+    let part = &look(ui.ctx()).builder_input;
     let mut edge_labels = Vec::new();
     let outs: Vec<&Value> = edges.iter().filter(|e| text(e, "from") == id).collect();
     if outs.is_empty() {
-        ui.label(RichText::new("Connect this branch to at least two next steps (Connect mode), then name the choices here.").small());
-    } else {
-        ui.label(
-            RichText::new("Name each choice. The agent picks exactly one path at run time.")
-                .small(),
+        note(
+            ui,
+            "Connect this branch to at least two next steps (Connect mode), then name the choices here.",
         );
-        for e in outs {
-            let to = labels
-                .iter()
-                .find(|l| l.0 == text(e, "to"))
-                .map_or(text(e, "to"), |l| l.1.as_str());
-            let mut v = text(e, "label").to_owned();
-            ui.add(Label::new(format!("Choice \u{bb} {to}")).truncate());
-            if ui
-                .add(TextEdit::singleline(&mut v).hint_text("e.g. yes / no / escalate"))
-                .changed()
-            {
-                edge_labels.push((text(e, "id").to_owned(), v));
-            }
+        return edge_labels;
+    }
+    note(
+        ui,
+        "Name each choice. The agent picks exactly one path at run time.",
+    );
+    for e in outs {
+        let to = labels
+            .iter()
+            .find(|l| l.0 == text(e, "to"))
+            .map_or(text(e, "to"), |l| l.1.as_str());
+        let mut v = text(e, "label").to_owned();
+        let name = format!("Choice \u{bb} {to}");
+        let r = field(ui, &name, |ui| {
+            let input = TextInput::new(&mut v, &name).part(part);
+            ui.add(input.hint("e.g. yes / no / escalate"))
+        });
+        if r.changed() {
+            edge_labels.push((text(e, "id").to_owned(), v));
         }
     }
     edge_labels

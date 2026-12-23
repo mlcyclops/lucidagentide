@@ -8,7 +8,8 @@
 //! a Lucid head (headband, face window) and a body: closed eyes and folded hands when idle, open
 //! eyes over a keyboard when working. Nothing moves.
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, vec2};
+use lucid_ui_kit::paint::{mix, paint_art};
 
 use super::store::{AgentRecord, Theme};
 
@@ -39,11 +40,6 @@ pub(crate) struct AgentPalette {
     /// The hue slider position.
     pub(crate) hue: u16,
 }
-
-/// Skin (`MASCOT_PALETTE.S`).
-const SKIN: Color32 = Color32::from_rgb(0xee, 0xc3, 0x9a);
-/// Outline (`MASCOT_PALETTE.k`).
-const INK: Color32 = Color32::from_rgb(0x10, 0x16, 0x1d);
 
 /// The slider hue of each preset (`THEME_HUES`).
 pub(crate) fn theme_hue(t: Theme) -> u16 {
@@ -133,88 +129,112 @@ pub(crate) fn palette_of(a: &AgentRecord) -> AgentPalette {
     a.theme.map_or_else(|| hue_palette(a.hue), theme_palette)
 }
 
-/// Draws the Lucid head in `r` (square-ish), eyes open or closed.
-fn head(p: &Painter, r: Rect, pal: &AgentPalette, st: ArtState) {
-    let u = r.width() / 20.0;
-    let at = |x: f32, y: f32| pos2(r.left() + x * u, r.top() + y * u);
-    let skull = Rect::from_min_max(at(1.0, 0.0), at(19.0, 17.0));
-    p.rect_filled(skull, CornerRadius::same(7), pal.k);
-    p.rect_stroke(
-        skull,
-        CornerRadius::same(7),
-        Stroke::new(1.0, INK),
-        StrokeKind::Inside,
-    );
-    p.rect_filled(Rect::from_min_max(at(1.4, 5.0), at(18.6, 7.6)), 0, pal.g);
-    p.rect_filled(Rect::from_min_max(at(18.2, 4.6), at(21.0, 6.6)), 1, pal.g2);
-    let face = Rect::from_min_max(at(3.0, 8.4), at(17.0, 13.4));
-    p.rect_filled(face, CornerRadius::same(3), SKIN);
-    for cx in [7.0, 13.0] {
-        if st == ArtState::Work {
-            p.circle_filled(at(cx, 10.9), 1.3 * u, Color32::WHITE);
-            p.circle_filled(at(cx, 11.0), 0.8 * u, INK);
-        } else {
-            p.line_segment(
-                [at(cx - 1.6, 10.9), at(cx + 1.6, 10.9)],
-                Stroke::new(1.2, INK),
-            );
-        }
-    }
+/// The art's `.agr-lu` rules, in the Agent's colors.
+fn colors(pal: &AgentPalette) -> String {
+    let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+    let toward = |c: Color32, share: f32, to: Color32| hex(mix(c, share, to));
+    let (k, d, l, g, g2) = (hex(pal.k), hex(pal.d), hex(pal.l), hex(pal.g), hex(pal.g2));
+    let hi = toward(pal.g, 0.62, Color32::WHITE);
+    let mid = toward(pal.g, 0.58, pal.k);
+    let shade = toward(pal.g2, 0.70, Color32::BLACK);
+    let trim = toward(pal.g, 0.55, Color32::WHITE);
+    let keys = toward(pal.g, 0.22, Color32::from_rgb(0x0a, 0x0e, 0x12));
+    format!(
+        "<style>.agr-fK{{fill:{k}}}.agr-fD{{fill:{d}}}.agr-fG{{fill:{g}}}.agr-fg{{fill:{g2}}}\
+        .agr-fS{{fill:#eec39a}}.agr-fs{{fill:#d8a377}}.agr-fW{{fill:#f4f7f5}}.agr-fB{{fill:#0a0e12}}\
+        .agr-sk{{stroke:#10161d;stroke-width:.9;stroke-linejoin:round}}\
+        .agr-sk2{{stroke:#10161d;stroke-width:.6}}.agr-sk3{{stroke:#10161d;stroke-width:.5}}\
+        .agr-sD{{fill:none;stroke:{d};stroke-width:.9;stroke-linecap:round}}\
+        .agr-sL{{fill:none;stroke:{l};stroke-width:.9;stroke-linecap:round}}.agr-sheen{{stroke-width:1.6}}\
+        .agr-sB{{fill:none;stroke:#0a0e12;stroke-width:.85;stroke-linecap:round}}\
+        .agr-kb-b{{fill:{keys};stroke:{g};stroke-width:.45}}.agr-kb-k{{fill:{g}}}.agr-bit{{opacity:0}}\
+        .agr-bkHi{{stop-color:{hi};stop-opacity:.72}}.agr-bkMid{{stop-color:{mid};stop-opacity:.5}}\
+        .agr-bkSh{{stop-color:{shade};stop-opacity:.8}}\
+        .agr-bk-trim{{fill:none;stroke:{trim};stroke-opacity:.75;stroke-width:.8}}\
+        .agr-glow0{{stop-color:{g};stop-opacity:.42}}.agr-glow1{{stop-color:{g};stop-opacity:0}}\
+        .spw-floor{{fill:{g};opacity:.22}}</style>"
+    )
 }
 
-/// The brick and seated Lucid (`agentArt`): typing at work, meditating when idle.
+/// `svg` with `style` as its first child.
+fn styled(svg: &str, style: &str) -> String {
+    let tag = svg
+        .find("<svg")
+        .and_then(|i| svg[i..].find('>').map(|n| i + n + 1));
+    let (open, rest) = svg.split_at(tag.unwrap_or(0));
+    [open, style, rest].concat()
+}
+
+/// `agentArt`: the glass brick with its Lucid, typing at work, meditating when idle. `r` is 54 by 40.
 pub(crate) fn agent_art(p: &Painter, r: Rect, pal: &AgentPalette, st: ArtState) {
-    let brick = CornerRadius::same(7);
-    p.rect_filled(r, brick, pal.k.gamma_multiply(0.45));
-    p.rect_stroke(r, brick, Stroke::new(1.0, pal.l), StrokeKind::Inside);
-    p.rect_filled(
-        Rect::from_min_size(r.left_top() + vec2(4.0, 3.0), vec2(r.width() - 8.0, 3.0)),
-        1,
-        pal.l.gamma_multiply(0.6),
-    );
-    let s = r.height() * 0.5;
-    let head_r = Rect::from_min_size(
-        pos2(r.center().x - s / 2.0, r.top() + 4.0),
-        vec2(s, s * 0.9),
-    );
-    let body = Rect::from_min_max(
-        pos2(head_r.left() + s * 0.12, head_r.bottom() - 1.0),
-        pos2(head_r.right() - s * 0.12, r.bottom() - 4.0),
-    );
-    p.rect_filled(body, CornerRadius::same(3), pal.d);
-    let belt = Rect::from_min_size(pos2(body.left(), body.center().y), vec2(body.width(), 2.0));
-    p.rect_filled(belt, 0, pal.g);
-    if st == ArtState::Work {
-        let kb = Rect::from_center_size(
-            pos2(r.center().x, body.bottom() - 2.0),
-            vec2(body.width() + 6.0, 4.0),
-        );
-        p.rect_filled(kb, 1, INK);
-        for dx in [-0.25_f32, 0.25] {
-            p.circle_filled(pos2(kb.center().x + dx * kb.width(), kb.top()), 1.8, SKIN);
-        }
-    } else {
-        p.circle_filled(pos2(body.center().x, body.bottom() - 3.0), 2.2, SKIN);
-    }
-    head(p, head_r, pal, st);
+    let work = st == ArtState::Work;
+    paint_art(p, r, (work, pal.k, pal.l, pal.g), || {
+        let (svg, eyes) = if work {
+            (
+                include_str!("art/work.svg"),
+                "<style>.agr-ec{opacity:0}</style>",
+            )
+        } else {
+            (
+                include_str!("art/idle.svg"),
+                "<style>.agr-eyes{opacity:0}</style>",
+            )
+        };
+        styled(svg, &(colors(pal) + eyes))
+    });
 }
 
 /// The rail toggle's mini Lucid bust in the brand palette (`toggleArt`).
 pub(crate) fn toggle_art(p: &Painter, center: Pos2, size: f32) {
-    let pal = theme_palette(Theme::Lucid);
     let r = Rect::from_center_size(center, vec2(size, size));
-    let shoulders = Rect::from_min_max(pos2(r.left() + 3.0, r.bottom() - 6.0), r.right_bottom());
-    p.rect_filled(
-        shoulders.shrink2(vec2(1.0, 0.0)),
-        CornerRadius::same(3),
-        pal.d,
-    );
-    head(
-        p,
-        Rect::from_min_size(r.left_top() + vec2(2.0, 0.0), vec2(size - 4.0, size - 6.0)),
-        &pal,
-        ArtState::Work,
-    );
+    paint_art(p, r, "agr-toggle", || {
+        let hidden = "<style>.agr-tb-happy,.agr-tb-spark{opacity:0}</style>";
+        styled(include_str!("art/toggle.svg"), hidden)
+    });
+}
+
+/// `lucidWalkerArt`: the standing Lucid, 40 by 48, `swing` (-1 to 1) through his stride; `left` is the way
+/// he is drawn, else he is mirrored.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+pub(in super::super) fn walker_art(
+    p: &Painter,
+    r: Rect,
+    pal: &AgentPalette,
+    swing: f32,
+    left: bool,
+) {
+    // Eight steps each way: smooth at his size, and few pictures to keep.
+    let step = (swing * 8.0).round();
+    paint_art(p, r, ("walker", pal.k, pal.g, step.to_bits(), left), || {
+        let t = step / 8.0;
+        let mut svg = styled(
+            include_str!("art/walker.svg"),
+            &(colors(pal) + "<style>.agr-ec{opacity:0}</style>"),
+        );
+        for (part, turn, x, y) in [
+            ("spw-legL", 16.0, 16.9, 32.0),
+            ("spw-legR", -16.0, 23.1, 32.0),
+            ("spw-armL", -14.0, 13.6, 23.2),
+            ("spw-armR", 14.0, 26.4, 23.2),
+        ] {
+            let from = format!("<g class=\"{part}\"");
+            let to = format!("{from} transform=\"rotate({} {x} {y})\"", turn * t);
+            svg = svg.replacen(&from, &to, 1);
+        }
+        if !left {
+            svg = svg
+                .replacen(
+                    "<ellipse class=\"spw-floor\"",
+                    "<g transform=\"translate(40 0) scale(-1 1)\"><ellipse class=\"spw-floor\"",
+                    1,
+                )
+                .replace("</svg>", "</g></svg>");
+        }
+        svg
+    });
 }
 
 #[cfg(test)]

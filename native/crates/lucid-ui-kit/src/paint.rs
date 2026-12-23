@@ -597,6 +597,22 @@ pub fn paint_svg(painter: &Painter, rect: Rect, markup: &'static str, color: Col
     svg(painter, rect, markup, &|| markup.to_owned(), 0.0, color);
 }
 
+/// Draws a whole `<svg>` in its own colors in `rect`. `key` stands for the markup, which is made again only
+/// when no picture of that key and size is kept.
+pub fn paint_art(painter: &Painter, rect: Rect, key: impl Hash, markup: impl FnOnce() -> String) {
+    if !rect.is_positive() || !painter.is_visible() || !painter.clip_rect().intersects(rect) {
+        return;
+    }
+    let ppp = painter.pixels_per_point();
+    let (w, h) = (to_px(rect.width() * ppp), to_px(rect.height() * ppp));
+    let tex = texture(painter.ctx(), ("art", key, w, h), || {
+        rasterize(&markup(), w, h)
+    });
+    let min = (rect.min.to_vec2() * ppp).round() / ppp;
+    let at = Rect::from_min_size(min.to_pos2(), vec2(to_f32(w), to_f32(h)) / ppp);
+    painter.image(tex.id(), at, FULL_UV, Color32::WHITE);
+}
+
 /// The CSS `drop-shadow(0 0 <blur>px color)` glow of a whole `<svg>`; draw it before [`paint_svg`].
 pub fn paint_svg_glow(
     painter: &Painter,

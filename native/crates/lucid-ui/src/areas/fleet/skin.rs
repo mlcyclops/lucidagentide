@@ -81,6 +81,57 @@ pub(super) fn mini_width(ui: &Ui, label: &str, icon: (&str, f32), kind: ButtonKi
     mini_part(label, icon, kind).measure(ui)
 }
 
+/// A button drawn as `part`, `width` wide or as wide as its words, which stand in its middle; `down` puts a
+/// small arrow after them, pointing down or on. `name` is what is read out.
+pub(super) fn part_button(
+    ui: &mut Ui,
+    part: &Part,
+    (words, name): (&str, &str),
+    width: Option<f32>,
+    arrow: Option<Vec2>,
+    chosen: Chosen,
+) -> Response {
+    let m = part.margin();
+    let size = vec2(
+        width.unwrap_or_else(|| part_button_width(ui, part, words, arrow)),
+        part.outer_height(part.text.line_px()),
+    );
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let on = ui.is_enabled();
+    r.widget_info(|| WidgetInfo::selected(Role::Button, on, chosen == Chosen::Yes, name));
+    let painted = paint_part(ui, rect, &r, part, chosen);
+    let tail = if arrow.is_some() { ARROW } else { 0.0 };
+    let room = rect.width() - m.sum().x - tail;
+    let g = part
+        .text
+        .one_line(ui.ctx(), words, painted.text, room.max(0.0));
+    let left = rect.center().x - (g.size().x + tail) / 2.0;
+    let at = pos2(left, rect.center().y - g.size().y / 2.0);
+    let end = left + g.size().x + tail - 3.5;
+    painted.painter.galley(at, g, painted.text);
+    if let Some(way) = arrow {
+        let c = pos2(end, rect.center().y);
+        let side = vec2(-way.y, way.x);
+        let points = vec![
+            c + way * 2.6,
+            c - way * 2.0 + side * 2.6,
+            c - way * 2.0 - side * 2.6,
+        ];
+        let p = &painted.painter;
+        p.add(Shape::convex_polygon(points, painted.text, Stroke::NONE));
+    }
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// The room an arrow after a button's words takes.
+const ARROW: f32 = 10.0;
+
+/// How wide [`part_button`] draws itself.
+pub(super) fn part_button_width(ui: &Ui, part: &Part, words: &str, arrow: Option<Vec2>) -> f32 {
+    let tail = if arrow.is_some() { ARROW } else { 0.0 };
+    (text_width(ui, part.text, words) + tail + part.margin().sum().x).ceil()
+}
+
 /// The width of `text` on one line.
 pub(super) fn text_width(ui: &Ui, style: TypeStyle, text: &str) -> f32 {
     let g = style.one_line(ui.ctx(), text, Color32::WHITE, f32::INFINITY);
@@ -320,15 +371,28 @@ pub(super) fn text_area(
     text: &mut String,
     name: &str,
     hint: &str,
-    (rows, most): (usize, f32),
+    lines: (usize, f32),
+) -> Response {
+    let (rows, most) = lines;
+    let part = &look(ui.ctx()).input;
+    area_in(ui, part, text, (name, hint), (rows, 0.0, most))
+}
+
+/// [`text_area`] drawn as `part`, at least `least` high inside its padding.
+pub(super) fn area_in(
+    ui: &mut Ui,
+    part: &Part,
+    text: &mut String,
+    (name, hint): (&str, &str),
+    (rows, least, most): (usize, f32, f32),
 ) -> Response {
     let l = look(ui.ctx());
-    let part = &l.input;
     let slot = ui.painter().add(Shape::Noop);
     let out = egui::Frame::new()
         .inner_margin(part.margin())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(least);
             egui::ScrollArea::vertical()
                 .id_salt(("area", name))
                 .max_height(most)

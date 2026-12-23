@@ -9,8 +9,12 @@
 
 use std::fmt::Write as _;
 
-use egui::{Frame, Key, Label, Margin, RichText, Ui, vec2};
-use lucid_ui_kit::theme::Palette;
+use egui::{Key, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::{Part, look};
+use lucid_ui_kit::paint::{mix, paint_icon};
+use lucid_ui_kit::type_scale::{SMALL, TypeStyle};
+
+use super::super::skin::line_in;
 
 /// What Main is doing when Take over is chosen (`MainView`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,56 +287,100 @@ pub fn sheet_copy(from: &str, to: &str) -> SheetCopy {
     }
 }
 
-/// Draws the busy confirm docked above the composer (FLEET-484..487). "After this turn" takes
-/// focus on the first frame, so Enter picks it; Esc answers "Stay here".
-pub fn busy_sheet(ui: &mut Ui, p: &Palette, from: &str, to: &str) -> Option<BusyChoice> {
+/// Draws the busy confirm (`#switchSheet`, FLEET-484..487). "After this turn" takes focus on the first
+/// frame, so Enter picks it; Esc answers "Stay here".
+pub fn busy_sheet(ui: &mut Ui, from: &str, to: &str) -> Option<BusyChoice> {
+    const TITLE: TypeStyle = TypeStyle::new(13.0).weight(600.0).mono();
+    const BODY: TypeStyle = SMALL.line(1.45).mono();
+    let l = look(ui.ctx());
     let copy = sheet_copy(from, to);
-    let col = |t: &str| p.color(t).unwrap_or_default();
     let mut out = None;
     // Focus moves to "After this turn" once per showing, whatever held it (app.ts askTakeover).
     let focused_once = ui.make_persistent_id("takeover-sheet-focused");
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         out = Some(BusyChoice::Stay);
     }
-    Frame::new()
-        .fill(col("bg-2"))
-        .stroke(egui::Stroke::new(1.0, col("line")))
-        .corner_radius(10)
-        .inner_margin(Margin::same(12))
+    let edge = ui.painter().add(egui::Shape::Noop);
+    let all = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            ui.add(Label::new(RichText::new(copy.title).strong().size(14.0)).truncate());
-            ui.add(Label::new(RichText::new(&copy.body).color(col("txt-2"))).wrap());
-            let choice = |ui: &mut Ui, label: &str, hint: &str, first: bool| {
-                ui.horizontal(|ui| {
-                    let b = ui.add(egui::Button::new(label).min_size(vec2(120.0, 26.0)));
-                    if first && !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
-                        b.request_focus();
-                        ui.data_mut(|d| d.insert_temp(focused_once, true));
-                    }
-                    ui.add(
-                        Label::new(RichText::new(hint).size(11.5).color(col("txt-3"))).truncate(),
-                    );
-                    b.clicked()
-                })
-                .inner
-            };
-            if choice(ui, "After this turn", &copy.after_hint, true) {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let size = vec2(ui.available_width(), TITLE.line_px());
+            let (head, _) = ui.allocate_exact_size(size, Sense::hover());
+            let glyph = Rect::from_center_size(
+                pos2(head.left() + 6.5, head.center().y),
+                egui::Vec2::splat(13.0),
+            );
+            paint_icon(ui.painter(), glyph, "clock", l.amber);
+            line_in(
+                ui,
+                head.with_min_x(head.left() + 20.0),
+                TITLE,
+                copy.title,
+                l.txt_2,
+            );
+            ui.add_space(5.0);
+            BODY.label(ui, &copy.body, l.txt_3);
+            ui.add_space(9.0);
+            let first = choice(ui, &l.ask_allow, "After this turn", &copy.after_hint);
+            if !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
+                first.request_focus();
+                ui.data_mut(|d| d.insert_temp(focused_once, true));
+            }
+            if first.clicked() {
                 out = Some(BusyChoice::After);
             }
-            if choice(ui, "Move it now", copy.now_hint, false) {
+            ui.add_space(6.0);
+            if choice(ui, &l.ask_block, "Move it now", copy.now_hint).clicked() {
                 out = Some(BusyChoice::Now);
             }
-            ui.horizontal(|ui| {
-                if ui.button("Stay here").clicked() {
-                    out = Some(BusyChoice::Stay);
-                }
-            });
+            ui.add_space(6.0);
+            if choice(ui, &l.ask_allow, "Stay here", "").clicked() {
+                out = Some(BusyChoice::Stay);
+            }
         });
+    // `border-left: 2px`: the question's amber edge.
+    let rect = all.response.rect;
+    let bar = rect.with_max_x(rect.left() + 2.0).shrink2(vec2(0.0, 10.0));
+    let shape = egui::epaint::RectShape::filled(bar, 0, mix(l.amber, 0.55, l.line));
+    ui.painter().set(edge, shape);
     if out.is_some() {
         ui.data_mut(|d| d.remove::<bool>(focused_once));
     }
     out
+}
+
+/// `.perm-btn` over the full width: what it does and, under it, what happens then.
+fn choice(ui: &mut Ui, part: &Part, words: &str, hint: &str) -> Response {
+    const WORDS: TypeStyle = TypeStyle::new(12.5).weight(500.0).mono();
+    const HINT: TypeStyle = TypeStyle::new(11.5).line(1.4).mono();
+    let l = look(ui.ctx());
+    let pad = vec2(12.0, 8.0);
+    let room = ui.available_width() - 2.0 * pad.x - 2.0;
+    let under = (!hint.is_empty()).then(|| HINT.wrapped(ui.ctx(), hint, l.txt_3, room));
+    let extra = under.as_ref().map_or(0.0, |g| g.size().y + 2.0);
+    let size = vec2(
+        ui.available_width(),
+        WORDS.line_px() + extra + 2.0 * pad.y + 2.0,
+    );
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
+    let face = if r.hovered() { &part.hover } else { &part.rest };
+    face.paint(ui.painter(), rect);
+    if r.has_focus() {
+        let ring = Stroke::new(2.0, l.accent_2);
+        ui.painter()
+            .rect_stroke(rect, 9.0, ring, StrokeKind::Outside);
+    }
+    let at = rect.min + pad + vec2(1.0, 1.0);
+    let g = WORDS.one_line(ui.ctx(), words, face.text, room);
+    ui.painter().galley(at, g, face.text);
+    if let Some(g) = under {
+        let at = at + vec2(0.0, WORDS.line_px() + 2.0);
+        ui.painter().galley(at, g, l.txt_3);
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

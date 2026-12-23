@@ -146,9 +146,7 @@ fn harness(
                         Screen::Grid(a) => a.ui(ui, &ctx),
                         Screen::Sheet(got) => {
                             ui.set_max_width(560.0);
-                            if let Some(c) =
-                                busy_sheet(ui, s.palette, "web-frontend", "api-gateway")
-                            {
+                            if let Some(c) = busy_sheet(ui, "web-frontend", "api-gateway") {
                                 *got = Some(c);
                             }
                         }
@@ -157,9 +155,7 @@ fn harness(
                             if !*shown {
                                 item.request_focus();
                                 *shown = true;
-                            } else if let Some(c) =
-                                busy_sheet(ui, s.palette, "web-frontend", "api-gateway")
-                            {
+                            } else if let Some(c) = busy_sheet(ui, "web-frontend", "api-gateway") {
                                 *got = Some(c);
                             }
                         }

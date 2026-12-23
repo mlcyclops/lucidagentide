@@ -128,6 +128,42 @@ struct State {
 
 /// A Fleet area with the Agent Builder opened from the header.
 fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, State>, Calls) {
+    let (mut h, calls) = area(theme_id, size, agents);
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Agent Builder").click();
+    h.run();
+    (h, calls)
+}
+
+/// A Fleet area whose rail has the Agent Alpha, with "Schedule this Agent" open.
+fn schedule(theme_id: &str, size: Vec2) -> (Harness<'static, State>, Calls) {
+    let (mut h, calls) = area(theme_id, size, Agents::Up);
+    for label in ["Show Agents", "Add a folder as an Agent"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    h.get_by_label("Folder path").focus();
+    h.run_steps(2);
+    h.get_by_label("Folder path").type_text("C:\\Work\\Alpha");
+    h.run_steps(2);
+    for label in [
+        "Use this folder",
+        "Build or develop an application",
+        "Add agent",
+        "Alpha",
+        "Schedule this Agent",
+        "Weekly",
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    input(&h, "Time of day").set_text_value_accesskit("09:00");
+    h.run_steps(4);
+    (h, calls)
+}
+
+fn area(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, State>, Calls) {
     let calls = Calls::default();
     let state = State {
         area: fleet::area(),
@@ -160,15 +196,16 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
                     .inner_margin(12)
                     .show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
+                        // The window's right rail, where the shell has the Fleet area draw the Agents.
+                        egui::Panel::right("rail")
+                            .resizable(false)
+                            .exact_size(94.0)
+                            .show(ui, |ui| s.area.metrics_ui(ui, &ctx));
                         s.area.ui(ui, &ctx);
                     });
             },
             state,
         );
-    h.run();
-    h.get_by_label("More").click();
-    h.run();
-    h.get_by_label("Agent Builder").click();
     h.run();
     (h, calls)
 }
@@ -183,7 +220,11 @@ fn input<'a>(h: &'a Harness<'static, State>, label: &'a str) -> egui_kittest::No
 /// Presses a toolbar button, through More when the narrow bar moved it there.
 fn press(h: &mut Harness<'static, State>, label: &str) {
     if h.query_by_label(label).is_none() {
-        h.get_by_label("More").click();
+        // The header's own More stands behind the panel.
+        h.query_all_by_label("More")
+            .last()
+            .expect("the panel's More")
+            .click();
         h.run();
     }
     h.get_by_label(label).click();
@@ -208,20 +249,8 @@ fn show(h: &mut Harness<'static, State>, screen: Screen) {
         }
         Screen::Runs => press(h, "Runs"),
         Screen::Secrets => press(h, "Secrets & connections"),
-        Screen::Schedule => {
-            h.get_by_label("Schedule this Agent").click();
-            h.run();
-            input(h, "Agent folder").set_text_value_accesskit("C:\\Work\\Alpha");
-            h.run();
-            h.get_by_label("Weekly").click();
-            h.run();
-            for day in ["Mon", "Tue", "Wed", "Thu", "Fri"] {
-                h.get_by_label(day).click();
-                h.run();
-            }
-            input(h, "Time of day").set_text_value_accesskit("09:00");
-            h.run();
-        }
+        // Opened by `schedule`.
+        Screen::Schedule => {}
         Screen::LoadError => {}
     }
 }
@@ -229,15 +258,11 @@ fn show(h: &mut Harness<'static, State>, screen: Screen) {
 fn evidence(row: &str, theme_id: &str, tag: &str, screen: Screen) {
     let size = if tag == "wide" { WIDE } else { NARROW };
     let name = format!("FLEET-{row}-after-{theme_id}-{tag}");
-    let (mut h, _) = harness(
-        theme_id,
-        size,
-        if matches!(screen, Screen::LoadError) {
-            Agents::Down
-        } else {
-            Agents::Up
-        },
-    );
+    let (mut h, _) = match screen {
+        Screen::Schedule => schedule(theme_id, size),
+        Screen::LoadError => harness(theme_id, size, Agents::Down),
+        _ => harness(theme_id, size, Agents::Up),
+    };
     show(&mut h, screen);
     h.run();
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
@@ -342,8 +367,7 @@ fn connect_adds_an_edge_and_delete_node_drops_its_edges() {
 
 #[test]
 fn schedule_this_agent_posts_one_armed_job() {
-    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
-    show(&mut h, Screen::Schedule);
+    let (mut h, calls) = schedule("lucid-dark", WIDE);
     h.get_by_label("Daily").click();
     h.run();
     input(&h, "Instructions or goal").set_text_value_accesskit("Run the tests");
@@ -531,16 +555,14 @@ fn schedule_saves_the_agent_first() {
 
 #[test]
 fn once_is_not_offered_without_the_local_zone() {
-    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
-    show(&mut h, Screen::Schedule);
+    let (mut h, _) = schedule("lucid-dark", WIDE);
     assert!(h.query_by_label("Once").is_none(), "no Once choice");
 }
 
 #[test]
 fn enter_twice_on_delete_deletes_one_schedule() {
-    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
-    show(&mut h, Screen::Schedule);
-    h.query_all_by_label("Delete")
+    let (mut h, calls) = schedule("lucid-dark", WIDE);
+    h.query_all_by_label("Delete this schedule")
         .next()
         .expect("a Delete")
         .focus();
@@ -558,16 +580,13 @@ fn enter_twice_on_delete_deletes_one_schedule() {
 
 #[test]
 fn a_late_save_answer_keeps_the_newer_draft() {
-    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
-    show(&mut h, Screen::Schedule);
+    let (mut h, _) = schedule("lucid-dark", WIDE);
     h.get_by_label("Daily").click();
     h.run();
     input(&h, "Instructions or goal").set_text_value_accesskit("one");
     h.run();
     hold(&h, "/api/jobs");
     h.get_by_label("Save schedule").click();
-    h.run();
-    input(&h, "Agent folder").set_text_value_accesskit("C:\\Work\\Beta");
     h.run();
     input(&h, "Instructions or goal").set_text_value_accesskit("two");
     h.run();

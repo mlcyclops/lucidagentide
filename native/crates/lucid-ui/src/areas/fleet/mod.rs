@@ -256,12 +256,13 @@ impl Area for FleetArea {
             if self.fleet.lanes.take_wake() {
                 self.fleet.status_at = None;
             }
-            self.fleet.spinups.sync(&st.lanes, now * 1000.0);
+            let agents = &self.agents;
+            let pal = |cwd: &str| agents.palette_for(cwd);
+            self.fleet.spinups.sync(&st.lanes, now * 1000.0, &pal);
         }
         ui.ctx().request_repaint_after(POLL);
         if self.fleet.builder.is_open() {
             self.fleet.builder.ui(ui, ctx);
-            return;
         }
         if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
             self.review

@@ -1061,6 +1061,26 @@ look! {
         jobs_card: Text [".jobs-card"];
         /// `.set-close`: the close button of a sheet.
         sheet_close: Control [".set-close"] { hover: [".set-close:hover"] };
+        /// `.ab-add`: adds a step to a workflow.
+        builder_add: Control [".ab-add"] { hover: [".ab-add:hover"] };
+        /// `.ab-btn`: a button of the Agent Builder.
+        builder_button: Control [".ab-btn"] { hover: [".ab-btn:hover"], selected: [".ab-btn.active"] };
+        /// `.ab-btn.ok`: its main button.
+        builder_ok: Control [".ab-btn", ".ab-btn.ok"] { hover: [".ab-btn:hover", ".ab-btn.ok:hover"] };
+        /// `.ab-del`: takes a step out.
+        builder_delete: Control [".ab-del"] { hover: [".ab-del:hover"] };
+        /// `.ab-in`: a field of its side panel.
+        builder_input: Control [".ab-in"] { focus: [".ab-in:focus"] };
+        /// `.ab-runrow`: a run, a revision or a template.
+        builder_row: Control [".ab-runrow"] { hover: [".ab-runrow:hover"] };
+        /// `.ab-cred-row`: a credential the workflow names.
+        builder_secret: Text [".ab-cred-row"];
+        /// `.ab-run-approval`: a run that waits for an answer.
+        builder_ask: Text [".ab-run-approval"];
+        /// `.ab-run-out`: what a run said.
+        builder_out: Text [".ab-run-out"];
+        /// `.agr-field input`: a field of an Agent's popout.
+        agent_input: Control [".agr-field input"];
         /// `.job-row`.
         job_row: Text [".job-row"];
         /// `.job-form`.

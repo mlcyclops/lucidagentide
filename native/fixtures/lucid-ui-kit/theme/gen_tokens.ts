@@ -127,6 +127,8 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .fleet-compose | .fleet-input | .fleet-input:focus | .fleet-checkin | .lane-progress | .lane-alive | .lane-alive[data-state="working"] | .lane-alive[data-state="waiting"]
 .lane-alive[data-state="flat"] | .lane-alive[data-state="stuck"] | .fleet-spawn-in | .fleet-spawn-in:focus | .fleet-spawn-err | .fleet-spawn-more | .fleet-next
 .goal-modal | .goal-auto | .goal-auto.on | .ga-run | .ga-run:hover | .ga-del:hover
+.ab-add | .ab-add:hover | .ab-btn | .ab-btn:hover | .ab-btn.active | .ab-btn.ok | .ab-btn.ok:hover | .ab-del | .ab-del:hover
+.ab-in | .ab-in:focus | .ab-runrow | .ab-runrow:hover | .ab-cred-row | .ab-run-approval | .ab-run-out | .agr-field input
 .jobs-card | .set-close | .set-close:hover | .job-row | .job-form
 .dnr-panel | .dnr-icon-btn | .dnr-icon-btn:hover | .dnr-file | .dnr-st | .dnr-hunk | .dnr-box | .dnr-input | .dnr-input:focus | .dnr-note | .dnr-commit | .dnr-send | .gitai-msg | .gitai-msg:focus | .gitai-out
 .fleet-boards | .fleet-boards-handle | .fleet-boards-handle:hover | .fleet-board-tab | .fleet-board-tab:hover | .fleet-board-tab.on

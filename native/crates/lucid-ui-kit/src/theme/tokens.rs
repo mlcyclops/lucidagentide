@@ -6629,6 +6629,198 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        ".ab-add",
+        &[
+            ("font", "inherit"),
+            ("font-size", "12px"),
+            ("color", "var(--txt-2)"),
+            ("background", "var(--bg-2)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "4px 9px"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "background var(--t-fast),color var(--t-fast),border-color var(--t-fast)",
+            ),
+            ("color", "var(--txt-3)"),
+        ],
+    ),
+    (
+        ".ab-add:hover",
+        &[("background", "var(--bg-3)"), ("color", "var(--txt)")],
+    ),
+    (
+        ".ab-btn",
+        &[
+            ("font", "inherit"),
+            ("font-size", "12px"),
+            ("color", "var(--txt-2)"),
+            ("background", "var(--bg-2)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "4px 9px"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "background var(--t-fast),color var(--t-fast),border-color var(--t-fast)",
+            ),
+        ],
+    ),
+    (
+        ".ab-btn:hover",
+        &[("background", "var(--bg-3)"), ("color", "var(--txt)")],
+    ),
+    (
+        ".ab-btn.active",
+        &[
+            (
+                "background",
+                "color-mix(in srgb,var(--accent) 26%,var(--bg-2))",
+            ),
+            ("color", "var(--txt)"),
+            ("border-color", "var(--accent)"),
+        ],
+    ),
+    (
+        ".ab-btn.ok",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 55%,var(--line))",
+            ),
+            ("color", "var(--txt)"),
+        ],
+    ),
+    (
+        ".ab-btn.ok:hover",
+        &[(
+            "background",
+            "color-mix(in srgb,var(--accent) 22%,var(--bg-2))",
+        )],
+    ),
+    (
+        ".ab-del",
+        &[
+            ("align-self", "flex-start"),
+            ("font", "inherit"),
+            ("font-size", "11.5px"),
+            ("color", "var(--red)"),
+            ("background", "transparent"),
+            (
+                "border",
+                "1px solid color-mix(in srgb,var(--red) 40%,var(--line))",
+            ),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "4px 9px"),
+            ("cursor", "pointer"),
+        ],
+    ),
+    (
+        ".ab-del:hover",
+        &[(
+            "background",
+            "color-mix(in srgb,var(--red) 14%,var(--bg-2))",
+        )],
+    ),
+    (
+        ".ab-in",
+        &[
+            ("font", "inherit"),
+            ("font-size", "12.5px"),
+            ("color", "var(--txt)"),
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "6px 8px"),
+        ],
+    ),
+    (
+        ".ab-in:focus",
+        &[("outline", "none"), ("border-color", "var(--accent)")],
+    ),
+    (
+        ".ab-runrow",
+        &[
+            ("display", "flex"),
+            ("align-items", "center"),
+            ("gap", "8px"),
+            ("font-size", "12px"),
+            ("color", "var(--txt-2)"),
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "7px 9px"),
+            ("cursor", "pointer"),
+        ],
+    ),
+    (
+        ".ab-runrow:hover",
+        &[
+            ("border-color", "var(--line-strong,var(--line))"),
+            ("background", "var(--bg-2)"),
+        ],
+    ),
+    (
+        ".ab-cred-row",
+        &[
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("gap", "6px"),
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "8px 9px"),
+        ],
+    ),
+    (
+        ".ab-run-approval",
+        &[
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("gap", "9px"),
+            (
+                "border",
+                "1px solid color-mix(in srgb,var(--amber) 45%,var(--line))",
+            ),
+            ("background", "var(--amber-dim)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "10px"),
+        ],
+    ),
+    (
+        ".ab-run-out",
+        &[
+            ("white-space", "pre-wrap"),
+            ("font-size", "12px"),
+            ("line-height", "1.55"),
+            ("color", "var(--txt)"),
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "9px 10px"),
+            ("max-height", "340px"),
+            ("overflow", "auto"),
+        ],
+    ),
+    (
+        ".agr-field input",
+        &[
+            ("display", "block"),
+            ("box-sizing", "border-box"),
+            ("width", "100%"),
+            ("font", "inherit"),
+            ("font-size", "12.5px"),
+            ("color", "var(--txt)"),
+            ("background", "var(--bg-2)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "7px"),
+            ("padding", "5px 8px"),
+            ("outline", "none"),
+            ("color-scheme", "inherit"),
+        ],
+    ),
+    (
         ".jobs-card",
         &[
             ("position", "relative"),

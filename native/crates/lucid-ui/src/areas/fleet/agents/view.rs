@@ -9,21 +9,21 @@ use std::time::Duration;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Button, Color32, CornerRadius, Frame, Id, Key, Label, Margin, Modifiers, Order, Rect, Response,
-    RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2,
-    vec2,
+    Color32, Frame, Id, Key, Margin, Modifiers, Order, Rect, Response, Role, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{BoxShadow, Gradient, alpha, box_shadows, fill_rect, mix, paint_icon};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, surface};
+use lucid_ui_kit::type_scale::{NOTE, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
-use super::super::super::AreaCtx;
+use super::super::super::{AreaCtx, FileDialog, FileDialogResult};
 use super::super::activate::folder::FolderOutcome;
 use super::super::activate::takeover::{busy_sheet, folder_name};
 use super::art::{AgentPalette, ArtState, agent_art, palette_of, theme_palette, toggle_art};
 use super::geom::{arrow_state, page_target, place_module, scroll_target, slot_for};
+use super::pop;
 use super::store::{self, AgentColor, AgentRecord, Purpose, Theme, norm_folder};
 use super::{
     ADD_ID, Activate, AddFlow, Agents, HOVER_GRACE_S, HOVER_INTENT_S, Module, RING_S, UNDO_S,
@@ -43,45 +43,19 @@ const ART: egui::Vec2 = vec2(37.0, 28.0);
 const ARROW_H: f32 = 14.0;
 /// `.agents-view:not(:hover)`: how much of a resting tile shows.
 const REST: f32 = 0.55;
-/// The popouts' width.
-const POP_W: f32 = 290.0;
-/// Shown on the controls of rows this slice leaves for later.
-const NOT_YET: &str = "Arrives in a later fleet PR";
+/// `.popover.agr-pop`, `.agr-add-pop`, and a form in the module.
+const POP_W: f32 = 272.0;
+const ADD_W: f32 = 300.0;
+const FORM_W: f32 = 304.0;
+/// The question before a take over, which the original docks over the prompt box.
+const ASK_W: f32 = 420.0;
 const TOGGLE_ON: &str = "Metrics|Back to the live metrics";
 const TOGGLE_OFF: &str = "Agents|Show your Agents: one Lucid per folder you work in";
 const INTRO_1: &str = "An Agent is a mini Lucid that lives in one folder on this computer: an application's repo, a project, or a set of documents.";
 const INTRO_2: &str = "Everything it starts (taking over the main composer, a Fleet session) works inside that folder, and its box here shows when any agent is working there.";
 
-fn c(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
-}
-
-fn small(text: &str, color: Color32) -> RichText {
-    RichText::new(text).size(11.0).color(color)
-}
-
 fn repaint_in(ui: &Ui, ms: u64) {
     ui.ctx().request_repaint_after(Duration::from_millis(ms));
-}
-
-/// One labelled, one-line row button that fills the popout's width (`.ctx-it`).
-fn row(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
-        Button::new(text)
-            .min_size(vec2(ui.available_width(), 26.0))
-            .truncate(),
-    )
-}
-
-/// A row this slice does not wire yet: disabled, saying when it arrives.
-fn row_later(ui: &mut Ui, text: &str) {
-    let r = ui.add_enabled(
-        false,
-        Button::new(text)
-            .min_size(vec2(ui.available_width(), 26.0))
-            .truncate(),
-    );
-    r.on_disabled_hover_text(NOT_YET);
 }
 
 fn art_state(s: &Agents, id: &str) -> ArtState {
@@ -118,6 +92,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
         add_popout(ui, ctx, s, screen);
         takeover_sheet(ui, ctx, s, now, screen);
         folder_popout(ui, ctx, s, screen);
+        sched_popout(ui, ctx, s, screen);
     }
 }
 
@@ -131,7 +106,7 @@ fn anchor_of(s: &Agents, id: &str) -> Option<(Rect, Color32)> {
 /// times out and an outside click never answers it.
 fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect) {
     let Some(id) = s.takeover.clone() else { return };
-    let Some((anchor, accent)) = anchor_of(s, &id) else {
+    let Some((anchor, _)) = anchor_of(s, &id) else {
         s.takeover = None;
         return;
     };
@@ -141,9 +116,9 @@ fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, scre
         .map_or("this folder", folder_name)
         .to_owned();
     let to = s.name_of(&id);
-    let p = ctx.palette();
-    let out = popout(ui, "agents-takeover", anchor, accent, screen, |ui| {
-        busy_sheet(ui, p, &from, &to)
+    let place = (anchor, screen, ASK_W);
+    let out = popout(ui, "agents-takeover", place, |ui| {
+        busy_sheet(ui, &from, &to)
     });
     if let Some(choice) = out.inner {
         s.answer_takeover(ctx, choice, now);
@@ -162,7 +137,10 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
         }
         return;
     };
-    let out = popout(ui, "agents-folder", anchor, accent, screen, |ui| {
+    let place = (anchor, screen, FORM_W);
+    let out = popout(ui, "agents-folder", place, |ui| {
+        form_head(ui, s, &id);
+        form.set_tint(accent);
         form.ui(ui, ctx)
     });
     match out.inner {
@@ -173,6 +151,42 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
             s.folder = Some((norm_folder(&path), form));
         }
         _ => s.folder = Some((id, form)),
+    }
+}
+
+/// The head over a form of the Agent `id`: its art, name and folder.
+fn form_head(ui: &mut Ui, s: &Agents, id: &str) {
+    let Some(a) = s.doc.agents.iter().find(|a| a.id == id) else {
+        return;
+    };
+    let l = look(ui.ctx());
+    pop::head(ui, &palette_of(a), art_state(s, id), |ui| {
+        pop::text(ui, pop::NAME, &s.name_of(id), l.txt);
+        pop::text(ui, pop::PATH, &a.path, l.txt_3);
+    });
+}
+
+/// "Schedule this Agent" (`schedHtml`) in place of the module; Back and Escape return to it.
+fn sched_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
+    let Some((id, mut form)) = s.sched.take() else {
+        return;
+    };
+    let Some((anchor, accent)) = anchor_of(s, &id) else {
+        return;
+    };
+    let typing = ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx());
+    let escape = !typing && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    let out = popout(ui, "agents-sched", (anchor, screen, FORM_W), |ui| {
+        form_head(ui, s, &id);
+        form.ui(ui, ctx, accent)
+    });
+    if out.inner || escape {
+        s.module = Some(Module {
+            activate_open: true,
+            ..Module::new(&id)
+        });
+    } else {
+        s.sched = Some((id, form));
     }
 }
 
@@ -215,7 +229,7 @@ fn toggle(ui: &mut Ui, s: &mut Agents, rect: Rect) {
     if !s.shown && !resp.hovered() {
         p.multiply_opacity(0.8);
     }
-    toggle_art(&p, rect.center(), 22.0);
+    toggle_art(&p, rect.center(), 24.0);
     let clicked = resp.clicked();
     tooltip(resp, if s.shown { TOGGLE_ON } else { TOGGLE_OFF });
     if clicked {
@@ -272,7 +286,14 @@ fn rail(ui: &mut Ui, s: &mut Agents, now: f64) {
         s.undo = None;
         return;
     }
-    let r = ui.add(Button::new("Undo").min_size(vec2(ui.available_width(), 26.0)));
+    let undo = Button::new("Undo");
+    let side = ((ui.available_width() - undo.measure(ui)) / 2.0).max(0.0);
+    let r = ui
+        .horizontal(|ui| {
+            ui.add_space(side);
+            ui.add(undo)
+        })
+        .inner;
     let clicked = r.clicked();
     tooltip(r, "Undo|Put the removed Agent back where it was");
     if clicked && let Some((removed, _)) = s.undo.take() {
@@ -382,7 +403,7 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
             Sense::click_and_drag(),
         );
         // A tile scrolled out of the list is not announced: its box would sit under the arrows.
-        if ui.clip_rect().contains_rect(rect) {
+        if ui.clip_rect().expand(1.0).contains_rect(rect) {
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
         }
         rects.push(rect);
@@ -399,7 +420,9 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
         if ring {
             repaint_in(ui, 200);
         }
-        let hot = s.module.as_ref().is_some_and(|m| m.id == a.id);
+        let hot = s.module.as_ref().is_some_and(|m| m.id == a.id)
+            || s.folder.as_ref().is_some_and(|(id, _)| *id == a.id)
+            || s.sched.as_ref().is_some_and(|(id, _)| *id == a.id);
         let lit = ring || hot || resp.has_focus() || drawn != rect;
         paint_tile(ui, a, name, drawn, (art_state(s, &a.id), lit));
         hovered_any |= tile_hover(ui, s, &resp, &a.id, now);
@@ -543,7 +566,7 @@ fn tile_drag(ui: &Ui, s: &mut Agents, resp: &Response, id: &str, rect: Rect, dra
 /// The "Add agent" tile (`.agr-add`); returns its rect.
 fn add_tile(ui: &mut Ui, s: &mut Agents, w: f32) -> Rect {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click());
-    if ui.clip_rect().contains_rect(rect) {
+    if ui.clip_rect().expand(1.0).contains_rect(rect) {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a folder as an Agent"));
     }
     if s.focus.as_deref() == Some(ADD_ID) {
@@ -575,48 +598,83 @@ fn add_tile(ui: &mut Ui, s: &mut Agents, w: f32) -> Rect {
     rect
 }
 
-/// The popout frame placed beside `anchor` (`placeModule`).
+/// The popout frame placed beside its anchor (`placeModule`), with the nub that points there.
 fn popout<R>(
     ui: &Ui,
     id: &str,
-    anchor: Rect,
-    accent: Color32,
-    screen: Rect,
+    (anchor, screen, width): (Rect, Rect, f32),
     add: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    let l = look(ui.ctx());
     let size_id = Id::unique(id).with("size");
     let size = ui
         .ctx()
         .data(|d| d.get_temp::<egui::Vec2>(size_id))
-        .unwrap_or(vec2(POP_W, 300.0));
+        .unwrap_or(vec2(width, 300.0));
     let (x, y, max_h) = place_module(
         anchor.left() - screen.left(),
         anchor.right() - screen.left(),
         anchor.center().y - screen.top(),
-        (size.x, size.y),
+        (width, size.y),
         (screen.width(), screen.height()),
     );
-    let fill = ui.visuals().window_fill;
     let r = egui::Area::new(Id::unique(id))
         .order(Order::Foreground)
         .fixed_pos(screen.min + vec2(x, y))
         .show(ui.ctx(), |ui| {
-            Frame::popup(ui.style())
-                .fill(fill)
-                .stroke(Stroke::new(1.0, accent.gamma_multiply(0.6)))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_width(POP_W - 24.0);
-                    ui.set_max_height(max_h - 24.0);
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    add(ui)
-                })
-                .inner
+            surface(ui, &l.popover, &l.popover.rest, |ui| {
+                ui.set_width(width - 2.0);
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                ScrollArea::vertical()
+                    .id_salt(id)
+                    .max_height(max_h - 2.0)
+                    .min_scrolled_height(max_h - 2.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        lucid_ui_kit::clip::report_clip(ui);
+                        add(ui)
+                    })
+                    .inner
+            })
+            .inner
         });
+    nub(ui, r.response.rect, anchor);
     ui.ctx()
         .data_mut(|d| d.insert_temp(size_id, r.response.rect.size()));
     r
+}
+
+/// `.agr-nub`: a corner of the popout's border turned toward its tile.
+fn nub(ui: &Ui, pop: Rect, anchor: Rect) {
+    let l = look(ui.ctx());
+    let y = anchor.center().y.clamp(
+        pop.top() + 16.0,
+        (pop.bottom() - 16.0).max(pop.top() + 16.0),
+    );
+    let (x, dir) = if anchor.center().x > pop.center().x {
+        (pop.right() - 1.0, 1.0)
+    } else {
+        (pop.left() + 1.0, -1.0)
+    };
+    let half = 6.0 * std::f32::consts::SQRT_2;
+    let points = [
+        pos2(x, y - half),
+        pos2(x + dir * half, y),
+        pos2(x, y + half),
+    ];
+    let p = ui.ctx().layer_painter(egui::LayerId::new(
+        Order::Foreground,
+        Id::unique("agents-nub"),
+    ));
+    p.add(egui::Shape::convex_polygon(
+        points.to_vec(),
+        l.bg_1,
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::line(
+        points.to_vec(),
+        Stroke::new(1.0, l.line_strong),
+    ));
 }
 
 /// What a frame of the module asked for.
@@ -626,6 +684,7 @@ struct ModuleEvents {
     remove: bool,
     /// Change folder was clicked.
     folder: bool,
+    schedule: bool,
     recolor: Option<AgentColor>,
     /// The rename field finished: `true` saves.
     rename_done: Option<bool>,
@@ -633,6 +692,8 @@ struct ModuleEvents {
 
 /// What the module header shows.
 struct Head<'a> {
+    /// What is scheduled for it, in a line.
+    scheduled: &'a str,
     a: &'a AgentRecord,
     pal: &'a AgentPalette,
     name: &'a str,
@@ -641,81 +702,77 @@ struct Head<'a> {
 }
 
 /// The module header: art, name (or the rename field), path, purpose and live state line.
-fn module_head(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &mut ModuleEvents) {
-    ui.horizontal(|ui| {
-        let (art, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover());
-        agent_art(ui.painter(), art, h.pal, h.st);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if let Some(text) = &mut md.rename {
-                let id = Id::unique("agents-rename");
-                let resp = ui.add(
-                    TextEdit::singleline(text)
-                        .id(id)
-                        .char_limit(store::NAME_MAX)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.ctx()
-                    .accesskit_node_builder(resp.id, |n| n.set_label("Agent name"));
-                if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.focused().is_none()) {
-                    resp.request_focus();
-                }
-                if resp.lost_focus() {
-                    // Enter and blur save; Escape (egui turns it into a focus loss before any
-                    // widget runs) discards.
-                    let esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                    ev.rename_done = Some(!esc);
-                }
-            } else {
-                ui.add(Label::new(RichText::new(h.name).strong()).truncate());
+fn module_head(ui: &mut Ui, h: &Head<'_>, md: &mut Module, ev: &mut ModuleEvents) {
+    const KIND: TypeStyle = lucid_ui_kit::type_scale::CAPTION;
+    let l = look(ui.ctx());
+    pop::head(ui, h.pal, h.st, |ui| {
+        if let Some(text) = &mut md.rename {
+            let id = Id::unique("agents-rename");
+            let resp = name_field(ui, id, text, h.pal.g);
+            if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.focused().is_none()) {
+                resp.request_focus();
             }
-            ui.add(Label::new(small(&h.a.path, c(p, "txt-3"))).truncate());
-            if let Some(pu) = h.a.purpose {
-                ui.add(Label::new(small(pu.line(), c(p, "txt-2"))).truncate());
+            if resp.lost_focus() {
+                // Enter and blur save; Escape (egui turns it into a focus loss before any
+                // widget runs) discards.
+                let esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                ev.rename_done = Some(!esc);
             }
-            ui.horizontal(|ui| {
-                let (dot, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
-                let lit = if h.st == ArtState::Work {
-                    h.pal.g
-                } else {
-                    c(p, "txt-4")
-                };
-                ui.painter().circle_filled(dot.center(), 3.0, lit);
-                ui.add(Label::new(small(h.line, c(p, "txt-2"))).truncate());
-            });
-        });
+        } else {
+            pop::text(ui, pop::NAME, h.name, l.txt);
+        }
+        pop::text(ui, pop::PATH, &h.a.path, l.txt_3);
+        if let Some(pu) = h.a.purpose {
+            ui.add_space(2.0);
+            pop::text(ui, KIND, pu.line(), mix(h.pal.g, 0.70, l.txt));
+        }
+        let lit = (h.st == ArtState::Work).then_some(h.pal.g);
+        pop::state(ui, h.line, lit);
     });
 }
 
-/// The Color section: hue slider and the six preset swatches.
-fn module_color(ui: &mut Ui, p: &Palette, h: &Head<'_>, ev: &mut ModuleEvents) {
-    ui.horizontal(|ui| {
-        ui.label(small("Color", c(p, "txt-3")));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(Label::new(small(&h.pal.name, c(p, "txt-2"))).truncate());
+/// `.agr-ph-name-in`: the name while it is typed, edged in the Agent's color.
+fn name_field(ui: &mut Ui, id: Id, text: &mut String, g: Color32) -> Response {
+    let l = look(ui.ctx());
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let out = Frame::new()
+        .inner_margin(Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.add(
+                TextEdit::singleline(text)
+                    .id(id)
+                    .frame(Frame::NONE)
+                    .font(egui::FontId::proportional(13.0))
+                    .text_color(l.txt)
+                    .char_limit(store::NAME_MAX)
+                    .desired_width(f32::INFINITY),
+            )
         });
-    });
-    let mut hue = f32::from(h.pal.hue);
-    ui.spacing_mut().slider_width = ui.available_width();
-    let slider = ui.add(Slider::new(&mut hue, 0.0..=359.0).show_value(false));
     ui.ctx()
-        .accesskit_node_builder(slider.id, |n| n.set_label("Agent color hue"));
-    if slider.changed() {
+        .accesskit_node_builder(id, |n| n.set_label("Agent name"));
+    let edge = Stroke::new(1.0, mix(g, 0.50, l.line));
+    let shape =
+        egui::epaint::RectShape::new(out.response.rect, 6, l.bg_2, edge, StrokeKind::Inside);
+    ui.painter().set(slot, shape);
+    out.inner
+}
+
+/// The Color section: hue slider and the six preset swatches.
+fn module_color(ui: &mut Ui, h: &Head<'_>, ev: &mut ModuleEvents) {
+    pop::label(ui, "Color", &h.pal.name);
+    ui.add_space(8.0);
+    if let Some(hue) = hue_slider(ui, h.pal) {
         ev.recolor = Some(AgentColor::Hue(f64::from(hue)));
     }
+    ui.add_space(9.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
         for t in Theme::ALL {
             let tp = theme_palette(t);
-            let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
             let on = h.a.theme == Some(t);
-            resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &tp.name));
-            ui.painter().circle_filled(rect.center(), 10.0, tp.g);
-            ui.painter()
-                .circle_filled(rect.center() + vec2(3.0, 3.0), 5.0, tp.k);
-            if on || resp.has_focus() {
-                ui.painter()
-                    .circle_stroke(rect.center(), 12.0, Stroke::new(1.5, c(p, "txt-1")));
-            }
+            let resp = swatch(ui, &tp, on);
             let clicked = resp.clicked();
             tooltip(resp, &tp.name);
             if clicked {
@@ -725,62 +782,210 @@ fn module_color(ui: &mut Ui, p: &Palette, h: &Head<'_>, ev: &mut ModuleEvents) {
     });
 }
 
+/// `.agr-hue`: the hues on a 6 px track under a 14 px thumb. Returns the hue it was moved to; the arrow keys
+/// step it too.
+fn hue_slider(ui: &mut Ui, pal: &AgentPalette) -> Option<f32> {
+    const LAST: f32 = 359.0;
+    let l = look(ui.ctx());
+    let size = vec2(ui.available_width(), 16.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let hue = f32::from(pal.hue);
+    r.widget_info(|| WidgetInfo::slider(true, f64::from(hue), "Agent color hue"));
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
+    // The CSS has ten stops, 40 degrees apart; between two of them the colors run straight.
+    let mut mesh = egui::Mesh::default();
+    for i in 0_u16..=9 {
+        let x = track.left() + 3.0 + (track.width() - 6.0) * f32::from(i) / 9.0;
+        let c = super::art::hsl(i * 40, 1.0, 0.63);
+        mesh.colored_vertex(pos2(x, track.top()), c);
+        mesh.colored_vertex(pos2(x, track.bottom()), c);
+        if i > 0 {
+            let at = u32::from(i) * 2;
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at, at + 1);
+        }
+    }
+    let p = ui.painter();
+    let red = super::art::hsl(0, 1.0, 0.63);
+    p.rect_filled(track, 3.0, red);
+    p.add(mesh);
+    let edge = Stroke::new(1.0, alpha(Color32::BLACK, 0.35));
+    p.rect_stroke(track, 3.0, edge, StrokeKind::Inside);
+    let run = rect.shrink2(vec2(7.0, 0.0));
+    let at = pos2(run.left() + run.width() * hue / LAST, rect.center().y);
+    let shade = BoxShadow {
+        offset: vec2(0.0, 1.0),
+        blur: 4.0,
+        spread: 0.0,
+        color: alpha(Color32::BLACK, 0.6),
+        inset: false,
+    };
+    let thumb = Rect::from_center_size(at, egui::Vec2::splat(14.0));
+    box_shadows(p, thumb, 7.0, [shade].iter());
+    let rim = if l.dark {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    p.circle_filled(at, 7.0, rim);
+    p.circle_filled(at, 5.0, pal.g);
+    if r.has_focus() {
+        let ring = Stroke::new(2.0, l.accent);
+        p.rect_stroke(rect.expand(1.0), 8.0, ring, StrokeKind::Outside);
+        let step = ui.input_mut(|i| {
+            let mut n = 0.0;
+            for (k, d) in [(Key::ArrowLeft, -1.0), (Key::ArrowRight, 1.0)] {
+                if i.consume_key(Modifiers::NONE, k) {
+                    n += d;
+                }
+            }
+            n
+        });
+        if step != 0.0 {
+            return Some((hue + step).clamp(0.0, LAST));
+        }
+    }
+    let at = r.interact_pointer_pos()?;
+    let to = ((at.x - run.left()) / run.width() * LAST)
+        .clamp(0.0, LAST)
+        .round();
+    (to != hue).then_some(to)
+}
+
+/// `.agr-sw button`: a preset, half its glow and half its ground.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn swatch(ui: &mut Ui, pal: &AgentPalette, on: bool) -> Response {
+    let l = look(ui.ctx());
+    let (rect, r) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &pal.name));
+    let (c, rad) = (rect.center(), if r.hovered() { 11.2 } else { 10.0 });
+    let p = ui.painter();
+    if on {
+        p.circle_filled(c, 13.5, pal.g);
+        p.circle_filled(c, 12.0, l.bg_1);
+    }
+    if r.has_focus() {
+        p.circle_stroke(c, 14.0, Stroke::new(2.0, l.accent));
+    }
+    p.circle_filled(c, rad, pal.g);
+    // The far half of `linear-gradient(135deg, …)`.
+    let half = (0_u8..=16)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_4 + f32::from(i) / 16.0 * std::f32::consts::PI;
+            c + rad * vec2(a.cos(), a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::convex_polygon(half, pal.k, Stroke::NONE));
+    p.circle_stroke(c, rad, Stroke::new(1.0, alpha(Color32::BLACK, 0.5)));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Rename, Change folder, Activate (and its submenu), Remove, the message line.
-fn module_actions(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &mut ModuleEvents) {
-    if md.rename.is_none() && row(ui, "Rename").clicked() {
+fn module_actions(ui: &mut Ui, h: &Head<'_>, md: &mut Module, ev: &mut ModuleEvents) {
+    let l = look(ui.ctx());
+    let from = ui.cursor().min;
+    if pop::item(ui, "pen", "Rename").clicked() && md.rename.is_none() {
         md.rename = Some(h.a.name.clone().unwrap_or_else(|| h.name.to_owned()));
     }
-    ev.folder = row(ui, "Change folder").clicked();
-    let r = row(ui, "Activate");
-    let tip = r.rect.right_center() - vec2(14.0, 0.0);
-    let dir = if md.activate_open {
-        vec2(0.0, 1.0)
-    } else {
-        vec2(1.0, 0.0)
-    };
-    triangle(ui, tip, dir, c(p, "txt-2"));
-    r.widget_info(|| WidgetInfo::selected(Role::Button, true, md.activate_open, "Activate"));
+    ev.folder = pop::item(ui, "folder", "Change folder").clicked();
+    let under = ui.painter().add(egui::Shape::Noop);
+    let r = pop::item(ui, "play", "Activate");
+    let open = md.activate_open;
+    if open && !r.hovered() {
+        // Behind the row, which is drawn already: a wash of the same ground.
+        let shape = egui::epaint::RectShape::filled(r.rect, 7, l.bg_3);
+        ui.painter().set(under, shape);
+    }
+    let mark = Rect::from_center_size(
+        r.rect.right_center() - vec2(17.0, 0.0),
+        egui::Vec2::splat(14.0),
+    );
+    let glyph = if open { "chevronDown" } else { "chevron" };
+    paint_icon(ui.painter(), mark, glyph, l.txt_3);
+    ui.ctx()
+        .accesskit_node_builder(r.id, |n| n.set_expanded(open));
     if r.clicked() {
         md.activate_open = !md.activate_open;
     }
-    if md.activate_open {
-        ui.indent("agents-activate", |ui| {
-            for (k, t, sub) in [
+    if open {
+        ui.add_space(3.0);
+        let all = ui.available_rect_before_wrap();
+        let room = all.with_min_x(all.left() + 21.0);
+        let out = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+            for (k, icon, t, sub) in [
                 (
                     Activate::Takeover,
+                    "chat",
                     "Take over main composer",
                     "Main moves to this folder",
                 ),
                 (
                     Activate::Fleet,
+                    "layoutGrid4",
                     "Start new Fleet session",
                     "A fresh lane in this folder",
                 ),
             ] {
-                let r = row(ui, t);
+                let r = pop::plate_item(ui, h.pal.g, icon, (t, sub), false);
                 let clicked = r.clicked();
                 tooltip(r, &format!("{t}|{sub}"));
                 if clicked {
                     ev.act = Some(k);
                 }
             }
-            row_later(ui, "Schedule this Agent");
+            let words = ("Schedule this Agent", h.scheduled);
+            ev.schedule = pop::plate_item(ui, h.pal.g, "clock", words, false).clicked();
         });
+        let y = out.response.rect.y_range();
+        let rule = Stroke::new(1.0, mix(h.pal.g, 0.40, l.line));
+        ui.painter().vline(all.left() + 12.5, y, rule);
+        ui.add_space(2.0);
     }
+    ui.add_space(2.0);
+    let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rule, 0, l.line_soft);
+    ui.add_space(4.0);
+    pop::close_rows(ui, from);
     if md.confirm_remove {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Remove?").color(c(p, "red")));
-            ev.remove = ui.button("Yes").clicked();
-            if ui.button("Cancel").clicked() {
-                md.confirm_remove = false;
-            }
-        });
-    } else if row(ui, "Remove from rail").clicked() {
+        let (yes, no) = confirm(ui, "Remove?");
+        ev.remove = yes;
+        if no {
+            md.confirm_remove = false;
+        }
+    } else if pop::item(ui, "trash", "Remove from rail").clicked() {
         md.confirm_remove = true;
     }
     if let Some(msg) = &md.msg {
-        ui.label(RichText::new(msg).color(c(p, "amber")));
+        ui.add_space(6.0);
+        pop::message(ui, msg, false);
     }
+}
+
+/// `.agr-confirm`: the question in place of its row, Yes and Cancel.
+fn confirm(ui: &mut Ui, question: &str) -> (bool, bool) {
+    let l = look(ui.ctx());
+    let yes = Button::new("Yes").kind(ButtonKind::Danger);
+    let no = Button::new("Cancel");
+    ui.horizontal(|ui| {
+        ui.set_height(33.0);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(10.0);
+        let style = NOTE.weight(600.0);
+        let w = super::super::skin::text_width(ui, style, question);
+        ui.scope(|ui| {
+            ui.set_max_width(w + 1.0);
+            pop::text(ui, style, question, l.red_txt);
+        });
+        let used = yes.measure(ui) + no.measure(ui) + 8.0 + 4.0;
+        ui.add_space((ui.available_width() - used).max(0.0));
+        let yes = ui.add(yes).clicked();
+        ui.add_space(8.0);
+        (yes, ui.add(no).clicked())
+    })
+    .inner
 }
 
 /// The hover module (`moduleHtml`) and its closing rules.
@@ -796,10 +1001,11 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
     };
     let agent = s.doc.agents[idx].clone();
     let pal = palette_of(&agent);
-    let p = ctx.palette();
     let name = s.name_of(&agent.id);
     let line = s.where_line(&agent.id);
+    let scheduled = s.schedule_line(ui, ctx, &agent);
     let head = Head {
+        scheduled: &scheduled,
         a: &agent,
         pal: &pal,
         name: &name,
@@ -807,12 +1013,13 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
         st: art_state(s, &agent.id),
     };
     let mut ev = ModuleEvents::default();
-    let out = popout(ui, "agents-module", anchor, pal.g, screen, |ui| {
-        module_head(ui, p, &head, &mut md, &mut ev);
-        ui.separator();
-        module_color(ui, p, &head, &mut ev);
-        ui.separator();
-        module_actions(ui, p, &head, &mut md, &mut ev);
+    let place = (anchor, screen, POP_W);
+    let out = popout(ui, "agents-module", place, |ui| {
+        module_head(ui, &head, &mut md, &mut ev);
+        pop::section(ui, (12, 10), false, |ui| module_color(ui, &head, &mut ev));
+        pop::section(ui, (6, 6), true, |ui| {
+            module_actions(ui, &head, &mut md, &mut ev);
+        });
     });
     let pop = out.response.rect;
     let ptr = ui.ctx().pointer_hover_pos();
@@ -842,6 +1049,8 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
         s.activate(ctx, k);
     } else if ev.folder {
         s.open_folder();
+    } else if ev.schedule {
+        s.open_schedule();
     } else if ev.remove {
         s.remove(ui.ctx(), ctx, now);
     } else if escape {
@@ -884,105 +1093,126 @@ fn grace(ui: &Ui, s: &mut Agents, now: f64) {
     }
 }
 
-/// Step 1 (`introHtml`): what an Agent is, recent folders, a folder path.
-fn add_intro(ui: &mut Ui, p: &Palette, recents: &[(String, String)], add: &mut AddFlow) -> bool {
-    let mut close = false;
-    ui.label(small(INTRO_1, c(p, "txt-2")));
-    ui.label(small(INTRO_2, c(p, "txt-2")));
-    if !recents.is_empty() {
-        ui.label(small("Recent folders", c(p, "txt-3")));
-    }
-    for (path, name) in recents {
-        let r = row(ui, name);
-        let clicked = r.clicked();
-        tooltip(r, path);
-        if clicked {
-            add.path = Some(path.clone());
-        }
-    }
-    ui.label(small("Or type a folder path", c(p, "txt-3")));
-    let resp = ui.add(
-        TextEdit::singleline(&mut add.typed)
-            .hint_text("/path/to/folder")
-            .desired_width(f32::INFINITY),
-    );
-    ui.ctx()
-        .accesskit_node_builder(resp.id, |n| n.set_label("Folder path"));
-    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    let typed = add.typed.trim().to_owned();
-    ui.horizontal(|ui| {
-        close = ui.button("Cancel").clicked();
-        let go = ui.add_enabled(!typed.is_empty(), Button::new("Use this folder"));
-        if (go.clicked() || enter) && !typed.is_empty() {
-            add.path = Some(typed.clone());
-        }
+/// What step 1 asked for besides a folder.
+#[derive(Default, Clone, Copy)]
+struct IntroAsks {
+    close: bool,
+    pick: bool,
+}
+
+/// Step 1 (`introHtml`): what an Agent is, recent folders, the folder dialog, a folder path.
+fn add_intro(ui: &mut Ui, recents: &[(String, String)], add: &mut AddFlow) -> IntroAsks {
+    const TEXT: TypeStyle = lucid_ui_kit::type_scale::SMALL.line(1.5);
+    let l = look(ui.ctx());
+    let mut asks = IntroAsks::default();
+    pop::section(ui, (12, 10), false, |ui| {
+        TEXT.label(ui, INTRO_1, l.txt_2);
+        ui.add_space(8.0);
+        TEXT.label(ui, INTRO_2, l.txt_2);
     });
-    close
+    pop::section(ui, (6, 6), true, |ui| {
+        if !recents.is_empty() {
+            pop::label(ui, "Recent folders", "");
+            ui.add_space(8.0);
+        }
+        let from = ui.cursor().min;
+        for (path, name) in recents {
+            let r = pop::item(ui, "folder", name);
+            let clicked = r.clicked();
+            tooltip(r, path);
+            if clicked {
+                add.path = Some(path.clone());
+            }
+        }
+        asks.pick = pop::item(ui, "folder", "Choose a folder\u{2026}").clicked();
+        pop::close_rows(ui, from);
+        ui.add_space(8.0);
+        // Not in the original, which has the dialog alone: a path can be typed too.
+        let resp = ui.add(
+            TextInput::new(&mut add.typed, "Folder path")
+                .part(&l.spawn_input)
+                .hint("Or type a folder path"),
+        );
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let typed = add.typed.trim().to_owned();
+        ui.add_space(8.0);
+        let cancel = Button::new("Cancel");
+        let go = Button::new("Use this folder").kind(ButtonKind::Ok);
+        let used = cancel.measure(ui) + go.measure(ui) + 6.0;
+        pop::ends(ui, used, |ui| {
+            asks.close = ui.add(cancel).clicked();
+            let go = ui.add_enabled(!typed.is_empty(), go);
+            if (go.clicked() || enter) && !typed.is_empty() {
+                add.path = Some(typed.clone());
+            }
+        });
+        ui.add_space(2.0);
+    });
+    asks
 }
 
 /// Step 2 (`kindHtml`): what the Agent will do, Back, Add agent. True when Add was pressed.
-fn add_kind(ui: &mut Ui, p: &Palette, add: &mut AddFlow) -> bool {
+fn add_kind(ui: &mut Ui, add: &mut AddFlow, g: Color32) -> bool {
     let mut done = false;
-    ui.label(small("What will this Agent do?", c(p, "txt-3")));
-    for pu in Purpose::ALL {
-        let r = ui.add(
-            Button::selectable(add.purpose == Some(pu), pu.label())
-                .min_size(vec2(ui.available_width(), 26.0))
-                .truncate(),
-        );
-        if r.clicked() {
-            add.purpose = Some(pu);
+    pop::section(ui, (6, 6), true, |ui| {
+        pop::label(ui, "What will this Agent do?", "");
+        ui.add_space(8.0);
+        let from = ui.cursor().min;
+        for (pu, icon) in Purpose::ALL
+            .into_iter()
+            .zip(["terminal", "report", "search", "spark"])
+        {
+            let on = add.purpose == Some(pu);
+            let r = pop::plate_item(ui, g, icon, (pu.label(), ""), on);
+            ui.ctx().accesskit_node_builder(r.id, |n| {
+                n.set_toggled(egui::accesskit::Toggled::from(on));
+            });
+            if r.clicked() {
+                add.purpose = Some(pu);
+            }
         }
-    }
-    ui.horizontal(|ui| {
-        if ui.button("Back").clicked() {
-            add.path = None;
-            add.purpose = None;
-        }
-        done = ui
-            .add_enabled(add.purpose.is_some(), Button::new("Add agent"))
-            .clicked();
+        pop::close_rows(ui, from);
+        ui.add_space(8.0);
+        let back = Button::new("Back");
+        let go = Button::new("Add agent").kind(ButtonKind::Ok);
+        let used = back.measure(ui) + go.measure(ui) + 6.0;
+        pop::ends(ui, used, |ui| {
+            if ui.add(back).clicked() {
+                add.path = None;
+                add.purpose = None;
+            }
+            done = ui.add_enabled(add.purpose.is_some(), go).clicked();
+        });
+        ui.add_space(2.0);
     });
     done
 }
 
 /// The add popout's header: the title, or the name field (auto name selected) and the path.
-fn add_head(ui: &mut Ui, p: &Palette, add: &mut AddFlow) -> bool {
-    let mut enter = false;
+fn add_head(ui: &mut Ui, add: &mut AddFlow) -> bool {
     let brand = theme_palette(Theme::Lucid);
-    ui.horizontal(|ui| {
-        let (art, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover());
-        agent_art(ui.painter(), art, &brand, ArtState::Idle);
-        ui.vertical(|ui| {
-            let Some(path) = add.path.clone() else {
-                ui.add(Label::new(RichText::new("Add an Agent").strong()).truncate());
-                ui.add(Label::new(small("A mini Lucid for one folder", c(p, "txt-2"))).truncate());
-                return;
-            };
-            let id = Id::unique("agents-add-name");
-            let resp = ui.add(
-                TextEdit::singleline(&mut add.name)
-                    .id(id)
-                    .char_limit(store::NAME_MAX)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.ctx()
-                .accesskit_node_builder(resp.id, |n| n.set_label("Agent name"));
-            if add.select_name {
-                resp.request_focus();
-                if let Some(mut st) = TextEdit::load_state(ui.ctx(), id) {
-                    add.select_name = false;
-                    let n = add.name.chars().count();
-                    st.cursor
-                        .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(n))));
-                    st.store(ui.ctx(), id);
-                }
+    let l = look(ui.ctx());
+    pop::head(ui, &brand, ArtState::Idle, |ui| {
+        let Some(path) = add.path.clone() else {
+            pop::text(ui, pop::NAME, "Add an Agent", l.txt);
+            pop::state(ui, "A mini Lucid for one folder", None);
+            return false;
+        };
+        let id = Id::unique("agents-add-name");
+        let resp = name_field(ui, id, &mut add.name, brand.g);
+        if add.select_name {
+            resp.request_focus();
+            if let Some(mut st) = TextEdit::load_state(ui.ctx(), id) {
+                add.select_name = false;
+                let n = add.name.chars().count();
+                st.cursor
+                    .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(n))));
+                st.store(ui.ctx(), id);
             }
-            enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.add(Label::new(small(&path, c(p, "txt-3"))).truncate());
-        });
-    });
-    enter
+        }
+        pop::text(ui, pop::PATH, &path, l.txt_3);
+        resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+    })
 }
 
 /// The add popout (`openAdd` .. `finishAdd`).
@@ -991,26 +1221,36 @@ fn add_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
     let Some(&anchor) = s.tile_rects.last() else {
         return;
     };
-    let p = ctx.palette();
     let recents = s.fresh_recents();
     let had_path = add.path.is_some();
-    let (mut done, mut close) = (false, false);
-    let r = popout(
-        ui,
-        "agents-add",
-        anchor,
-        theme_palette(Theme::Lucid).g,
-        screen,
-        |ui| {
-            done = add_head(ui, p, &mut add);
-            ui.separator();
-            if had_path {
-                done |= add_kind(ui, p, &mut add);
-            } else {
-                close = add_intro(ui, p, &recents, &mut add);
+    let (mut done, mut asks) = (false, IntroAsks::default());
+    let g = theme_palette(Theme::Lucid).g;
+    let r = popout(ui, "agents-add", (anchor, screen, ADD_W), |ui| {
+        done = add_head(ui, &mut add);
+        if had_path {
+            done |= add_kind(ui, &mut add, g);
+        } else {
+            asks = add_intro(ui, &recents, &mut add);
+        }
+    });
+    if asks.pick && add.pick.is_none() {
+        add.pick = Some(ctx.file_dialog(FileDialog::PickFolder {
+            title: "Choose the folder this Agent lives in".to_owned(),
+            default_path: None,
+            button_label: "Use this folder".to_owned(),
+        }));
+    }
+    if let Some(answer) = add.pick.and_then(|t| ctx.dialog_result(t)) {
+        add.pick = None;
+        match answer {
+            FileDialogResult::Picked(path) => {
+                add.path = Some(path.to_string_lossy().into_owned());
             }
-        },
-    );
+            FileDialogResult::Failed(why) => ctx
+                .toast(ToastOpts::new("The folder dialog did not open", why).tone(ToastTone::Warn)),
+            FileDialogResult::Cancelled => {}
+        }
+    }
     if !had_path && let Some(path) = &add.path {
         add.name = s.auto_name(path);
         add.select_name = true;
@@ -1025,7 +1265,7 @@ fn add_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
     s.add = Some(add);
     if done && s.add.as_ref().is_some_and(|a| a.purpose.is_some()) {
         s.finish_add(ui.ctx(), ctx);
-    } else if escape || close {
+    } else if escape || asks.close {
         s.add = None;
         s.focus = Some(ADD_ID.to_owned());
     } else if outside {
