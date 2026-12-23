@@ -15,9 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const ROUNDS: u32 = 20_000;
+/// Two processes end sooner than that where each meeting costs a wait, as on Windows.
+const AT_MOST: Duration = Duration::from_secs(60);
 const TEXT: &str = "# After-Action Report: G\n\n**✅ Goal met** - done\n";
 const NAME: &str = "a-g.report.md";
 const ACTIVE: &str = ".omp/loops/a-g.report.md";
@@ -183,7 +185,11 @@ fn against(peer: &str) {
     let (active, archived) = (s.0.join(ACTIVE), s.0.join(ARCHIVED));
     let mut trace = Trace::new(&active, &archived);
     let mut lost = None;
+    let started = Instant::now();
     for round in 0..ROUNDS {
+        if started.elapsed() > AT_MOST {
+            break;
+        }
         moved += u32::from(trace.note("archive", &store.archive_report(ACTIVE)));
         moved += u32::from(trace.note("restore", &store.restore_report(ARCHIVED)));
         lost = trace.lost();

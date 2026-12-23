@@ -561,7 +561,9 @@ mod os {
             )
         }
 
-        /// Opens a file without sharing deletion.
+        /// Opens a file without sharing deletion: until it is closed, no one removes, moves or replaces this name of
+        /// it. That holds for the name only: NTFS counts who shares deletion per name (`IoCheckLinkShareAccess`), so a
+        /// second name can go meanwhile. Some network drives count per file.
         pub(super) fn keep(&self, name: &str) -> io::Result<File> {
             open_at(
                 &self.held,
@@ -573,9 +575,10 @@ mod os {
             )
         }
 
-        /// Opens a file under this name and its second name in `other`.
+        /// Opens a file by its name here and by its name in `other`, so that neither goes. An error on a drive that
+        /// counts per file.
         pub(super) fn keep_both(&self, name: &str, other: &Self) -> io::Result<(File, File)> {
-            Ok((self.keep(name)?, other.entry(name, 0, SHARED)?))
+            Ok((self.keep(name)?, other.keep(name)?))
         }
 
         pub(super) fn info(&self, name: &str) -> io::Result<Info> {
@@ -653,8 +656,8 @@ mod os {
         ///
         /// A Windows rename takes a second name of the same file for no obstacle and joins the two, also without
         /// replacing, so it cannot run beside a store that moves with link and unlink. Here a whole copy takes the
-        /// new name in one step and then the old file goes. Both are held without sharing deletion, so no other
-        /// process moves or removes either of them meanwhile.
+        /// new name in one step and then the old file goes. The old name is kept meanwhile, so no other process
+        /// removes or replaces it: until this call removes it, the report has that name.
         pub(super) fn rename_new(&self, name: &str, to: &Self) -> io::Result<()> {
             let mut source = self.keep(name)?;
             if !info_of(&source)?.single() {
@@ -697,8 +700,8 @@ mod os {
             true
         }
 
-        /// Removes `name` while it is the second name of a file `other` has too. The file is opened without sharing deletion, so
-        /// until it is closed no process can move or remove it under either name.
+        /// Removes `name` while it is the second name of a file `other` has too. Both names are kept until then, so
+        /// the one in `other` is still there when this one goes.
         pub(super) fn remove_second(
             &self,
             name: &str,
