@@ -40,6 +40,7 @@ mod sovereignty;
 mod subagents;
 mod theme;
 mod trivia;
+mod vault;
 mod voice;
 mod whitelist;
 mod working_status;
@@ -67,8 +68,13 @@ pub(in crate::areas::settings) trait Card: std::fmt::Debug {
 
     /// Whether the card is drawn at all (the original leaves some cards empty, for example the
     /// restricted-origin card when no such models exist). Called every frame before drawing.
-    fn shown(&mut self, _ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, _ctx: &AreaCtx<'_>) -> bool {
         true
+    }
+
+    /// Whether the card opens by itself, asked until it answers. `None` while that is not known.
+    fn starts_open(&self) -> Option<bool> {
+        None
     }
 
     /// Runs every frame, drawn or not: lands a reply whose next call must not wait for the card
@@ -120,8 +126,10 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
         "floatingAgents" => floating_agents::create(),
         "trivia" => trivia::create(),
         "developer" => developer::create(),
-        // vault, vaultDest, vaultEnv: the vault area module ports them; settingsLayout is drawn
-        // from the area's own state.
+        "vault" => vault::create(),
+        "vaultDest" => vault::create_dest(),
+        "vaultEnv" => vault::create_env(),
+        // settingsLayout is drawn from the area's own state.
         _ => return None,
     })
 }

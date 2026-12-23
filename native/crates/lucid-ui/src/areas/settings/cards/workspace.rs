@@ -309,7 +309,7 @@ impl Card for Workspace {
     }
 
     /// Reads the folder while the card is still closed, for the header's name.
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.info.poll(ctx);
         true
     }
@@ -513,6 +513,8 @@ fn recent_chip(ui: &mut Ui, kind: Folder, name: &str, path: &str) -> Option<Pres
     let away = ui.interact(inner.with_min_x(split), id.with("remove"), Sense::click());
     let label = format!("Remove {name} from recents");
     away.widget_info(|| WidgetInfo::labeled(Role::Button, on, &label));
+    // One chip in two halves.
+    lucid_ui_kit::clip::report_tight(ui.ctx(), rect, 0.0);
     if ui.is_rect_visible(rect) {
         let near = open.hovered() || away.hovered();
         let face = if near { &part.hover } else { &part.rest };

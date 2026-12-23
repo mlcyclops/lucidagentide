@@ -13,7 +13,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
 use super::super::fetch::{Call, Fetch, Load, b, ready, s};
-use super::super::form::{marks, note};
+use super::super::form::{lead, marks, note};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -76,6 +76,7 @@ impl Card for Developer {
         let about = marks(
             "reveal a read-only **Logs** panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on **AskSage tool-call diagnostics**. Read-only, on this machine, off by default.",
         );
+        lead(ui);
         let r = ui
             .add_enabled_ui(!busy, |ui| toggle(ui, &mut on, "Developer mode", &about))
             .inner;

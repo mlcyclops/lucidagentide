@@ -154,7 +154,7 @@ pub(crate) struct St {
     pub(crate) closed: bool,
 }
 
-/// A harness drawing the area like the shell's overlay does (12 px margin).
+/// A harness drawing the area like the shell's overlay does.
 pub(crate) fn harness(
     palette: &'static Palette,
     size: Vec2,
@@ -172,6 +172,11 @@ pub(crate) fn harness(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
             let time = ui.input(|i| i.time);
             let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine).with_time(time);
@@ -179,9 +184,7 @@ pub(crate) fn harness(
             if st.closed {
                 return;
             }
-            egui::Frame::new()
-                .inner_margin(12)
-                .show(ui, |ui| st.area.ui(ui, &ctx));
+            st.area.ui(ui, &ctx);
         },
         st,
     );

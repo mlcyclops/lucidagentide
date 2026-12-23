@@ -13,6 +13,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, ready};
+use super::super::form::lead;
 use super::super::form::note_icon;
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -133,6 +134,7 @@ impl Card for Notifications {
         let p = self
             .cur
             .get_or_insert_with(|| Prefs::parse(ui_pref(v, KEY)));
+        lead(ui);
         let mut changed = switch(
             ui,
             &mut p.enabled,

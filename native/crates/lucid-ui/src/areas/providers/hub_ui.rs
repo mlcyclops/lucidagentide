@@ -1887,17 +1887,30 @@ pub(crate) fn quota_notice(ui: &mut Ui, ctx: &AreaCtx<'_>) {
     note_with(ui, NoteTone::Plain, "info", &spans, |ui| {
         let l = look(ui.ctx());
         let style = l.note.text;
+        // The paragraphs follow each other without a gap.
+        ui.add_space(-6.0);
         ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
         for para in rest {
             rich(ui, &form::marks(para), style, l.note.rest.text);
         }
-        ui.horizontal_wrapped(|ui| {
-            for (label, url) in QUOTA_LINKS {
-                if link(ui, style, label).clicked() {
-                    let _ = ctx.open_external(url);
+        // One line per vendor.
+        let top = ui.cursor().min;
+        ui.spacing_mut().interact_size.y = 0.0;
+        for vendor in QUOTA_LINKS.chunks(3) {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (i, (label, url)) in vendor.iter().enumerate() {
+                    if i > 0 {
+                        ui.label(style.job(ui.ctx(), " \u{b7} ", l.note.rest.text, 40.0));
+                    }
+                    if link(ui, style, label).clicked() {
+                        let _ = ctx.open_external(url);
+                    }
                 }
-            }
-        });
+            });
+        }
+        let lines = egui::Rect::from_min_max(top, ui.min_rect().max);
+        lucid_ui_kit::clip::report_tight(ui.ctx(), lines, 0.0);
     });
 }
 
@@ -2007,6 +2020,7 @@ fn row_head(ui: &mut Ui, pa: &ProviderAuth, open: Open, pill: Option<&str>) -> e
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let enabled = resp.enabled();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &pa.name));
+    lucid_ui_kit::clip::report_padded(ui.ctx(), rect);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let chev = egui::Rect::from_center_size(
         egui::pos2(rect.left() + PAD + 6.0, rect.center().y),

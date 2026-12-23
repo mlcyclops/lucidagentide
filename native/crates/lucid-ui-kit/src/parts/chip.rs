@@ -79,6 +79,17 @@ pub fn badge(ui: &mut Ui, text: &str, tone: Tone) -> Response {
     label_box(ui, badge_part(look(ui.ctx()), tone), text)
 }
 
+/// `.lp-pill`: a quieter, outlined tag.
+pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
+    let l = look(ui.ctx());
+    let part = match tone {
+        Tone::Green => &l.tag_ok,
+        Tone::Amber | Tone::Red => &l.tag_warn,
+        _ => &l.tag,
+    };
+    label_box(ui, part, text)
+}
+
 /// [`badge`] with an 11px `icons.ts` glyph before the text.
 pub fn badge_icon(ui: &mut Ui, icon: &str, text: &str, tone: Tone) -> Response {
     const ICON: f32 = 11.0;

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
+use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::providers::local_model::{
@@ -357,6 +358,11 @@ fn harness_with(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
@@ -618,8 +624,11 @@ fn providers_local_preset_chip_then_add_stores_key_then_saves() {
         h.get_by_label(PH_NAME).value().as_deref(),
         Some("Unified LLM gateway")
     );
-    assert!(
-        h.query_by_label("Bearer token").is_some(),
+    assert_eq!(
+        h.get_by_role_and_label(Role::ComboBox, "Auth")
+            .value()
+            .as_deref(),
+        Some("Bearer token"),
         "auth nudged to bearer"
     );
     type_into(&mut h, PH_URL, "http://gw.lan/v1");
@@ -714,7 +723,11 @@ fn providers_local_window_select_posts_setting() {
         h.query_by_label_contains("glm-5.3-flash has a 524,288 token context window")
             .is_some()
     );
-    h.get_by_label("Automatic (sized to the model)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .click();
     h.run();
     h.get_by_label("8 KB (about 2,048 tokens)").click();
     let t = toasts(&mut h);
@@ -887,7 +900,7 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
         h.query_by_label(PH_URL).is_some(),
         "a refused save keeps the form"
     );
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();
@@ -918,7 +931,7 @@ fn providers_local_pasted_secret_refused_before_vault() {
     type_into(&mut h, PH_NAME, "Box");
     type_into(&mut h, PH_URL, "http://x.lan/v1");
     type_into(&mut h, PH_MODELS, "sk-abcdefghijklmnop1234");
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();
@@ -996,7 +1009,7 @@ fn providers_local_esc_drops_the_add_forms_key() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine));
     open_form(&mut h);
     type_into(&mut h, PH_URL, "http://a/v1");
-    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Auth").click();
     h.run();
     h.get_by_label("Bearer token").click();
     h.run();

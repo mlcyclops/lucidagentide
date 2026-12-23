@@ -8,10 +8,13 @@ use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::form::{Span, check, field_label, link, note_rich, rich, select};
+use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, NoteTone, Tone, badge, badge_icon, card, card_dashed,
+    Button, ButtonKind, NoteTone, Tone, badge, badge_icon, card, card_dashed, dashed, surface, tag,
 };
-use lucid_ui_kit::type_scale::{CAPTION, ROW, ROW_LARGE, SMALL, TypeStyle};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, ROW, ROW_LARGE, SMALL, TypeStyle};
+
+pub(crate) use super::card::ROW_GAP;
 
 /// Gap between a field and what stands beside it (`.prov-grid { gap: .. 8px }`).
 pub(crate) const COL_GAP: f32 = 8.0;
@@ -179,6 +182,174 @@ fn labeled<R>(
     .inner
 }
 
+/// `.lp-window-row`: a 12px label in the text color, then the control in the rest of the row.
+pub(crate) fn plain_row<R>(
+    ui: &mut Ui,
+    label: &str,
+    add: impl FnOnce(&mut Ui, &Response) -> R,
+) -> R {
+    let color = look(ui.ctx()).txt;
+    labeled(ui, label, SMALL, color, 0.0, 10.0, add)
+}
+
+/// A dashed box whose form unfolds under its title (`.lp-add`). `open` flips on a press.
+pub(crate) fn fold_form(ui: &mut Ui, title: &str, open: &mut bool, add: impl FnOnce(&mut Ui)) {
+    const ICON: f32 = 12.0;
+    const CHEVRON: f32 = 14.0;
+    let l = look(ui.ctx());
+    dashed(ui, &l.local_add, |ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+        let style = SMALL.weight(600.0);
+        let size = vec2(ui.available_width(), style.line_px());
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let on = ui.is_enabled();
+        resp.widget_info(|| WidgetInfo::selected(Role::Button, on, *open, title));
+        let ink = if resp.hovered() { l.txt } else { l.txt_2 };
+        let mid = rect.center().y;
+        let icon =
+            Rect::from_center_size(pos2(rect.left() + ICON / 2.0, mid), egui::Vec2::splat(ICON));
+        paint_icon(ui.painter(), icon, "plus", ink);
+        let chev = Rect::from_center_size(
+            pos2(rect.right() - CHEVRON / 2.0, mid),
+            egui::Vec2::splat(CHEVRON),
+        );
+        let turn = 2.0 * turned(ui.ctx(), resp.id, *open);
+        chevron(ui.painter(), chev, turn, ink);
+        let left = icon.right() + 6.0;
+        let g = style.one_line(ui.ctx(), title, ink, chev.left() - left - 6.0);
+        let cut = g.elided;
+        ui.painter()
+            .galley(pos2(left, mid - g.size().y / 2.0), g, ink);
+        if resp.has_focus() {
+            let ring = egui::Stroke::new(2.0, l.accent_2);
+            let kind = egui::StrokeKind::Outside;
+            ui.painter().rect_stroke(rect.expand(2.0), 5.0, ring, kind);
+        }
+        let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if cut {
+            resp = resp.on_hover_text(title);
+        }
+        if resp.clicked() {
+            *open = !*open;
+        }
+        if *open {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                add(ui);
+            });
+        }
+    });
+}
+
+/// `details.wl-auth`: a box that unfolds under its summary; closed at first.
+pub(crate) fn details(ui: &mut Ui, salt: &str, title: &str, add: impl FnOnce(&mut Ui)) {
+    let l = look(ui.ctx());
+    let id = ui.scope_id().with(salt);
+    let open = ui.data(|d| d.get_temp(id).unwrap_or(false));
+    surface(ui, &l.auth_box, &l.auth_box.rest, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        let size = vec2(ui.available_width(), SMALL.line_px() + 12.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let on = ui.is_enabled();
+        resp.widget_info(|| WidgetInfo::selected(Role::Button, on, open, title));
+        let ink = if resp.hovered() { l.txt } else { l.txt_2 };
+        let mid = rect.center().y;
+        let mark = Rect::from_center_size(pos2(rect.left() + 6.0, mid), egui::Vec2::splat(10.0));
+        chevron(ui.painter(), mark, turned(ui.ctx(), resp.id, open), l.txt_3);
+        let left = mark.right() + 5.0;
+        let g = SMALL.one_line(ui.ctx(), title, ink, rect.right() - left);
+        ui.painter()
+            .galley(pos2(left, mid - g.size().y / 2.0), g, ink);
+        if resp.has_focus() {
+            let ring = egui::Stroke::new(2.0, l.accent_2);
+            let kind = egui::StrokeKind::Inside;
+            ui.painter().rect_stroke(rect, 5.0, ring, kind);
+        }
+        if resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(id, !open));
+        }
+        if open {
+            add(ui);
+            ui.add_space(6.0);
+        }
+    });
+}
+
+/// `.lp-row-wrap`: a saved thing in a box.
+pub(crate) fn saved_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let l = look(ui.ctx());
+    surface(ui, &l.local_row, &l.local_row.rest, |ui| {
+        ui.set_width(ui.available_width());
+        // `.lp-row { padding: 8px 10px }`.
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                add(ui);
+            });
+    });
+}
+
+/// `.lp-row`: `trail` at the right end (drawn right to left), then `lead` in the rest of a line
+/// `height` high.
+pub(crate) fn split_row(
+    ui: &mut Ui,
+    height: f32,
+    trail: impl FnOnce(&mut Ui),
+    lead: impl FnOnce(&mut Ui),
+) {
+    let size = vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_height(height);
+        ui.spacing_mut().item_spacing.x = COL_GAP;
+        trail(ui);
+        ui.with_layout(Layout::left_to_right(Align::Center), lead);
+    });
+}
+
+/// The height of [`name_lines`] with `subs` lines under the name.
+pub(crate) fn name_lines_height(subs: u8) -> f32 {
+    NOTE.line_px() + f32::from(subs) * (LABEL.line_px() + 2.0)
+}
+
+/// `.lp-meta`: a name with its tag right after it, and quieter one-line facts under it.
+pub(crate) fn name_lines(
+    ui: &mut Ui,
+    name: &str,
+    (text, tone, tip): (&str, Tone, &str),
+    subs: &[&str],
+) {
+    let l = look(ui.ctx());
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(7.0, 2.0);
+        let size = vec2(ui.available_width(), NOTE.line_px());
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            let style = NOTE.weight(600.0);
+            let own = l.tag.text.one_line(ui.ctx(), text, l.txt, f32::INFINITY);
+            let tag_w = (own.size().x + l.tag.margin().sum().x).ceil();
+            let room = ui.available_width();
+            // The name goes first; the tag gives way once it would leave the name under 40%.
+            let name_w = (room - tag_w - 7.0).max(room * 0.4);
+            let g = style.one_line(ui.ctx(), name, l.txt, name_w);
+            let cut = g.elided;
+            let r = ui.add(egui::Label::new(g));
+            r.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+            if cut {
+                r.on_hover_text(name);
+            }
+            tag(ui, text, tone).on_hover_text(tip);
+        });
+        for sub in subs {
+            LABEL.line_label(ui, sub, l.txt_2);
+        }
+    });
+}
+
 /// `.voice-row`: a 12px label, then the control in the rest of the row.
 pub(crate) fn voice_row<R>(
     ui: &mut Ui,
@@ -216,6 +387,11 @@ pub(crate) fn lead(ui: &mut Ui) {
     ui.add_space(10.0);
 }
 
+/// The margin of a note that is the first thing in its card (`.set-note { margin-top: 6px }`).
+pub(crate) fn note_lead(ui: &mut Ui) {
+    ui.add_space(6.0);
+}
+
 /// `.goal-row`: a stronger 13px label, then the control in the rest of the row.
 pub(crate) fn goal_row<R>(
     ui: &mut Ui,
@@ -247,15 +423,17 @@ pub(crate) fn pick<'a>(
             }
         }
     });
-    ui.ctx()
-        .accesskit_node_builder(out.response.id, |n| n.set_label(name));
+    ui.ctx().accesskit_node_builder(out.response.id, |n| {
+        n.set_label(name);
+        n.set_value(shown);
+    });
     (out.response, picked)
 }
 
 /// `.prov`: a card inside the card, with rows 10px apart.
 pub(crate) fn prov<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     card(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(COL_GAP, super::card::ROW_GAP);
+        ui.spacing_mut().item_spacing = vec2(COL_GAP, ROW_GAP);
         add(ui)
     })
     .inner
@@ -264,7 +442,7 @@ pub(crate) fn prov<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// [`prov`] with a dashed border: the form that adds one more.
 pub(crate) fn prov_new<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     card_dashed(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(COL_GAP, super::card::ROW_GAP);
+        ui.spacing_mut().item_spacing = vec2(COL_GAP, ROW_GAP);
         prov_head(ui, Some("plus"), title, &[], |_| {});
         add(ui)
     })

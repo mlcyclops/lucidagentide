@@ -11,6 +11,7 @@ use lucid_ui_kit::parts::form::{Span, note_link, note_rich};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use super::super::form::note_lead;
 use super::others::ack_gate;
 use super::providers::data;
 use super::{Card, CardReq};
@@ -93,7 +94,7 @@ impl Sovereignty {
 }
 
 impl Card for Sovereignty {
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.config.poll(ctx);
         self.count() > 0
     }
@@ -141,6 +142,7 @@ impl Card for Sovereignty {
             Load::Ready(v) => data(v).is_some_and(|d| b(d, "acknowledged")),
             _ => false,
         });
+        note_lead(ui);
         if acked {
             let text = format!("{n} China-origin model(s) are unlocked and listed in the picker.");
             let pressed = note_link(ui, NoteTone::Ok, "check", &[Span::T(&text)], "Re-lock");

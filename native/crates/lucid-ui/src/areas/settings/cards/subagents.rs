@@ -11,7 +11,7 @@ use lucid_ui_kit::parts::form::{Span, note_rich};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::super::form::note;
+use super::super::form::{note, note_lead};
 use super::asksage::{data, select};
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
@@ -74,6 +74,7 @@ impl Card for Subagents {
                 ),
             }
         }
+        note_lead(ui);
         note(ui, ABOUT);
         let fetched = ready(ui, self.view.poll(ctx)).cloned();
         let Some(v) = self

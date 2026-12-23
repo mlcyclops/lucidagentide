@@ -184,6 +184,21 @@ pub struct Shell {
     model_chip: Option<Rect>,
 }
 
+/// Takes the Escape presses out of this frame's input.
+fn take_escape(i: &mut egui::InputState) -> Vec<egui::Event> {
+    let is = |e: &mut egui::Event| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    i.events.extract_if(.., is).collect()
+}
+
 impl Shell {
     /// A shell on the default theme, showing the conversation, calling `engine`.
     pub fn new(engine: Box<dyn Engine>) -> Self {
@@ -420,8 +435,15 @@ impl Shell {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
         }
+        // A secret request is drawn with the bar, so here after Settings, but it stands above it:
+        // Escape is its own (`secret_intake.ts`).
+        let held = (bar_on_top && crate::areas::vault::intake::request_open(ui.ctx()))
+            .then(|| ui.input_mut(take_escape));
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
             surfaces.insert(0, surface("Dialog", id.title(), rect));
+        }
+        if let Some(held) = held {
+            ui.input_mut(|i| i.events.extend(held));
         }
         if bar_on_top {
             let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))

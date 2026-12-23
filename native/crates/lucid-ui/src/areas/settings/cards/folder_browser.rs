@@ -225,6 +225,7 @@ impl FolderBrowser {
                             }
                         }
                     }
+                    lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), 2.0);
                 });
             rule(ui);
             ui.horizontal(|ui| {

@@ -42,12 +42,14 @@ fn harness(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
             let ctx = AreaCtx::new(st.palette, &st.requests, &NoEngine);
-            // The shell's overlay frame gives the area its margin.
-            egui::Frame::new()
-                .inner_margin(12)
-                .show(ui, |ui| st.area.ui(ui, &ctx));
+            st.area.ui(ui, &ctx);
         },
         st,
     );

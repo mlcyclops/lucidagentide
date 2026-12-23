@@ -9,6 +9,7 @@
 #[path = "settings_support.rs"]
 mod support;
 
+use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::settings::drawn_cards;
@@ -88,7 +89,8 @@ fn card(card: &str, engine: FakeEngine) -> H {
 /// Scrolls the settings body until `label` stands `y` from the top of the window.
 fn scroll(h: &mut H, label: &str, y: f32) {
     for _ in 0..3 {
-        let at = h.get_by_label(label).rect();
+        // The row's head, not the name inside the open row.
+        let at = h.query_all_by_label(label).next().expect("label").rect();
         h.hover_at(egui::pos2(700.0, 500.0));
         h.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -401,7 +403,8 @@ fn evidence_local_providers() {
     still(&mut h, &mut all, t, "SETTINGS-447-settings-key-field");
 
     let mut h = card("localProviders", local());
-    h.get_by_label("Tool output window").scroll_to_me();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .scroll_to_me();
     h.run();
     still(&mut h, &mut all, t, "SETTINGS-452-settings-window");
 
@@ -470,9 +473,11 @@ fn local_provider_toasts_in_settings() {
             .any(|t| t == "Marked as a DGX enclave host" || t == "Enclave attestation removed"),
         "{t:?}"
     );
-    h.get_by_label("Tool output window").scroll_to_me();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .scroll_to_me();
     h.run();
-    h.get_by_label("Automatic (sized to the model)").click();
+    h.get_by_role_and_label(Role::ComboBox, "Tool output window")
+        .click();
     h.run();
     h.get_by_label("omp default (50 KB)").click();
     h.run();
