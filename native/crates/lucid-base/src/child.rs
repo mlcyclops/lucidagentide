@@ -1,12 +1,51 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Runs a helper program with its output bounded in size and time.
+//! Runs a helper program with its output bounded in size and time: [`run_bounded`], and the
+//! crate's own `run` under it, which `native_dialog` and `addon_seam` use.
 
-use std::io::{self, Read};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::io::{self, Read, Write};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
+
+/// How often a running child is checked.
+const POLL: Duration = Duration::from_millis(10);
+
+/// What [`run`] feeds a child and how it bounds it.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits<'a> {
+    /// Written to stdin, which is then closed; `None` gives the child no stdin.
+    pub(crate) stdin: Option<&'a str>,
+    /// When the child is killed.
+    pub(crate) timeout: Duration,
+    /// The most bytes a stream may carry.
+    pub(crate) max: usize,
+    /// How long after the child ends its pipes are still read.
+    pub(crate) grace: Duration,
+    /// Keep reading pipes that something else holds open until the timeout, when that is later.
+    pub(crate) hold: bool,
+    /// Capture stderr; otherwise it is discarded.
+    pub(crate) stderr: bool,
+    /// Give the child its own process group (unix) and kill all of it. The pipes are then read to
+    /// their end before the child is reaped, and a timeout is an error.
+    pub(crate) group: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Stream {
+    Out,
+    Err,
+}
+
+/// What a child left.
+pub(crate) struct Finished {
+    pub(crate) status: ExitStatus,
+    /// The runner killed it at the timeout.
+    pub(crate) timed_out: bool,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+}
 
 /// What a finished child left.
 #[derive(Debug)]
@@ -24,74 +63,199 @@ pub struct Captured {
 ///
 /// The spawn or read failure, `TimedOut` past `timeout`, `FileTooLarge` past `max` bytes of stdout.
 /// The child (on unix its whole process group) is killed in the last two cases.
-pub fn run_bounded(mut command: Command, timeout: Duration, max: u64) -> io::Result<Captured> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<Captured> {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+    let command = {
+        let mut command = command;
+        // CREATE_NO_WINDOW.
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        command
+    };
+    let done = run(
+        command,
+        Limits {
+            stdin: None,
+            timeout,
+            max: usize::try_from(max).unwrap_or(usize::MAX),
+            grace: Duration::ZERO,
+            hold: false,
+            stderr: false,
+            group: true,
+        },
+    )?;
+    Ok(Captured {
+        code: done.status.code(),
+        stdout: done.stdout,
+    })
+}
+
+/// Runs `command` to its end with its output captured. Blocks the calling thread.
+///
+/// # Errors
+///
+/// The spawn or wait failure, `InvalidInput` for a timeout past the clock (nothing is started),
+/// `FileTooLarge` past `max` bytes on a stream, `TimedOut` past the timeout of a `group` run. The
+/// child is killed on any error after the spawn.
+pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
+    let deadline = Instant::now()
+        .checked_add(limits.timeout)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    command
+        .stdin(if limits.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(if limits.stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    #[cfg(unix)]
+    if limits.group {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
-    let deadline = Instant::now() + timeout;
     let mut child = command.spawn()?;
-    let result = collect(&mut child, deadline, max);
+    let result = watch(&mut child, deadline, limits);
     if result.is_err() {
-        kill_tree(&mut child);
+        kill(&mut child, limits);
+        // Fails only when the child is already gone.
+        let _ = child.wait();
     }
     result
 }
 
-fn collect(child: &mut Child, deadline: Instant, max: u64) -> io::Result<Captured> {
-    let pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("no stdout pipe"))?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new().spawn(move || {
-        let mut bytes = Vec::new();
-        let read = pipe.take(max + 1).read_to_end(&mut bytes);
-        // The receiver is gone only after a timeout, when nobody wants the bytes.
-        let _ = tx.send(read.map(|_| bytes));
-    })?;
-    let stdout = rx
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-    if u64::try_from(stdout.len()).map_or(true, |n| n > max) {
-        return Err(io::ErrorKind::FileTooLarge.into());
+/// Kills the child, and for a `group` run (unix) the group it leads, so no grandchild keeps running or
+/// holds a pipe. A group is only signalled before its leader is reaped (see [`watch`]), so that pid
+/// cannot have been reused.
+fn kill(child: &mut Child, limits: Limits<'_>) {
+    #[cfg(unix)]
+    if limits.group
+        && let Some(leader) = i32::try_from(child.id()).ok().filter(|&p| p > 1)
+    {
+        // SAFETY: kill takes no pointers; a negative pid names the group this child leads.
+        unsafe { libc::kill(-leader, libc::SIGKILL) };
     }
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Captured {
-                code: status.code(),
-                stdout,
-            });
-        }
-        if Instant::now() >= deadline {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    #[cfg(not(unix))]
+    let _ = limits;
+    // Fails only when the child is already gone.
+    let _ = child.kill();
+}
+
+/// A child's text, decoded lossily as node does.
+pub(crate) fn text(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     }
 }
 
-/// Kills the child, and on unix the group it leads, so no grandchild keeps the pipe open. Only
-/// called before the child is reaped, so its pid cannot have been reused.
-fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(group) = i32::try_from(child.id()).ok().filter(|&p| p > 1) {
-        // SAFETY: kill takes no pointers; a negative pid names the group this child leads.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+fn watch(child: &mut Child, deadline: Instant, limits: Limits<'_>) -> io::Result<Finished> {
+    if let (Some(mut stdin), Some(text)) = (child.stdin.take(), limits.stdin) {
+        let text = text.to_owned();
+        // A thread, so a child that never reads cannot block the deadline; killing it ends the write.
+        std::thread::Builder::new().spawn(move || {
+            // The child closing stdin early is its business: the exit code tells.
+            let _ = stdin.write_all(text.as_bytes());
+        })?;
     }
-    // Both fail only when the child is already gone.
-    let _ = child.kill();
-    let _ = child.wait();
+    // Bounded, so a fast writer waits for this loop instead of filling memory.
+    let (tx, rx) = mpsc::sync_channel(16);
+    pump(child.stdout.take(), Stream::Out, tx.clone())?;
+    pump(child.stderr.take(), Stream::Err, tx)?;
+
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut timed_out = false;
+    // Both pipes reached end of file.
+    let mut closed = false;
+    // The exit status, and when to stop reading.
+    let mut ended: Option<(ExitStatus, Instant)> = None;
+    loop {
+        let now = Instant::now();
+        if ended.is_none() {
+            // A group's leader stays unreaped until its pipes are closed.
+            let mut status = if limits.group && !closed {
+                None
+            } else {
+                child.try_wait()?
+            };
+            if status.is_none() && now >= deadline {
+                // The caller of `watch` then kills the whole group.
+                if limits.group {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                // Already gone is fine: the wait reaps it either way.
+                let _ = child.kill();
+                status = Some(child.wait()?);
+                timed_out = true;
+            }
+            ended = status.map(|status| {
+                let end = now + limits.grace;
+                (status, if limits.hold { end.max(deadline) } else { end })
+            });
+        }
+        let until = ended.map_or(deadline, |(_, end)| end);
+        let wait = until.saturating_duration_since(now).min(POLL);
+        match rx.recv_timeout(wait) {
+            Ok((stream, chunk)) => {
+                let bytes = match stream {
+                    Stream::Out => &mut stdout,
+                    Stream::Err => &mut stderr,
+                };
+                bytes.extend(chunk);
+                if bytes.len() > limits.max {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => match &mut ended {
+                Some((_, end)) => *end = now,
+                // Nothing more to read: look for the exit at once, then once per poll.
+                None if !closed => closed = true,
+                None => std::thread::sleep(wait),
+            },
+        }
+        if let Some((status, end)) = ended
+            && Instant::now() >= end
+        {
+            return Ok(Finished {
+                status,
+                timed_out,
+                stdout,
+                stderr,
+            });
+        }
+    }
+}
+
+/// Reads a pipe on its own thread, so the caller can stop waiting for it. The thread ends at end
+/// of file, or at the first chunk after the caller has gone.
+// ponytail: a thread blocked on a silent pipe that a grandchild holds ends only when it closes;
+// std has no portable read timeout on a pipe.
+fn pump(
+    pipe: Option<impl Read + Send + 'static>,
+    stream: Stream,
+    tx: SyncSender<(Stream, Vec<u8>)>,
+) -> io::Result<()> {
+    let Some(mut pipe) = pipe else { return Ok(()) };
+    std::thread::Builder::new().spawn(move || {
+        let mut chunk = [0; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let read = chunk.get(..n).unwrap_or_default().to_vec();
+                    if tx.send((stream, read)).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
