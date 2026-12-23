@@ -312,6 +312,11 @@ pub(crate) mod win32 {
     }
 }
 
+/// JS `Math.round`: halves go toward +infinity.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
 /// `process.platform` spelling of the host OS.
 pub(crate) fn host_platform() -> &'static str {
     match std::env::consts::OS {

@@ -910,6 +910,17 @@ Source: `desktop/renderer/image_data_url.ts` @ `d19c2619`. Tests: the four image
 - `DATA_URL_RE` is not exported: the shape is matched by hand.
 - Other copies of the parser live in `lucid-ui` (`areas/chat/images.rs`, `areas/ask_lucid/image_card.rs`, `areas/fleet/model/lane_view_model.rs`); they can move to this one.
 
+### net_status
+
+Source: `desktop/renderer/net_status.ts` @ `d19c2619`. Tests: `tests/ts_net_status.rs` carries the 10 tests of `net_status.test.ts` plus characterization tests (latency text, labels, readiness, `hostOf`, `Debug` redaction); differential over 250 sample windows, 400 view and prompt states, every failure reason on a healthy and a slow link, the probe table and 20 URLs.
+
+- `browserOnline: boolean` is the `OsNet` enum (`From<bool>`).
+- `NetView::to_json` is the `/api/net-status` wire form.
+- The regexes are matched by hand, folding ASCII only.
+- `ProbeOpts` URLs can carry credentials, so its `Debug` hides them.
+- `fmtLatency` rounds an exact tie up as `toFixed` does.
+- `lucid-ui` `areas/settings/security/net_status.rs` is a second port of the same file (the UI's copy), and `lucid-api` has its own `NetView` wire struct.
+
 ## Security review notes (parity kept)
 
 - atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).
