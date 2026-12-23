@@ -1,0 +1,182 @@
+{
+ "id": "S01",
+ "title": "Window at rest: empty chat with the pi hero",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-IDLE-COMPOSER",
+  "upto": 0
+ },
+ "new": {
+  "steps": []
+ },
+ "elements": [
+  {
+   "name": "titlebar",
+   "old": {
+    "css": ".titlebar"
+   },
+   "new": {
+    "panel": "lucid-titlebar"
+   }
+  },
+  {
+   "name": "titlebar.brand",
+   "old": {
+    "css": ".lucid-word"
+   },
+   "new": {
+    "label": "LUCID"
+   }
+  },
+  {
+   "name": "rail",
+   "old": {
+    "css": "nav.rail"
+   },
+   "new": {
+    "panel": "lucid-rail"
+   }
+  },
+  {
+   "name": "rail.chat",
+   "old": {
+    "css": "nav.rail button[aria-label=\"Conversation\"]"
+   },
+   "new": {
+    "label": "Conversation",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "rail.settings",
+   "old": {
+    "css": "nav.rail button[aria-label=\"Settings\"]"
+   },
+   "new": {
+    "label": "Settings",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "statusbar",
+   "old": {
+    "css": "#statusbar"
+   },
+   "new": {
+    "panel": "lucid-status"
+   }
+  },
+  {
+   "name": "composer.box",
+   "old": {
+    "css": "div.composer"
+   },
+   "new": {
+    "panel": "lucid-composer"
+   }
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "composer.send",
+   "old": {
+    "css": "#send"
+   },
+   "new": {
+    "label": "Send",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "composer.plus",
+   "old": {
+    "css": "#ctPlus"
+   },
+   "new": {
+    "label": "Add files and more",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "titlebar.model",
+   "old": {
+    "css": "#modelBadge"
+   },
+   "new": {
+    "contains": "claude-opus",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "titlebar.search",
+   "old": {
+    "css": "#tbSearch"
+   },
+   "new": {
+    "contains": "Search LUCID"
+   }
+  },
+  {
+   "name": "titlebar.ask",
+   "old": {
+    "css": "#tbAskLucid"
+   },
+   "new": {
+    "label": "Ask Lucid",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "sidebar",
+   "old": {
+    "css": "#sidebar"
+   },
+   "new": {
+    "contains": "Sessions"
+   }
+  },
+  {
+   "name": "hero.pi",
+   "old": {
+    "css": "#chatHint .bs"
+   },
+   "new": {
+    "label": "\u03c0"
+   }
+  },
+  {
+   "name": "hero.title",
+   "old": {
+    "css": "#chatHint .h"
+   },
+   "new": {
+    "contains": "Ask the agent"
+   }
+  },
+  {
+   "name": "hero.sub",
+   "old": {
+    "css": "#chatHint .d"
+   },
+   "new": {
+    "contains": "Secure prompting"
+   }
+  },
+  {
+   "name": "agents.rail",
+   "old": {
+    "css": "#inspector"
+   },
+   "new": {
+    "panel": "lucid-inspector"
+   }
+  }
+ ]
+}

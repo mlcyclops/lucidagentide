@@ -1,0 +1,117 @@
+{
+ "id": "S12",
+ "title": "Settings dialog, first page",
+ "old": {
+  "manifest": "SETTINGS",
+  "entry": "SETTINGS-OVERVIEW"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Settings",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "settings.dialog",
+   "old": {
+    "css": "#settings"
+   },
+   "new": {
+    "contains": "Settings"
+   }
+  },
+  {
+   "name": "settings.title",
+   "old": {
+    "css": "#setTitle"
+   },
+   "new": {
+    "label": "Settings"
+   }
+  },
+  {
+   "name": "settings.search",
+   "old": {
+    "css": "#setSearch"
+   },
+   "new": {
+    "contains": "Search settings"
+   }
+  },
+  {
+   "name": "settings.close",
+   "old": {
+    "css": "#setClose"
+   },
+   "new": {
+    "label": "Close",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "settings.nav",
+   "old": {
+    "css": "#setNav"
+   },
+   "new": {
+    "contains": "Overview"
+   }
+  },
+  {
+   "name": "settings.nav.overview",
+   "old": {
+    "css": ".set-nav-it",
+    "text": "Overview"
+   },
+   "new": {
+    "label": "Overview",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "settings.nav.models",
+   "old": {
+    "css": ".set-nav-it",
+    "text": "Models"
+   },
+   "new": {
+    "label": "Models & providers",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "settings.heading",
+   "old": {
+    "css": ".set-cat-h"
+   },
+   "new": {
+    "label": "Overview"
+   }
+  },
+  {
+   "name": "settings.tile.workspace",
+   "old": {
+    "css": ".set-tile",
+    "text": "Workspace"
+   },
+   "new": {
+    "contains": "Workspace"
+   }
+  },
+  {
+   "name": "settings.tile.providers",
+   "old": {
+    "css": ".set-tile",
+    "text": "Providers"
+   },
+   "new": {
+    "contains": "Providers"
+   }
+  }
+ ]
+}

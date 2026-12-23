@@ -1,0 +1,113 @@
+{
+ "id": "S02",
+ "title": "Chat with a finished answer, tool steps and code",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-TURN-SETTLED"
+ },
+ "new": {
+  "steps": [
+   {
+    "type": {
+     "role": "MultilineTextInput"
+    },
+    "text": "Write the release notes and changelog"
+   },
+   {
+    "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Allow once",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "composer.box",
+   "old": {
+    "css": "div.composer"
+   },
+   "new": {
+    "panel": "lucid-composer"
+   }
+  },
+  {
+   "name": "composer.input",
+   "old": {
+    "css": "#input"
+   },
+   "new": {
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "composer.send",
+   "old": {
+    "css": "#send"
+   },
+   "new": {
+    "label": "Send",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "composer.plus",
+   "old": {
+    "css": "#ctPlus"
+   },
+   "new": {
+    "label": "Add files and more",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "message.user",
+   "old": {
+    "css": ".msg.user"
+   },
+   "new": {
+    "contains": "Write the release"
+   }
+  },
+  {
+   "name": "message.answer",
+   "old": {
+    "css": ".msg.assistant"
+   },
+   "new": {
+    "contains": "Release 2.4.0"
+   }
+  },
+  {
+   "name": "message.toolstep",
+   "old": {
+    "css": ".tchip"
+   },
+   "new": {
+    "contains": "bun",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "message.subagent",
+   "old": {
+    "css": ".subagent"
+   },
+   "new": {
+    "contains": "Delegated"
+   }
+  },
+  {
+   "name": "message.meta",
+   "old": {
+    "css": ".runmeta"
+   },
+   "new": {
+    "contains": "steps"
+   }
+  }
+ ]
+}

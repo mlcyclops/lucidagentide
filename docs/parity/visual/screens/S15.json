@@ -1,0 +1,75 @@
+{
+ "id": "S15",
+ "title": "Ask Lucid panel with an answer",
+ "old": {
+  "manifest": "ASK",
+  "entry": "ASK-SEND-ANSWER"
+ },
+ "new": {
+  "steps": [
+   {
+    "key": "Ctrl+Shift+L"
+   },
+   {
+    "type": {
+     "contains": "Ask Lucid",
+     "role": "MultilineTextInput"
+    },
+    "text": "What are my fleet agents doing right now?"
+   },
+   {
+    "key": "Enter"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "ask.panel",
+   "old": {
+    "css": "section.ald"
+   },
+   "new": {
+    "contains": "Ask Lucid"
+   }
+  },
+  {
+   "name": "ask.title",
+   "old": {
+    "css": ".al-title"
+   },
+   "new": {
+    "label": "Ask Lucid"
+   }
+  },
+  {
+   "name": "ask.close",
+   "old": {
+    "css": ".ald-close"
+   },
+   "new": {
+    "label": "Close Ask Lucid",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "ask.input",
+   "old": {
+    "css": "textarea.al-input"
+   },
+   "new": {
+    "contains": "Ask Lucid",
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "ask.send",
+   "old": {
+    "css": ".al-send"
+   },
+   "new": {
+    "label": "Ask",
+    "role": "Button"
+   }
+  }
+ ]
+}
