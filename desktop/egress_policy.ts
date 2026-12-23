@@ -21,8 +21,8 @@ import { join } from "node:path";
 import { managedConfig, type ManagedEgressPolicy } from "./managed_config.ts";
 import {
   DEFAULT_POSTURE, type EgressPosture, entryAllows, entryCovers, type HostEntry, ipv4Of, ipv6Groups, isMetadataHost, loadWhitelist,
-  managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, whitelistMatch, writeStoreFile,
-  type WhitelistContext, type WhitelistEntry, type WhitelistStore,
+  managedHostProblem, managedListsUnreadable, matchIp, normalizeHost, parseHostEntry, readStoreFile, setPosture, WHITELIST_FILE,
+  whitelistMatch, writeStoreFile, type WhitelistContext, type WhitelistEntry, type WhitelistStore,
 } from "./network_whitelist.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
@@ -34,7 +34,7 @@ export interface EgressStore {
   dangerMode?: boolean;       // global allow-all egress
   allowHosts?: string[];      // hosts auto-allowed
   alwaysAskHosts?: string[];  // hosts that ALWAYS prompt, subdomains included (override danger mode)
-  unreadable?: boolean;       // the file or the managed lists could not be read: every host prompts (never saved)
+  unreadable?: boolean;       // the file or the managed lists could not be read: every host prompts (never written to the file)
 }
 
 /** The per-site key of a target: the one host function (network_whitelist.ts). */
@@ -90,7 +90,7 @@ export function applyEgressChoice(store: EgressStore, url: string, choice: Egres
     case "danger": danger = true; break;
     case "allow-once": case "deny": break; // no persistence
   }
-  return { dangerMode: danger, allowHosts: [...allow], alwaysAskHosts: [...ask] };
+  return { dangerMode: danger, allowHosts: [...allow], alwaysAskHosts: [...ask], ...(store.unreadable && { unreadable: true }) };
 }
 
 /** ADR-0068 (P-ENT.1): tighten a user's egress store by the managed CEILING, returning a NEW store that
@@ -242,8 +242,21 @@ export function egressDecisionDetailed(url: string, ctx?: EgressContext): Egress
 export function egressDecision(url: string, ctx?: EgressContext): EgressVerdict {
   return egressDecisionDetailed(url, ctx).verdict;
 }
-/** Write-side: persist the user's choice (allow-once/deny are no-ops on disk). */
+
+/** The store files that are present but could not be read, by path. While there is one, every host asks. */
+export function unreadableNetworkFiles(): string[] {
+  return [...(loadWhitelist().unreadable ? [WHITELIST_FILE] : []), ...(loadEgress().unreadable ? [FILE] : [])];
+}
+
+/** Write-side: persist the user's choice (allow-once/deny are no-ops on disk). When the egress file could not be
+ *  read, its always-ask pins are not known: allow-all is turned off first, so a site without a saved choice still
+ *  asks until the user turns allow-all on again. */
 export function recordEgress(url: string, choice: EgressChoice): void {
   if (choice === "allow-once" || choice === "deny") return;
-  try { writeStoreFile(FILE, applyEgressChoice(loadEgress(), url, choice)); } catch { /* best-effort; never break a turn */ }
+  try {
+    const store = loadEgress();
+    const whitelist = store.unreadable && loadWhitelist();
+    if (whitelist && whitelist.posture.allowAll) writeStoreFile(WHITELIST_FILE, setPosture(whitelist, { allowAll: false }));
+    writeStoreFile(FILE, applyEgressChoice(store, url, choice), choice === "danger" ? "" : "; every other site asks until Allow all websites is turned on again in Settings");
+  } catch { /* best-effort; never break a turn */ }
 }

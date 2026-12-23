@@ -28,13 +28,13 @@
 // `ctx.loop` is true (inside a goal loop). The per-entry `callBudget` is a per-loop cap the loop RUNNER
 // enforces (it needs mutable per-loop counters), not this pure matcher - see acp_backend.ts.
 
-import { chmodSync, copyFileSync, lstatSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { errCode, writeAtomic } from "./atomic_file.ts";
 import type { ManagedEgressPolicy } from "./managed_config.ts";
 
-const FILE = join(homedir(), ".omp", "lucid-whitelist.json");
+export const WHITELIST_FILE = join(homedir(), ".omp", "lucid-whitelist.json");
 
 /** Bump only via a migration-aware load (never edit an entry shape in place). */
 export const WHITELIST_SCHEMA_VERSION = 1;
@@ -88,7 +88,8 @@ export interface WhitelistStore {
   version: number;
   entries: WhitelistEntry[];
   posture: EgressPosture;
-  /** The file is present but could not be read: every host asks. Set on load, never saved. */
+  /** The file is present but could not be read: every host asks. Set on load and kept by the store edits, so the
+   *  next save keeps a copy of the old text; never written to the file. */
   unreadable?: boolean;
 }
 
@@ -103,17 +104,25 @@ export const emptyStore = (): WhitelistStore => ({ version: WHITELIST_SCHEMA_VER
 
 // ── host / ip primitives (the one host function: egress_policy.ts, the proxy and the list checks use it) ──
 
+/** An authority (user info, host and port) longer than this has no host. */
+const MAX_AUTHORITY = 1024;
+
 /** P-POLICY.4 (ADR-0843): the host of a web target, or null when it has none (such a target always asks).
  *  The URL parser decides: the target as given, or with `https://` in front when it has no scheme. The host
  *  comes back lowercased, without port, user info, brackets or trailing dots; IPv4 numbers become dotted
- *  quads. Only http, https, ws and wss targets have a host; a local path has none. */
+ *  quads. Only http, https, ws and wss targets have a host; a local path or a target with a backslash (clients
+ *  read that one differently) has none. The input can come from a contained process: every step is linear. */
 export function normalizeHost(target: string): string | null {
   const t = (target ?? "").replace(/[\t\n\r]/g, "").trim(); // the parser drops tabs and line breaks too
-  if (!t || /^[~\\/]/.test(t)) return null;
+  if (!t || /^[~/]/.test(t) || t.includes("\\")) return null;
+  const head = t.split(/[/?#]/, 1)[0]!;
+  const authority = t.replace(/^[a-z][a-z0-9+.-]*:\/+/i, "").split(/[/?#]/, 1)[0]!;
+  if (Math.max(head.length, authority.length) > MAX_AUTHORITY) return null;
   if (/^[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*$/i.test(t)) return parsedHost(`https://[${t}]`); // bare IPv6
-  const authority = t.split(/[\\/?#]/, 1)[0]!;
   // `localhost:3000` and `example.com:8443` are a host and a port; any other `name:` is a scheme.
-  const bare = authority.startsWith("[") || !authority.includes(":") || /^(?:localhost|[^:]*\.[^:]*):\d*$/i.test(authority);
+  const colon = head.indexOf(":");
+  const name = head.slice(0, colon);
+  const bare = colon < 0 || head.startsWith("[") || ((name.includes(".") || name.toLowerCase() === "localhost") && /^\d*$/.test(head.slice(colon + 1)));
   if (bare) return parsedHost(`https://${t}`);
   return /^[a-z][a-z0-9+.-]*:/i.test(t) ? parsedHost(t) : null;
 }
@@ -123,9 +132,10 @@ function parsedHost(url: string): string | null {
     const u = new URL(url);
     if (!/^(?:https?|wss?):$/.test(u.protocol)) return null;
     const h = u.hostname.replace(/^\[|\]$/g, "");
-    const name = h.replace(/\.+$/, "");
-    if (!name) return null;
-    return name === h ? h : parsedHost(`https://${name}`); // a number left without its dots is an address
+    let end = h.length;
+    while (h[end - 1] === ".") end--;
+    if (!end) return null;
+    return end === h.length ? h : parsedHost(`https://${h.slice(0, end)}`); // a number left without its dots is an address
   } catch { return null; }
 }
 
@@ -148,8 +158,14 @@ export function ipv6Groups(host: string): number[] | null {
   return [...l, ...Array<string>(Math.max(0, 8 - l.length - r.length)).fill("0"), ...r].map((x) => parseInt(x, 16));
 }
 
-// Addresses and names that serve a cloud machine's own credentials.
-const METADATA_HOSTS = new Set(["169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254", "metadata.google.internal", "metadata.goog"]);
+// Addresses and names that serve a cloud machine's own credentials, as the vendors document them.
+const METADATA_HOSTS = new Set([
+  "169.254.169.254", "fd00:ec2::254", // AWS EC2; the IPv4 address also Google, Azure and Oracle
+  "169.254.170.2", "169.254.170.23", "fd00:ec2::23", // AWS ECS tasks, EKS pods
+  "metadata.google.internal", "metadata.goog", "fd20:ce::254", // Google
+  "fd00:c1::a9fe:a9fe", // Oracle
+  "100.100.100.200", // Alibaba
+]);
 
 /** A cloud metadata service: only an exact entry of the user allows it. */
 export function isMetadataHost(host: string): boolean {
@@ -346,7 +362,12 @@ export function sanitizePosture(raw: unknown): EgressPosture {
 
 /** Pure: set the posture, preserving entries. */
 export function setPosture(store: WhitelistStore, posture: Partial<EgressPosture>): WhitelistStore {
-  return { version: WHITELIST_SCHEMA_VERSION, entries: [...(store.entries ?? [])], posture: sanitizePosture({ ...store.posture, ...posture }) };
+  return edited(store, [...(store.entries ?? [])], { ...store.posture, ...posture });
+}
+
+/** The store after an edit. The `unreadable` mark stays for the save. */
+function edited(store: WhitelistStore, entries: WhitelistEntry[], posture: unknown = store.posture): WhitelistStore {
+  return { version: WHITELIST_SCHEMA_VERSION, entries, posture: sanitizePosture(posture), ...(store.unreadable && { unreadable: true }) };
 }
 
 function sanitizeEntry(e: unknown): WhitelistEntry | null {
@@ -381,16 +402,14 @@ function sanitizeAuth(a: unknown): AuthRef | null {
 
 /** Add or replace an entry by id. Pure - returns a NEW store, never mutates; preserves the posture. */
 export function upsertEntry(store: WhitelistStore, entry: WhitelistEntry): WhitelistStore {
-  const posture = sanitizePosture(store.posture);
   const clean = sanitizeEntry(entry);
-  if (!clean) return { version: WHITELIST_SCHEMA_VERSION, entries: [...(store.entries ?? [])], posture };
-  const rest = (store.entries ?? []).filter((e) => e.id !== clean.id);
-  return { version: WHITELIST_SCHEMA_VERSION, entries: [...rest, clean], posture };
+  if (!clean) return edited(store, [...(store.entries ?? [])]);
+  return edited(store, [...(store.entries ?? []).filter((e) => e.id !== clean.id), clean]);
 }
 
 /** Remove an entry by id. Pure; preserves the posture. */
 export function removeEntry(store: WhitelistStore, id: string): WhitelistStore {
-  return { version: WHITELIST_SCHEMA_VERSION, entries: (store.entries ?? []).filter((e) => e.id !== id), posture: sanitizePosture(store.posture) };
+  return edited(store, (store.entries ?? []).filter((e) => e.id !== id));
 }
 
 // ── thin persistence (machine-level, like egress_policy / settings) ──────────────────────────────────
@@ -406,24 +425,44 @@ export function readStoreFile(path: string): Record<string, unknown> | null | un
   }
 }
 
-/** Replace a store file whole (atomic, user-only). A file that could not be read is first copied beside it as
- *  `<name>.<time>.bad`; when that copy fails, the file stays as it is. Throws on failure. */
-export function writeStoreFile(path: string, value: unknown): void {
-  if (readStoreFile(path) === null) {
+/** Where a store file is written: the file itself, or what it links to, so a link stays a link. A link to a missing
+ *  file gives that file's path. Throws when the folder of a link's target cannot be found. */
+function storeTarget(path: string): string {
+  try { return realpathSync(path); } catch (e) { if (errCode(e) !== "ENOENT") throw e; }
+  let link: string;
+  try { link = readlinkSync(path); } catch { return path; } // no file yet
+  return storeTarget(resolve(realpathSync(dirname(path)), link));
+}
+
+/** Replace a store file whole (atomic, user-only). When the store was loaded as `unreadable`, or the file cannot be
+ *  read now, its old text is first copied beside it as `<name>.<time>.bad`; when that copy fails, the file stays as
+ *  it is. `note` ends the log line of such a write. Throws on failure. */
+export function writeStoreFile(path: string, store: { unreadable?: boolean }, note = ""): void {
+  const { unreadable, ...value } = store;
+  const target = storeTarget(path);
+  let kept = "";
+  if (unreadable || readStoreFile(path) === null) {
     const copy = `${path}.${Date.now()}.bad`;
-    copyFileSync(path, copy);
-    chmodSync(copy, 0o600);
-    console.error(`[egress] ${path} could not be read; its old text is kept in ${copy}`);
+    try {
+      copyFileSync(target, copy);
+      chmodSync(copy, 0o600);
+      kept = `its old text is kept in ${copy}`;
+    } catch (e) {
+      if (errCode(e) !== "ENOENT") throw e;
+      kept = "it had no text to keep"; // a link to a missing file
+    }
   }
-  writeAtomic(path, JSON.stringify(value, null, 2));
+  writeAtomic(target, JSON.stringify(value, null, 2));
+  if (kept) console.error(`[egress] ${path} could not be read and was written new; ${kept}${note}`);
 }
 
 /** A missing file is the default store; an unreadable one has no entries, both toggles off, and is marked. */
 export function loadWhitelist(): WhitelistStore {
-  const raw = readStoreFile(FILE);
+  const raw = readStoreFile(WHITELIST_FILE);
   return raw === null ? { ...emptyStore(), posture: { allowAll: false, allowWebSearch: false }, unreadable: true } : sanitizeStore(raw);
 }
 
+/** Save a change the user made. Work nobody asked for must not save a store marked `unreadable`. */
 export function saveWhitelist(store: WhitelistStore): void {
-  try { writeStoreFile(FILE, sanitizeStore(store)); } catch { /* best-effort; never break a turn */ }
+  try { writeStoreFile(WHITELIST_FILE, { ...sanitizeStore(store), unreadable: store.unreadable }); } catch { /* best-effort; never break a turn */ }
 }
