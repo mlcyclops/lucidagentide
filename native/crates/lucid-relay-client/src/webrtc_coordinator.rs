@@ -123,6 +123,7 @@ pub struct WebRtcHostCoordinator {
     /// The per-guest fan-out.
     pub fanout: Rc<FanoutHostTransport<Frame, PeerLink>>,
     pipes: Pipes,
+    reconnects: Rc<Cell<u64>>,
 }
 
 impl std::fmt::Debug for WebRtcHostCoordinator {
@@ -148,6 +149,12 @@ impl WebRtcHostCoordinator {
             pipe.transport.pump();
             pipe.peer.pump();
         }
+    }
+
+    /// How often the relay socket has reconnected so far: closes that will be retried, and opens after the first.
+    #[must_use]
+    pub fn reconnects(&self) -> u64 {
+        self.reconnects.get()
     }
 
     /// Stops the share and closes the socket.
@@ -209,8 +216,14 @@ pub fn webrtc_host_coordinator(
     host.start();
 
     // Every (re)opened socket starts with new pipes; there is none to drop on the first.
-    let fan = Rc::clone(&fanout);
-    socket.set_on_open(move || fan.reconcile(&[]));
+    let reconnects = Rc::new(Cell::new(0));
+    let (fan, count, opened) = (Rc::clone(&fanout), Rc::clone(&reconnects), Cell::new(false));
+    socket.set_on_open(move || {
+        if opened.replace(true) {
+            count.set(count.get() + 1);
+        }
+        fan.reconcile(&[]);
+    });
     let (fan, seen) = (Rc::clone(&fanout), Rc::clone(&pipes));
     socket.set_on_control(move |msg| {
         if let RelayControlMessage::PeerJoined { peer } = msg
@@ -230,9 +243,11 @@ pub fn webrtc_host_coordinator(
             frame => fan.on_relay_session(frame, from),
         }
     });
-    let share = host.clone();
+    let (share, count) = (host.clone(), Rc::clone(&reconnects));
     socket.set_on_close(move |reason, will_reconnect| {
-        if !will_reconnect {
+        if will_reconnect {
+            count.set(count.get() + 1);
+        } else {
             share.stop(&format!("relay closed: {reason}"));
         }
     });
@@ -243,6 +258,7 @@ pub fn webrtc_host_coordinator(
         socket,
         fanout,
         pipes,
+        reconnects,
     }
 }
 
