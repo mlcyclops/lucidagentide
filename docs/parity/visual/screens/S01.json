@@ -25,7 +25,8 @@
     "css": ".lucid-word"
    },
    "new": {
-    "label": "LUCID"
+    "label": "LUCID",
+    "role": "Label"
    }
   },
   {
@@ -130,7 +131,8 @@
    },
    "new": {
     "label": "Ask Lucid",
-    "role": "Button"
+    "role": "Button",
+    "within": "lucid-titlebar"
    }
   },
   {
@@ -157,7 +159,8 @@
     "css": "#chatHint .h"
    },
    "new": {
-    "contains": "Ask the agent"
+    "label": "Ask the agent anything",
+    "role": "Label"
    }
   },
   {

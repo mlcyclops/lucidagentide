@@ -22,7 +22,10 @@
     "css": "#settings"
    },
    "new": {
-    "contains": "Settings"
+    "label": "Settings",
+    "role": "Label",
+    "nth": 1,
+    "frame": 1
    }
   },
   {
@@ -31,7 +34,9 @@
     "css": "#setTitle"
    },
    "new": {
-    "label": "Settings"
+    "label": "Settings",
+    "role": "Label",
+    "nth": 1
    }
   },
   {
@@ -51,15 +56,6 @@
    "new": {
     "label": "Close",
     "role": "Button"
-   }
-  },
-  {
-   "name": "settings.nav",
-   "old": {
-    "css": "#setNav"
-   },
-   "new": {
-    "contains": "Overview"
    }
   },
   {
@@ -90,7 +86,8 @@
     "css": ".set-cat-h"
    },
    "new": {
-    "label": "Overview"
+    "label": "Overview",
+    "role": "Label"
    }
   },
   {
@@ -100,7 +97,8 @@
     "text": "Workspace"
    },
    "new": {
-    "contains": "Workspace"
+    "contains": "Workspace: Open",
+    "role": "Button"
    }
   },
   {
@@ -110,7 +108,8 @@
     "text": "Providers"
    },
    "new": {
-    "contains": "Providers"
+    "contains": "Providers: Not connected",
+    "role": "Button"
    }
   }
  ]

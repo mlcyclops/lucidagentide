@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use egui::epaint::{ClippedShape, RectShape, TextShape};
 use egui::{Color32, FontFamily, IdSalt, Rect, Shape, Vec2, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable as _};
+use egui_kittest::kittest::{By, NodeT as _, Queryable as _};
 use lucid_api::{ChatEvent, stream_end};
 use lucid_ui::areas::{
     Engine, EngineCall, EngineReply, EngineStream, Method, StreamCall, StreamSink,
@@ -147,8 +147,13 @@ fn harness(shell: Shell, size: Vec2) -> Harness<'static, App> {
     };
     Harness::builder().with_size(size).build_ui_state(
         |ui, app: &mut App| {
-            app.root = ui.scope_id();
-            app.shell.ui(ui);
+            // The harness draws inside an 8 px margin; the window has none.
+            let window = ui.ctx().content_rect();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(window), |ui| {
+                ui.set_clip_rect(window);
+                app.root = ui.scope_id();
+                app.shell.ui(ui);
+            });
         },
         app,
     )
@@ -289,19 +294,52 @@ fn measure(ctx: &egui::Context, shapes: &[(Rect, &Shape)], r: Rect) -> Value {
     })
 }
 
+fn panel(h: &Harness<'_, App>, id: &str) -> Option<Rect> {
+    let id = h.state().root.with_salt(IdSalt::new(id.to_owned()));
+    egui::PanelState::load(&h.ctx, id).map(|s| s.outer_rect)
+}
+
+/// Cards and dialogs have no accesskit node: the `level`-th smallest painted box around `inner`.
+fn frame(h: &Harness<'_, App>, inner: Rect, level: u64) -> Option<Rect> {
+    let mut boxes: Vec<Rect> = flatten(&h.output().shapes)
+        .into_iter()
+        .filter_map(|(_, s)| match s {
+            Shape::Rect(q)
+                if q.blur_width == 0.0
+                    && (q.fill.a() > 0 || q.stroke.width > 0.0)
+                    && q.rect.expand(1.0).contains_rect(inner)
+                    && q.rect.area() > inner.area() * 1.5 =>
+            {
+                Some(q.rect)
+            }
+            _ => None,
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.area().total_cmp(&b.area()));
+    // A fill and its border are one box.
+    boxes.dedup_by(|a, b| (a.min - b.min).length() < 3.0 && (a.max - b.max).length() < 3.0);
+    boxes.get(level.saturating_sub(1) as usize).copied()
+}
+
 /// The box a manifest's `new` locator names: `{"panel": id}`, or an accesskit node by any of
-/// `role` (its debug name), `label`, `contains` (part of the label or value), picked with `nth`.
+/// `role` (its debug name), `label`, `contains` (part of the label or value), inside the panel
+/// `within`, picked with `nth`; `frame: k` takes the k-th painted box around that node instead.
 fn locate(h: &Harness<'_, App>, spec: &Value) -> Option<Rect> {
-    if let Some(panel) = spec["panel"].as_str() {
-        let id = h.state().root.with_salt(IdSalt::new(panel.to_owned()));
-        return egui::PanelState::load(&h.ctx, id).map(|s| s.outer_rect);
+    if let Some(id) = spec["panel"].as_str() {
+        return panel(h, id);
     }
+    let within = match spec["within"].as_str() {
+        Some(id) => panel(h, id)?,
+        None => Rect::EVERYTHING,
+    };
     let role = spec["role"].as_str();
     let label = spec["label"].as_str();
     let part = spec["contains"].as_str();
     let by = By::new().predicate(move |n| {
-        role.is_none_or(|r| format!("{:?}", n.role()) == r)
-            && label.is_none_or(|l| n.label().as_deref() == Some(l))
+        n.bounding_box().is_some() // `rect` panics without one
+            && role.is_none_or(|r| format!("{:?}", n.role()) == r)
+            // A label widget carries its text as the value.
+            && label.is_none_or(|l| n.label().or_else(|| n.value()).as_deref() == Some(l))
             && part.is_none_or(|p| {
                 n.label().is_some_and(|l| l.contains(p)) || n.value().is_some_and(|v| v.contains(p))
             })
@@ -309,8 +347,12 @@ fn locate(h: &Harness<'_, App>, spec: &Value) -> Option<Rect> {
     let nth = spec["nth"].as_u64().unwrap_or(0) as usize;
     h.query_all(by)
         .map(|n| n.rect())
-        .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+        .filter(|r| r.width() > 0.0 && r.height() > 0.0 && within.contains(r.center()))
         .nth(nth)
+        .and_then(|r| match spec["frame"].as_u64() {
+            Some(level) => frame(h, r, level),
+            None => Some(r),
+        })
 }
 
 fn key(chord: &str) -> Option<(egui::Modifiers, egui::Key)> {
@@ -366,6 +408,18 @@ fn capture_one(screen: &Value, theme: &str, size: Vec2, old: &Path, out: &Path) 
     let mut shell = Shell::new(Box::new(engine));
     shell.set_theme(theme);
     let mut h = harness(shell, size);
+    // `LUCID_VISUAL_FONT=Inter-Regular.ttf` draws the new side with the old side's font.
+    if let Ok(file) = env::var("LUCID_VISUAL_FONT") {
+        let mut fonts = egui::FontDefinitions::default();
+        let data = egui::FontData::from_owned(fs::read(&file).expect("LUCID_VISUAL_FONT"));
+        fonts.font_data.insert("Inter".to_owned(), Arc::new(data));
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "Inter".to_owned());
+        h.ctx.set_fonts(fonts);
+    }
     h.run_steps(10);
 
     let mut problems = Vec::new();
@@ -396,6 +450,21 @@ fn capture_one(screen: &Value, theme: &str, size: Vec2, old: &Path, out: &Path) 
             "{stem}: no recording for {}",
             missed.iter().cloned().collect::<Vec<_>>().join(", ")
         );
+    }
+    if env::var_os("LUCID_VISUAL_OUTLINE").is_some() {
+        for n in h.query_all(By::new().predicate(|n| n.bounding_box().is_some())) {
+            let (node, r) = (n.accesskit_node(), n.rect());
+            println!(
+                "{stem} {:?} label={:?} value={:?} [{},{},{},{}]",
+                node.role(),
+                node.label(),
+                node.value(),
+                round(r.min.x),
+                round(r.min.y),
+                round(r.width()),
+                round(r.height())
+            );
+        }
     }
     let dump = json!({
         "side": "new", "screen": id, "theme": theme, "width": size.x, "height": size.y,

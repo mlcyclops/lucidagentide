@@ -23,7 +23,8 @@
     "css": "#fleetDock"
    },
    "new": {
-    "contains": "LUCID Fleet"
+    "role": "Window",
+    "label": "LUCID Fleet"
    }
   },
   {
@@ -32,7 +33,8 @@
     "css": ".share-dock-title"
    },
    "new": {
-    "label": "LUCID Fleet"
+    "label": "LUCID Fleet",
+    "role": "Label"
    }
   },
   {
@@ -42,7 +44,7 @@
     "text": "Agent"
    },
    "new": {
-    "label": "Agent",
+    "label": "+ Agent",
     "role": "Button"
    }
   },
@@ -62,7 +64,9 @@
     "css": ".fleet-card"
    },
    "new": {
-    "contains": "sample-platform"
+    "label": "sample-platform",
+    "role": "Label",
+    "frame": 1
    }
   },
   {
@@ -80,8 +84,8 @@
     "css": ".fleet-card textarea, .fleet-card input"
    },
    "new": {
-    "contains": "prompt",
-    "role": "TextInput"
+    "label": "Prompt this agent",
+    "role": "MultilineTextInput"
    }
   },
   {
@@ -91,7 +95,7 @@
     "text": "Cancel"
    },
    "new": {
-    "label": "Cancel",
+    "label": "\u00d7 Cancel",
     "role": "Button"
    }
   }

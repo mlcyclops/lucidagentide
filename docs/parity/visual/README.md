@@ -24,6 +24,9 @@ Per named element: box (x, y, width, height), corner radius, line height and tex
 (Euclidean in CIELAB, about one just noticeable difference); border and shadow present on one side only. An element
 missing on either side, or on both, is a difference.
 
+`LUCID_VISUAL_FONT=<file.ttf>` on a `capture` run draws the Rust side with that font, to separate font
+differences from layout ones.
+
 Fonts: the old side draws with Inter and Hack (egui's monospace; the repository ships no mono font). The Rust side
 draws with whatever the app loads, today egui's Ubuntu Light. Each table says which fonts each side really used.
 
@@ -32,7 +35,9 @@ draws with whatever the app loads, today egui's Ubuntu Light. Each table says wh
 `screens/S01.json` to `S20.json`. `old` names a capture entry in `../captures/areas` (`upto` stops the walk early).
 `new.steps` drives the Rust shell (`click`, `type` with `text`, `key`); it is shown the `/api` answers the old app
 got, so both show the same data. `elements[].old` is a CSS selector (`text`, `nth` to narrow it); `elements[].new` is
-`{"panel": id}` or an accesskit node by `role`, `label`, `contains`, `nth`.
+`{"panel": id}` or an accesskit node by `role`, `label`, `contains`, `nth`,
+optionally `within` a panel; `frame: k` takes the k-th painted box around that node (cards and dialogs have no node).
+`LUCID_VISUAL_OUTLINE=1` on a `capture` run prints every node (role, label, value, box) to write locators from.
 
 ## Check the tool
 
@@ -45,5 +50,4 @@ cd native && cargo test -p lucid-ui --test visual_compare   # Rust measurer, the
 ## Gaps
 
 - S10: no capture fixture gives three agents; it shows the one the fixture has.
-- S17: the old state (`FLEET-REVIEW-DIFF`) was not reached on its one try; not yet known why.
 - S20 is the vault unlock form. There is no fixture for the agent's secret request dialog.
