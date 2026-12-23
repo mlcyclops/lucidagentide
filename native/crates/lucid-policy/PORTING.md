@@ -67,7 +67,7 @@ Kept quirks:
 Deliberate differences (all refuse, none allow more):
 
 - Where the TS throws on a value of the wrong type (`models.denied`/`allowed`, `allowedEmailDomains`, a relay allowlist entry), the helper returns the refusal. `PolicyList::Malformed` marks such a list for egress and exec.
-- A policy file over 1 MiB, or nested deeper than 512, is unusable (TS reads it): the machine runs unmanaged and the file is reported as damaged.
+- A policy file over 64 MiB, or a policy file or GPO `Json` value nested deeper than 512, is not evaluated (TS reads it). If it passes the trust check, the strictest policy stands in for it: allow-all off, isolation and FIPS required, and the host, command and model lists refuse. It is reported as damaged. `require_fips_by`, which has no trust check, counts such a file as requiring FIPS.
 - The policy file is opened once (`O_NONBLOCK`, then `fstat` on the handle), so a FIFO cannot hang the start and the trust check and the read see the same file.
 - `reg.exe` output is capped at 1 MiB (node's default `maxBuffer`) and 4 s.
 
@@ -92,13 +92,22 @@ TS security gaps kept for parity, pinned by `char_egress_policy_known_ts_gaps_ar
 
 ## exec_policy
 
-The regexes are the TS ones with JS classes spelled out; the `regex` crate has no lookahead, so the `rm -rf` pattern is split (`rm_force_delete`, each segment tested once, so a long command stays linear). The base64 decoder for `powershell -enc` is std only. `ExecStore` fields are plain lists (TS optional keys); `denyPrograms` is written only when non-empty. `ExecClass`'s `Debug` omits key and reason, which quote the command.
+The regexes are the TS ones with JS classes spelled out; the `regex` crate has no lookahead, so the `rm -rf` pattern is split (`rm_force_delete`, each segment tested once). The base64 decoder for `powershell -enc` is std only. `ExecStore` fields are plain lists (TS optional keys); `denyPrograms` is written only when non-empty. `ExecClass`'s `Debug` omits key and reason, which quote the command.
 
 Deliberate differences (all gate more):
 
 - A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks (the TS `clampExec` throws).
 - A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
 - The store file is written by temp file and rename, mode 0600.
+- A command over 64 KiB is not analysed: T4, always prompts, keyed by its program so the denylist still applies.
+- Past 64 pipes into an interpreter, a command is no longer checked for passing data only and is treated as passing code. Each such check reads on into the rest of the text, so this and the size bound keep the time linear.
+
+Other differences:
+
+- With an unreadable denylist a person can approve an attended ask; in TS the ask fails.
+- `officecli constructor`, `toString` and `__proto__`: TS finds them on `Object.prototype` and returns a class with no tier, which no dial runs; Rust rates them T3, like any unknown subcommand.
+
+`managed_denied` is the check a caller of `loop_verdict` makes first (TS inlines it in `acp_backend.ts`, without the unreadable case).
 
 TS security gaps kept for parity, the first three pinned by `char_exec_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
 
@@ -126,6 +135,6 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - `expand_policy_path` returns None when the result is empty after trimming (TS `!path`).
 - Not differentially checkable (real fs): `load_whitelist`, `save_whitelist`, `write_judgment_overlay`, `atomic_write` and the incident_store file functions are covered by temp-dir tests only; the differential fixture cannot see key order or null-vs-absent, so file bytes are asserted in those tests.
 - The fs functions above are not differentially checkable via `differential.json`; their bytes are pinned by `tests/files.rs` against `fixtures/files.json`, generated from `diff/files.ts`.
-- Documented, not fixed: incident times and pids truncate to `i64` (a fractional `at` loses its fraction and can reorder; pid 1e20 saturates); incident dir `""` means the cwd where TS `!dir` means no folder; `report_path` is not normalized; `judgment_policy` overlay and the whitelist file are written in place (not atomic), a crash can leave a truncated file, which the loader treats as empty (fail closed); `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) on duplicate keys, local files only; `url_scheme_host` accepts `file:` hosts differently from TS (`file://C:/x`), and voice engine names `constructor`/`__proto__` hit Object.prototype in TS (refusal text differs, allowed is false in both).
+- Documented, not fixed: incident times and pids truncate to `i64` (a fractional `at` loses its fraction and can reorder; pid 1e20 saturates); incident dir `""` means the cwd where TS `!dir` means no folder; `report_path` is not normalized; `judgment_policy` overlay and the whitelist file are written in place (not atomic), a crash can leave a truncated file, which the loader treats as empty (fail closed); `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) in the keys of one object, local files only; `url_scheme_host` accepts `file:` hosts differently from TS (`file://C:/x`), and voice engine names `constructor`/`__proto__` hit Object.prototype in TS (refusal text differs, allowed is false in both).
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
 - Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.

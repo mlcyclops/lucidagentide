@@ -7,7 +7,7 @@ use lucid_policy::egress_policy::*;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::{
     EgressPosture, EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry,
-    WhitelistStore, empty_store, upsert_entry,
+    WhitelistStore, empty_store, load_whitelist, upsert_entry,
 };
 
 use EgressVerdict::{Allow, Prompt};
@@ -490,6 +490,27 @@ fn char_egress_policy_known_ts_gaps_are_reproduced() {
     // A public IPv6 literal has no dot, so it counts as an intranet name; a trailing dot hides a ccTLD.
     assert_eq!(all_url("http://[2606:4700::1111]/"), Allow);
     assert_eq!(all_url("https://evil.ru./"), Allow);
+    // The rest of items 3 and 4.
+    let closed = whitelist("unused.test", TrustScope::Always, CLOSED);
+    let via_store = (Allow, EgressVia::Host);
+    assert_eq!(
+        decide("https://bank.example./", Some(&deny), &closed, &danger()),
+        via_store
+    );
+    let open_store = EgressStore {
+        danger_mode: true,
+        ..pinned
+    };
+    assert_eq!(
+        decide("https://pinned.example./", None, &closed, &open_store),
+        via_store
+    );
+    let dir = std::env::temp_dir().join(format!("lucid-egress-wl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("lucid-netwl.json");
+    std::fs::write(&path, r#"{"posture":{"allowAll":false"#).expect("write");
+    assert!(load_whitelist(&path).posture.allow_all);
+    std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
 #[test]
