@@ -15,7 +15,7 @@ bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/ca
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
-- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
@@ -472,7 +472,7 @@ Differential: pathWithin 31 (absolute roots only).
 - Kept quirk: root `/` rejects every descendant, because the check is `startsWith(r + sep)` = `"//"`; only `/` itself (or `..`) passes.
 - Lexical only: symlinks inside the root that point outside are NOT caught (same as TS).
 - `\` is an ordinary character on POSIX (`a\..\..\b` stays inside); `~` is not expanded.
-- Relative roots resolve against the process cwd; not differentially checked (machine-specific path in output).
+- Relative roots resolve against the process cwd, which is asked for only then: an absolute root works from a removed folder (`char_path_guard_absolute_paths_need_no_current_folder`). Not differentially checked (machine-specific path in output).
 
 **Behavior notes and kept quirks**
 

@@ -32,8 +32,13 @@ pub(crate) fn resolve(base: &Path, p: &Path) -> PathBuf {
 
 /// `candidate` canonicalized, only if it is `root` or a descendant of it.
 pub fn path_within(root: &str, candidate: &str) -> Option<String> {
-    let cwd = std::env::current_dir().ok()?;
-    let r = resolve(&cwd, Path::new(root));
+    let root = Path::new(root);
+    let base = if root.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::env::current_dir().ok()?
+    };
+    let r = resolve(&base, root);
     let c = resolve(&r, Path::new(candidate));
     let (r, c) = (r.to_string_lossy(), c.to_string_lossy());
     // Kept quirk: string prefix on `r + sep`, so root `/` ("//") rejects every descendant.
