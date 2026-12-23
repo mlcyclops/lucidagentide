@@ -61,7 +61,7 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let mut v: Value = lucid_api::from_json_slice(body.as_bytes())
+            let mut v: Value = lucid_base::json::from_slice(body.as_bytes())
                 .map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match v.get("ok") {
                 Some(Value::Bool(true)) => Ok(v["data"].take()),

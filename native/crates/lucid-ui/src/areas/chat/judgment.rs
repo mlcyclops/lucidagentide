@@ -4,11 +4,12 @@
 //! Per-turn judgment trace view model (`judgment_trace_view.ts` + the view helpers of
 //! `harness/judgment/trace.ts`, P-JEV.2/5/7). Pure text and numbers; the egui window draws them.
 
+use lucid_base::number::to_fixed;
 use std::fmt::Write as _;
 
 use lucid_ui_kit::widgets::format::fmt_num;
 
-use super::jsnum::{js_round, to_fixed};
+use super::jsnum::js_round;
 
 /// Which judge class answered.
 #[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
