@@ -12,7 +12,8 @@ use std::io;
 
 use lucid_media::creator_blender::SpawnResult;
 use lucid_media::creator_hyperframes::{
-    ChildEnv, DirEntry, DirEntryKind, HyperframesSpawn, HyperframesSpawnOptions, RenderFiles,
+    ChildEnv, ChildNetwork, DirEntry, DirEntryKind, HyperframesSpawn, HyperframesSpawnOptions,
+    RenderFiles,
 };
 use lucid_media::creator_jobs::CreatorJobState;
 use lucid_media::creator_openfilm::{
@@ -348,12 +349,6 @@ fn secrets_and_proxies_are_stripped_and_the_opt_outs_are_forced() {
         ("DO_NOT_TRACK", "1"),
         ("OPENFILM_HOME", HOME),
     ]);
-    #[cfg(windows)]
-    let expected = {
-        let mut with_alias = expected;
-        with_alias.insert("Path", "C:/Windows");
-        with_alias
-    };
     assert_eq!(text(&env), expected);
 }
 
@@ -636,9 +631,22 @@ enum Output {
 struct Spawn {
     result: SpawnResult,
     calls: VecDeque<(Vec<String>, ChildEnv, String)>,
+    network: Result<ChildNetwork, String>,
+    /// `offline` of every question and of every start.
+    asked: Vec<bool>,
+    offline: Vec<bool>,
 }
 
 impl HyperframesSpawn for Spawn {
+    fn network(
+        &mut self,
+        _argv: &[String],
+        opts: &HyperframesSpawnOptions<'_>,
+    ) -> Result<ChildNetwork, String> {
+        self.asked.push(opts.offline);
+        self.network.clone()
+    }
+
     fn spawn(
         &mut self,
         argv: &[String],
@@ -646,6 +654,7 @@ impl HyperframesSpawn for Spawn {
     ) -> Result<SpawnResult, String> {
         self.calls
             .push_back((argv.to_vec(), opts.env.clone(), opts.cwd.to_string()));
+        self.offline.push(opts.offline);
         Ok(self.result.clone())
     }
 }
@@ -673,6 +682,9 @@ fn harness(result: SpawnResult) -> Harness {
         spawn: Spawn {
             result,
             calls: VecDeque::new(),
+            network: Ok(ChildNetwork::Blocked),
+            asked: Vec::new(),
+            offline: Vec::new(),
         },
         files: Tree::default(),
         jobs,
@@ -1035,4 +1047,208 @@ fn char_inline_code_is_read_between_its_tags() {
         refs("<scripts>'//a.example/1'</script>"),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn char_locked_a_run_starts_only_when_the_child_network_is_blocked() {
+    let locked = OpenfilmRunOptions {
+        locked: true,
+        ..OPTS
+    };
+    for network in [
+        Ok(ChildNetwork::Open {
+            reason: "no sandbox here".to_string(),
+        }),
+        Err("no sandbox here".to_string()),
+    ] {
+        let mut h = harness(exit(Some(0), "film  1×1\n", ""));
+        h.spawn.network = network.clone();
+        let env = env();
+        let job = h.job.clone();
+        let seen = run_openfilm_look(&mut deps!(h, env), BASE, &job, &look(), &locked);
+        assert!(!seen.ok, "{network:?}");
+        assert_eq!(seen.stage, OpenfilmStage::Look);
+        assert!(
+            seen.error
+                .contains("network is not blocked: no sandbox here")
+        );
+        assert_eq!(h.state(), CreatorJobState::Failed);
+        let rendered = h.render(&locked, Output::Written);
+        assert_eq!(rendered.stage, OpenfilmStage::Render, "{network:?}");
+        assert!(rendered.error.contains("network is not blocked"));
+        assert!(h.spawn.calls.is_empty(), "{network:?}");
+        assert_eq!(h.spawn.asked, [true, true]);
+    }
+    let mut h = harness(exit(Some(0), "", ""));
+    assert!(h.render(&locked, Output::Written).ok);
+    assert_eq!((h.spawn.asked, h.spawn.offline), (vec![true], vec![true]));
+    // Unlocked, the question is not asked and the child keeps the network.
+    let mut h = harness(exit(Some(0), "", ""));
+    h.spawn.network = Err("never asked".to_string());
+    assert!(h.render(&OPTS, Output::Written).ok);
+    assert_eq!((h.spawn.asked, h.spawn.offline), (vec![], vec![false]));
+}
+
+/// The locked scan of a clean `film.html` beside `pages`.
+fn locked_scan(
+    pages: &[(&str, &str)],
+) -> Result<String, lucid_media::creator_openfilm::OpenfilmRefusal> {
+    let mut files = vec![("film.html", r#"<iframe src="a.html"></iframe>"#)];
+    files.extend_from_slice(pages);
+    preflight_openfilm(&mut tree(&files), PROJECT, NODE, true)
+}
+
+fn utf16(text: &str) -> String {
+    let bytes: Vec<u8> = std::iter::once(0xfeff)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[test]
+fn char_locked_a_url_with_other_slashes_or_in_utf16_refuses() {
+    for url in [
+        "https:/x.example/a",
+        "https:x.example/a",
+        "/\t/x.example/a",
+        "https:/\n/x.example/a",
+        r"https:\\x.example/a",
+        r"https:\/\/x.example/a",
+        "https://@x.example/a",
+    ] {
+        for (name, page) in [
+            ("a.html", format!(r#"<img src="{url}">"#)),
+            ("a.html", format!(r#"<base href="{url}">"#)),
+            ("a.html", format!(r#"<link rel=preconnect href="{url}">"#)),
+            ("a.html", format!(r#"<script>fetch("{url}")</script>"#)),
+            ("a.js", format!(r#"fetch("{url}")"#)),
+            ("a.css", format!("a{{background:url({url})}}")),
+            ("a.css", format!(r#"@import url("{url}");"#)),
+        ] {
+            let locked = locked_scan(&[(name, &page)]);
+            assert!(locked.is_err(), "{name} {page:?}: {locked:?}");
+        }
+    }
+    for (name, page) in [
+        ("a.html", r#"<img src="https://x.example/a">"#),
+        ("a.css", "a{background:url(https://x.example/a)}"),
+        ("a.js", r#"fetch("https://x.example/a")"#),
+    ] {
+        let wide = utf16(page);
+        let error = locked_scan(&[(name, &wide)]).expect_err(name).error;
+        assert!(error.contains("could not be scanned"), "{error}");
+    }
+}
+
+#[test]
+fn char_locked_a_path_the_walk_does_not_read_refuses() {
+    for path in [
+        "a b/.x/a.js",
+        "a,b/.x/a.js",
+        "a(1)/.x/a.js",
+        ".x/a.js?://",
+        "%2Efilm/a.js",
+        "node%5Fmodules/a.js",
+        "&#46;film/a.js",
+        r"x\.x\a.js",
+        "./.1",
+        "../outside/a.js",
+        "%2e%2e/outside/a.js",
+        "a/../../outside/a.js",
+        "http:.x/a.js",
+        "node_modules./a.js",
+        "NODE_M~1/a.js",
+        "FILM~1/a.js",
+        ".\tx/a.js",
+    ] {
+        let page = format!(r#"<script src="{path}"></script>"#);
+        let error = locked_scan(&[("a.html", &page)]).expect_err(path).error;
+        assert!(error.contains("could not be scanned"), "{path}: {error}");
+    }
+    for (name, page) in [
+        ("a.html", "<img srcset='a.png 1x,.x/b.png 2x'>"),
+        ("a.html", "<script src=a(1)/.x/a.js></script>"),
+        ("a.css", r#"a{background:url("a b/.x/a.png")}"#),
+        ("a.css", r#"@import "a b/.x/a.css";"#),
+        ("a.js", r#"fetch("a b/.x/a.js")"#),
+        ("a.js", r"const u = ['a,b/.x/a.js'];"),
+        ("p/a.html", r#"<img src="../../a.png">"#),
+    ] {
+        let locked = locked_scan(&[(name, page)]);
+        assert!(locked.is_err(), "{name} {page}: {locked:?}");
+    }
+}
+
+#[test]
+fn char_locked_a_url_anywhere_in_a_script_refuses() {
+    for script in [
+        r#"new WebSocket("ws://x.example/a")"#,
+        r#"document.body.style.background = "url(https://x.example/a)""#,
+        r#"document.body.innerHTML = "<img src=https://x.example/a>""#,
+        "const css = `\n  a { background: url(https://x.example/a) }\n`;",
+        r#"log("see https://x.example/a")"#,
+        r#"new WebSocket("ws:x.example/a")"#,
+        r#"el.innerHTML = "<img src=//x.example/a>""#,
+        // What only looks like a comment is read.
+        "const t = `a\r\n` + x; // y\rfetch('https:x.example/a')",
+        "const g = 'src/**'; fetch(\"url(https://x.example/a)\") /* end */",
+        "/* open\nfetch(\"url(https://x.example/a)\")",
+    ] {
+        let locked = locked_scan(&[("a.js", script)]);
+        assert!(locked.is_err(), "{script}: {locked:?}");
+    }
+}
+
+#[test]
+fn char_locked_a_vendored_library_and_local_paths_are_clean() {
+    let library = r#"/*! lib v1.0 | http://x.example/license */
+/**
+ * @see https://x.example/docs and ../../.x/notes
+ */
+// https://x.example/issues/1
+!function(e){var t={http:e,https:e,ws:e,rows:e};/*! https://x.example/v */
+e.ns=document.createElementNS("http://www.w3.org/2000/svg","svg"); // https://x.example/why
+if(e==="../"||e===".."){e="%"}var m=require("../internals/is-object"),u=e+"/../"+m;var q={"'":"&#39;","&":"&amp;"},r=new RegExp("\\.png$")}(this);
+//# sourceMappingURL=../maps/lib.js.map
+"#;
+    let page = r##"<style>b{font:12px/.9 serif}</style>
+<a href="?x=1&amp;y=2">q</a><a href="#s&amp;t">f</a><img src="my%20pictures/a.png">
+<script>const m = /\.png$/; const re = new RegExp("\\.png$");</script>"##;
+    assert_eq!(
+        locked_scan(&[
+            ("a.html", page),
+            ("vendor/lib.js", library),
+            ("p/a.html", r#"<img src="../a.png"><a href="/b.html">b</a>"#),
+            ("p/q/a.css", r"a{background:url(../../a.png)}"),
+        ]),
+        Ok(String::new())
+    );
+}
+
+#[test]
+fn char_hostile_scripts_and_values_are_scanned_in_linear_time() {
+    let started = std::time::Instant::now();
+    for unit in [
+        "/*",
+        ";/*",
+        "; //",
+        "/",
+        "'",
+        "(\"",
+        "src=",
+        "src=\"",
+        "url(",
+        "https:",
+        "https:////",
+        "&",
+        "%",
+        "../",
+    ] {
+        let text = unit.repeat(100_000 / unit.len());
+        for name in ["a.js", "a.css", "a.html"] {
+            let _ = locked_scan(&[(name, &text)]);
+        }
+    }
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }

@@ -28,7 +28,7 @@ pub(crate) fn run(fixture: &Value) {
         let buf = bytes(&c["in"]);
         match parse_wav(&buf) {
             Ok(w) => assert_eq!(json!({ "fmt": w.fmt, "data": w.data }), c["out"], "{c}"),
-            // Intended: a `fmt ` chunk cut short is refused; TS reads the missing bytes as 0.
+            // Stricter than the original: a `fmt ` chunk cut short is refused.
             Err(WavError::TruncatedFmt) => panic!("unexpected truncated fmt: {c}"),
             Err(e) => assert_eq!(json!({ "error": e.to_string() }), c["out"], "{c}"),
         }

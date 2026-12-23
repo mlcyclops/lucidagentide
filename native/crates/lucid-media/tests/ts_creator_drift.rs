@@ -359,3 +359,15 @@ fn char_a_tool_payload_that_cannot_be_held_is_an_error_and_plain_text_is_not() {
         assert!(client.call(&mut http, "inspect", &json!({}), None).ok);
     }
 }
+
+#[test]
+fn char_a_failed_call_stays_failed_when_its_text_is_cut() {
+    let mut client = DriftClient::new(BASE, "x", None);
+    let limit = 4 * 1024 * 1024;
+    let payload = json!({"ok": false, "error": "nope", "pad": "x".repeat(limit)});
+    let mut http = Http::new([tool_reply(&payload, &json!(false), None)]);
+    let result = client.call(&mut http, "inspect", &json!({}), None);
+    assert!(!result.ok && result.is_error);
+    assert_eq!(result.error.as_deref(), Some("inspect: nope"));
+    assert_eq!(result.text.len(), limit);
+}

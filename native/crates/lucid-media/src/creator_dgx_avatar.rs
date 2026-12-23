@@ -688,9 +688,11 @@ impl DgxAvatarClient {
 
     /// A job's status.
     ///
+    /// Stricter than the original: a reply that names another job is refused.
+    ///
     /// # Errors
     ///
-    /// No answer, a failure status or an odd shape.
+    /// No answer, a failure status, an odd shape or another job's reply.
     pub fn job(
         &self,
         transport: &mut impl ComfyTransport,
@@ -698,6 +700,10 @@ impl DgxAvatarClient {
     ) -> Result<AvatarJobStatus, ClientError> {
         let path = format!("/v1/jobs/{}", segment(id)?);
         let body = self.get(transport, &path, self.timeouts.job)?;
+        // Compared as sent: the parsed id is cut.
+        if body["id"].as_str().is_some_and(|other| other != id) {
+            return Err(ClientError::new("the service answered about another job."));
+        }
         parse_avatar_job(&body)
             .ok_or_else(|| ClientError::new("the job status was not in the expected shape."))
     }

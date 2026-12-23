@@ -869,3 +869,32 @@ fn char_creator_library_a_title_cut_through_an_emoji_keeps_the_track() {
     assert_eq!(folded.len(), 1);
     assert_eq!(folded[0].title, "Neon \u{fffd}");
 }
+
+#[test]
+fn char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted() {
+    for file in [
+        "../../secret",
+        "a/b.mp3",
+        r"..\secret",
+        "C:x.mp3",
+        "..",
+        ". ",
+        "",
+    ] {
+        let mut io = with_song();
+        let t = add_track(&mut io, B, &src("/downloads/Neon Skyline.mp3"))
+            .track
+            .unwrap();
+        let ledger = io.ledger().replace(
+            &format!("\"file\":\"{}\"", t.file),
+            &format!("\"file\":{}", serde_json::Value::from(file)),
+        );
+        io.files.insert(library_ledger(B), ledger);
+        // Whatever the joined path names is there.
+        let joined = format!("{}/{file}", library_audio_dir(B)).replace("//", "/");
+        io.files.insert(joined.clone(), "other".to_string());
+        assert!(!track_audio(&mut io, B, &t.id).ok, "{file:?}");
+        assert!(remove_track(&mut io, B, &t.id).ok, "{file:?}");
+        assert!(io.files.contains_key(&joined), "{file:?}");
+    }
+}

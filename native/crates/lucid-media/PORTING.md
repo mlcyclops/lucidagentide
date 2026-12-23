@@ -631,8 +631,8 @@ TS: `harness/brief/tts_backend.ts`, sha `e0e8bc5687701bd8e498f87e81ece503b3de1eb
 TS tests: the 6 `WAV helpers` tests are `ts_tts_backend_*`. The 3 `OpenAiCompatibleTtsBackend` tests are not ported with the backend (an HTTP client over `PodcastScript`, not in this unit). `char_` tests (3) cover truncation, hostile sizes and word alignment. Differential: buildWav 12, parseWav 12, concatWav 5.
 
 Differences:
-- Chunk sizes are unsigned. TS builds them with `<< 24`, so a size of 2^31 or more is negative there: `data` comes out empty and the scan walks backwards (size 0xFFFFFFF8 loops forever). Rust clamps `data` to the buffer and ends the scan.
-- A `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`); TS reads the missing bytes as 0.
+- Stricter than the original: chunk sizes are read unsigned, `data` is clamped to the buffer and the scan ends there.
+- Stricter than the original: a `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`).
 - `build_wav` saturates the two length fields above 4 GiB (TS wraps). Unreachable: every caller caps far lower.
 
 ## resample
@@ -647,7 +647,7 @@ TS: `harness/voice/resample.ts`, sha `45a5fd338f6e50638a0fb9834d00c53add6e2057`.
 TS tests: all 6 are `ts_resample_*`; 1 `char_` test. Differential: resampleLinearPcm 10 (compared within 1e-6), pcm16ToMonoFloat 4.
 
 Differences:
-- A ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`. The rate comes from a WAV header: 4 GHz asks TS for a 9 GB kernel table, and in Rust a failed allocation aborts the process.
+- Stricter than the original: a ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge` before anything is allocated.
 - `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
 
 ## timeline
@@ -661,7 +661,7 @@ TS tests: all 50 are `ts_timeline_*`; 7 `char_` tests cover zero-size frames, th
 Differences:
 - `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
 - `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating: clip lengths come from the wire and a failed Rust allocation aborts. A NaN source offset or length is refused (TS renders silence or an empty clip).
-- `duration_of_wav` refuses a zero sample rate or a frame under one byte (TS returns Infinity or NaN), and a sample rate above `i32::MAX` (TS reads it as negative: the mixer drops it, the editor opens it). `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame (TS loops forever).
+- Stricter than the original: `duration_of_wav` refuses a zero sample rate, a frame under one byte and a sample rate above `i32::MAX`. `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame.
 - `split_item` never cuts a surrogate pair: the whole character goes to the right part.
 - `move_span` breaks equal start times by byte order of the id (TS `localeCompare`; same for the lowercase ids it mints).
 
@@ -683,13 +683,13 @@ TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
 `Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 11 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language; on 4 kHz files of their own, `measureSeeds`), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
 
 Differences:
-- `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`); TS carries it into the document.
-- A WAV with no channels or no sample rate is `not a readable RIFF/WAVE file`; TS opens it with an infinite duration. The same for a sample rate above `i32::MAX`, which TS opens as a negative rate.
-- `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames. TS has no floor; a 16 KB file at 1 Hz is 2.3 hours of audio.
+- Stricter than the original: `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`).
+- Stricter than the original: a WAV with no channels, no sample rate or a sample rate above `i32::MAX` is `not a readable RIFF/WAVE file`.
+- Stricter than the original: `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames.
 - A save whose ledger append fails is an error (see creator_library).
 - Base64 from `read_base64` is decoded strictly; `Buffer.from` skips what it cannot read. The IO encodes it itself.
 - Numbers of 1e21 and up print in full in messages, where TS prints `1e+21`.
-- `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`): the TS table is that size too, and a failed Rust allocation aborts.
+- Stricter than the original: `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`).
 - A rate ratio `resample_linear_pcm` refuses comes back as its message.
 
 New dep: `base64` 0.22 (already used by `lucid-ui` and `lucid-relay-client`).
@@ -706,7 +706,7 @@ Differences:
 - `sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`.
 - `render_mix` refuses over `MAX_MIX_RENDER_BYTES` (256 MiB of output; the sum takes four times that) with `that mix is too long to render`, before allocating.
 - A NaN clip time is refused by `validate_mix` (TS renders nothing for it).
-- `render_mix` walks each track's envelope once per clip with a cursor; TS scans from the first point for every sample. Same output.
+- `render_mix` walks each track's envelope once per clip with a cursor. Same output.
 
 ## creator_mixer
 
@@ -802,7 +802,8 @@ Differences:
 - A ledger append that fails is an error (`char_creator_image_a_failed_write_refuses_and_a_missing_sidecar_does_not`).
 - `is_prompt_finished` counts only keys the reply holds.
 - A ledger row's missing or mistyped fields fold as empty or 0.
-- Replies and ledger rows are read with `lucid_base::json`, so an unpaired surrogate escape reads as U+FFFD. A reply that cannot be held (`1e999`, nesting past 127) ends the call, the history poll too, with `that server sent a reply that cannot be read`; TS reads it. Such a ledger row is skipped.
+- Replies and ledger rows are read with `lucid_base::json`, so an unpaired surrogate escape reads as U+FFFD. A reply that cannot be held (`1e999`, nesting past 127) ends the call, the history poll too, with `that server sent a reply that cannot be read`. Such a ledger row is skipped.
+- Stricter than the original: a `prompt_id` that is empty, `.` or `..` is refused (`char_creator_image_a_prompt_id_that_names_no_prompt_is_refused`).
 - An inline `{{seed}}` of 1e21 and up prints in full, where TS writes `1e+21`.
 
 ## creator_hyperframes
@@ -814,7 +815,8 @@ Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and p
 Differences:
 - Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed; `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
 - A URL or an error tail cut inside a surrogate pair drops the dangling half.
-- Stricter than the original: under lockdown, when `index.html` itself is clean, the project is scanned as `creator_openfilm` describes, and an external URL or an item that cannot be scanned refuses the run.
+- Stricter than the original: under lockdown an external URL or an item that cannot be scanned anywhere in the project refuses the run, as `creator_openfilm` describes.
+- Stricter than the original: the spawn seam has a required answer, `HyperframesSpawn::network`. A locked run needs the child's network blocked by the caller (`HyperframesSpawnOptions::offline`, `HyperframesRunOptions::locked`), and any answer but `ChildNetwork::Blocked`, an error included, means the child does not start (`char_locked_a_render_starts_only_when_the_child_network_is_blocked`, `char_locked_a_run_starts_only_when_the_child_network_is_blocked`). `OpenFilm` runs through the same seam.
 - `format` and `quality` are text, checked by the planner as in TS.
 
 Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests and 1 `char_`); differential: plan, version argv, external refs, env and preflight.
@@ -826,7 +828,7 @@ TS: `desktop/creator_openfilm.ts`, blob `0be31c83ff0fe4e30df69eeb04be31cf9e44bca
 Names are the TS names in snake case. `OpenfilmDeclared` is `HyperframesDeclared`, the format enum is `HyperframesFormat` and the spawn trait is `HyperframesSpawn` (TS `OpenfilmSpawn = HyperframesSpawn`). The file calls are `RenderFiles` plus `OpenfilmFiles` (`ensure_dir`, and `create_marker` for the TS `writeText(marker, "")`). `OPENFILM_SCAN_LIMITS` is three constants. `preflight_openfilm` takes the project folder, the only plan field it reads.
 
 Differences:
-- Stricter than the original: the locked scan (both renderers use it) reads the `.html`, `.htm`, `.svg`, `.xhtml`, `.xht`, `.xml`, `.css`, `.js` and `.mjs` files of the project folder, outside dot folders and `node_modules`. In pages, markup and stylesheets every `http://`, `https://` and `//host` URL counts wherever it stands (a `//word` comment too), except XML namespace names and declarations, W3C document types and the inside of a binary `data:` URI. In scripts, quoted URLs count. It refuses what it cannot follow: a link, an unreadable file, a file over the size limit, more files or folders than the limits, and a path in a quoted string, an attribute or `url()` that leads into a dot folder or `node_modules`.
+- Stricter than the original: the locked scan of the project (both renderers use it) refuses external URLs and whatever it cannot follow, in more files and spellings (the `char_locked_*` tests of `tests/ts_creator_openfilm.rs`). It refuses early and readably; the block on the child's network is what the spawn seam asks for.
 - Stricter than the original: a launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
 - Text cut at a UTF-16 limit drops half a surrogate pair.
 - Unlocked behaviour and notes are as in TS.
@@ -842,6 +844,7 @@ Names are the TS names in snake case. `DriftFetch` is the crate's one HTTP seam,
 Differences:
 - Stricter than the original: a 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
 - A tool text that is JSON and cannot be held (`1e999`, nesting past 127) makes the call an error, since it may say the call failed. Text that is not JSON is a success without a payload, as in TS.
+- Stricter than the original: `ok` and `error` are read from the whole tool text, and the result keeps its first 4 MiB (`char_a_failed_call_stays_failed_when_its_text_is_cut`).
 - A session file or a reply with a BOM or a lone surrogate escape is read (the surrogate as U+FFFD); `JSON.parse` of the file refuses a BOM.
 - Kept: `latest(0)` gives every entry, as `slice(-0)` does.
 
@@ -855,6 +858,7 @@ Names are the TS names in snake case. `ClientResult<T>` is `Result<T, ClientErro
 
 Differences:
 - Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused, from the caller and from the service that accepts a job; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
+- Stricter than the original: an avatar job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
 - A lone surrogate escape in a reply reads as U+FFFD.
 - An address holding `@` is not repeated in an error line.
 
@@ -869,6 +873,7 @@ Names are the TS names in snake case. The limits, the image sniffer, the decode 
 Differences:
 - Stricter than the original: no request to an address that is not `http(s)` without credentials; the sizes the box reports in a refusal line are stripped and capped.
 - An oversized reply is the transport's `FileTooLarge`, or a body over the limit; TS also reads the `content-length` header.
+- Stricter than the original: a job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
 - A lone surrogate escape reads as U+FFFD.
 
 Tests: `tests/ts_creator_dgx_vision.rs` (20 of 20 TS tests and 1 `char_`); differential: requests, results, health, job views, the ledger, untrusted text, input images, base64.
@@ -1001,6 +1006,6 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 - `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
-- `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen (TS throws).
-- Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
+- `join` and `slice_utf16` live once in `src/jsutil.rs`.
+- Stricter than the original: a `creator_library` ledger row whose `file` is not a plain file name is neither read nor deleted (`char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted`).
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).

@@ -113,10 +113,14 @@ const QUALITIES: [&str; 3] = ["draft", "standard", "high"];
 /// The child's environment. Keys are from a fixed allowlist, so no secret can be in it.
 pub type ChildEnv = BTreeMap<&'static str, OsString>;
 
-/// The allowlisted part of `base`. Windows names variables without case.
+/// The allowlisted part of `base`. Windows names variables without case, so there a name the allowlist
+/// spells twice (`PATH`, `Path`) is passed once, as the first spelling.
 pub(crate) fn allowed_env(base: &[(OsString, OsString)], allow: &[&'static str]) -> ChildEnv {
     let mut env = ChildEnv::new();
     for &key in allow {
+        if cfg!(windows) && env.keys().any(|taken| taken.eq_ignore_ascii_case(key)) {
+            continue;
+        }
         let found = base.iter().find(|(name, _)| {
             if cfg!(windows) {
                 name.eq_ignore_ascii_case(key)
@@ -425,11 +429,43 @@ pub struct HyperframesSpawnOptions<'a> {
     pub timeout_ms: u64,
     /// The whole environment: nothing inherits the engine's.
     pub env: &'a ChildEnv,
+    /// CUI lockdown: the child and everything it starts reach nothing beyond this machine's loopback.
+    pub offline: bool,
+}
+
+/// What a child about to start can reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a new answer must be handled")]
+pub enum ChildNetwork {
+    /// Nothing beyond this machine's loopback, for the child and everything it starts.
+    Blocked,
+    /// The network.
+    Open {
+        /// Why it cannot be blocked, in words for the log.
+        reason: String,
+    },
 }
 
 /// Runs an argv. The implementor owns the process, clears the environment before setting `env`, kills on the
 /// timeout and bounds the captured output.
+///
+/// A locked run needs the child's network blocked by the caller, which is the implementor. The scan of the
+/// project refuses early and readably, and is not that block. So under lockdown
+/// [`network`](Self::network) is asked before every start, and any answer but [`ChildNetwork::Blocked`]
+/// means the child does not start.
 pub trait HyperframesSpawn {
+    /// Whether [`spawn`](Self::spawn) with these `opts`, which have `offline` set, keeps the child off the
+    /// network. There is no default.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be said. Nothing is started then.
+    fn network(
+        &mut self,
+        argv: &[String],
+        opts: &HyperframesSpawnOptions<'_>,
+    ) -> Result<ChildNetwork, String>;
+
     /// Run `argv[0]` with the rest as arguments, without a shell.
     ///
     /// # Errors
@@ -440,6 +476,25 @@ pub trait HyperframesSpawn {
         argv: &[String],
         opts: &HyperframesSpawnOptions<'_>,
     ) -> Result<SpawnResult, String>;
+}
+
+/// Start a child, under lockdown only with its network blocked.
+pub(crate) fn start_child(
+    spawner: &mut impl HyperframesSpawn,
+    argv: &[String],
+    opts: &HyperframesSpawnOptions<'_>,
+) -> Result<SpawnResult, String> {
+    if opts.offline {
+        match spawner.network(argv, opts) {
+            Ok(ChildNetwork::Blocked) => {}
+            Ok(ChildNetwork::Open { reason }) | Err(reason) => {
+                return Err(format!(
+                    "CUI lockdown: the child's network is not blocked: {reason}"
+                ));
+            }
+        }
+    }
+    spawner.spawn(argv, opts)
 }
 
 /// One name in a folder.
@@ -620,7 +675,7 @@ pub fn preflight_hyperframes(
 }
 
 /// The job's line and limits.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct HyperframesRunOptions<'a> {
     /// Stored as the artifact's prompt.
     pub label: &'a str,
@@ -628,6 +683,8 @@ pub struct HyperframesRunOptions<'a> {
     pub timeout_ms: Option<f64>,
     /// The preflight's note.
     pub note: &'a str,
+    /// The CUI lockdown.
+    pub locked: bool,
 }
 
 /// What a run returns.
@@ -743,17 +800,15 @@ where
         cwd: &plan.project_dir,
         timeout_ms: LINT_TIMEOUT_MS,
         env: &env,
+        offline: opts.locked,
     };
-    let lint = deps
-        .spawn
-        .spawn(&plan.lint_argv, &spawn_opts)
-        .map_err(|e| {
-            let why = slice_utf16(&e, 300);
-            fail(
-                HyperframesStage::Lint,
-                format!("hyperframes lint did not run: {why}"),
-            )
-        })?;
+    let lint = start_child(deps.spawn, &plan.lint_argv, &spawn_opts).map_err(|e| {
+        let why = slice_utf16(&e, 300);
+        fail(
+            HyperframesStage::Lint,
+            format!("hyperframes lint did not run: {why}"),
+        )
+    })?;
     if lint.code != Some(0) {
         let (code, words) = (exit_words(lint.code), last_lines(said(&lint)));
         return Err(fail(
@@ -764,16 +819,13 @@ where
 
     let started_at = (deps.now)();
     spawn_opts.timeout_ms = run_timeout_ms(opts.timeout_ms, DEFAULT_TIMEOUT_MS);
-    let out = deps
-        .spawn
-        .spawn(&plan.render_argv, &spawn_opts)
-        .map_err(|e| {
-            let why = slice_utf16(&e, 300);
-            fail(
-                HyperframesStage::Render,
-                format!("hyperframes render did not run: {why}"),
-            )
-        })?;
+    let out = start_child(deps.spawn, &plan.render_argv, &spawn_opts).map_err(|e| {
+        let why = slice_utf16(&e, 300);
+        fail(
+            HyperframesStage::Render,
+            format!("hyperframes render did not run: {why}"),
+        )
+    })?;
     if out.code != Some(0) {
         let (code, words) = (exit_words(out.code), last_lines(said(&out)));
         return Err(fail(

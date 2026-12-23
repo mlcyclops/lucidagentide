@@ -189,3 +189,18 @@ fn char_a_job_id_that_could_not_be_polled_is_not_accepted_from_the_service() {
         assert!(error.error.contains("no usable job id"), "{id}: {error}");
     }
 }
+
+#[test]
+fn char_a_reply_about_another_job_is_refused() {
+    let long = "a".repeat(80);
+    for (asked, answered) in [
+        ("mine", "OTHER"),
+        (long.as_str(), format!("{long}b").as_str()),
+    ] {
+        let mut http = Http::new([reply(200, &json!({"id": answered, "state": "done"}))]);
+        let error = client(BASE).job(&mut http, asked).expect_err("refused");
+        assert!(error.error.contains("another job"), "{}", error.error);
+    }
+    let mut http = Http::new([reply(200, &json!({"id": "mine", "state": "done"}))]);
+    assert!(client(BASE).job(&mut http, "mine").is_ok());
+}

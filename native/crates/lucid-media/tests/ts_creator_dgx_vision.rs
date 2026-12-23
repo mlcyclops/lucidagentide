@@ -424,3 +424,14 @@ fn char_job_operations_do_not_run_and_a_non_job_id_sends_nothing() {
     assert!(c.job(&mut http, "../x").is_err());
     assert!(http.seen.is_empty());
 }
+
+#[test]
+fn char_a_reply_about_another_job_is_refused() {
+    let other = "f".repeat(32);
+    let c = client("http://h:1");
+    let mut http = Http::new([reply(200, &json!({"id": other, "state": "done"}))]);
+    let error = c.job(&mut http, ART).expect_err("refused");
+    assert!(error.error.contains("another job"), "{}", error.error);
+    let mut http = Http::new([reply(200, &json!({"id": ART, "state": "done"}))]);
+    assert!(c.job(&mut http, ART).is_ok());
+}

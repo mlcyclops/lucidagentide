@@ -22,7 +22,7 @@ use crate::creator_image::{
     ArtifactKind, ComfyBody, ComfyMethod, ComfyRequest, ComfyResponse, ComfyTransport,
     MAX_JSON_BYTES, may_contact,
 };
-use crate::jsutil::{js_num_string, js_trim, parse_json, read_json, slice_utf16};
+use crate::jsutil::{js_num_string, js_trim, parse_json, prefix_utf16, read_json, slice_utf16};
 use lucid_base::json;
 
 // ── session discovery ────────────────────────────────────────────────────────
@@ -530,7 +530,8 @@ impl DriftClient {
                 _ => {}
             }
         }
-        let text = slice_utf16(&texts.join("\n"), MAX_TEXT_UNITS);
+        let mut text = texts.join("\n");
+        // Stricter than the original: the flags are read from the whole text, the result keeps its start.
         // Text that is not JSON carries no payload. JSON that cannot be held may say the call failed.
         let (payload, unreadable) = match read_json(text.as_bytes()) {
             Ok(payload) => (payload, false),
@@ -548,6 +549,7 @@ impl DriftClient {
                 (false, false) => format!("{name}: {code} ({detail})"),
             }
         });
+        text.truncate(prefix_utf16(&text, MAX_TEXT_UNITS).len());
         DriftToolResult {
             ok: !is_error,
             is_error,

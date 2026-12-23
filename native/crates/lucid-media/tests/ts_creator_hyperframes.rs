@@ -11,7 +11,7 @@ use std::io;
 
 use lucid_media::creator_blender::SpawnResult;
 use lucid_media::creator_hyperframes::{
-    DirEntry, DirEntryKind, HyperframesDeclared, HyperframesDeps, HyperframesPlan,
+    ChildNetwork, DirEntry, DirEntryKind, HyperframesDeclared, HyperframesDeps, HyperframesPlan,
     HyperframesPlanInput, HyperframesRunOptions, HyperframesRunResult, HyperframesSpawn,
     HyperframesSpawnOptions, HyperframesStage, RenderFiles, find_external_refs, hyperframes_env,
     hyperframes_version_argv, plan_hyperframes_render, preflight_hyperframes,
@@ -206,12 +206,6 @@ fn telemetry_is_off_and_engine_secrets_never_reach_the_child() {
     .into_iter()
     .map(|(k, v)| (k, v.into()))
     .collect();
-    #[cfg(windows)]
-    let expected = {
-        let mut with_alias = expected;
-        with_alias.insert("Path", "/usr/bin".into());
-        with_alias
-    };
     assert_eq!(env, expected);
 }
 
@@ -342,9 +336,21 @@ impl RenderFiles for RunFiles<'_> {
 struct Recording<'a> {
     spawn: Spawn,
     wrote: &'a std::cell::Cell<bool>,
+    network: Result<ChildNetwork, String>,
+    /// `offline` of every question.
+    asked: Vec<bool>,
 }
 
 impl HyperframesSpawn for Recording<'_> {
+    fn network(
+        &mut self,
+        _argv: &[String],
+        opts: &HyperframesSpawnOptions<'_>,
+    ) -> Result<ChildNetwork, String> {
+        self.asked.push(opts.offline);
+        self.network.clone()
+    }
+
     fn spawn(
         &mut self,
         argv: &[String],
@@ -382,9 +388,20 @@ struct Run {
     jobs: Jobs,
     artifacts: Artifacts,
     job: String,
+    asked: Vec<bool>,
 }
 
 fn run(results: Vec<SpawnResult>, output: Output) -> Run {
+    run_under(false, Err("never asked".to_string()), results, output)
+}
+
+#[expect(clippy::fn_params_excessive_bools, reason = "the lockdown flag")]
+fn run_under(
+    locked: bool,
+    network: Result<ChildNetwork, String>,
+    results: Vec<SpawnResult>,
+    output: Output,
+) -> Run {
     let wrote = std::cell::Cell::new(false);
     let mut spawn = Recording {
         spawn: Spawn {
@@ -393,6 +410,8 @@ fn run(results: Vec<SpawnResult>, output: Output) -> Run {
             output,
         },
         wrote: &wrote,
+        network,
+        asked: Vec::new(),
     };
     let mut jobs = Jobs::default();
     let mut artifacts = Artifacts::default();
@@ -408,7 +427,9 @@ fn run(results: Vec<SpawnResult>, output: Output) -> Run {
     };
     let options = HyperframesRunOptions {
         label: "HyperFrames mp4: promo",
-        ..HyperframesRunOptions::default()
+        timeout_ms: None,
+        note: "",
+        locked,
     };
     let result = run_hyperframes_render(&mut deps, BASE, &job, &plan(), &options);
     Run {
@@ -417,6 +438,7 @@ fn run(results: Vec<SpawnResult>, output: Output) -> Run {
         jobs,
         artifacts,
         job,
+        asked: spawn.asked,
     }
 }
 
@@ -503,5 +525,52 @@ fn char_locked_the_index_page_is_read_as_every_page_is() {
         ]);
         let locked = preflight_hyperframes(&mut d, &plan(), NODE, true);
         assert!(locked.is_err(), "{index}: {locked:?}");
+    }
+}
+
+#[test]
+fn char_locked_a_render_starts_only_when_the_child_network_is_blocked() {
+    for network in [
+        Ok(ChildNetwork::Open {
+            reason: "no sandbox here".to_string(),
+        }),
+        Err("no sandbox here".to_string()),
+    ] {
+        let r = run_under(true, network.clone(), Vec::new(), Output::Written);
+        assert_eq!(r.result.stage, HyperframesStage::Lint, "{network:?}");
+        assert!(
+            r.result
+                .error
+                .contains("network is not blocked: no sandbox here")
+        );
+        assert!(r.calls.is_empty(), "{network:?}");
+        assert_eq!(r.jobs.job(&r.job).state, CreatorJobState::Failed);
+        assert_eq!(r.asked, [true]);
+    }
+    let r = run_under(true, Ok(ChildNetwork::Blocked), Vec::new(), Output::Written);
+    assert!(r.result.ok, "{}", r.result.error);
+    // Lint and render are each asked about.
+    assert_eq!(r.asked, [true, true]);
+    let r = run(Vec::new(), Output::Written);
+    assert!(r.result.ok, "{}", r.result.error);
+    assert_eq!(r.asked, Vec::<bool>::new());
+}
+
+#[test]
+fn char_a_variable_spelled_two_ways_reaches_the_child_once_on_windows() {
+    let env = hyperframes_env(&pairs(&[("Path", "a"), ("SYSTEMROOT", "b")]));
+    let passed: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(k, v)| (*k, v.to_str().expect("text")))
+        .filter(|(k, _)| !matches!(*k, "HYPERFRAMES_NO_TELEMETRY" | "DO_NOT_TRACK"))
+        .collect();
+    let expected = if cfg!(windows) {
+        [("PATH", "a"), ("SystemRoot", "b")]
+    } else {
+        [("Path", "a"), ("SYSTEMROOT", "b")]
+    };
+    assert_eq!(passed.len(), 2, "{passed:?}");
+    for pair in expected {
+        assert!(passed.contains(&pair), "{passed:?}");
     }
 }

@@ -1260,9 +1260,11 @@ impl DgxVisionClient {
 
     /// A job's view.
     ///
+    /// Stricter than the original: a reply that names another job is refused.
+    ///
     /// # Errors
     ///
-    /// Not a job id (nothing is sent), no answer, a failure status or an odd shape.
+    /// Not a job id (nothing is sent), no answer, a failure status, an odd shape or another job's reply.
     pub fn job(
         &self,
         transport: &mut impl ComfyTransport,
@@ -1273,8 +1275,12 @@ impl DgxVisionClient {
         }
         let path = format!("/v1/jobs/{remote_job_id}");
         let answer = self.json(transport, &path, None, self.timeouts.job)?;
-        parse_vision_job(&answer)
-            .ok_or_else(|| ClientError::new("the job status was not in the expected shape."))
+        let view = parse_vision_job(&answer)
+            .ok_or_else(|| ClientError::new("the job status was not in the expected shape."))?;
+        if view.id != remote_job_id {
+            return Err(ClientError::new("the service answered about another job."));
+        }
+        Ok(view)
     }
 
     /// Download an artifact: a PNG of exactly `width` x `height`.

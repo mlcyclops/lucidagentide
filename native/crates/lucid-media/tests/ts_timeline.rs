@@ -797,7 +797,7 @@ fn char_timeline_a_wav_with_a_zero_format_field_has_no_duration() {
         assert!(duration_of_wav(&wav).is_err(), "{fmt:?}");
         let w = parse_wav(&wav).expect("wav");
         if fmt.sample_rate != 0 {
-            // TS loops forever on a zero-byte frame.
+            // Stricter than the original: a zero-byte frame gives nothing.
             assert_eq!(frame_energy(w.data, w.fmt, 20.0), Vec::<f64>::new());
             assert_eq!(waveform_peaks(w.data, w.fmt, 2), [0.0, 0.0]);
         }

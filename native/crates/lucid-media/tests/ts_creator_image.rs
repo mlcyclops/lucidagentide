@@ -779,3 +779,12 @@ fn char_creator_image_an_address_without_a_scheme_is_not_repeated() {
         assert!(!r.note.contains("hunter2"), "{}", r.note);
     }
 }
+
+#[test]
+fn char_creator_image_a_prompt_id_that_names_no_prompt_is_refused() {
+    for id in ["", ".", ".."] {
+        let mut server = always(json!({"prompt_id": id}));
+        let submitted = ComfyClient::new("http://x", "", None).submit(&mut server, &json!({}), "");
+        assert!(submitted.is_err(), "{id:?}: {submitted:?}");
+    }
+}

@@ -1192,6 +1192,10 @@ impl ComfyClient {
             ComfyBody::Json(&payload),
         )?;
         if let Some(id) = body["prompt_id"].as_str() {
+            // Stricter than the original: the id is one path segment under `/history/`.
+            if matches!(id, "" | "." | "..") {
+                return Err("ComfyUI did not return a usable prompt id".to_string());
+            }
             Ok(id.to_string())
         } else if body.get("node_errors").is_some() {
             Err(
