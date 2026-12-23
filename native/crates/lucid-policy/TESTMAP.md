@@ -157,8 +157,12 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## egress_policy
 
-28 TS tests, 28 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 6 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the store file and behaviour kept as in the original. Differential cases: `diff/cases_egress_policy.ts`.
+33 TS tests, 33 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 5 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the allow-all lock and the store file. Differential cases: `diff/cases_egress_policy.ts`.
+
+## network_cases and network_store
+
+`tests/network_cases.rs` runs every case of `native/fixtures/policy_cases/network.json` (`desktop/network_cases.test.ts`). `tests/network_store.rs` ports the store tests of that file and `desktop/network_store.test.ts`; the `recordEgress` tests are one unit test in `src/egress_policy.rs`.
 
 ## exec_policy
 
-71 TS `test(...)` calls (244 runtime tests in bun, from corpus and table loops), 71 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 5 `char_` tests cover malformed policy, the store file, `Debug` redaction, long input and behaviour kept as in the original. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).
+71 TS `test(...)` calls (244 runtime tests in bun, from corpus and table loops), 71 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 5 `char_` tests cover malformed policy, the store file, `Debug` redaction, long input and the kept gaps. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).
