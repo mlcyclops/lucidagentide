@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lucid_skills::kgw_assets::{
-    AUDIO_BYTES, AssetKind, AssetOrigin, IMAGE_BYTES, KgwAsset, MAX_INDEX_BYTES, NewAsset,
-    TOTAL_BYTES, is_kgw_asset_id, list_assets, read_asset, remove_asset, save_chat_upload,
-    sniff_asset, store_asset,
+    AssetKind, AssetOrigin, IMAGE_BYTES, KgwAsset, MAX_INDEX_BYTES, NewAsset, TOTAL_BYTES,
+    is_kgw_asset_id, list_assets, read_asset, remove_asset, save_chat_upload, sniff_asset,
+    store_asset,
 };
 
 /// A directory that is removed when dropped.
@@ -425,6 +425,7 @@ fn a_planted_link_or_a_huge_file_is_not_read() {
     assert!(remove_asset(&a.id, &root));
     assert!(elsewhere.exists());
     let big = std::fs::File::create(&file).expect("file");
-    big.set_len(AUDIO_BYTES + 1).expect("sparse");
+    big.set_len(lucid_skills::kgw_assets::AUDIO_BYTES + 1)
+        .expect("sparse");
     assert!(read_asset(&a.id, &root).is_none());
 }
