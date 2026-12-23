@@ -8,18 +8,24 @@
 //! Rust code only.
 #![cfg(unix)]
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lucid_models::acp::{AcpClient, AcpError, AcpSpawn, RequestOpts};
+use lucid_models::acp::{AcpClient, AcpError, RequestOpts};
+use lucid_models::omp_start::{Isolation, Omp, Sandbox, Session};
 use lucid_session::agent_turn::*;
 use serde_json::{Value, json};
+
+use omp::text;
+
+#[path = "../../lucid-models/tests/support/omp.rs"]
+mod omp;
 
 fn until(what: &str, pred: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
@@ -27,10 +33,6 @@ fn until(what: &str, pred: impl Fn() -> bool) {
         assert!(Instant::now() < end, "not reached: {what}");
         thread::sleep(Duration::from_millis(5));
     }
-}
-
-fn text(path: &Path) -> String {
-    path.to_str().expect("UTF-8 path").to_owned()
 }
 
 /// What the classifier would say, from a table. An unknown command asks.
@@ -85,6 +87,7 @@ type Hook = Box<dyn Fn() + Send>;
 /// A scripted omp with one open session, and the turns on it.
 struct Bench {
     root: PathBuf,
+    omp: Omp,
     client: AcpClient,
     turns: Turns,
     session: String,
@@ -103,26 +106,19 @@ impl Bench {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("lucid-turn-rs-{}-{n}", std::process::id()));
-        for dir in ["ws", "signals"] {
-            fs::create_dir_all(root.join(dir)).expect("bench folder");
-        }
+        fs::create_dir_all(&root).expect("bench folder");
         let root = fs::canonicalize(root).expect("bench folder");
-        let steps = json!({ "chat": true, "prompts": prompts });
-        fs::write(root.join("steps.json"), steps.to_string()).expect("steps");
-        let agent = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../harness/mcp/testing/fake_acp_agent.ts");
-        let agent = fs::canonicalize(agent).expect("scripted omp");
-        // The chat's process is known by its last argument.
-        let args = [&text(&agent), "acp", "--append-system-prompt"].map(str::to_owned);
-        let mut spawn = AcpSpawn::new("bun", args.into(), root.join("ws"));
-        spawn.env = [
-            ("FAKE_ACP_MODE", "steps".to_owned()),
-            ("FAKE_ACP_STEPS", text(&root.join("steps.json"))),
-            ("FAKE_ACP_TRACE", text(&root.join("trace"))),
-            ("FAKE_ACP_DIR", text(&root.join("signals"))),
-        ]
-        .map(|(k, v)| (k.to_owned(), v))
-        .into();
+        omp::stand_in(&root, &json!({ "chat": true, "prompts": prompts }));
+        let chat = Session::Chat {
+            instructions: "Be brief.".into(),
+            code_graph: false,
+            secrets: BTreeMap::new(),
+        };
+        let start = omp::launch(&root, chat).check().expect("complete");
+        let start = start.contain(Sandbox::Unavailable {
+            reason: "no sandbox backend exists for this test".into(),
+            isolation: Isolation::NotRequired,
+        });
         let turns = Turns::new(judge, limits);
         let on_exit = Arc::new(Mutex::new(None::<Hook>));
         let hook = Arc::clone(&on_exit);
@@ -132,7 +128,8 @@ impl Bench {
                 run();
             }
         });
-        let client = AcpClient::new(spawn, handlers, None);
+        let omp = start.expect("may run").connect(handlers, None);
+        let client = omp.client().clone();
         client.start();
         let call = |method: &str| {
             let opts = RequestOpts {
@@ -149,6 +146,7 @@ impl Bench {
             .into();
         Self {
             root,
+            omp,
             client,
             turns,
             session,
@@ -176,7 +174,7 @@ impl Bench {
             ControlFlow::Continue(())
         };
         self.turns
-            .run(&self.client, self.prompt(say), observer)
+            .run(&self.omp, self.prompt(say), observer)
             .expect("no other turn")
     }
 
@@ -214,7 +212,7 @@ impl Bench {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
             let go_on = |_: &TurnEvent| ControlFlow::Continue(());
-            if let Ok(done) = self.turns.run(&self.client, self.prompt(say), go_on) {
+            if let Ok(done) = self.turns.run(&self.omp, self.prompt(say), go_on) {
                 return done;
             }
             assert!(Instant::now() < end, "the turn before does not end");
@@ -363,7 +361,7 @@ fn say(bench: &Bench, turn: &Value) -> Said {
     let prompt = bench.prompt(turn["say"].as_str().expect("say"));
     let end = bench
         .turns
-        .run(&bench.client, prompt, observer)
+        .run(&bench.omp, prompt, observer)
         .expect("no other turn");
     Said { events, taken, end }
 }
@@ -750,7 +748,7 @@ fn one_turn_at_a_time() {
             let other = bench.prompt("Q");
             let run = bench
                 .turns
-                .run(&bench.client, other, |_| ControlFlow::Continue(()));
+                .run(&bench.omp, other, |_| ControlFlow::Continue(()));
             second = Some(run);
             bench.turns.stop();
         }
@@ -1277,7 +1275,12 @@ fn only_the_question_omp_names_is_taken_back() {
         }
     });
     let refused = Decided::Person(String::new());
-    assert_eq!(bench.how(), [(false, Decided::TakenBack), (false, refused)]);
+    let how = bench.how();
+    // Two threads write them, in either order.
+    assert_eq!(how.len(), 2, "{how:?}");
+    for decided in [Decided::TakenBack, refused] {
+        assert!(how.contains(&(false, decided)), "{how:?}");
+    }
 }
 
 #[test]
@@ -1295,9 +1298,9 @@ fn what_a_broken_off_turn_left_behind_reaches_no_other_turn() {
         })
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("panics");
-    let next = bench.turns.run(&bench.client, bench.prompt("R"), |_| {
-        ControlFlow::Continue(())
-    });
+    let next = bench
+        .turns
+        .run(&bench.omp, bench.prompt("R"), |_| ControlFlow::Continue(()));
     assert!(next.is_err(), "the turn before still runs");
     assert_eq!(bench.run_next("R").text, "new");
     assert_eq!(bench.how(), [(false, Decided::Stopped)]);
