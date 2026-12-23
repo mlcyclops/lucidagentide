@@ -2532,12 +2532,16 @@ dependencies = [
 name = "lucid-vault"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.3.4",
+ "hmac",
  "lucid-base",
  "lucid-policy",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
+ "url",
 ]
 
 [[package]]

@@ -8,12 +8,16 @@ publish.workspace = true
 description = "Rust port of the LUCID desktop vault helpers (device code, market token, oauth failure, os_crypt seed, secret intake, vault hint)."
 
 [dependencies]
+base64 = "0.22"
 getrandom.workspace = true
+hmac = "0.12"
 lucid-base.workspace = true
 lucid-policy.workspace = true
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+url.workspace = true
 
 [lints]
 workspace = true

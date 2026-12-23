@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use std::io;
 
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
+use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
-    device_code, market_token, oauth_failure, oscrypt_seed, secret_intake_view, vault_hint,
+    device_code, market_token, meetings_hub, oauth_failure, oscrypt_seed, secret_intake_view,
+    vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -516,5 +518,77 @@ fn diff_list_credentials() {
         }
         let list = cred_vault::list_credentials(&io, "/v");
         Value::Array(list.iter().map(cred_vault::CredMeta::to_json).collect())
+    });
+}
+
+// ---- meetings_hub ----
+
+fn value<T: serde::Serialize>(v: T) -> Value {
+    serde_json::to_value(v).expect("serializes")
+}
+
+#[test]
+fn diff_parse_hub_endpoint() {
+    check("parse_hub_endpoint", |i| {
+        meetings_hub::parse_hub_endpoint(s(i))
+            .map_or(Value::Null, |e| json!({"port": e.port, "key": e.key}))
+    });
+}
+
+#[test]
+fn diff_resolve_hub() {
+    check("resolve_hub", |i| {
+        let host = HostEnv {
+            env: [
+                ("LUCID_MEETING_HUB_URL", s(i)),
+                (
+                    "LUCID_MEETING_HUB_ENDPOINT",
+                    "/nonexistent/hub-endpoint.json",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+            home: "/nonexistent".into(),
+            platform: "linux".into(),
+        };
+        match meetings_hub::resolve_hub(&host) {
+            meetings_hub::HubResolution::Hub(t) => {
+                json!({"origin": t.origin, "port": t.port, "key": t.key})
+            }
+            meetings_hub::HubResolution::Refused => json!("refused"),
+            meetings_hub::HubResolution::Absent => json!("none"),
+        }
+    });
+}
+
+#[test]
+fn diff_normalize_meetings_page() {
+    check("normalize_meetings_page", |i| {
+        value(meetings_hub::normalize_meetings_page(i))
+    });
+}
+
+#[test]
+fn diff_normalize_meeting_detail() {
+    check("normalize_meeting_detail", |i| {
+        value(meetings_hub::normalize_meeting_detail(
+            &i["raw"],
+            s(&i["filename"]),
+        ))
+    });
+}
+
+#[test]
+fn diff_normalize_todos() {
+    check("normalize_todos", |i| {
+        value(meetings_hub::normalize_todos(i))
+    });
+}
+
+#[test]
+fn diff_normalize_upcoming() {
+    check("normalize_upcoming", |i| {
+        value(meetings_hub::normalize_upcoming(i))
     });
 }

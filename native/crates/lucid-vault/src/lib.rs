@@ -9,6 +9,7 @@ pub mod cred_vault;
 pub mod device_code;
 mod js;
 pub mod market_token;
+pub mod meetings_hub;
 pub mod oauth_failure;
 pub mod oscrypt_seed;
 pub mod secret_fallback;

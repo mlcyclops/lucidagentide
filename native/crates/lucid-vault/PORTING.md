@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -9,11 +9,14 @@ Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. |
+| `url` | `meetings_hub`: `new URL` for the operator's Hub URL, and `URLSearchParams` encoding. |
+| `hmac`, `sha2` | `meetings_hub`: the `/ext/hello` proof (std has no SHA-256; `lucid-relay-client` already uses both). |
+| `base64` | `meetings_hub`: the base64url nonce. |
 | `regex` | `device_code`, `oauth_failure`: the JS regexes are ported verbatim. JS `\b`, `\w`, `\d` and the `i` flag are ASCII-only without the `u` flag, so those parts use `(?i-u:...)` and explicit classes. JS `\s` is spelled out as an explicit set (includes U+FEFF, excludes U+0085). |
 | `serde_json` (`preserve_order`) | `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
 
-No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
+`device_code` does not use the `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
 
 ## API deltas from TS
 
@@ -58,9 +61,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
 | cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
 | secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 11 `char_secret_fallback_*`. No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
+| meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 6 `char_meetings_hub_*` |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 25 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 31 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -104,6 +108,18 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
 - The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
 - Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. `whoami` and `icacls` get a 10 s and 256 KiB limit (TS has none). A trustee removal order is sorted, not listing order.
+
+## meetings_hub
+
+- The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe (TS probes with a redirect-following `HEAD`; here the 3xx itself proves the Hub is there).
+- Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot; the endpoint file is read per call.
+- TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the binary must call `unsafe take_env_token()` at the top of `main`, before any thread or child. Nothing calls it yet.
+- A reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable (TS has no limit). The endpoint file is read once, bounded to 64 KiB, regular files only.
+- `meeting_detail` also refuses the ids `.` and `..`, which a URL parser folds out of the path.
+- A lone surrogate escape in a reply or the endpoint file reads as U+FFFD; a `q` cut through a surrogate pair drops the pair.
+- Quirk kept: a 200 open-items reply that is not JSON gives `open_todos: Some([])`, which the panel reads as all done.
+- `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
+- Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
 
 ## Gitignore trap
 

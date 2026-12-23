@@ -15,6 +15,7 @@ import { lockedVaultHint } from "../../../../desktop/vault_hint.ts";
 import { parseTokenRecord, renewRecord, viewOf } from "../../../../desktop/market_token.ts";
 import { SECRET_MANAGER_LABELS } from "../../../../desktop/secret_intake_view.ts";
 import credVaultCases from "./cases_cred_vault.ts";
+import meetingsHubCases from "./cases_meetings_hub.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};
@@ -234,6 +235,9 @@ for (const [k, v] of renewCases) add("renew_record", k, v, async (i) => {
 
 // ---- cred_vault ----
 credVaultCases(add);
+
+// ---- meetings_hub ----
+meetingsHubCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

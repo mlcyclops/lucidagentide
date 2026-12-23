@@ -8267,5 +8267,1385 @@
     }
    ]
   }
+ ],
+ "parse_hub_endpoint": [
+  {
+   "name": "0",
+   "input": "not json",
+   "expected": null
+  },
+  {
+   "name": "1",
+   "input": "null",
+   "expected": null
+  },
+  {
+   "name": "2",
+   "input": "5",
+   "expected": null
+  },
+  {
+   "name": "3",
+   "input": "[]",
+   "expected": null
+  },
+  {
+   "name": "4",
+   "input": "{\"v\":1,\"port\":50123,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": {
+    "port": 50123,
+    "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   }
+  },
+  {
+   "name": "5",
+   "input": "{\"v\":1,\"port\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"extra\":1}",
+   "expected": {
+    "port": 1,
+    "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   }
+  },
+  {
+   "name": "6",
+   "input": "{\"v\":1,\"port\":65535,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": {
+    "port": 65535,
+    "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   }
+  },
+  {
+   "name": "7",
+   "input": "{\"v\":1,\"port\":65536,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": null
+  },
+  {
+   "name": "8",
+   "input": "{\"v\":1,\"port\":0,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": null
+  },
+  {
+   "name": "9",
+   "input": "{\"v\":1,\"port\":1.5,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": null
+  },
+  {
+   "name": "10",
+   "input": "{\"v\":1.0,\"port\":5e3,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": {
+    "port": 5000,
+    "key": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   }
+  },
+  {
+   "name": "11",
+   "input": "{\"v\":\"1\",\"port\":5,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": null
+  },
+  {
+   "name": "12",
+   "input": "{\"v\":1,\"port\":5,\"key\":\"A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1\"}",
+   "expected": null
+  },
+  {
+   "name": "13",
+   "input": "{\"v\":1,\"port\":5,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\"}",
+   "expected": null
+  },
+  {
+   "name": "14",
+   "input": "{\"v\":1,\"port\":5,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\\n\"}",
+   "expected": null
+  },
+  {
+   "name": "15",
+   "input": "{\"v\":1,\"port\":5,\"key\":5}",
+   "expected": null
+  },
+  {
+   "name": "16",
+   "input": "﻿{\"v\":1,\"port\":5,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+   "expected": null
+  }
+ ],
+ "resolve_hub": [
+  {
+   "name": "0",
+   "input": "http://127.0.0.1:6123",
+   "expected": {
+    "origin": "http://127.0.0.1:6123",
+    "port": 6123,
+    "key": null
+   }
+  },
+  {
+   "name": "1",
+   "input": "http://localhost:6123/",
+   "expected": {
+    "origin": "http://localhost:6123",
+    "port": 6123,
+    "key": null
+   }
+  },
+  {
+   "name": "2",
+   "input": "http://[::1]:6123",
+   "expected": {
+    "origin": "http://[::1]:6123",
+    "port": 6123,
+    "key": null
+   }
+  },
+  {
+   "name": "3",
+   "input": "http://127.0.0.1",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "4",
+   "input": "http://127.0.0.1:80",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "5",
+   "input": " \thttp://127.0.0.1:1\n ",
+   "expected": {
+    "origin": "http://127.0.0.1:1",
+    "port": 1,
+    "key": null
+   }
+  },
+  {
+   "name": "6",
+   "input": "HTTP://LOCALHOST:5",
+   "expected": {
+    "origin": "http://localhost:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "7",
+   "input": "http://127.1:5",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "8",
+   "input": "http://0x7f000001:5",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "9",
+   "input": "http://2130706433",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "10",
+   "input": "http://127.0.0.1.:5",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "11",
+   "input": "http://[0:0:0:0:0:0:0:1]",
+   "expected": {
+    "origin": "http://[::1]",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "12",
+   "input": "http://127.0.0.1:5/?",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "13",
+   "input": "http://127.0.0.1:5/#",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "14",
+   "input": "http://127.0.0.1:5/?a",
+   "expected": "refused"
+  },
+  {
+   "name": "15",
+   "input": "http://127.0.0.1:5/#a",
+   "expected": "refused"
+  },
+  {
+   "name": "16",
+   "input": "http://@127.0.0.1:5",
+   "expected": {
+    "origin": "http://127.0.0.1:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "17",
+   "input": "http://:@127.0.0.1",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "18",
+   "input": "http://u@127.0.0.1",
+   "expected": "refused"
+  },
+  {
+   "name": "19",
+   "input": "http://:p@127.0.0.1",
+   "expected": "refused"
+  },
+  {
+   "name": "20",
+   "input": "https://127.0.0.1",
+   "expected": "refused"
+  },
+  {
+   "name": "21",
+   "input": "ws://127.0.0.1",
+   "expected": "refused"
+  },
+  {
+   "name": "22",
+   "input": "http://127.0.0.2",
+   "expected": "refused"
+  },
+  {
+   "name": "23",
+   "input": "http://127.0.0.1.example.com",
+   "expected": "refused"
+  },
+  {
+   "name": "24",
+   "input": "http://meetings.example.com",
+   "expected": "refused"
+  },
+  {
+   "name": "25",
+   "input": "http://127.0.0.1/hub",
+   "expected": "refused"
+  },
+  {
+   "name": "26",
+   "input": "http://127.0.0.1//",
+   "expected": "refused"
+  },
+  {
+   "name": "27",
+   "input": "http://127.0.0.1/..",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "28",
+   "input": "http:\\\\127.0.0.1\\",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "29",
+   "input": "http:127.0.0.1",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "30",
+   "input": "http://127.0.0.1:99999",
+   "expected": "refused"
+  },
+  {
+   "name": "31",
+   "input": "http://127.0.0.1:0",
+   "expected": {
+    "origin": "http://127.0.0.1:0",
+    "port": 0,
+    "key": null
+   }
+  },
+  {
+   "name": "32",
+   "input": "file:///C:/hub",
+   "expected": "refused"
+  },
+  {
+   "name": "33",
+   "input": "not a url",
+   "expected": "refused"
+  },
+  {
+   "name": "34",
+   "input": "127.0.0.1:5123",
+   "expected": "refused"
+  },
+  {
+   "name": "35",
+   "input": "http://local\thost:5",
+   "expected": {
+    "origin": "http://localhost:5",
+    "port": 5,
+    "key": null
+   }
+  },
+  {
+   "name": "36",
+   "input": "http://%31%32%37.0.0.1",
+   "expected": {
+    "origin": "http://127.0.0.1",
+    "port": 80,
+    "key": null
+   }
+  },
+  {
+   "name": "37",
+   "input": "http://[::2]",
+   "expected": "refused"
+  },
+  {
+   "name": "38",
+   "input": "http://[::ffff:127.0.0.1]",
+   "expected": "refused"
+  }
+ ],
+ "normalize_meetings_page": [
+  {
+   "name": "0",
+   "input": null,
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "1",
+   "input": 5,
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "2",
+   "input": "x",
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "3",
+   "input": [],
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "4",
+   "input": {},
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "rows": "nope"
+   },
+   "expected": {
+    "locked": false,
+    "total": 0,
+    "limit": 0,
+    "offset": 0,
+    "rows": []
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "locked": true,
+    "total": 9,
+    "limit": 50,
+    "offset": 3,
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     }
+    ]
+   },
+   "expected": {
+    "locked": true,
+    "total": 9,
+    "limit": 50,
+    "offset": 3,
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "hasVideo": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "locked": "true",
+    "total": "9",
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     },
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "total": 2,
+    "limit": 2,
+    "offset": 0,
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "hasVideo": true
+     },
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "hasVideo": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "total": 0,
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     },
+     {
+      "filename": "",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     },
+     {
+      "filename": "  ",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "has_video": true
+     },
+     null,
+     5,
+     "s",
+     [],
+     {
+      "filename": 5
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "total": 1,
+    "limit": 1,
+    "offset": 0,
+    "rows": [
+     {
+      "filename": "f.enc",
+      "date": "2026-09-18 14:05",
+      "app": "zoom",
+      "title": "Pricing sync",
+      "duration": "42m",
+      "todos": 2,
+      "hasVideo": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "rows": [
+     {
+      "filename": " padded  ﻿"
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "total": 1,
+    "limit": 1,
+    "offset": 0,
+    "rows": [
+     {
+      "filename": "padded",
+      "date": "",
+      "app": "unknown",
+      "title": "unknown Meeting",
+      "duration": null,
+      "todos": 0,
+      "hasVideo": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "rows": [
+     {
+      "filename": "f",
+      "app": "",
+      "title": "",
+      "duration": "",
+      "todos": "3",
+      "has_video": "true"
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "total": 1,
+    "limit": 1,
+    "offset": 0,
+    "rows": [
+     {
+      "filename": "f",
+      "date": "",
+      "app": "unknown",
+      "title": "unknown Meeting",
+      "duration": null,
+      "todos": 0,
+      "hasVideo": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "rows": [
+     {
+      "filename": "f",
+      "app": 4,
+      "title": 5,
+      "duration": 6,
+      "date": 7,
+      "todos": 2.5,
+      "has_video": 1
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "total": 1,
+    "limit": 1,
+    "offset": 0,
+    "rows": [
+     {
+      "filename": "f",
+      "date": "",
+      "app": "unknown",
+      "title": "unknown Meeting",
+      "duration": null,
+      "todos": 2.5,
+      "hasVideo": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "total": -1,
+    "limit": 1.5,
+    "offset": -2,
+    "rows": []
+   },
+   "expected": {
+    "locked": false,
+    "total": -1,
+    "limit": 1.5,
+    "offset": -2,
+    "rows": []
+   }
+  }
+ ],
+ "normalize_meeting_detail": [
+  {
+   "name": "0",
+   "input": {
+    "raw": null,
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "raw": {},
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "raw": {
+     "locked": true,
+     "meeting": {
+      "app": "zoom"
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": true,
+    "meeting": null
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "raw": {
+     "meeting": null
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "raw": {
+     "meeting": false
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "raw": {
+     "meeting": 0
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "raw": {
+     "meeting": ""
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": null
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "raw": {
+     "meeting": 1
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "raw": {
+     "meeting": "x"
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "raw": {
+     "meeting": []
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "raw": {
+     "meeting": true
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "raw": {
+     "meeting": {}
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "raw": {
+     "locked": "yes",
+     "meeting": {
+      "app": "teams"
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "teams",
+     "title": "teams Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "13",
+   "input": {
+    "raw": {
+     "meeting": {
+      "filename": "own.enc",
+      "app": "zoom",
+      "start_time": "a",
+      "end_time": "b",
+      "notes": "## N\n- x\n",
+      "todos": [
+       "x",
+       "",
+       "  ",
+       5,
+       null,
+       " y "
+      ],
+      "metadata": {
+       "window_title": "T"
+      },
+      "has_video": true
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "own.enc",
+     "app": "zoom",
+     "title": "T",
+     "start": "a",
+     "end": "b",
+     "notes": "## N\n- x\n",
+     "todos": [
+      "x",
+      " y "
+     ],
+     "hasVideo": true
+    }
+   }
+  },
+  {
+   "name": "14",
+   "input": {
+    "raw": {
+     "meeting": {
+      "metadata": null
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "15",
+   "input": {
+    "raw": {
+     "meeting": {
+      "metadata": 5,
+      "todos": "x"
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  },
+  {
+   "name": "16",
+   "input": {
+    "raw": {
+     "meeting": {
+      "metadata": {
+       "window_title": ""
+      },
+      "app": ""
+     }
+    },
+    "filename": "asked.enc"
+   },
+   "expected": {
+    "locked": false,
+    "meeting": {
+     "filename": "asked.enc",
+     "app": "unknown",
+     "title": "unknown Meeting",
+     "start": "",
+     "end": "",
+     "notes": "",
+     "todos": [],
+     "hasVideo": false
+    }
+   }
+  }
+ ],
+ "normalize_todos": [
+  {
+   "name": "0",
+   "input": null,
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "1",
+   "input": {},
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "2",
+   "input": [],
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "todos": "x"
+   },
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "locked": true,
+    "todos": []
+   },
+   "expected": {
+    "locked": true,
+    "todos": []
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "todos": [
+     {
+      "todo": "draft",
+      "meeting_date": "d",
+      "app": "zoom",
+      "meeting_file": "f.enc",
+      "id": "abc",
+      "done": false
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": [
+     {
+      "id": "abc",
+      "todo": "draft",
+      "meetingDate": "d",
+      "app": "zoom",
+      "meetingFile": "f.enc",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "todos": [
+     {
+      "todo": "draft",
+      "meeting_date": "d",
+      "app": "zoom",
+      "meeting_file": "f.enc",
+      "id": "abc",
+      "done": false
+     },
+     {
+      "todo": "draft",
+      "meeting_date": "d",
+      "app": "zoom",
+      "meeting_file": "f.enc",
+      "id": "",
+      "done": false
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": [
+     {
+      "id": "abc",
+      "todo": "draft",
+      "meetingDate": "d",
+      "app": "zoom",
+      "meetingFile": "f.enc",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "todos": [
+     {
+      "todo": "draft",
+      "meeting_date": "d",
+      "app": "zoom",
+      "meeting_file": "f.enc",
+      "id": "  ",
+      "done": false
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "todos": [
+     {
+      "todo": "　",
+      "meeting_date": "d",
+      "app": "zoom",
+      "meeting_file": "f.enc",
+      "id": "abc",
+      "done": false
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "todos": [
+     {
+      "todo": " t ",
+      "meeting_date": "d",
+      "app": 5,
+      "meeting_file": "f.enc",
+      "id": " i ",
+      "done": "true"
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": [
+     {
+      "id": "i",
+      "todo": "t",
+      "meetingDate": "d",
+      "app": "",
+      "meetingFile": "f.enc",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "todos": [
+     null,
+     5,
+     "x",
+     []
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": []
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "todos": [
+     {
+      "id": "1",
+      "todo": "t",
+      "done": true
+     }
+    ]
+   },
+   "expected": {
+    "locked": false,
+    "todos": [
+     {
+      "id": "1",
+      "todo": "t",
+      "meetingDate": "",
+      "app": "",
+      "meetingFile": "",
+      "done": true
+     }
+    ]
+   }
+  }
+ ],
+ "normalize_upcoming": [
+  {
+   "name": "0",
+   "input": null,
+   "expected": null
+  },
+  {
+   "name": "1",
+   "input": {},
+   "expected": null
+  },
+  {
+   "name": "2",
+   "input": {
+    "next_event": null
+   },
+   "expected": null
+  },
+  {
+   "name": "3",
+   "input": {
+    "next_event": false
+   },
+   "expected": null
+  },
+  {
+   "name": "4",
+   "input": {
+    "next_event": 0
+   },
+   "expected": null
+  },
+  {
+   "name": "5",
+   "input": {
+    "next_event": ""
+   },
+   "expected": null
+  },
+  {
+   "name": "6",
+   "input": {
+    "next_event": "x"
+   },
+   "expected": null
+  },
+  {
+   "name": "7",
+   "input": {
+    "next_event": []
+   },
+   "expected": null
+  },
+  {
+   "name": "8",
+   "input": {
+    "next_event": {}
+   },
+   "expected": null
+  },
+  {
+   "name": "9",
+   "input": {
+    "next_event": {
+     "subject": "",
+     "start": "x"
+    }
+   },
+   "expected": null
+  },
+  {
+   "name": "10",
+   "input": {
+    "next_event": {
+     "subject": "  "
+    }
+   },
+   "expected": null
+  },
+  {
+   "name": "11",
+   "input": {
+    "next_event": {
+     "subject": " Board ",
+     "start": "2026"
+    }
+   },
+   "expected": {
+    "subject": "Board",
+    "start": "2026"
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "next_event": {
+     "subject": "s",
+     "start": 5
+    }
+   },
+   "expected": {
+    "subject": "s",
+    "start": ""
+   }
+  }
  ]
 }

@@ -599,13 +599,13 @@ const O_NONBLOCK: i32 = 0o4000;
 const O_NONBLOCK: i32 = 0x4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Access {
+pub(crate) enum Access {
     Read,
     ReadWrite,
 }
 
 /// Opens an existing file without blocking and without creating it.
-fn open_existing(path: &Path, access: Access) -> io::Result<File> {
+pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(access == Access::ReadWrite);
     #[cfg(any(
