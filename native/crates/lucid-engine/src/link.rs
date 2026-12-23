@@ -99,11 +99,16 @@ fn listener(socket: &socket2::Socket) -> io::Result<u32> {
             None,
         )
     };
-    if failed == 0 && written == 4 {
-        Ok(pid)
-    } else {
-        Err(io::Error::last_os_error())
+    if failed != 0 {
+        return Err(io::Error::last_os_error());
     }
+    // `written` stays 0 here, on success too. No program has the number 0.
+    if pid == 0 {
+        return Err(io::Error::other(
+            "the system does not say which process listens",
+        ));
+    }
+    Ok(pid)
 }
 
 /// The folder in the data folder.
