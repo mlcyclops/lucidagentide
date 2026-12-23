@@ -95,3 +95,16 @@ Differences from the Electron app:
 - Row buttons show on the hovered or focused row and take keyboard focus; the original keeps them out of the tab order.
 - The ingest group's trash button is always visible.
 - Not ported: the auto-archive rule button on the Archived header.
+
+## Workspace setup offer (WORKSPACE-392..406)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `maybeOfferWorkspaceSetup` | `setup.rs` (the shell's dialog slot, `Area::wants_float`) |
+| `agents_store.ts` `purposeOf` | `fleet::purpose_of` |
+| `workspace_setup.ts`, `dev.ts` setup routes | the engine, unchanged |
+
+Differences from the Electron app:
+
+- The dialog floats like the session switch dialog: no backdrop, the window behind stays usable, no icons.
+- Opening another folder while the offer shows replaces it with that folder's offer.

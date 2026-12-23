@@ -26,7 +26,7 @@ use crate::session_switch::{
 };
 
 /// Widest the dialog draws.
-const DIALOG_W: f32 = 460.0;
+pub(super) const DIALOG_W: f32 = 460.0;
 /// Its height before it was measured once.
 const DIALOG_H: f32 = 240.0;
 /// Room kept under the dialog, so it sits above the composer.

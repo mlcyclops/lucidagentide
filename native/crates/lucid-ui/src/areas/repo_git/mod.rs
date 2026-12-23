@@ -4,8 +4,8 @@
 //! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
 //! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`), the session list
 //! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session, starting a new
-//! one, archiving, restoring and deleting, and the Archived and ingest groups.
-//! See `PORTING.md`.
+//! one, archiving, restoring and deleting, the Archived and ingest groups, and the `.agents`
+//! setup offer. See `PORTING.md`.
 
 mod archive;
 mod chip;
@@ -13,6 +13,7 @@ mod glyph;
 mod repo;
 mod search;
 mod sessions;
+mod setup;
 mod switch;
 mod view;
 
@@ -28,6 +29,7 @@ use self::archive::Shelf;
 use self::repo::RepoState;
 use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
+use self::setup::SetupOffer;
 use self::switch::Switcher;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 
@@ -91,6 +93,7 @@ pub struct RepoGitArea {
     failed: bool,
     main_session: Option<String>,
     switcher: Switcher,
+    setup: SetupOffer,
     search: Search,
     shelf: Shelf,
     names: HashMap<String, String>,
@@ -112,6 +115,7 @@ impl Default for RepoGitArea {
             failed: false,
             main_session: None,
             switcher: Switcher::default(),
+            setup: SetupOffer::default(),
             search: Search::default(),
             shelf: Shelf::default(),
             names: HashMap::new(),
@@ -400,6 +404,7 @@ impl Area for RepoGitArea {
             self.main_session = main;
         }
         reload |= self.shelf.land(ctx);
+        self.setup.land(ctx);
         if reload {
             self.refresh();
         }
@@ -408,16 +413,24 @@ impl Area for RepoGitArea {
         }
     }
 
+    // One dialog slot: a session switch in progress goes first, the setup offer waits.
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.has_dialog()
+        let offer = self.setup.wants_dialog();
+        self.switcher.has_dialog() || offer
     }
 
     fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
-        self.switcher.rect(window)
+        self.switcher
+            .rect(window)
+            .or_else(|| self.setup.rect(window))
     }
 
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.dialog_ui(ui, ctx)
+        if self.switcher.has_dialog() {
+            self.switcher.dialog_ui(ui, ctx)
+        } else {
+            self.setup.dialog_ui(ui, ctx)
+        }
     }
 
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -425,11 +438,12 @@ impl Area for RepoGitArea {
         self.chip.ui(ui, ctx, self.repo.context());
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::WorkspaceOpened(_) => {
                 self.refresh();
                 self.repo.switched();
+                self.setup.ask(ctx);
             }
             ShellEvent::TurnEnded => {
                 self.refresh();

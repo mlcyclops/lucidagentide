@@ -12,6 +12,7 @@
 mod actions;
 pub mod activate;
 mod agents;
+pub(crate) use agents::{Purpose, purpose_of};
 mod allowed;
 pub mod builder;
 mod dock;
