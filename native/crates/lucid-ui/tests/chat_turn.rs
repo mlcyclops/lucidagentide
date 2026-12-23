@@ -794,6 +794,25 @@ scenes! {
 }
 
 #[test]
+fn a_prompt_typed_after_new_session_is_sent() {
+    // "New session" tells the conversation `SessionSwitching`, then only `SessionReset` once Main
+    // holds the new session (repo_git/switch.rs): Send must be back.
+    let engine = Script::default();
+    let mut h = direct(engine.clone());
+    for event in [
+        lucid_ui::areas::ShellEvent::SessionSwitching,
+        lucid_ui::areas::ShellEvent::SessionReset,
+    ] {
+        let s = h.state_mut();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+        s.area.on_event(&event, &ctx);
+    }
+    h.run();
+    send(&mut h, "first prompt of the new session");
+    assert_eq!(engine.calls_to("/api/chat").len(), 1, "the prompt was sent");
+}
+
+#[test]
 fn a_finished_turn_raises_turn_ended_once() {
     // WORKSPACE-505: the session list reloads when a turn ends (app.ts `renderChatTurn` finally).
     let engine = Script::default();
