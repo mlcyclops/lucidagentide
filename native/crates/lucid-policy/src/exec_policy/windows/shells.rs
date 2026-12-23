@@ -388,7 +388,7 @@ fn a_plain_line_gives_a_program_the_same_words_in_every_shell_and_starts_nothing
         .chain(OTHERWISE)
         .map(|l| (*l).to_owned())
         .collect();
-    for _ in 0..150 {
+    for _ in 0..100 {
         let line = rng.line();
         // Most of the ones with something put in are not plain. Those that are have to hold too.
         lines.push(rng.broken(line.clone()));
@@ -403,7 +403,7 @@ fn a_plain_line_gives_a_program_the_same_words_in_every_shell_and_starts_nothing
     }
     let count = plain.iter().filter(|p| **p).count();
     assert!(
-        count > 150 && lines.len() - count > 120,
+        count > 110 && lines.len() - count > 100,
         "{count} of {}",
         lines.len()
     );

@@ -529,10 +529,12 @@ mod windows {
                 std::fs::create_dir(&folder).expect("a folder");
                 let made = Self(folder);
                 std::fs::write(made.file(), "{}").expect("write");
-                // What an administrator makes by hand can belong to that person.
+                // What an administrator makes by hand can belong to that person, who then also has an entry of their
+                // own in the list. The folder comes first: the file takes its rights from there.
                 for place in [&made.0, &made.file()] {
                     let place = place.to_str().expect("UTF-8");
                     run("icacls", &[place, "/setowner", "*S-1-5-32-544"]);
+                    run("icacls", &[place, "/reset"]);
                 }
                 made
             }
