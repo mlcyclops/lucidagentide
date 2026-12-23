@@ -637,3 +637,11 @@ fn lockdown_waits_for_the_organizations_policy() {
             .is_disabled()
     );
 }
+
+#[test]
+fn judgment_card_shows_the_typesafe_hint() {
+    // APPA-545: app.ts PROV_HINTS.typesafe, under the TypeSafe key row.
+    let h = open("judgment", engine(), WIDE);
+    let hint = lucid_ui::areas::providers::hub::prov_hint("typesafe").expect("hint");
+    assert!(h.query_by_label(hint).is_some(), "{hint}");
+}
