@@ -329,17 +329,17 @@ async function inner(spec: Spec): Promise<Result> {
   await waitFor("window", 60_000, () => (alive(), windowAt));
   const values: Values = { windowMs: windowAt - started };
 
-  // The app mints a token per launch; this run's own engine holds it and the port in its environment.
+  // The engine tells local clients its port and token in a file in its data folder (ADR-0419).
+  const config = join(home, ".config");
   const engine = await waitFor("engine", 120_000, async () => {
     alive();
-    for (const p of tree()) {
-      if (roleOf(p.argv) !== "engine") continue;
-      const vars = new Map(read(`/proc/${p.pid}/environ`).split("\0").map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
-      const token = vars.get("LUCID_MAIN_TOKEN");
-      if (!token) continue;
-      const base = `http://127.0.0.1:${vars.get("PORT")}`;
-      const ok = await fetch(`${base}/api/health`, { headers: { "x-lucid-token": token }, signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
-      if (ok) return { base, token };
+    if (!existsSync(config)) return null;
+    for (const path of new Bun.Glob("*/engine-discovery-*.json").scanSync({ cwd: config, absolute: true })) {
+      const found = JSON.parse(read(path) || "null") as { port: number; token: string } | null;
+      if (!found) continue;
+      const base = `http://127.0.0.1:${found.port}`;
+      const ok = await fetch(`${base}/api/health`, { headers: { "x-lucid-token": found.token }, signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+      if (ok) return { base, token: found.token };
     }
     return null;
   });
