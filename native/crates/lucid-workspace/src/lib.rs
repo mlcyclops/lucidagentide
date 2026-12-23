@@ -3,6 +3,8 @@
 
 //! Rust ports of desktop TS modules. See PORTING.md.
 
+/// Changing the folder a right-rail Agent lives in (port of `desktop/agent_folder.ts`).
+pub mod agent_folder;
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
@@ -21,6 +23,8 @@ pub mod git_sweep;
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
 pub mod lane_runtime;
+/// Which platform's path rules apply.
+pub mod path_rules;
 /// A repo's identity read from its files (port of `desktop/repo_fs.ts`).
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).

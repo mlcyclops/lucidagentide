@@ -9,6 +9,7 @@ mod common;
 use std::time::Duration;
 
 use common::replay;
+use lucid_workspace::path_rules::PathRules;
 use lucid_workspace::write_claims::*;
 use serde_json::{Value, json};
 

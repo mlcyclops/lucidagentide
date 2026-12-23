@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use lucid_workspace::path_rules::PathRules;
 use lucid_workspace::write_claims::*;
 
 const ROOT: &str = "/w/repo";

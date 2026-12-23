@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// Opens without blocking on a FIFO, then refuses anything that is not a regular file (fstat, so
 /// there is no check-then-open).
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -28,11 +28,34 @@ fn open_regular(path: &Path) -> io::Result<File> {
     }
 }
 
+/// [`open_regular`] that does not follow a link: the file at `path` itself (unix).
+pub(crate) fn open_itself(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    open_regular(path)
+}
+
 /// The bytes of a regular file of at most `max` bytes. A missing file keeps its `NotFound` kind; a
 /// larger one is `FileTooLarge`.
 pub(crate) fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    read_open(open_regular(path)?, max)
+}
+
+/// [`read_bytes`] of a file already open.
+pub(crate) fn read_open(file: File, max: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    open_regular(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    file.take(max + 1).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).is_ok_and(|n| n <= max) {
         Ok(bytes)
     } else {

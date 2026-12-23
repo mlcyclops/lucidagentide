@@ -1,0 +1,2599 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Changing the folder a right-rail Agent lives in (P-AGENT.FOLDER1, ADR-0806).
+//!
+//! Three ways: point (use another folder, nothing moves), copy (the old folder stays) and move (one
+//! rename on one volume, else a copy checked entry by entry before the old folder is deleted). The
+//! paths the Agent's own instruction files name are then repointed, and LUCID's state follows.
+//!
+//! Every walk, copy, check, delete and git call blocks the calling thread; `FolderChanges` is
+//! shared so another thread can read the progress and ask for a stop. One change at a time per folder.
+//!
+//! Transactional: a copy is built beside the new folder and renamed into place only once it matches.
+//! State is written only after the disk change; if that fails the disk change is undone. A journal
+//! names the step in progress so `recover_folder_change` finishes or undoes a change the engine was
+//! killed in.
+//!
+//! Fail-closed: a folder LUCID must not write or delete is refused, and so is any question about a
+//! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and,
+//! stricter than the original, again with links resolved.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, File, FileTimes, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use lucid_base::atomic_file::{err_code, write_atomic};
+use lucid_base::child::run_bounded;
+use regex::{Regex, RegexBuilder};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::fsread::{open_itself, read_open, read_text};
+use crate::git_broker::w;
+use crate::js::{js_cmp, js_trim, parse_json_lenient, posix_join};
+use crate::path_rules::{PathRules, is_absolute, resolve};
+
+/// The folder LUCID clones projects into, under the home folder (`CLONE_ROOT` of
+/// `desktop/workspace.ts`).
+pub const CLONE_ROOT: &str = ".omp/lucid-workspaces";
+/// Why a linked worktree is never copied.
+pub const LINKED_WORKTREE_COPY: &str = "This folder is a git worktree of another repository, so a copy would share that repository's branch and staging area. Choose Move or Point at, or make a new worktree with git.";
+/// A change stopped while its copy was being made.
+pub const STOPPED_MSG: &str =
+    "Stopped. Nothing changed: the partial copy was removed and the old folder is as it was.";
+/// A change stopped before anything was made.
+pub const STOPPED_EARLY_MSG: &str = "Stopped. Nothing changed.";
+/// The largest instruction file that is repointed.
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+const MAX_FILES: usize = 20_000;
+const MAX_DEPTH: usize = 12;
+const MAX_JOURNAL_BYTES: u64 = 64 * 1024;
+const GIT_TIMEOUT: Duration = Duration::from_secs(20);
+const LOCKED_MSG: &str = "Windows would not move the folder: a program has it open (an editor, a terminal or File Explorer inside it). Close it and try again, or choose Copy.";
+const BUSY_MSG: &str = "Another folder change is running on this folder. Wait for it to finish.";
+const UNKNOWN_PLACES_MSG: &str = "LUCID could not tell which folders it must not touch (your home folder or the system's folders are unknown). Nothing changed.";
+const MODE_MSG: &str = "Choose point, copy or move.";
+
+// ── errors ──────────────────────────────────────────────────────────────────────────────────────────
+
+/// A message the user reads as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderError(String);
+
+impl fmt::Display for FolderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolderError {}
+
+/// Why a step did not happen: a sentence for the user, or a system error still to be worded.
+enum Fail {
+    Said(String),
+    Io(io::Error),
+}
+
+impl From<io::Error> for Fail {
+    fn from(e: io::Error) -> Self {
+        Fail::Io(e)
+    }
+}
+
+fn code_of(e: &io::Error) -> String {
+    err_code(e).map_or_else(|| e.to_string(), str::to_owned)
+}
+
+fn unknown(e: &io::Error) -> String {
+    format!(
+        "LUCID could not check that folder ({}). Nothing changed.",
+        code_of(e)
+    )
+}
+
+fn has_files() -> String {
+    "That folder already has files in it. Choose a new or empty folder, or choose Point at to use it as it is.".to_owned()
+}
+
+// ── comparing paths ─────────────────────────────────────────────────────────────────────────────────
+
+fn is_sep(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
+/// Separators folded to `/`, a UNC path's leading `//` kept, the trailing separator dropped (a drive
+/// root keeps its).
+fn fold(p: &str) -> String {
+    let t = js_trim(p);
+    let mut start = t.chars();
+    let unc = start.next().is_some_and(is_sep)
+        && start.next().is_some_and(is_sep)
+        && start.next().is_some_and(|c| !is_sep(c));
+    let mut s = String::with_capacity(t.len() + 1);
+    if unc {
+        s.push('/');
+    }
+    let mut after_sep = false;
+    for c in t.chars() {
+        let sep = is_sep(c);
+        if !(sep && after_sep) {
+            s.push(if sep { '/' } else { c });
+        }
+        after_sep = sep;
+    }
+    let drive_root = matches!(s.as_bytes(), [d, b':', b'/'] if d.is_ascii_alphabetic());
+    if s.len() > 1 && !drive_root && s.ends_with('/') {
+        s.pop();
+    }
+    s
+}
+
+/// One comparison everywhere: separators folded, trailing separator dropped, case folded on Windows.
+pub fn same_path_key(p: &str, rules: PathRules) -> String {
+    let s = fold(p);
+    match rules {
+        PathRules::Windows => s.to_lowercase(),
+        PathRules::Posix => s,
+    }
+}
+
+/// `child` is `parent` or inside it.
+pub fn within(child: &str, parent: &str, rules: PathRules) -> bool {
+    let c = same_path_key(child, rules);
+    let p = same_path_key(parent, rules);
+    c.strip_prefix(&p)
+        .is_some_and(|rest| rest.is_empty() || p.ends_with('/') || rest.starts_with('/'))
+}
+
+/// `s.slice(units)` where `units` counts UTF-16 code units.
+fn slice_utf16_from(s: &str, units: usize) -> &str {
+    let mut seen = 0;
+    for (i, c) in s.char_indices() {
+        if seen >= units {
+            return s.split_at(i).1;
+        }
+        seen += c.len_utf16();
+    }
+    ""
+}
+
+/// `p` with its `from` prefix replaced by `to` (`p` must be within `from`), in `to`'s own separator.
+pub fn rebase(p: &str, from: &str, to: &str, rules: PathRules) -> String {
+    let folded = fold(p);
+    let rest = slice_utf16_from(&folded, fold(from).encode_utf16().count());
+    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    if rest.is_empty() {
+        return to.to_owned();
+    }
+    let sep = if to.contains('\\') {
+        "\\"
+    } else if to.contains('/') || rules == PathRules::Posix {
+        "/"
+    } else {
+        "\\"
+    };
+    format!(
+        "{}{sep}{}",
+        to.trim_end_matches(is_sep),
+        rest.replace('/', sep)
+    )
+}
+
+/// `p` with links resolved as far as it exists, the rest appended. An error is "cannot tell": a
+/// link to nothing included.
+fn real_path(p: &str) -> io::Result<String> {
+    let path = Path::new(p);
+    for known in path.ancestors() {
+        match fs::canonicalize(known) {
+            Ok(mut real) => {
+                if let Ok(rest) = path.strip_prefix(known) {
+                    real.extend(rest);
+                }
+                let real = real
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+                return Ok(plain(real));
+            }
+            // Not there at all: ask about the folder above. Anything that is there and cannot be
+            // resolved is an error.
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(known).is_err() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Windows' `canonicalize` answers in the `\\?\` form; comparisons want the usual one.
+fn plain(p: String) -> String {
+    if !cfg!(windows) {
+        return p;
+    }
+    match p.strip_prefix(r"\\?\") {
+        Some(rest) => rest
+            .strip_prefix(r"UNC\")
+            .map_or_else(|| rest.to_owned(), |share| format!(r"\\{share}")),
+        None => p,
+    }
+}
+
+/// [`real_path`] as it is compared: macOS volumes usually ignore case.
+fn resolved_key(p: &str) -> io::Result<String> {
+    real_path(p).map(|p| {
+        if cfg!(target_os = "macos") {
+            p.to_lowercase()
+        } else {
+            p
+        }
+    })
+}
+
+/// Whether `child` is `parent` or inside it, as written or with links resolved. What cannot be told
+/// counts as inside.
+fn may_be_within(child: &str, parent: &str) -> bool {
+    let host = PathRules::HOST;
+    !is_absolute(child, host)
+        || within(child, parent, host)
+        || match (resolved_key(child), resolved_key(parent)) {
+            (Ok(c), Ok(p)) => within(&c, &p, host),
+            _ => true,
+        }
+}
+
+// ── folders LUCID never touches ─────────────────────────────────────────────────────────────────────
+
+/// Where this machine keeps what LUCID must not write into or delete, and the two exceptions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Places {
+    /// The path rules the folders below are written in.
+    pub rules: PathRules,
+    /// The home folder.
+    pub home: String,
+    /// The system's temp folder: what is inside it is the user's to use.
+    pub temp: String,
+    /// Where LUCID clones projects: what is inside it is the user's to use.
+    pub clones: String,
+    /// The folders LUCID or the system owns.
+    pub protect: Vec<String>,
+}
+
+fn join(rules: PathRules, a: &str, b: &str) -> String {
+    match rules {
+        PathRules::Posix => posix_join(&[a, b]),
+        PathRules::Windows => w::join(&[a, b]),
+    }
+}
+
+impl Places {
+    /// The places of a machine with these variables, home and temp folder. `None` when what must be
+    /// protected cannot be told: no full path for the home folder, a protected folder's variable that
+    /// is not Unicode, or (Windows) no `SystemRoot`.
+    pub fn new(
+        rules: PathRules,
+        var: impl Fn(&str) -> Option<OsString>,
+        home: Option<PathBuf>,
+        temp: PathBuf,
+    ) -> Option<Places> {
+        let home = home?.into_os_string().into_string().ok()?;
+        if !is_absolute(&home, rules) {
+            return None;
+        }
+        let mut protect = vec![home.clone()];
+        protect
+            .extend([".omp", ".lucid", "AppData", "Library"].map(|name| join(rules, &home, name)));
+        match rules {
+            PathRules::Windows => {
+                let mut system_root = false;
+                for name in [
+                    "SystemRoot",
+                    "windir",
+                    "ProgramFiles",
+                    "ProgramFiles(x86)",
+                    "ProgramW6432",
+                    "ProgramData",
+                    "APPDATA",
+                    "LOCALAPPDATA",
+                ] {
+                    let Some(value) = var(name).filter(|v| !v.is_empty()) else {
+                        continue;
+                    };
+                    system_root |= matches!(name, "SystemRoot" | "windir");
+                    protect.push(value.into_string().ok()?);
+                }
+                if !system_root {
+                    return None;
+                }
+            }
+            PathRules::Posix => protect.extend(
+                [
+                    "/bin",
+                    "/boot",
+                    "/dev",
+                    "/etc",
+                    "/lib",
+                    "/lib64",
+                    "/opt",
+                    "/proc",
+                    "/root",
+                    "/sbin",
+                    "/sys",
+                    "/usr",
+                    "/var",
+                    "/System",
+                    "/Library",
+                    "/Applications",
+                    "/private",
+                ]
+                .map(str::to_owned),
+            ),
+        }
+        Some(Places {
+            rules,
+            clones: join(rules, &home, CLONE_ROOT),
+            temp: temp.into_os_string().into_string().unwrap_or_default(),
+            home,
+            protect,
+        })
+    }
+
+    /// This host's places. The home folder is `USERPROFILE` on Windows, as for node's `homedir`.
+    pub fn host() -> Option<Places> {
+        let home = if cfg!(windows) {
+            std::env::var_os("USERPROFILE").map(PathBuf::from)
+        } else {
+            std::env::home_dir()
+        };
+        Places::new(
+            PathRules::HOST,
+            |name| std::env::var_os(name),
+            home,
+            std::env::temp_dir(),
+        )
+    }
+}
+
+/// A drive or disk root (a UNC share's root included).
+fn is_root(p: &str, rules: PathRules) -> bool {
+    match rules {
+        PathRules::Posix => p.trim_end_matches('/').is_empty(),
+        PathRules::Windows => {
+            let t = p.trim_end_matches(is_sep);
+            let rest = t.trim_start_matches(is_sep);
+            t.is_empty()
+                || matches!(t.as_bytes(), [d, b':'] if d.is_ascii_alphabetic())
+                || (t.len() - rest.len() == 2 && rest.split(is_sep).count() == 2)
+        }
+    }
+}
+
+/// Why writing or deleting at `p` is refused: a drive root, a folder that holds the home folder, the
+/// home folder itself, or a protected folder or one inside it (the home folder's own children are
+/// fine: `~/projects/app` is, `~/.omp/x` is not). A folder inside the temp folder is the user's (the
+/// temp folder itself is not), and so is a project LUCID cloned under `clones` (that folder itself is
+/// not). A temp or clone folder that is not a full path, is a root or holds the home folder exempts
+/// nothing. Stricter than the original: on this host's own paths the same is asked again with links
+/// resolved, and a path that cannot be resolved is refused.
+pub fn unsafe_folder(p: &str, places: &Places) -> Option<String> {
+    let written = refusal(p, places, Pass::Written);
+    if written.is_some() || places.rules != PathRules::HOST {
+        return written;
+    }
+    match resolved_key(p) {
+        Ok(real) => refusal(&real, &places.resolved(), Pass::Resolved),
+        Err(e) => Some(format!("a folder LUCID cannot check ({})", code_of(&e))),
+    }
+}
+
+impl Places {
+    /// The same folders with links resolved; one that cannot be resolved stays as written.
+    fn resolved(&self) -> Places {
+        let real = |p: &str| resolved_key(p).unwrap_or_else(|_| p.to_owned());
+        Places {
+            rules: self.rules,
+            home: real(&self.home),
+            temp: real(&self.temp),
+            clones: real(&self.clones),
+            protect: self.protect.iter().map(|p| real(p)).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Written,
+    /// The path as written was already allowed.
+    Resolved,
+}
+
+fn refusal(p: &str, places: &Places, pass: Pass) -> Option<String> {
+    let Places {
+        rules,
+        home,
+        temp,
+        clones,
+        protect,
+    } = places;
+    let rules = *rules;
+    if !is_absolute(home, rules) || !is_absolute(p, rules) {
+        return Some("a folder LUCID cannot check".to_owned());
+    }
+    let p = resolve("", p, rules);
+    if is_root(&p, rules) {
+        return Some("a drive or disk root".to_owned());
+    }
+    let key = |x: &str| same_path_key(x, rules);
+    let exempts = |x: &str| is_absolute(x, rules) && !is_root(x, rules) && !within(home, x, rules);
+    if key(&p) == key(temp) {
+        return Some("the system's temp folder itself".to_owned());
+    }
+    if exempts(temp) && within(&p, temp, rules) {
+        return None;
+    }
+    if within(home, &p, rules) && key(home) != key(&p) {
+        return Some("a folder that holds your home folder".to_owned());
+    }
+    if exempts(clones) && within(&p, clones, rules) && key(&p) != key(clones) {
+        return None;
+    }
+    for x in protect {
+        if key(x) == key(home) {
+            if key(&p) == key(home) {
+                return Some("your home folder itself".to_owned());
+            }
+        } else if within(&p, x, rules) {
+            // A home folder that resolves into a system folder (/home to /var/home) keeps its own
+            // children usable.
+            let home_child =
+                pass == Pass::Resolved && within(home, x, rules) && within(&p, home, rules);
+            if !home_child {
+                return Some(format!("a folder LUCID or the system owns ({x})"));
+            }
+        }
+    }
+    None
+}
+
+// ── looking at the disk ─────────────────────────────────────────────────────────────────────────────
+
+/// What is at a path, links followed. A link to nothing is `Other`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum There {
+    Nothing,
+    Folder,
+    Other,
+}
+
+/// An error is "cannot tell", never "nothing there".
+fn look(p: impl AsRef<Path>) -> io::Result<There> {
+    let p = p.as_ref();
+    let folder_or_other = |dir: bool| if dir { There::Folder } else { There::Other };
+    match fs::symlink_metadata(p) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(There::Nothing),
+        Err(e) => Err(e),
+        Ok(m) if m.is_symlink() => match fs::metadata(p) {
+            Ok(m) => Ok(folder_or_other(m.is_dir())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(There::Other),
+            Err(e) => Err(e),
+        },
+        Ok(m) => Ok(folder_or_other(m.is_dir())),
+    }
+}
+
+fn is_empty_dir(p: impl AsRef<Path>) -> io::Result<bool> {
+    match fs::read_dir(p)?.next() {
+        None => Ok(true),
+        Some(entry) => entry.map(|_| false),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GitKind {
+    /// `.git` is a folder.
+    Repo,
+    /// `.git` is a file: a linked worktree of another repository.
+    Worktree,
+    /// `.git` is a link or something else: what it shares cannot be told.
+    Other,
+}
+
+fn git_kind(root: &str) -> io::Result<Option<GitKind>> {
+    match fs::symlink_metadata(Path::new(root).join(".git")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(m) if m.is_dir() => Ok(Some(GitKind::Repo)),
+        Ok(m) if m.is_file() => Ok(Some(GitKind::Worktree)),
+        Ok(_) => Ok(Some(GitKind::Other)),
+    }
+}
+
+fn has_worktrees(root: &str) -> bool {
+    let records = Path::new(root).join(".git").join("worktrees");
+    matches!(git_kind(root), Ok(Some(GitKind::Repo)))
+        && records.is_dir()
+        && !is_empty_dir(&records).unwrap_or(false)
+}
+
+// ── the request and its checks ──────────────────────────────────────────────────────────────────────
+
+/// How a folder change treats the files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "the three TS modes")]
+pub enum FolderMode {
+    /// Use the other folder; nothing on disk moves.
+    Point,
+    /// Copy everything; the old folder stays.
+    Copy,
+    /// Move everything.
+    Move,
+}
+
+impl FolderMode {
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FolderMode::Point => "point",
+            FolderMode::Copy => "copy",
+            FolderMode::Move => "move",
+        }
+    }
+}
+
+impl FromStr for FolderMode {
+    type Err = FolderError;
+
+    fn from_str(s: &str) -> Result<Self, FolderError> {
+        match s {
+            "point" => Ok(FolderMode::Point),
+            "copy" => Ok(FolderMode::Copy),
+            "move" => Ok(FolderMode::Move),
+            _ => Err(FolderError(MODE_MSG.to_owned())),
+        }
+    }
+}
+
+/// What the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct FolderChangeRequest {
+    /// The folder the Agent uses now.
+    pub from: String,
+    /// The folder it should use.
+    pub to: String,
+    /// What happens to the files.
+    pub mode: FolderMode,
+    /// Whether the paths in the Agent's instruction files are repointed.
+    pub rewrite: bool,
+}
+
+/// Why this change cannot run, or `None`. Reads the disk, changes nothing. `places` `None` (the
+/// machine's own folders are unknown) refuses every change.
+pub fn check_folder_change(req: &FolderChangeRequest, places: Option<&Places>) -> Option<String> {
+    let (from, to) = (js_trim(&req.from), js_trim(&req.to));
+    if from.is_empty() || to.is_empty() {
+        return Some("Choose the new folder first.".to_owned());
+    }
+    let host = PathRules::HOST;
+    if !is_absolute(from, host) || !is_absolute(to, host) {
+        return Some(r"Use a full folder path (for example C:\Users\you\projects\app).".to_owned());
+    }
+    let (f, t) = (resolve("", from, host), resolve("", to, host));
+    if same_path_key(&f, host) == same_path_key(&t, host) {
+        return Some("That is already this Agent's folder.".to_owned());
+    }
+    let Some(places) = places else {
+        return Some(UNKNOWN_PLACES_MSG.to_owned());
+    };
+    check_folders(req, &f, &t, places).unwrap_or_else(|e| Some(unknown(&e)))
+}
+
+/// The checks that read the disk. An error is a question that could not be answered.
+fn check_folders(
+    req: &FolderChangeRequest,
+    f: &str,
+    t: &str,
+    places: &Places,
+) -> io::Result<Option<String>> {
+    let (host, mode) = (PathRules::HOST, req.mode);
+    let real_t = resolved_key(t)?;
+    let to_bad = unsafe_folder(t, places);
+    let refuse = |why: &str| Ok(Some(why.to_owned()));
+    if mode == FolderMode::Point {
+        if look(t)? != There::Folder {
+            return refuse(
+                "That folder does not exist. Point at a folder that is there, or choose Copy or Move to make it.",
+            );
+        }
+        return Ok(to_bad.filter(|_| req.rewrite).map(|bad| {
+            format!("LUCID will not edit files in {bad}. Turn off updating the paths, or choose a folder of your own.")
+        }));
+    }
+    if look(f)? != There::Folder {
+        return refuse(
+            "The Agent's current folder is not there any more, so there is nothing to copy. Choose Point at to use the new folder.",
+        );
+    }
+    if let Some(bad) = to_bad {
+        return Ok(Some(format!(
+            "LUCID will not write into {bad}. Choose a folder of your own."
+        )));
+    }
+    if mode == FolderMode::Move
+        && let Some(bad) = unsafe_folder(f, places)
+    {
+        return Ok(Some(format!(
+            "LUCID will not remove {bad}. Choose Copy instead."
+        )));
+    }
+    let real_f = resolved_key(f)?;
+    if same_path_key(&real_f, host) == same_path_key(&real_t, host) {
+        return refuse("That is already this Agent's folder.");
+    }
+    if within(t, f, host) || within(&real_t, &real_f, host) {
+        return refuse("The new folder cannot be inside the folder it is copied from.");
+    }
+    if within(f, t, host) || within(&real_f, &real_t, host) {
+        return refuse("The new folder cannot contain the folder it is copied from.");
+    }
+    match look(t)? {
+        There::Nothing => {}
+        There::Folder if is_empty_dir(t)? => {}
+        There::Folder | There::Other => return Ok(Some(has_files())),
+    }
+    if mode == FolderMode::Copy && matches!(git_kind(f)?, Some(GitKind::Worktree | GitKind::Other))
+    {
+        return refuse(LINKED_WORKTREE_COPY);
+    }
+    Ok(None)
+}
+
+// ── repointing the Agent's own files ────────────────────────────────────────────────────────────────
+
+/// Instruction files, wherever they sit in the folder.
+fn is_context_file(name: &str) -> bool {
+    matches!(
+        name,
+        "agents.md"
+            | "claude.md"
+            | "gemini.md"
+            | "skill.md"
+            | "skills.md"
+            | "handoff.md"
+            | ".cursorrules"
+            | "copilot-instructions.md"
+            | ".mcp.json"
+    )
+}
+
+/// Agent settings folders at the top of the folder: their text files are the Agent's to repoint.
+fn is_agent_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".agents" | ".claude" | ".omp" | ".lucid" | ".codex" | ".gemini" | ".cursor" | "skills"
+    )
+}
+
+fn is_text_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "" | ".md"
+            | ".markdown"
+            | ".txt"
+            | ".json"
+            | ".jsonc"
+            | ".yaml"
+            | ".yml"
+            | ".toml"
+            | ".ini"
+            | ".sh"
+            | ".ps1"
+            | ".cmd"
+            | ".bat"
+            | ".py"
+            | ".js"
+            | ".mjs"
+            | ".cjs"
+            | ".ts"
+    )
+}
+
+/// Where the walk is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Project,
+    /// Inside an agent settings folder.
+    AgentSettings,
+}
+
+/// Never walked: dependencies, build output, git internals, LUCID's worktree folders. Build-output
+/// names are skipped only outside the agent settings folders: a skill may well be called "build".
+fn is_skipped_dir(name: &str, area: Area) -> bool {
+    matches!(name, "node_modules" | ".git")
+        || name.ends_with(".lucid-worktrees")
+        || (area == Area::Project
+            && matches!(
+                name,
+                "dist"
+                    | "build"
+                    | "out"
+                    | "target"
+                    | "vendor"
+                    | ".venv"
+                    | "venv"
+                    | "__pycache__"
+                    | ".next"
+                    | ".turbo"
+                    | ".cache"
+            ))
+}
+
+/// Is `rel` (forward slashes, relative to the Agent's folder) one of its own instruction files?
+pub fn is_agent_file(rel: &str) -> bool {
+    let (top, name) = match rel.rsplit_once('/') {
+        Some((dirs, name)) => (dirs.split('/').next(), name),
+        None => (None, rel),
+    };
+    let name = name.to_lowercase();
+    if is_context_file(&name) {
+        return true;
+    }
+    if !top.is_some_and(|d| is_agent_dir(&d.to_lowercase())) {
+        return false;
+    }
+    let ext = name
+        .rfind('.')
+        .filter(|&dot| dot > 0)
+        .map_or("", |dot| name.split_at(dot).1);
+    is_text_extension(ext)
+}
+
+/// One way an instruction file may write the old folder, and the new folder written the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Spelling {
+    /// The text to find.
+    pub find: String,
+    /// What replaces it.
+    pub put: String,
+}
+
+/// Every spelling of `from` an instruction file may hold, longest first. A UNC folder keeps its
+/// leading double separator in every spelling.
+pub fn path_spellings(from: &str, to: &str, home: &str, rules: PathRules) -> Vec<Spelling> {
+    let mut pairs: Vec<Spelling> = Vec::new();
+    let mut add = |find: String, put: String| {
+        if !find.is_empty() && !pairs.iter().any(|x| x.find == find) {
+            pairs.push(Spelling { find, put });
+        }
+    };
+    let (f, t) = (fold(from), fold(to));
+    if rules == PathRules::Windows || from.contains('\\') {
+        let (bf, bt) = (f.replace('/', "\\"), t.replace('/', "\\"));
+        add(bf.replace('\\', "\\\\"), bt.replace('\\', "\\\\"));
+        add(bf, bt);
+    }
+    add(f.clone(), t.clone());
+    if f.contains(' ') {
+        add(f.replace(' ', "%20"), t.replace(' ', "%20"));
+    }
+    let h = fold(home);
+    if !h.is_empty()
+        && within(&f, &h, rules)
+        && same_path_key(&f, rules) != same_path_key(&h, rules)
+        && within(&t, &h, rules)
+    {
+        let skip = h.encode_utf16().count() + 1;
+        add(
+            format!("~/{}", slice_utf16_from(&f, skip)),
+            format!("~/{}", slice_utf16_from(&t, skip)),
+        );
+    }
+    pairs.sort_by_key(|x| std::cmp::Reverse(x.find.encode_utf16().count()));
+    pairs
+}
+
+/// A letter or digit in any script, or `_`: what continues a path segment.
+fn is_word(c: char) -> bool {
+    static WORD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}_]$").expect("static pattern compiles"));
+    WORD.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// Compiled spellings.
+struct Repointer<'a> {
+    patterns: Vec<(Regex, &'a Spelling)>,
+    rules: PathRules,
+}
+
+impl<'a> Repointer<'a> {
+    fn new(spellings: &'a [Spelling], rules: PathRules) -> Self {
+        let patterns = spellings
+            .iter()
+            .map(|s| {
+                let re = RegexBuilder::new(&regex::escape(&s.find))
+                    .case_insensitive(rules == PathRules::Windows)
+                    .build()
+                    .expect("an escaped path compiles");
+                (re, s)
+            })
+            .collect();
+        Repointer { patterns, rules }
+    }
+
+    /// Whether a match at `start..end` is a whole path: it ends the segment, and one that starts with
+    /// a separator also starts the path.
+    fn fits(&self, text: &str, start: usize, end: usize) -> bool {
+        let (before, rest) = (text.split_at(start).0, text.split_at(end).1);
+        let prev = before.chars().next_back();
+        if text.split_at(start).1.starts_with(is_sep) {
+            if prev.is_some_and(|c| is_word(c) || ".~}$%\\".contains(c)) {
+                return false;
+            }
+            // The third slash of `file:///` is the one `/` that may come before.
+            if let Some(head) = before.strip_suffix('/') {
+                let file = head
+                    .len()
+                    .checked_sub(6)
+                    .and_then(|at| head.get(at..))
+                    .is_some_and(|tail| match self.rules {
+                        PathRules::Windows => tail.eq_ignore_ascii_case("file:/"),
+                        PathRules::Posix => tail == "file:/",
+                    });
+                if !file {
+                    return false;
+                }
+            }
+        } else if prev.is_some_and(is_word) {
+            return false;
+        }
+        let mut after = rest.chars();
+        match after.next() {
+            Some('.') => !after.next().is_some_and(is_word),
+            Some(c) => c != '-' && !is_word(c),
+            None => true,
+        }
+    }
+
+    fn apply(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for (re, spelling) in &self.patterns {
+            let mut next = String::new();
+            let (mut copied, mut at) = (0, 0);
+            while let Some(m) = re.find_at(&out, at) {
+                if self.fits(&out, m.start(), m.end()) {
+                    next.push_str(&out[copied..m.start()]);
+                    next.push_str(&spelling.put);
+                    (copied, at) = (m.end(), m.end());
+                } else {
+                    let first = out[m.start()..].chars().next();
+                    at = m.start() + first.map_or(1, char::len_utf8);
+                }
+            }
+            if copied > 0 {
+                next.push_str(&out[copied..]);
+                out = next;
+            }
+        }
+        out
+    }
+}
+
+/// Replaces every spelling of the old folder in `text`. A match must end the path segment: `C:/a/app`
+/// is not rewritten inside `C:/a/app2` or `C:/a/app.old`, but is inside `C:/a/app/skills` and before a
+/// sentence's period. A spelling that starts with a separator must also start the path (`./app`,
+/// `~/app` and `${HOME}/app` stay), except after `file://`.
+pub fn repoint_text(text: &str, spellings: &[Spelling], rules: PathRules) -> String {
+    Repointer::new(spellings, rules).apply(text)
+}
+
+/// The names of `dir`'s entries with their kinds, in byte order, as node's `readdir` gives them.
+fn entries(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut all = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    all.sort_by_key(fs::DirEntry::file_name);
+    Ok(all)
+}
+
+fn walk_agent(dir: &Path, rel: &str, depth: usize, area: Area, out: &mut Vec<String>) {
+    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+        return;
+    }
+    let Ok(all) = entries(dir) else { return };
+    for entry in all {
+        let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
+            continue;
+        };
+        let r = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
+        let low = name.to_lowercase();
+        if kind.is_dir() {
+            let inner = if depth == 0 && is_agent_dir(&low) {
+                Area::AgentSettings
+            } else {
+                area
+            };
+            if !is_skipped_dir(&low, inner) {
+                walk_agent(&entry.path(), &r, depth + 1, inner, out);
+            }
+        } else if kind.is_file()
+            && is_agent_file(&r)
+            && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE_BYTES)
+        {
+            out.push(r);
+        }
+    }
+}
+
+/// The Agent's instruction files under `root` (relative, forward slashes). Links are not followed.
+pub fn agent_files(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk_agent(root, "", 0, Area::Project, &mut out);
+    out.sort_by(|a, b| js_cmp(a, b));
+    out
+}
+
+/// What [`rewrite_agent_files`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Rewritten {
+    /// Files repointed.
+    pub changed: Vec<String>,
+    /// Files that name the old folder but could not be written.
+    pub failed: Vec<String>,
+}
+
+fn at(root: &Path, rel: &str) -> PathBuf {
+    let mut p = root.to_path_buf();
+    p.extend(rel.split('/'));
+    p
+}
+
+fn create_private(p: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(p)
+}
+
+/// Repoints the old folder's paths in the Agent's files under `root`. Best effort per file. A file
+/// that is not UTF-8 text is left alone; a BOM, the line endings and the file's mode are kept.
+pub fn rewrite_agent_files(
+    root: &Path,
+    from: &str,
+    to: &str,
+    home: &str,
+    rules: PathRules,
+) -> Rewritten {
+    let spellings = path_spellings(from, to, home, rules);
+    let repointer = Repointer::new(&spellings, rules);
+    let mut done = Rewritten::default();
+    for rel in agent_files(root) {
+        let abs = at(root, &rel);
+        // One handle for the mode and the bytes, so both describe the same file.
+        let Ok(file) = open_itself(&abs) else {
+            continue;
+        };
+        let Ok(permissions) = file.metadata().map(|m| m.permissions()) else {
+            continue;
+        };
+        let Ok(bytes) = read_open(file, MAX_FILE_BYTES) else {
+            continue;
+        };
+        if bytes.iter().take(8192).any(|&b| b == 0) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let next = repointer.apply(&text);
+        if next == text {
+            continue;
+        }
+        let mut name = abs.clone().into_os_string();
+        name.push(format!(".lucid-repoint-{}", std::process::id()));
+        let tmp = PathBuf::from(name);
+        let written = create_private(&tmp).and_then(|mut out| {
+            let filled = out
+                .write_all(next.as_bytes())
+                .and_then(|()| {
+                    if cfg!(windows) {
+                        Ok(())
+                    } else {
+                        out.set_permissions(permissions)
+                    }
+                })
+                .and_then(|()| fs::rename(&tmp, &abs));
+            if filled.is_err() {
+                // Only the file made here: a failed removal leaves a temp file behind.
+                let _ = fs::remove_file(&tmp);
+            }
+            filled
+        });
+        match written {
+            Ok(()) => done.changed.push(rel),
+            Err(_) => done.failed.push(rel),
+        }
+    }
+    done
+}
+
+// ── copy and move ───────────────────────────────────────────────────────────────────────────────────
+
+/// What a tree entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "the three TS kinds")]
+pub enum EntryKind {
+    /// A folder.
+    Dir,
+    /// A regular file.
+    File,
+    /// A symbolic link, listed and never followed.
+    Link,
+}
+
+impl fmt::Display for EntryKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            EntryKind::Dir => "dir",
+            EntryKind::File => "file",
+            EntryKind::Link => "link",
+        })
+    }
+}
+
+/// One entry under a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct TreeEntry {
+    /// Relative path, forward slashes.
+    pub rel: String,
+    /// Its kind.
+    pub kind: EntryKind,
+    /// Size of a file; 0 otherwise.
+    pub size: u64,
+    /// Last access.
+    pub accessed: SystemTime,
+    /// Last change.
+    pub modified: SystemTime,
+}
+
+fn walk_into(
+    dir: &Path,
+    rel: &str,
+    stopped: &dyn Fn() -> bool,
+    out: &mut Vec<TreeEntry>,
+) -> Result<(), Fail> {
+    for entry in entries(dir)? {
+        if stopped() {
+            return Err(Fail::Said(STOPPED_MSG.to_owned()));
+        }
+        let name = entry.file_name().into_string().map_err(|name| {
+            Fail::Said(format!(
+                "LUCID cannot copy {}: its name is not text it can read. Nothing changed.",
+                name.display()
+            ))
+        })?;
+        let r = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        // Does not follow a link.
+        let meta = entry.metadata()?;
+        let kind = if meta.is_symlink() {
+            EntryKind::Link
+        } else if meta.is_dir() {
+            EntryKind::Dir
+        } else if meta.is_file() {
+            EntryKind::File
+        } else {
+            return Err(Fail::Said(format!(
+                "LUCID cannot copy {r}: it is a device, socket or pipe, not a file or folder. Nothing changed."
+            )));
+        };
+        out.push(TreeEntry {
+            rel: r.clone(),
+            kind,
+            size: if kind == EntryKind::File {
+                meta.len()
+            } else {
+                0
+            },
+            accessed: meta.accessed().unwrap_or(UNIX_EPOCH),
+            modified: meta.modified().unwrap_or(UNIX_EPOCH),
+        });
+        if kind == EntryKind::Dir {
+            walk_into(&entry.path(), &r, stopped, out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every entry under `root`, each folder before what it holds.
+fn walk_tree(root: &str, stopped: &dyn Fn() -> bool) -> Result<Vec<TreeEntry>, Fail> {
+    let mut out = Vec::new();
+    walk_into(Path::new(root), "", stopped, &mut out)?;
+    Ok(out)
+}
+
+/// Why the copy `b` does not match the original `a` (a missing entry, another kind, another size, an
+/// extra entry), or `None` when every path matches.
+pub fn tree_diff(a: &[TreeEntry], b: &[TreeEntry]) -> Option<String> {
+    let got: HashMap<&str, &TreeEntry> = b.iter().map(|e| (e.rel.as_str(), e)).collect();
+    for e in a {
+        let Some(g) = got.get(e.rel.as_str()) else {
+            return Some(format!("{} is missing", e.rel));
+        };
+        if g.kind != e.kind {
+            return Some(format!("{} is a {}, not a {}", e.rel, g.kind, e.kind));
+        }
+        if g.size != e.size {
+            return Some(format!("{} has {} of {} bytes", e.rel, g.size, e.size));
+        }
+    }
+    (b.len() != a.len()).then(|| {
+        format!(
+            "the copy has {} entries the original does not",
+            b.len().saturating_sub(a.len())
+        )
+    })
+}
+
+/// Stricter than the original: whether `from` still holds what was copied. `git worktree repair` rewrites the `.git` files of
+/// linked worktrees, so those are not compared.
+fn unchanged_since(copied: &[TreeEntry], from: &str) -> bool {
+    let Ok(now) = walk_tree(from, &|| false) else {
+        return false;
+    };
+    let kept = |all: &[TreeEntry]| -> Vec<TreeEntry> {
+        all.iter()
+            .filter(|e| !(e.kind == EntryKind::File && e.rel.rsplit('/').next() == Some(".git")))
+            .cloned()
+            .collect()
+    };
+    let (was, is) = (kept(copied), kept(&now));
+    let times: HashMap<&str, SystemTime> =
+        is.iter().map(|e| (e.rel.as_str(), e.modified)).collect();
+    tree_diff(&was, &is).is_none()
+        && was
+            .iter()
+            .filter(|e| e.kind == EntryKind::File)
+            .all(|e| times.get(e.rel.as_str()) == Some(&e.modified))
+}
+
+/// The folder a copy is built in, beside the new folder (same volume, so it lands with one rename).
+pub fn stage_for(to: &str) -> String {
+    format!("{to}.lucid-copying")
+}
+
+/// The highest folder on the way to `p` that does not exist yet. Removed again after a failure.
+fn first_missing(p: &Path) -> Option<PathBuf> {
+    p.ancestors()
+        .take_while(|d| matches!(look(d), Ok(There::Nothing)))
+        .last()
+        .map(Path::to_path_buf)
+}
+
+/// Removes the now-empty folders this change made on the way to the new folder, up to `top`.
+fn prune_empty(start: Option<&Path>, top: Option<&Path>) {
+    let (Some(start), Some(top)) = (start, top) else {
+        return;
+    };
+    for d in start.ancestors().take_while(|d| d.starts_with(top)) {
+        if fs::remove_dir(d).is_err() {
+            return;
+        }
+    }
+}
+
+fn set_folder_times(p: &Path, times: FileTimes) {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS (what opens a folder).
+        options.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    if let Ok(folder) = options.open(p) {
+        // Times are a nicety; the copy is checked by path, kind and size.
+        let _ = folder.set_times(times);
+    }
+}
+
+fn times_of(e: &TreeEntry) -> FileTimes {
+    FileTimes::new()
+        .set_accessed(e.accessed)
+        .set_modified(e.modified)
+}
+
+/// One byte past the listed size is read at most, so a file that grew fails the check.
+fn copy_file(src: &Path, dst: &Path, entry: &TreeEntry) -> io::Result<()> {
+    let input = open_itself(src)?;
+    let permissions = input.metadata()?.permissions();
+    let mut output = create_private(dst)?;
+    io::copy(&mut input.take(entry.size.saturating_add(1)), &mut output)?;
+    output.set_permissions(permissions)?;
+    let _ = output.set_times(times_of(entry));
+    Ok(())
+}
+
+fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
+    let target = fs::read_link(src)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, dst);
+    #[cfg(windows)]
+    return if fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+        std::os::windows::fs::symlink_dir(target, dst)
+    } else {
+        std::os::windows::fs::symlink_file(target, dst)
+    };
+}
+
+/// Stricter than the original, which leaves a copied folder the default mode: a private folder stays
+/// private (unix; Windows folders inherit their parent's access list).
+fn keep_folder_mode(src: &Path, dst: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        fs::set_permissions(dst, fs::metadata(src)?.permissions())?;
+    }
+    Ok(())
+}
+
+/// Copies `all` of `from` into the existing folder `to`: folders first, then files and links, then
+/// the folders' times and modes (writing into a folder changes its own).
+fn copy_entries(from: &Path, to: &Path, all: &[TreeEntry], live: &Live) -> Result<(), Fail> {
+    let dirs = || all.iter().filter(|e| e.kind == EntryKind::Dir);
+    for e in dirs() {
+        live.go_on(STOPPED_MSG)?;
+        fs::create_dir(at(to, &e.rel))?;
+    }
+    for e in all.iter().filter(|e| e.kind != EntryKind::Dir) {
+        live.go_on(STOPPED_MSG)?;
+        let (src, dst) = (at(from, &e.rel), at(to, &e.rel));
+        if e.kind == EntryKind::Link {
+            copy_link(&src, &dst)?;
+        } else {
+            copy_file(&src, &dst, e)?;
+        }
+        live.update(|p| {
+            p.files += 1;
+            p.bytes += e.size;
+        });
+    }
+    let dirs: Vec<&TreeEntry> = dirs().collect();
+    for e in dirs.into_iter().rev() {
+        let dst = at(to, &e.rel);
+        set_folder_times(&dst, times_of(e));
+        keep_folder_mode(&at(from, &e.rel), &dst)?;
+    }
+    keep_folder_mode(from, to)?;
+    Ok(())
+}
+
+fn in_the_way(stage: &str) -> Fail {
+    Fail::Said(format!(
+        "A folder named {stage} is in the way. Remove it and try again. Nothing changed."
+    ))
+}
+
+/// What the new folder was before the change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Absent,
+    /// An empty folder the user made; a failed change gives it back.
+    EmptyFolder,
+}
+
+/// How a disk change is taken back.
+enum Undo {
+    Rename,
+    Copy(Target),
+}
+
+fn stage_and_land(
+    from: &str,
+    to: &str,
+    stage: &str,
+    target: Target,
+    live: &Live,
+    made_stage: &mut bool,
+) -> Result<Vec<TreeEntry>, Fail> {
+    let stopped = || live.stopped();
+    live.update(|p| p.phase = FolderPhase::Counting);
+    let all = walk_tree(from, &stopped)?;
+    live.update(|p| {
+        for e in all.iter().filter(|e| e.kind != EntryKind::Dir) {
+            p.total_files += 1;
+            p.total_bytes += e.size;
+        }
+    });
+    if let Some(parent) = Path::new(stage).parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Not `create_dir_all`: a folder that appeared meanwhile is not ours to fill or remove.
+    fs::create_dir(stage).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => in_the_way(stage),
+        _ => Fail::Io(e),
+    })?;
+    *made_stage = true;
+    live.update(|p| p.phase = FolderPhase::Copying);
+    copy_entries(Path::new(from), Path::new(stage), &all, live)?;
+    live.update(|p| p.phase = FolderPhase::Verifying);
+    if let Some(diff) = tree_diff(&all, &walk_tree(stage, &stopped)?) {
+        return Err(Fail::Said(format!(
+            "The copy does not match the original ({diff}). Nothing changed: the copy was removed."
+        )));
+    }
+    live.seal(STOPPED_MSG)?;
+    if target == Target::EmptyFolder {
+        fs::remove_dir(to)?; // the checks allowed only an empty folder here
+    }
+    if let Err(e) = fs::rename(stage, to) {
+        if target == Target::EmptyFolder {
+            let _ = fs::create_dir(to); // give back the empty folder the user chose
+        }
+        return Err(Fail::Io(e));
+    }
+    Ok(all)
+}
+
+/// Only an empty folder or nothing may be replaced.
+fn may_land(to: &str) -> Result<Target, Fail> {
+    match look(to).map_err(|e| Fail::Said(unknown(&e)))? {
+        There::Nothing => Ok(Target::Absent),
+        There::Folder => Ok(Target::EmptyFolder),
+        There::Other => Err(Fail::Said(has_files())),
+    }
+}
+
+/// Copies `from` to `to` through the stage folder: count, copy, check every entry, then one rename
+/// into place. A failure or a stop removes the stage and the folders it made.
+fn copy_staged(
+    from: &str,
+    to: &str,
+    top: Option<&Path>,
+    live: &Live,
+) -> Result<(Undo, Vec<TreeEntry>), Fail> {
+    let stage = stage_for(to);
+    if look(&stage).map_err(|e| Fail::Said(unknown(&e)))? != There::Nothing {
+        return Err(in_the_way(&stage));
+    }
+    let target = may_land(to)?;
+    let mut made_stage = false;
+    stage_and_land(from, to, &stage, target, live, &mut made_stage)
+        .map(|all| (Undo::Copy(target), all))
+        .map_err(|e| {
+            if made_stage {
+                // A stage that cannot be removed refuses the next try by name.
+                let _ = fs::remove_dir_all(&stage);
+            }
+            prune_empty(Path::new(to).parent(), top);
+            if live.stopped() {
+                return Fail::Said(STOPPED_MSG.to_owned());
+            }
+            match e {
+                Fail::Said(said) => Fail::Said(said),
+                Fail::Io(e) => Fail::Said(format!(
+                    "The copy failed ({}). Nothing changed: the partial copy was removed.",
+                    code_of(&e)
+                )),
+            }
+        })
+}
+
+/// The one-volume move. `false`: another volume, so the caller copies.
+fn rename_into<H: FolderHost>(
+    host: &H,
+    from: &str,
+    to: &str,
+    top: Option<&Path>,
+) -> Result<bool, Fail> {
+    let parent = Path::new(to).parent();
+    if let Some(parent) = parent {
+        fs::create_dir_all(parent)?;
+    }
+    let target = may_land(to)?;
+    if target == Target::EmptyFolder {
+        fs::remove_dir(to)?; // the checks allowed only an empty folder here
+    }
+    let Err(e) = host.rename(Path::new(from), Path::new(to)) else {
+        return Ok(true);
+    };
+    if target == Target::EmptyFolder {
+        let _ = fs::create_dir(to); // give back the empty folder the user chose
+    }
+    if e.kind() == io::ErrorKind::CrossesDevices || err_code(&e) == Some("EXDEV") {
+        return Ok(false);
+    }
+    prune_empty(parent, top);
+    Err(Fail::Said(
+        if matches!(err_code(&e), Some("EPERM" | "EBUSY" | "EACCES")) {
+            LOCKED_MSG.to_owned()
+        } else {
+            format!(
+                "The folder could not be moved ({}). Nothing changed.",
+                code_of(&e)
+            )
+        },
+    ))
+}
+
+/// Deletes the old folder of a move by copy, waiting out a briefly open handle. A link is removed,
+/// never what it points at.
+fn remove_old(from: &str) -> io::Result<()> {
+    for retry in 1..=3 {
+        match fs::remove_dir_all(from) {
+            Err(e)
+                if matches!(err_code(&e), Some("EPERM" | "EBUSY"))
+                    || e.kind() == io::ErrorKind::DirectoryNotEmpty =>
+            {
+                std::thread::sleep(Duration::from_millis(200) * retry);
+            }
+            done => return done,
+        }
+    }
+    fs::remove_dir_all(from)
+}
+
+/// `git worktree repair` in `cwd`. False when git failed or its path is not a full one (the folder
+/// moved; git can still be repaired by hand).
+fn git_repair(git: &Path, cwd: &str) -> bool {
+    if !git.is_absolute() {
+        return false;
+    }
+    let mut command = std::process::Command::new(git);
+    command
+        .args(["worktree", "repair"])
+        .current_dir(cwd)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR");
+    run_bounded(command, GIT_TIMEOUT, 64 * 1024).is_ok_and(|done| done.code == Some(0))
+}
+
+// ── LUCID's own state ───────────────────────────────────────────────────────────────────────────────
+
+/// The settings a folder change moves. The host merges them into the rest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FolderState {
+    /// Main's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// Recent folders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recent_workspaces: Option<Vec<String>>,
+    /// Repos tracked for reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_repos: Option<Vec<String>>,
+    /// Folders the setup offer was made for, with when.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_setup_asked: Option<Map<String, Value>>,
+}
+
+/// A scheduled job, as far as a folder change is concerned.
+pub trait FolderJob: Clone {
+    /// The folder the job targets.
+    fn cwd(&self) -> &str;
+    /// Targets `cwd` and forgets the lane it named: that lane worked in the old folder, so the
+    /// scheduler finds the lane by its name and new folder instead.
+    fn move_to(&mut self, cwd: String);
+}
+
+/// Whether the old folder is still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "there or not")]
+pub enum Origin {
+    /// Still on disk.
+    Here,
+    /// Gone (moved, or deleted by hand).
+    Gone,
+}
+
+/// Settings and jobs after the change.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Repointed<J> {
+    /// The settings.
+    pub settings: FolderState,
+    /// The jobs.
+    pub jobs: Vec<J>,
+    /// Main's folder followed.
+    pub main_moved: bool,
+    /// How many jobs followed.
+    pub jobs_moved: usize,
+}
+
+/// Settings and jobs after the Agent's folder changed. Main's folder and the folder lists follow a
+/// move, or a point away from a folder that is gone (deduplicated, order kept). Jobs that target the
+/// folder follow a point or a move. A copy changes nothing.
+pub fn repoint_state<J: FolderJob>(
+    state: &FolderState,
+    jobs: &[J],
+    from: &str,
+    to: &str,
+    mode: FolderMode,
+    origin: Origin,
+    rules: PathRules,
+) -> Repointed<J> {
+    let mut out = Repointed {
+        settings: state.clone(),
+        jobs: jobs.to_vec(),
+        main_moved: false,
+        jobs_moved: 0,
+    };
+    if mode == FolderMode::Copy {
+        return out;
+    }
+    let map = |p: &str| {
+        if within(p, from, rules) {
+            rebase(p, from, to, rules)
+        } else {
+            p.to_owned()
+        }
+    };
+    let follow_all = |list: &mut Option<Vec<String>>| {
+        if let Some(list) = list {
+            let mut seen = std::collections::HashSet::new();
+            *list = list
+                .iter()
+                .map(|p| map(p))
+                .filter(|p| seen.insert(same_path_key(p, rules)))
+                .collect();
+        }
+    };
+    if mode == FolderMode::Move || origin == Origin::Gone {
+        let s = &mut out.settings;
+        if let Some(workspace) = s.workspace.as_mut()
+            && !workspace.is_empty()
+            && within(workspace, from, rules)
+        {
+            *workspace = map(workspace);
+            out.main_moved = true;
+        }
+        follow_all(&mut s.recent_workspaces);
+        follow_all(&mut s.report_repos);
+        if let Some(asked) = s.workspace_setup_asked.as_mut() {
+            *asked = std::mem::take(asked)
+                .into_iter()
+                .map(|(k, v)| (map(&k), v))
+                .collect();
+        }
+    }
+    for job in &mut out.jobs {
+        if within(job.cwd(), from, rules) {
+            out.jobs_moved += 1;
+            let cwd = map(job.cwd());
+            job.move_to(cwd);
+        }
+    }
+    out
+}
+
+// ── the journal ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The step a journaled change was in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "the four TS phases")]
+pub enum JournalPhase {
+    /// A one-volume move is under way.
+    Renaming,
+    /// A copy is being built in the stage folder.
+    Copying,
+    /// The disk has changed and LUCID's state is being written.
+    Commit,
+    /// The state is written; only the files' paths and a move's old folder are left.
+    Committed,
+}
+
+impl JournalPhase {
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JournalPhase::Renaming => "renaming",
+            JournalPhase::Copying => "copying",
+            JournalPhase::Commit => "commit",
+            JournalPhase::Committed => "committed",
+        }
+    }
+}
+
+/// How the disk was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "rename or copy")]
+pub enum How {
+    /// One rename.
+    Rename,
+    /// A checked copy.
+    Copy,
+}
+
+/// The change in progress, on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct FolderJournal {
+    /// The old folder.
+    pub from: String,
+    /// The new folder.
+    pub to: String,
+    /// The mode.
+    pub mode: FolderMode,
+    /// Whether instruction files are repointed.
+    pub rewrite: bool,
+    /// The step.
+    pub phase: JournalPhase,
+    /// How the disk was changed, once it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub how: Option<How>,
+    /// The stage folder of a copy in progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// When, epoch ms.
+    pub at: u64,
+}
+
+/// Where the engine keeps the journal.
+pub fn folder_journal_path(home: &Path) -> PathBuf {
+    home.join(".omp").join("lucid-folder-change.json")
+}
+
+fn parse_journal(text: &str) -> Option<FolderJournal> {
+    let v = parse_json_lenient(text)?;
+    let text = |k: &str| v.get(k).and_then(Value::as_str);
+    let from = text("from")?;
+    let to = text("to")?;
+    let host = PathRules::HOST;
+    if v.get("v").and_then(Value::as_f64) != Some(1.0)
+        || !is_absolute(from, host)
+        || !is_absolute(to, host)
+    {
+        return None;
+    }
+    Some(FolderJournal {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        mode: text("mode")?.parse().ok()?,
+        rewrite: v.get("rewrite") == Some(&Value::Bool(true)),
+        phase: match text("phase")? {
+            "renaming" => JournalPhase::Renaming,
+            "copying" => JournalPhase::Copying,
+            "commit" => JournalPhase::Commit,
+            "committed" => JournalPhase::Committed,
+            _ => return None,
+        },
+        how: match text("how") {
+            Some("rename") => Some(How::Rename),
+            Some("copy") => Some(How::Copy),
+            _ => None,
+        },
+        stage: text("stage").map(str::to_owned),
+        at: v.get("at").and_then(Value::as_u64).unwrap_or(0),
+    })
+}
+
+/// The journal in `file`. `None` when there is none or it is not a journal.
+///
+/// # Errors
+///
+/// The file is there and cannot be read.
+pub fn read_folder_journal(file: &Path) -> io::Result<Option<FolderJournal>> {
+    match read_text(file, MAX_JOURNAL_BYTES) {
+        Ok(text) => Ok(parse_journal(&text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes the journal (temp file and rename, owner only), or removes it (`None`).
+///
+/// # Errors
+///
+/// It cannot be written or removed.
+pub fn write_folder_journal(journal: Option<&FolderJournal>, file: &Path) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Stored<'a> {
+        v: u8,
+        #[serde(flatten)]
+        journal: &'a FolderJournal,
+    }
+    let Some(journal) = journal else {
+        return match fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = serde_json::to_vec(&Stored { v: 1, journal })?;
+    write_atomic(file, &bytes).map(|_| ())
+}
+
+// ── the host ────────────────────────────────────────────────────────────────────────────────────────
+
+/// A Fleet lane's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "every TS status, and the rest")]
+pub enum LaneStatus {
+    /// Starting.
+    Starting,
+    /// Mid turn.
+    Working,
+    /// Waiting for an approval.
+    NeedsApproval,
+    /// Waiting for input.
+    AwaitingInput,
+    /// Done.
+    Done,
+    /// Failed.
+    Error,
+    /// Stopped.
+    Stopped,
+    /// A status this engine does not know: treated as working.
+    Unknown,
+}
+
+impl From<&str> for LaneStatus {
+    fn from(s: &str) -> Self {
+        match s {
+            "starting" => LaneStatus::Starting,
+            "working" => LaneStatus::Working,
+            "needs-approval" => LaneStatus::NeedsApproval,
+            "awaiting-input" => LaneStatus::AwaitingInput,
+            "done" => LaneStatus::Done,
+            "error" => LaneStatus::Error,
+            "stopped" => LaneStatus::Stopped,
+            _ => LaneStatus::Unknown,
+        }
+    }
+}
+
+/// A live Fleet lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct FolderLane {
+    /// Its name.
+    pub name: String,
+    /// The folder it works in.
+    pub cwd: String,
+    /// Its status.
+    pub status: LaneStatus,
+}
+
+/// One security event, metadata only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct FolderAudit {
+    /// The mode of the change.
+    pub mode: FolderMode,
+    /// Whether it ran.
+    pub ok: bool,
+    /// What happened.
+    pub reason: String,
+}
+
+/// Everything outside the folder a change touches. An `Err` from a question refuses the change.
+pub trait FolderHost {
+    /// A scheduled job.
+    type Job: FolderJob;
+
+    /// The folders that must not be touched.
+    fn places(&self) -> Option<Places> {
+        Places::host()
+    }
+    /// The git executable, as a full path.
+    fn git(&self) -> Option<PathBuf>;
+    /// The live Fleet lanes.
+    ///
+    /// # Errors
+    /// They cannot be listed.
+    fn lanes(&self) -> io::Result<Vec<FolderLane>>;
+    /// The folder Main works in now.
+    ///
+    /// # Errors
+    /// It cannot be told.
+    fn main_folder(&self) -> io::Result<String>;
+    /// Why Main must not be disturbed now (a turn, a goal loop, an automation), or `None`.
+    ///
+    /// # Errors
+    /// It cannot be told.
+    fn main_busy(&self) -> io::Result<Option<String>>;
+    /// Stops Main's agents, confirms their exit, runs `work`, and lets Main start again only after.
+    ///
+    /// # Errors
+    /// The exit cannot be confirmed; `work` was not run.
+    fn hold_main(&self, work: &mut dyn FnMut()) -> io::Result<()>;
+    /// Restarts Main in the folder the settings name now.
+    fn restart_main(&self);
+    /// Reads the settings.
+    ///
+    /// # Errors
+    /// They cannot be read.
+    fn load_settings(&self) -> io::Result<FolderState>;
+    /// Writes the settings.
+    ///
+    /// # Errors
+    /// They cannot be written.
+    fn save_settings(&self, state: &FolderState) -> io::Result<()>;
+    /// Reads the scheduled jobs.
+    ///
+    /// # Errors
+    /// They cannot be read.
+    fn load_jobs(&self) -> io::Result<Vec<Self::Job>>;
+    /// Writes the scheduled jobs.
+    ///
+    /// # Errors
+    /// They cannot be written.
+    fn save_jobs(&self, jobs: &[Self::Job]) -> io::Result<()>;
+    /// Re-keys the chat sessions whose recorded folder `map` moves; how many moved.
+    ///
+    /// # Errors
+    /// None moved. The change goes on.
+    fn rekey_sessions(&self, map: &dyn Fn(&str) -> Option<String>) -> io::Result<usize>;
+    /// Carries the lane ledger's lanes to the new folder.
+    ///
+    /// # Errors
+    /// Nothing was appended. The change goes on.
+    fn relocate_ledger(&self, map: &dyn Fn(&str) -> Option<String>) -> io::Result<()>;
+    /// Reads the journal ([`read_folder_journal`]).
+    ///
+    /// # Errors
+    /// It cannot be read.
+    fn read_journal(&self) -> io::Result<Option<FolderJournal>>;
+    /// Writes or removes the journal ([`write_folder_journal`]).
+    ///
+    /// # Errors
+    /// It cannot be written.
+    fn write_journal(&self, journal: Option<&FolderJournal>) -> io::Result<()>;
+    /// Records one security event.
+    fn audit(&self, event: &FolderAudit);
+    /// The rename a move tries first; a test makes it cross volumes.
+    ///
+    /// # Errors
+    /// As `rename(2)`.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::rename(from, to)
+    }
+}
+
+// ── running a change ────────────────────────────────────────────────────────────────────────────────
+
+/// What a moved repository or a copy did with git's worktree records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "the two TS values")]
+pub enum Worktrees {
+    /// A moved repository's linked worktrees now find it.
+    Repaired,
+    /// A copy left the original's worktree records behind.
+    Dropped,
+}
+
+/// What a folder change did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FolderChangeView {
+    /// The folder the Agent uses now.
+    pub path: String,
+    /// The mode.
+    pub mode: FolderMode,
+    /// Agent files whose paths were repointed, relative to `path`.
+    pub files: Vec<String>,
+    /// Agent files that still name the old folder because they could not be rewritten.
+    pub unchanged: Vec<String>,
+    /// Git's worktree records.
+    pub worktrees: Option<Worktrees>,
+    /// Move only: the old folder is gone.
+    pub removed_old: bool,
+    /// Move only: why the old folder, or part of it, is still there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leftover: Option<String>,
+    /// Main's folder followed.
+    pub main_moved: bool,
+    /// Scheduled jobs that followed.
+    pub jobs_moved: usize,
+    /// Chat sessions that followed.
+    pub sessions_moved: usize,
+}
+
+/// Where a running change is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[expect(clippy::exhaustive_enums, reason = "the TS phases")]
+pub enum FolderPhase {
+    /// Asking whether an agent works in the folder.
+    Waiting,
+    /// One rename.
+    Moving,
+    /// Listing what to copy.
+    Counting,
+    /// Copying.
+    Copying,
+    /// Checking the copy.
+    Verifying,
+    /// Writing LUCID's state.
+    Saving,
+    /// Repointing the instruction files.
+    Repointing,
+    /// Removing the old folder.
+    Removing,
+}
+
+/// The progress of one running change. A change is `cancellable` until its copy has been checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FolderProgress {
+    /// The old folder.
+    pub from: String,
+    /// The new folder.
+    pub to: String,
+    /// The mode.
+    pub mode: FolderMode,
+    /// The step.
+    pub phase: FolderPhase,
+    /// Files and links copied.
+    pub files: u64,
+    /// Bytes copied.
+    pub bytes: u64,
+    /// Files and links to copy.
+    pub total_files: u64,
+    /// Bytes to copy.
+    pub total_bytes: u64,
+    /// Whether a stop is still taken.
+    pub cancellable: bool,
+}
+
+struct LiveState {
+    progress: FolderProgress,
+    stop: bool,
+}
+
+struct Live {
+    from: String,
+    to: String,
+    state: Mutex<LiveState>,
+}
+
+impl Live {
+    fn lock(&self) -> MutexGuard<'_, LiveState> {
+        self.state.lock().expect("folder change lock poisoned")
+    }
+    fn update(&self, change: impl FnOnce(&mut FolderProgress)) {
+        change(&mut self.lock().progress);
+    }
+    fn stopped(&self) -> bool {
+        self.lock().stop
+    }
+    fn go_on(&self, stopped: &str) -> Result<(), Fail> {
+        if self.stopped() {
+            Err(Fail::Said(stopped.to_owned()))
+        } else {
+            Ok(())
+        }
+    }
+    /// No stop is taken from here on. Under one lock with `cancel`, so a stop that was answered
+    /// "yes" always stops.
+    fn seal(&self, stopped: &str) -> Result<(), Fail> {
+        let mut state = self.lock();
+        if state.stop {
+            return Err(Fail::Said(stopped.to_owned()));
+        }
+        state.progress.cancellable = false;
+        Ok(())
+    }
+}
+
+/// What followed the folder.
+struct Moved {
+    main: bool,
+    jobs: usize,
+    sessions: usize,
+}
+
+/// Writes LUCID's state for a change whose disk part has happened. Fails only before anything is half
+/// written: a failed jobs write puts the settings back. Sessions and the ledger are best effort.
+fn commit_state<H: FolderHost>(
+    from: &str,
+    to: &str,
+    mode: FolderMode,
+    host: &H,
+) -> io::Result<Moved> {
+    let rules = PathRules::HOST;
+    let origin = match look(from)? {
+        There::Nothing => Origin::Gone,
+        There::Folder | There::Other => Origin::Here,
+    };
+    let before = host.load_settings()?;
+    let next = repoint_state(&before, &host.load_jobs()?, from, to, mode, origin, rules);
+    if mode != FolderMode::Copy {
+        host.save_settings(&next.settings)?;
+    }
+    if next.jobs_moved > 0
+        && let Err(e) = host.save_jobs(&next.jobs)
+    {
+        if mode != FolderMode::Copy {
+            // The error below is what the user sees.
+            let _ = host.save_settings(&before);
+        }
+        return Err(e);
+    }
+    let mut sessions_moved = 0;
+    if mode == FolderMode::Move || (mode == FolderMode::Point && origin == Origin::Gone) {
+        let map = |p: &str| within(p, from, rules).then(|| rebase(p, from, to, rules));
+        // A session left behind is still on disk, under the old folder.
+        sessions_moved = host.rekey_sessions(&map).unwrap_or(0);
+        // Fail-quiet, like every ledger write.
+        let _ = host.relocate_ledger(&map);
+    }
+    Ok(Moved {
+        main: next.main_moved,
+        jobs: next.jobs_moved,
+        sessions: sessions_moved,
+    })
+}
+
+/// Why the change must wait for an agent, or `None`. A move needs every lane in the folder (or its
+/// `.lucid-worktrees`) stopped; a copy needs none mid turn there; any change needs Main idle when
+/// Main works in the folder or its saved folder is in it. Stricter than the original: a folder that
+/// reaches this one through a link counts, and so does one that is not a full path or cannot be
+/// resolved.
+fn why_busy<H: FolderHost>(mode: FolderMode, from: &str, host: &H) -> io::Result<Option<String>> {
+    let here = |cwd: &str| may_be_within(cwd, from);
+    if mode != FolderMode::Point {
+        let worktrees = format!("{from}.lucid-worktrees");
+        let lanes = host.lanes()?;
+        let live: Vec<&FolderLane> = lanes
+            .iter()
+            .filter(|l| {
+                l.status != LaneStatus::Stopped
+                    && (here(&l.cwd) || may_be_within(&l.cwd, &worktrees))
+            })
+            .collect();
+        let names = |all: &[&FolderLane]| {
+            all.iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if mode == FolderMode::Move && !live.is_empty() {
+            let s = if live.len() > 1 { "s" } else { "" };
+            return Ok(Some(format!(
+                "Stop the Fleet lane{s} in this folder first ({}), then move it.",
+                names(&live)
+            )));
+        }
+        let busy: Vec<&FolderLane> = live
+            .into_iter()
+            .filter(|l| {
+                matches!(
+                    l.status,
+                    LaneStatus::Working | LaneStatus::NeedsApproval | LaneStatus::Unknown
+                )
+            })
+            .collect();
+        if !busy.is_empty() {
+            return Ok(Some(format!(
+                "An agent is working in this folder ({}). Copy it when its turn ends.",
+                names(&busy)
+            )));
+        }
+    }
+    let saved = host.load_settings()?.workspace;
+    if here(&host.main_folder()?) || saved.is_some_and(|s| !s.is_empty() && here(&s)) {
+        return Ok(host.main_busy()?.map(|why| {
+            format!("Main is working in this folder ({why}). Try again when it is done.")
+        }));
+    }
+    Ok(None)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// One change in progress.
+struct Change<'a, H> {
+    mode: FolderMode,
+    rewrite: bool,
+    from: &'a str,
+    to: &'a str,
+    /// The highest folder this change makes on the way to `to`.
+    top: Option<PathBuf>,
+    host: &'a H,
+    live: &'a Live,
+}
+
+/// What happened to the disk.
+struct DiskChange {
+    how: How,
+    undo: Undo,
+    /// What a copy listed and checked.
+    copied: Vec<TreeEntry>,
+}
+
+impl<H: FolderHost> Change<'_, H> {
+    fn journal(&self, phase: JournalPhase, how: Option<How>) -> FolderJournal {
+        FolderJournal {
+            from: self.from.to_owned(),
+            to: self.to.to_owned(),
+            mode: self.mode,
+            rewrite: self.rewrite,
+            phase,
+            how,
+            stage: (phase == JournalPhase::Copying).then(|| stage_for(self.to)),
+            at: now_ms(),
+        }
+    }
+
+    /// A journal write after the disk has changed (or after a failure) is best effort: failing it
+    /// must not leave the state behind.
+    fn note(&self, journal: Option<&FolderJournal>) {
+        let _ = self.host.write_journal(journal);
+    }
+
+    /// The move or the copy. `None`: a point changes nothing on disk.
+    fn disk(&self) -> Result<Option<DiskChange>, Fail> {
+        let (from, to, top) = (self.from, self.to, self.top.as_deref());
+        if self.mode == FolderMode::Point {
+            return Ok(None);
+        }
+        if self.mode == FolderMode::Move {
+            self.live.seal(STOPPED_EARLY_MSG)?; // one rename: nothing to stop part way
+            self.live.update(|p| p.phase = FolderPhase::Moving);
+            // A journal that cannot be written runs nothing.
+            self.host
+                .write_journal(Some(&self.journal(JournalPhase::Renaming, None)))?;
+            if rename_into(self.host, from, to, top).inspect_err(|_| self.note(None))? {
+                return Ok(Some(DiskChange {
+                    how: How::Rename,
+                    undo: Undo::Rename,
+                    copied: Vec::new(),
+                }));
+            }
+        }
+        // Another volume, or a copy: it can be stopped until it is checked.
+        self.live.update(|p| p.cancellable = true);
+        self.host
+            .write_journal(Some(&self.journal(JournalPhase::Copying, None)))
+            .inspect_err(|_| self.note(None))?;
+        let (undo, copied) =
+            copy_staged(from, to, top, self.live).inspect_err(|_| self.note(None))?;
+        Ok(Some(DiskChange {
+            how: How::Copy,
+            undo,
+            copied,
+        }))
+    }
+
+    /// Takes the disk change back after `e`, and words what happened.
+    fn undo(&self, change: Option<DiskChange>, e: &io::Error) -> Fail {
+        let (from, to, top) = (self.from, self.to, self.top.as_deref());
+        let parent = Path::new(to).parent();
+        let back = match change.map(|c| c.undo) {
+            None => Ok(()),
+            Some(Undo::Rename) => self
+                .host
+                .rename(Path::new(to), Path::new(from))
+                .map(|()| prune_empty(parent, top)),
+            Some(Undo::Copy(target)) => fs::remove_dir_all(to).map(|()| {
+                if target == Target::EmptyFolder {
+                    let _ = fs::create_dir(to);
+                }
+                prune_empty(parent, top);
+            }),
+        };
+        let why = code_of(e);
+        Fail::Said(if back.is_ok() {
+            self.note(None);
+            format!(
+                "LUCID could not save the Agent's new folder ({why}), so the change was undone. Nothing changed."
+            )
+        } else {
+            // The journal stays: the next start writes the state for where the folder is.
+            format!(
+                "LUCID could not save the Agent's new folder ({why}) and could not put the folder back. It is at {to}: choose Point at to use it there."
+            )
+        })
+    }
+
+    /// Git's worktree records in the new folder.
+    fn worktrees(&self) -> Option<Worktrees> {
+        let to = self.to;
+        if self.mode == FolderMode::Copy && has_worktrees(to) {
+            let records = Path::new(to).join(".git").join("worktrees");
+            return fs::remove_dir_all(records)
+                .is_ok()
+                .then_some(Worktrees::Dropped);
+        }
+        let repair = self.mode == FolderMode::Move
+            && (has_worktrees(to) || matches!(git_kind(to), Ok(Some(GitKind::Worktree))));
+        (repair && self.host.git().is_some_and(|git| git_repair(&git, to)))
+            .then_some(Worktrees::Repaired)
+    }
+
+    /// Deletes the old folder of a move by copy; why it is still there otherwise.
+    fn remove_copied(&self, copied: &[TreeEntry]) -> Option<String> {
+        let from = self.from;
+        self.live.update(|p| p.phase = FolderPhase::Removing);
+        if !unchanged_since(copied, from) {
+            return Some(format!(
+                "The Agent uses the new folder. The old one changed while it was copied, so it was kept: look at {from} and delete it yourself."
+            ));
+        }
+        remove_old(from).err().map(|e| {
+            format!("The Agent uses the new folder; part of the old one could not be deleted ({}). Delete {from} yourself when nothing has it open.", code_of(&e))
+        })
+    }
+
+    /// The disk change, then the state, then the files.
+    fn apply(&self, places: &Places) -> Result<FolderChangeView, Fail> {
+        let (mode, from, to) = (self.mode, self.from, self.to);
+        self.live.go_on(STOPPED_EARLY_MSG)?;
+        let change = self.disk()?;
+        // The disk has changed (or a point needs none): from here LUCID's state follows, or the disk
+        // goes back.
+        self.live.seal(STOPPED_EARLY_MSG)?;
+        self.live.update(|p| p.phase = FolderPhase::Saving);
+        let how = change.as_ref().map(|c| c.how);
+        if how.is_some() {
+            self.note(Some(&self.journal(JournalPhase::Commit, how)));
+        }
+        let moved = match commit_state(from, to, mode, self.host) {
+            Ok(moved) => moved,
+            Err(e) => return Err(self.undo(change, &e)),
+        };
+        if how.is_some() {
+            self.note(Some(&self.journal(JournalPhase::Committed, how)));
+        }
+        // Nothing below fails: the change has happened and LUCID knows it.
+        self.live.update(|p| p.phase = FolderPhase::Repointing);
+        let worktrees = self.worktrees();
+        let files = if self.rewrite {
+            rewrite_agent_files(Path::new(to), from, to, &places.home, PathRules::HOST)
+        } else {
+            Rewritten::default()
+        };
+        let leftover = change
+            .filter(|c| mode == FolderMode::Move && c.how == How::Copy)
+            .and_then(|c| self.remove_copied(&c.copied));
+        if how.is_some() {
+            self.note(None);
+        }
+        Ok(FolderChangeView {
+            path: to.to_owned(),
+            mode,
+            files: files.changed,
+            unchanged: files.failed,
+            worktrees,
+            removed_old: mode == FolderMode::Move && matches!(look(from), Ok(There::Nothing)),
+            leftover,
+            main_moved: moved.main,
+            jobs_moved: moved.jobs,
+            sessions_moved: moved.sessions,
+        })
+    }
+}
+
+/// The engine's folder changes: one at a time per folder, each with its progress and its stop.
+#[derive(Default)]
+pub struct FolderChanges {
+    live: Mutex<Vec<Arc<Live>>>,
+}
+
+impl fmt::Debug for FolderChanges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FolderChanges").finish_non_exhaustive()
+    }
+}
+
+/// Takes the change off the list on every way out.
+struct Running<'a>(&'a FolderChanges, Arc<Live>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.list().retain(|l| !Arc::ptr_eq(l, &self.1));
+    }
+}
+
+impl FolderChanges {
+    fn list(&self) -> MutexGuard<'_, Vec<Arc<Live>>> {
+        self.live.lock().expect("folder changes lock poisoned")
+    }
+
+    /// Every running change.
+    pub fn progress(&self) -> Vec<FolderProgress> {
+        self.list()
+            .iter()
+            .map(|l| l.lock().progress.clone())
+            .collect()
+    }
+
+    /// Stops the change of `from` while its copy is still being made or checked. `false`: none is
+    /// running, or it is past that.
+    pub fn cancel(&self, from: &str) -> bool {
+        let rules = PathRules::HOST;
+        let from = js_trim(from);
+        if !is_absolute(from, rules) {
+            return false;
+        }
+        let key = same_path_key(&resolve("", from, rules), rules);
+        self.list()
+            .iter()
+            .filter(|l| same_path_key(&l.from, rules) == key)
+            .any(|l| {
+                let mut state = l.lock();
+                state.stop |= state.progress.cancellable;
+                state.progress.cancellable
+            })
+    }
+
+    /// Puts the change on the list unless one already touches either folder.
+    fn claim(&self, from: &str, to: &str, mode: FolderMode) -> Option<Running<'_>> {
+        let touches = |a: &str, b: &str| may_be_within(a, b) || may_be_within(b, a);
+        let mut list = self.list();
+        if list.iter().any(|l| {
+            [&l.from, &l.to]
+                .iter()
+                .any(|a| touches(a, from) || touches(a, to))
+        }) {
+            return None;
+        }
+        let progress = FolderProgress {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            mode,
+            phase: FolderPhase::Waiting,
+            files: 0,
+            bytes: 0,
+            total_files: 0,
+            total_bytes: 0,
+            cancellable: true,
+        };
+        let live = Arc::new(Live {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            state: Mutex::new(LiveState {
+                progress,
+                stop: false,
+            }),
+        });
+        list.push(Arc::clone(&live));
+        Some(Running(self, live))
+    }
+
+    /// Runs one change to its end. Blocks the calling thread.
+    ///
+    /// # Errors
+    ///
+    /// The sentence for the user: the change did not run, or was stopped or undone.
+    pub fn run<H: FolderHost>(
+        &self,
+        req: &FolderChangeRequest,
+        host: &H,
+    ) -> Result<FolderChangeView, FolderError> {
+        let places = host.places();
+        if let Some(bad) = check_folder_change(req, places.as_ref()) {
+            return Err(FolderError(bad));
+        }
+        let Some(places) = places else {
+            return Err(FolderError(UNKNOWN_PLACES_MSG.to_owned()));
+        };
+        let rules = PathRules::HOST;
+        let from = resolve("", js_trim(&req.from), rules);
+        let to = resolve("", js_trim(&req.to), rules);
+        let Some(running) = self.claim(&from, &to, req.mode) else {
+            return Err(FolderError(BUSY_MSG.to_owned()));
+        };
+        let live = &running.1;
+        let attempt = || -> Result<Result<FolderChangeView, String>, Fail> {
+            if let Some(why) = why_busy(req.mode, &from, host)? {
+                return Ok(Err(why));
+            }
+            // The folders may have changed while the lanes were asked.
+            if let Some(again) = check_folder_change(req, Some(&places)) {
+                return Ok(Err(again));
+            }
+            if live.stopped() {
+                return Ok(Err(STOPPED_EARLY_MSG.to_owned()));
+            }
+            let work = || {
+                let parent = Path::new(&to).parent();
+                let change = Change {
+                    mode: req.mode,
+                    rewrite: req.rewrite,
+                    from: &from,
+                    to: &to,
+                    top: parent
+                        .filter(|_| req.mode != FolderMode::Point)
+                        .and_then(first_missing),
+                    host,
+                    live,
+                };
+                change.apply(&places)
+            };
+            let main = host.main_folder()?;
+            if req.mode != FolderMode::Move || !may_be_within(&main, &from) {
+                return work().map(Ok);
+            }
+            let mut done = None;
+            let answer = host.hold_main(&mut || {
+                if done.is_none() {
+                    done = Some(work());
+                }
+            });
+            // What ran is the answer, whatever letting Main start again said.
+            let Some(done) = done else {
+                answer?;
+                return Err(Fail::Said(
+                    "Main's agents were not confirmed stopped. Nothing changed.".to_owned(),
+                ));
+            };
+            done.map(Ok)
+        };
+        conclude(host, req.mode, attempt())
+    }
+}
+
+/// Records how a claimed change ended and words the answer. A refusal (`Ok(Err)`) is not recorded.
+fn conclude<H: FolderHost>(
+    host: &H,
+    mode: FolderMode,
+    outcome: Result<Result<FolderChangeView, String>, Fail>,
+) -> Result<FolderChangeView, FolderError> {
+    let audit = |ok, what: String| {
+        host.audit(&FolderAudit {
+            mode,
+            ok,
+            reason: format!("{}: {what}", mode.as_str()),
+        });
+    };
+    match outcome {
+        Ok(Ok(data)) => {
+            if data.main_moved {
+                host.restart_main();
+            }
+            let unwritable = if data.unchanged.is_empty() {
+                String::new()
+            } else {
+                format!(", {} not writable", data.unchanged.len())
+            };
+            let removed = if data.removed_old {
+                ", old folder removed"
+            } else {
+                ""
+            };
+            audit(
+                true,
+                format!(
+                    "{} agent files repointed{unwritable}, {} jobs and {} sessions followed{removed}",
+                    data.files.len(),
+                    data.jobs_moved,
+                    data.sessions_moved
+                ),
+            );
+            Ok(data)
+        }
+        Ok(Err(refused)) => Err(FolderError(refused)),
+        Err(Fail::Said(said)) => {
+            audit(false, "did not run (refused or undone)".to_owned());
+            Err(FolderError(said))
+        }
+        Err(Fail::Io(e)) => {
+            let code = err_code(&e);
+            audit(false, format!("did not run ({})", code.unwrap_or("error")));
+            Err(FolderError(code.map_or_else(
+                || e.to_string(),
+                |code| format!("The folder change did not run ({code}). Nothing changed."),
+            )))
+        }
+    }
+}
+
+/// What [`recover_folder_change`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Recovered {
+    /// What was done, for the log.
+    pub done: String,
+    /// Main's folder followed.
+    pub main_moved: bool,
+}
+
+/// At engine start: finishes or undoes a change the last engine was killed in. A copy in progress is
+/// removed (only the stage folder named for the new folder); a move whose rename happened, or whose
+/// state was being written, gets its state written. The old folder of a move by copy is never
+/// deleted here. `None`: nothing was done; what could not be told leaves the journal for the next
+/// start.
+pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
+    let j = host.read_journal().ok()??;
+    let places = host.places()?;
+    let clear = || {
+        // The next start tries again.
+        let _ = host.write_journal(None);
+    };
+    let finished = |ok, reason: &str| {
+        host.audit(&FolderAudit {
+            mode: j.mode,
+            ok,
+            reason: format!("{}: {reason}", j.mode.as_str()),
+        });
+    };
+    let nothing = |done: &str| {
+        Some(Recovered {
+            done: done.to_owned(),
+            main_moved: false,
+        })
+    };
+    if j.phase == JournalPhase::Copying {
+        if let Some(stage) = &j.stage
+            && same_path_key(stage, PathRules::HOST)
+                == same_path_key(&stage_for(&j.to), PathRules::HOST)
+            && unsafe_folder(&j.to, &places).is_none()
+        {
+            match look(stage).ok()? {
+                There::Nothing => {}
+                // A link is removed, never what it points at.
+                There::Folder => fs::remove_dir_all(stage).ok()?,
+                There::Other => fs::remove_file(stage).ok()?,
+            }
+        }
+        clear();
+        finished(false, "an interrupted copy was removed at start");
+        return nothing("an interrupted copy was removed; nothing else had changed");
+    }
+    if j.phase == JournalPhase::Renaming
+        && (look(&j.from).ok()? != There::Nothing || look(&j.to).ok()? == There::Nothing)
+    {
+        clear();
+        return nothing("an interrupted move had not started");
+    }
+    if look(&j.to).ok()? != There::Folder || unsafe_folder(&j.to, &places).is_some() {
+        clear();
+        return None;
+    }
+    let mut main_moved = false;
+    if j.phase != JournalPhase::Committed {
+        main_moved = commit_state(&j.from, &j.to, j.mode, host).ok()?.main;
+    }
+    if j.rewrite {
+        rewrite_agent_files(
+            Path::new(&j.to),
+            &j.from,
+            &j.to,
+            &places.home,
+            PathRules::HOST,
+        );
+    }
+    clear();
+    if main_moved {
+        host.restart_main();
+    }
+    finished(true, "an interrupted change was finished at start");
+    Some(Recovered {
+        done: "an interrupted change was finished: LUCID's state follows the new folder".to_owned(),
+        main_moved,
+    })
+}

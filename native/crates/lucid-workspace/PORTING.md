@@ -217,10 +217,43 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 
 ### git_sweep (desktop/git_sweep.ts)
 
-- 18 of 18 TS tests. `char_` tests: 3. Differential: 4000 generated command lines through `gitSweeps`, 300 `sweepDecision` inputs.
+- 18 of 18 TS tests. `char_` tests: 4. Differential: 4000 generated command lines through `gitSweeps`, 300 `sweepDecision` inputs.
 - The module runs no git and deletes nothing: it parses a command line and words a refusal.
 - API: `git_sweeps(&str) -> Vec<GitSweep>`, `sweep_decision(&[GitSweep], &Owner, &[DirtyFile]) -> Option<String>` (`None` allows, `Some` is the reason; TS `{ block, reason }`), `SweepKind`, `Owner`, `DirtyFile`.
 - `Owner` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the type there.
-- `GitSweep`'s `Debug` prints no part of the command line (`git -c http.extraHeader=...` carries a token). `sweep_decision`'s text quotes the refused segment, as the TS does.
+- Stricter than the original: `sweep_decision` quotes the refused command only when it is plain words, flags and paths, else it names the kind of sweep (`char_git_sweep_the_refusal_quotes_only_plain_commands`). `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
 - Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
 - Kept: a `-C ""` drops an earlier `-C` directory; `git commit -ma` reads as `-a`.
+
+### agent_folder (desktop/agent_folder.ts)
+
+- 42 of 45 TS tests. The other three test `rekeySessions` (`desktop/sessions.ts`) and `relocateLaneLedger` (`desktop/timeline.ts`), which are not ported yet; the host trait takes both. On Linux the TS suite passes 43 of 45: two tests expect backslash spellings of a POSIX folder, which only a Windows folder gets. Their Rust ports expect them on Windows only.
+- `char_` tests: 21. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
+- API: `FolderChanges::{run, progress, cancel}`, `recover_folder_change`, the `FolderHost` and `FolderJob` traits (everything outside the folder: lanes, Main, settings, jobs, sessions, ledger, journal, audit), `check_folder_change`, `unsafe_folder` with `Places`, the path helpers, `agent_files`, `rewrite_agent_files`, `tree_diff`, the journal functions. `CLONE_ROOT` is a constant here (`desktop/workspace.ts` is not ported).
+- `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
+
+What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
+
+Stricter than the original:
+
+| Rust does | Tests (`char_agent_folder_`) |
+| --- | --- |
+| folders are also judged with links resolved; one that cannot be resolved is refused | `a_link_into_an_owned_folder_is_judged_by_where_it_leads`, `the_same_or_a_nested_folder_reached_through_a_link_is_refused`, `a_home_that_resolves_into_a_system_folder_keeps_its_children` |
+| a lane or Main reaching the folder through a link counts; so does a lane status or folder it cannot read | `a_lane_or_main_working_through_a_link_counts`, `lanes_that_cannot_be_listed_or_read_refuse` |
+| unknown home or system folders refuse every change; a temp folder exempts only when it is a full path, not a root, and does not hold the home folder; `..` is normalized before judging | `unknown_home_or_system_folders_refuse_every_change`, `a_protected_folder_variable_that_is_not_text_is_unknown`, `a_temp_folder_that_is_not_one_gives_no_exemption` |
+| a folder that cannot be looked at or listed refuses; recovery keeps its journal | `a_folder_that_cannot_be_looked_at_is_refused`, `recovery_keeps_the_journal_when_it_cannot_tell` |
+| a `.git` that is neither folder nor file is not copied | `a_copy_is_refused_when_what_git_is_there_cannot_be_told` |
+| copied folders keep their mode (unix) | `a_copy_keeps_a_private_folder_private` |
+| a move by copy keeps an old folder that changed after the check | `a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check` |
+| recovery leaves a stage folder beside a protected folder alone | `recovery_leaves_a_stage_beside_an_owned_folder_alone` |
+| copied and repointed files are opened without following a link (unix); `git worktree repair` runs only from a full path, without `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`, bounded at 20 s | none |
+
+Other differences:
+
+- Files are copied one at a time (TS: 32 at once).
+- With no git, a move goes through without the worktree repair (TS reports a change that already happened as not run).
+- A journal file that cannot be read is an error from `read_folder_journal`; a malformed one is `None`, as in TS.
+- A name that is a JavaScript `Object` member (`constructor`) is neither an instruction file nor a skipped folder.
+- An entry whose name is not Unicode refuses the copy with its own message.
+
+Untested: every `cfg(windows)` path (type-checked for `x86_64-pc-windows-gnu`), the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`).
