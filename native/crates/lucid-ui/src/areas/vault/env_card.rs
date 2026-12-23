@@ -508,6 +508,20 @@ impl EnvCard {
         }
     }
 
+    /// The card's body without its own header, for a host that draws one (the Settings
+    /// "Import from .env" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.ectx = Some(ui.ctx().clone());
+        self.land(ctx);
+        self.offer_row(ui, ctx);
+        self.body(ui, ctx);
+    }
+
+    /// A call is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        !self.busy.is_empty()
+    }
+
     /// Draw the card and land replies (an offer's scan included).
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.ectx = Some(ui.ctx().clone());

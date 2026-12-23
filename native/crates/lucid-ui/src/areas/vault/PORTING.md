@@ -31,7 +31,7 @@ Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inven
 
 Rows of the chain table are done, with a test in `tests/vault_*.rs`, except:
 
-- Partial: SETTINGS-597, 603, 604 and SHELL-074 (no native file dialog; a path field stands in, `rfd` is the candidate); SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
+- Partial: SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
 - Partial: SETTINGS-141 (typed key file path, no picker); APPA-383 (dialog only over the vault area until the shell has an overlay slot).
 - Left: SETTINGS-142 (browser file input fallback, no browser in a native window); SETTINGS-158 (render-failure fallback, no such failure in egui).
 
@@ -48,12 +48,10 @@ Filled in per PR below as each screen lands.
 - Remove asks with an inline confirm row under the entry (Cancel, Remove), not a toast: the kit's
   toasts have no action buttons. The texts are the original's.
 - Toasts drop their `OK` action button for the same reason; they fade on the original timeouts.
-- No native file dialog exists (SHELL-074, SETTINGS-597 partial): Back up now writes to a path field
-  (empty, the default, means the engine's file name in the home folder), created 0600 on unix.
-  Restore reads a typed path instead of a picker, and refuses anything but a regular file (a FIFO
-  would block the read). `rfd` is the dependency candidate for the real dialogs.
-- Back up now never replaces an existing file (nor follows a link at that name): it says "Backup not
-  saved: a file with that name already exists". The original's save dialog asks before replacing.
+- Back up now saves through `AreaCtx::file_dialog` (`SaveText`, owner-only). Restore picks its file
+  with `PickFile` and refuses anything but a regular file (a FIFO would block the read).
+- The Settings cards "Credential vault", "Vault destinations (Enterprise)" and "Import from .env"
+  draw these cards' bodies (`settings/cards/vault.rs`); the Vault rail area draws them too.
 - Field placeholders show as a label column beside each field: the kit's `text_field` and
   `secret_field` take no hint text.
 - A reply that is not a `{ok,data}`/`{ok:false,error}` envelope reads "the engine answered with

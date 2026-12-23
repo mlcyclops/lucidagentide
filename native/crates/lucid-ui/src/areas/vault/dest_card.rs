@@ -261,6 +261,40 @@ impl DestCard {
         self.open = open;
     }
 
+    /// The card's body without its own header, for a host that draws one (the Settings "Vault
+    /// destinations" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let ectx = ui.ctx().clone();
+        self.land(&ectx, ctx);
+        if !self.started {
+            self.started = true;
+            self.hydrate(&ectx, ctx.engine());
+        }
+        // Consumed, so Esc closes the confirm row and not Settings with it.
+        if self.confirm.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.confirm = None;
+        }
+        self.body(ui, &ectx, ctx);
+    }
+
+    /// The host showed the card again: secrets may have been added elsewhere since it loaded.
+    pub(crate) fn shown_again(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if !self.started {
+        } else if matches!(self.load, Load::Error(_)) {
+            self.load = Load::Loading;
+            self.hydrate(ui.ctx(), ctx.engine());
+        } else {
+            self.recount(ui.ctx(), ctx.engine());
+        }
+    }
+
+    /// A save or a row action is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.saving || !self.busy.is_empty()
+    }
+
     /// Draws the card and runs its engine calls.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
