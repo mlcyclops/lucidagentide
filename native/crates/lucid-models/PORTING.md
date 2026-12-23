@@ -392,7 +392,7 @@ Rust: `src/omp_bin.rs`, `tests/ts_omp_bin.rs` (31 ported, 1 characterization), d
 
 Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no async twin), the "truthy non-boolean probe" case (unrepresentable), and the 6 `runtime.ts cannot go back to existence` cases, which read `desktop/runtime.ts` source. The actual `--version` spawn lives in the TS callers (acp_backend.ts, agent_run.ts, dev.ts) and is not part of this module.
 
-Preserved quirks: an empty or relative `home` gives a relative `.bun/bin/omp` candidate, as node's `join` does. A caller must pass the real home folder (on Windows: USERPROFILE), never an empty default, because the engine spawns the result with the agent's workspace as working folder. `env_bin` and `installed` are not required to be absolute.
+Kept as in the original: path handling. A caller must pass the real home folder (on Windows: USERPROFILE), never an empty default. `env_bin` and `installed` are used as given.
 
 ## engine_discovery (desktop/engine_discovery.ts d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220)
 
@@ -409,11 +409,11 @@ Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading
 
 Deliberate differences, all stricter:
 
-- A process check that cannot answer says ALIVE. TS `process.kill(pid, 0)` is false on every error but EPERM. Here unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX (TS: false) stays.
-- Files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB). TS stats the path then reads it, and blocks forever on a planted FIFO.
-- The nonce temp file is created exclusively and given to the group through its handle; TS chowns and chmods by path in a folder others may write to.
-- The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap; redirects are not followed (TS fetch follows them).
-- `pid` must fit u32 (TS accepts any positive integer).
+- Stricter than the original: a process check that cannot answer says ALIVE. Unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX stays.
+- Stricter than the original: files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
+- Stricter than the original: the nonce temp file is created exclusively and given to the group through its handle.
+- The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Stricter than the original: redirects are not followed.
+- Stricter than the original: `pid` must fit u32.
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 
 Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
@@ -424,17 +424,17 @@ Rust: `src/local_providers_runtime.rs`, `tests/ts_local_providers_runtime.rs` (a
 
 `process.env.LUCID_OMP_MODELS_YAML`, `homedir()` and the whitelist path are parameters. `OmpProviderEntry::to_json` (local_providers) is the one serializer; the manifest enables serde_json `preserve_order` so the user's keys stay where they were.
 
-Deliberate differences (each one refuses or protects where TS would destroy):
+Deliberate differences:
 
-- A `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone. TS reads it as empty and overwrites it.
-- A `providers` value that is a string or array is refused. TS spreads it into index keys.
+- Stricter than the original: a `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone.
+- Stricter than the original: a `providers` value that is a string or array is refused.
 - A half-emoji escape anywhere in the file refuses the merge (serde_json cannot keep it). A number out of f64 range does too.
-- Two launches at once in one process take turns over the read, the merge and both writes (TS does this in one synchronous step). Another process is not kept out, as in TS.
-- Both files are replaced by temp file and rename, mode 0600 (TS writes in place; the mode applies only on creation). A symlinked file is written at its target. A dangling link is replaced by a file.
+- Two launches at once in one process take turns over the read, the merge and both writes. Another process is not kept out, kept as in the original.
+- Stricter than the original: both files are replaced by temp file and rename, mode 0600. A symlinked file is written at its target. A dangling link is replaced by a file.
 
 `register_local_provider_egress` goes through `lucid_policy::network_whitelist::update_whitelist`, which holds one lock over the load, the change and the save.
 
-Preserved quirks: `register_local_provider_egress` loads an unreadable or corrupt whitelist as empty and saves over it (as TS `loadWhitelist` does; the result is stricter egress, but the user's entries are lost). An unreadable id list is treated as empty, orphaning earlier LUCID entries.
+Kept as in the original: how `register_local_provider_egress` reads the whitelist and the id list, unreadable files included.
 
 Differences in order only: LUCID's own providers and the id list are sorted by id (`OmpConfigOverlay` is a BTreeMap); TS keeps definition order. JS also moves integer-like keys first.
 
@@ -442,7 +442,7 @@ Differences in order only: LUCID's own providers and the id list are sorted by i
 
 Rust: `src/result_window.rs` (policy and the overlay writer in one module: the TS split only keeps Node imports out of the renderer bundle), `tests/ts_result_window.rs` (19 TS cases in 18 tests), differential `diff/cases_result_window.ts`.
 
-`chatModelContextWindow` takes `&[LocalProviderDef]` in place of the structural `WindowProvider`. `writeResultWindowOverlay` writes through a temp file and a rename, mode 0600 (TS writes in place).
+`chatModelContextWindow` takes `&[LocalProviderDef]` in place of the structural `WindowProvider`. `writeResultWindowOverlay` writes through a temp file and a rename, mode 0600.
 
 Not ported (10 of the 29 TS cases), each needing a module or runtime this crate does not have: the two `Settings.isolated` cases (omp), the chip line, summary and control cases and the two card cases (`renderer/local_providers_ui.ts`, `renderer/result_window_view.ts`), and the two `renderer/app.ts` source cases. `Bun.YAML.parse` assertions compare the exact text instead; the differential pins the bytes against the TS.
 
@@ -489,18 +489,18 @@ What TS does in one synchronous step is one step here too:
 
 Deliberate differences:
 
-- Bounds TS does not have: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole (TS decodes each chunk, which corrupts a character split across two).
-- Unanswered is refused: the default `on_request` replies with an error (TS replies `{}`), and so does a dropped `Responder`.
+- Stricter than the original: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole.
+- Stricter than the original: unanswered is refused. The default `on_request` replies with an error, and so does a dropped `Responder`.
 - `serde_json` reads JSON up to 128 levels deep; `JSON.parse` has no such limit. A `{` line nested deeper ends the client with a reason (and the agent, when it is a child), because it may be the reply a request waits for. Any other line that does not parse is skipped, as in TS.
-- A client gets one agent. `start()` and `start_held()` do nothing after the client ended or once it has its agent (TS spawns a child that nothing can reach, or orphans the first one); a launch that failed leaves it free. `attach_held()` on a client that has its agent, or that was lost, lets go of the link and answers false; on a stopped one it asks for the agent's end. TS attaches in all these cases and leaves it to `fleet_lanes.ts`.
-- `stop()` answers for every agent the client was handed, also a refused one, and asks again for each end not yet confirmed (TS keeps the first answer of a held kill). It answers false while `start_held` is launching, so a caller asks once more after that returned.
-- Windows: when the tree kill was not seen to work and the shim is gone, every later `stop()` answers false, also when `on_exit` panicked in between or the client gave the agent up itself (TS answers the last one from a cache; the agent it gave up it counts as ended).
-- `release_after_start()` on an ended client runs the closure at once (in TS `start()` still spawns, and that output runs it).
-- An answer to an agent request on a dead or detached client sends nothing and does not call `on_answered` (TS calls it regardless), so the next engine still answers.
-- `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over (TS counts it once the handler starts). `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
-- A detached client fails its waiting requests with "detached"; TS never settles them, which a blocking wait cannot do.
+- Stricter than the original: a client gets one agent. `start()` and `start_held()` do nothing after the client ended or once it has its agent; a launch that failed leaves it free. `attach_held()` on a client that has its agent, or that was lost, lets go of the link and answers false; on a stopped one it asks for the agent's end.
+- Stricter than the original: `stop()` answers for every agent the client was handed, also a refused one, and asks again for each end not yet confirmed. It answers false while `start_held` is launching, so a caller asks once more after that returned.
+- Stricter than the original, on Windows: when the tree kill was not seen to work and the shim is gone, every later `stop()` answers false, also when `on_exit` panicked in between or the client gave the agent up itself.
+- `release_after_start()` on an ended client runs the closure at once.
+- An answer to an agent request on a dead or detached client sends nothing and does not call `on_answered`, so the next engine still answers.
+- `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over. `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
+- A detached client fails its waiting requests with "detached".
 - No `NODE_ENV=test` log redirect: `new` takes the log path, and no path means no log.
 
-Preserved quirks: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; stderr goes to the log as sent (a secret the agent prints is in it), and the exit message quotes its last line. On POSIX `stop()` ends the agent process only, not what it started.
+Kept as in the original: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; what goes into the log from stderr and into the exit message; on POSIX `stop()` ends the agent process only.
 
 Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holder link itself (`lane_holder.ts` is not ported; a double stands in).

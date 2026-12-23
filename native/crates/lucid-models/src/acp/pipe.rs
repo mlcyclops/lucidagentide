@@ -13,7 +13,7 @@ use std::io::{self, Read as _, Write as _};
 use std::thread;
 use std::time::Duration;
 
-/// The longest message accepted from an agent. TS has no bound; images ride in one line.
+/// The longest message accepted from an agent (stricter than the original); images ride in one line.
 pub(crate) const MAX_LINE: usize = 64 * 1024 * 1024;
 const POLL_MAX: Duration = Duration::from_millis(20);
 
