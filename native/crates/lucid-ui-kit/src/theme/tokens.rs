@@ -4829,6 +4829,58 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
             ("border-color", "var(--line-strong)"),
         ],
     ),
+    (
+        ".jump-down",
+        &[
+            ("position", "absolute"),
+            ("right", "14px"),
+            ("z-index", "25"),
+            ("width", "34px"),
+            ("height", "34px"),
+            ("border-radius", "50%"),
+            ("display", "grid"),
+            ("place-items", "center"),
+            ("cursor", "pointer"),
+            ("color", "var(--accent)"),
+            (
+                "border",
+                "1px solid color-mix(in srgb,var(--accent) 50%,var(--line))",
+            ),
+            ("background", "var(--bg-2)"),
+            (
+                "box-shadow",
+                "0 5px 16px rgb(var(--sh-rgb) / .4),inset 0 1px 0 rgb(var(--tint-rgb) / .05)",
+            ),
+            ("opacity", "0"),
+            ("transform", "translateY(6px) scale(.92)"),
+            ("pointer-events", "none"),
+            (
+                "transition",
+                "opacity var(--t) var(--ease-out),transform var(--t) var(--ease-out),background var(--t),color var(--t),border-color var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".jump-down.show",
+        &[
+            ("opacity", "1"),
+            ("transform", "none"),
+            ("pointer-events", "auto"),
+        ],
+    ),
+    (
+        ".jump-down:hover",
+        &[
+            ("background", "var(--accent)"),
+            ("color", "var(--on-fill)"),
+            ("border-color", "var(--accent)"),
+            (
+                "box-shadow",
+                "0 6px 20px color-mix(in srgb,var(--accent) 40%,transparent)",
+            ),
+        ],
+    ),
+    (".jump-down:active", &[("transform", "scale(.94)")]),
 ];
 
 /// The theme.ts `THEMES` registry, in its curated order.

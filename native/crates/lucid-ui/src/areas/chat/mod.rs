@@ -15,6 +15,7 @@ pub mod judgment;
 pub(crate) mod parts;
 pub mod queue;
 mod report;
+mod scroll;
 mod session;
 pub mod stall;
 pub mod steps;

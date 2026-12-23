@@ -36,6 +36,8 @@ pub enum IconButtonKind {
     Stop,
     /// `.toast .h button`: 22px.
     Toast,
+    /// `.jump-down`: the round button that leads down a long thread.
+    Jump,
 }
 
 impl IconButtonKind {
@@ -51,6 +53,7 @@ impl IconButtonKind {
             Self::Send => &l.icon_send,
             Self::Stop => &l.icon_stop,
             Self::Toast => &l.icon_toast,
+            Self::Jump => &l.icon_jump,
         }
     }
 
@@ -61,7 +64,7 @@ impl IconButtonKind {
             Self::Boxed | Self::WindowClose | Self::Toast => 14.0,
             Self::Small | Self::Window | Self::Tool => 15.0,
             Self::Rail => 20.0,
-            Self::Send | Self::Stop => 18.0,
+            Self::Send | Self::Stop | Self::Jump => 18.0,
         }
     }
 

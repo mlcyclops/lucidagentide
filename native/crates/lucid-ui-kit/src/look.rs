@@ -632,6 +632,10 @@ look! {
         };
         /// `.toast .h button`.
         icon_toast: Control [".toast .h button"] { hover: [".toast .h button:hover"] };
+        /// `.jump-down`: a round button over the thread.
+        icon_jump: Control [".jump-down", ".jump-down.show"] {
+            hover: [".jump-down:hover"], pressed: [".jump-down:active"],
+        };
         /// `.titlebar .tb-chip`: the title bar's pill buttons.
         pill_button: Control [".titlebar .tb-chip"] { hover: [".titlebar .tb-chip:hover"] };
         /// `.titlebar .model-badge`.

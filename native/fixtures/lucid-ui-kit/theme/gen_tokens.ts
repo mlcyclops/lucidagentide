@@ -101,6 +101,7 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .report-cta | .report-cta:hover | .report-cta:active | .q-pill | .q-pill .q-push | .q-pill .q-push:hover
 .checkin-card | .hud-dead | .noresp-card
 .msg .text pre | .msg .text code | .code-copy-btn | .code-copy-btn:hover | .code-ide-btn | .code-ide-btn:hover
+.jump-down | .jump-down.show | .jump-down:hover | .jump-down:active
 `.split(/[|\n]/).map((x) => x.trim()).filter(Boolean);
 
 // Mirrors `rules` in src/theme/css.rs: top-level rules only (at-rules are skipped whole).

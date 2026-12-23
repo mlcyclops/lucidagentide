@@ -18,6 +18,7 @@ use lucid_ui_kit::type_scale::CAPTION;
 use super::events::ChatEvent;
 use super::images::ChatImage;
 use super::judgment::JudgmentReport;
+use super::scroll::Follow;
 use super::toolfail::ToolFailEntry;
 use super::views::answer::{Part, build_parts, parts_ui};
 use super::views::common::{block_row, event_row};
@@ -256,6 +257,8 @@ pub struct Transcript {
     head_note: Option<String>,
     /// What the user's messages are signed with.
     asker: String,
+    /// Where it stands and whether it follows new output.
+    follow: Follow,
 }
 
 impl Default for Transcript {
@@ -265,6 +268,7 @@ impl Default for Transcript {
             live: None,
             head_note: None,
             asker: "You".to_owned(),
+            follow: Follow::default(),
         }
     }
 }
@@ -293,6 +297,7 @@ impl Transcript {
     /// Adds the user's prompt and opens the assistant turn that answers it.
     pub fn push_user(&mut self, text: impl Into<String>) {
         self.settle();
+        self.follow.to_end();
         let text = text.into();
         let doc = markdown::parse(&text);
         self.entries.push(Entry::User { text, doc });
@@ -604,55 +609,59 @@ impl Transcript {
         }
         let mut out = None;
         let l = look(ui.ctx());
-        ScrollArea::vertical()
+        let window = ui.available_rect_before_wrap();
+        let area = ScrollArea::vertical()
             .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                lucid_ui_kit::clip::report_clip(ui);
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
-                let all = ui.available_rect_before_wrap();
-                let window = ui.ctx().content_rect().width();
-                let width = all.width().min(THREAD_WIDTH).min(window * 0.96);
-                let left = (all.center().x - width / 2.0).round();
-                let column = Rect::from_min_max(
-                    pos2(left + THREAD_PAD, all.top()),
-                    pos2(left + width - THREAD_PAD, all.bottom()),
-                );
-                ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
-                    ui.add_space(22.0);
-                    if let Some(note) = &self.head_note {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(6.0);
-                            CAPTION.spacing(0.22).line_label(ui, note, l.txt_4);
-                            ui.add_space(10.0);
-                        });
+            .stick_to_bottom(true);
+        let mut follow = std::mem::take(&mut self.follow);
+        let area = follow.place(area).show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
+            let all = ui.available_rect_before_wrap();
+            let window = ui.ctx().content_rect().width();
+            let width = all.width().min(THREAD_WIDTH).min(window * 0.96);
+            let left = (all.center().x - width / 2.0).round();
+            let column = Rect::from_min_max(
+                pos2(left + THREAD_PAD, all.top()),
+                pos2(left + width - THREAD_PAD, all.bottom()),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                ui.add_space(22.0);
+                if let Some(note) = &self.head_note {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(6.0);
+                        CAPTION.spacing(0.22).line_label(ui, note, l.txt_4);
+                        ui.add_space(10.0);
+                    });
+                    ui.add_space(THREAD_GAP);
+                }
+                let mut first = true;
+                for i in 0..self.entries.len() {
+                    let (before, rest) = self.entries.split_at_mut(i);
+                    let Some((e, after)) = rest.split_first_mut() else {
+                        break;
+                    };
+                    // A delegation is drawn inside the turn that started it.
+                    if matches!(e, Entry::Delegation(_)) && in_a_turn(before) {
+                        continue;
+                    }
+                    if !first {
                         ui.add_space(THREAD_GAP);
                     }
-                    let mut first = true;
-                    for i in 0..self.entries.len() {
-                        let (before, rest) = self.entries.split_at_mut(i);
-                        let Some((e, after)) = rest.split_first_mut() else {
-                            break;
-                        };
-                        // A delegation is drawn inside the turn that started it.
-                        if matches!(e, Entry::Delegation(_)) && in_a_turn(before) {
-                            continue;
-                        }
-                        if !first {
-                            ui.add_space(THREAD_GAP);
-                        }
-                        first = false;
-                        let id = Id::unique(("chat-entry", i));
-                        let asker = &self.asker;
-                        if let Some(d) = entry_ui(ui, (i, id, asker), e, after, now, hook) {
-                            out = Some(d);
-                        }
+                    first = false;
+                    let id = Id::unique(("chat-entry", i));
+                    let asker = &self.asker;
+                    if let Some(d) = entry_ui(ui, (i, id, asker), e, after, now, hook) {
+                        out = Some(d);
                     }
-                    hook(ui, Slot::Tail);
-                    ui.add_space(8.0);
-                });
+                }
+                hook(ui, Slot::Tail);
+                ui.add_space(8.0);
             });
+        });
+        follow.after(ui, &area, window);
+        self.follow = follow;
         out
     }
 }
