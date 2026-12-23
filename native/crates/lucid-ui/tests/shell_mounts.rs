@@ -412,7 +412,11 @@ fn an_ended_secret_request_toasts_over_settings() {
     *lock(&engine.secret) = false;
     wait(&mut h, 4);
     assert!(h.query_by_label("A secret is needed").is_none());
-    assert!(h.query_all_by_label_contains("Secret request ended").count() > 0);
+    assert!(
+        h.query_all_by_label_contains("Secret request ended")
+            .count()
+            > 0
+    );
 }
 
 /// Escape answers the secret dialog only: the add form under it stays.

@@ -1282,8 +1282,8 @@ impl HubUi {
                 }
                 if open == Open::Yes {
                     // A text field reaches 3px above its row; keep it clear of the head.
-                        ui.add_space(4.0);
-                        ui.push_id(&hp.id, |ui| {
+                    ui.add_space(4.0);
+                    ui.push_id(&hp.id, |ui| {
                         self.card_body(ui, ctx, &pa, Badges::InHead, act);
                     });
                 }

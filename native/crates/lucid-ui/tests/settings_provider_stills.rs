@@ -11,10 +11,10 @@ mod support;
 
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
-use lucid_ui_kit::theme::lucid_dark;
-use serde_json::{Value, json};
 use lucid_ui::areas::settings::drawn_cards;
 use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
+use lucid_ui_kit::theme::lucid_dark;
+use serde_json::{Value, json};
 use support::{FakeEngine, St, WIDE, fixture, harness, show_card};
 
 const LOCAL: &str = include_str!("../../../fixtures/lucid-ui/providers/local/local.json");
@@ -68,8 +68,10 @@ fn engine(auth: &Value) -> FakeEngine {
         )
         .post(
             "/api/auth/oauth",
-            &ok(&json!({ "started": true, "url": "https://accounts.example.com/oauth",
-                        "code": "ABCD-1234" })),
+            &ok(
+                &json!({ "started": true, "url": "https://accounts.example.com/oauth",
+                        "code": "ABCD-1234" }),
+            ),
         )
         .post("/api/auth/oauth-code", &ok(&json!({ "sent": true })))
 }
@@ -111,16 +113,18 @@ fn press(h: &mut H, label: &str) {
 fn audit_visible(h: &H, title: &str, name: &str) {
     let want = format!("card \"{title}\"");
     let cards = drawn_cards(&h.ctx);
-    assert!(cards.iter().any(|(n, _, _)| *n == want), "{name}: no card {want}");
+    assert!(
+        cards.iter().any(|(n, _, _)| *n == want),
+        "{name}: no card {want}"
+    );
     let body = egui::Rect::from_min_max(egui::pos2(0.0, 110.0), egui::pos2(WIDE.x, 740.0));
     let mut boxes = collect_boxes(h);
     for (n, card, _) in cards {
         if n != want {
             continue;
         }
-        boxes.retain(|b| {
-            card.contains_rect(b.rect) && b.rect != card && body.contains_rect(b.rect)
-        });
+        boxes
+            .retain(|b| card.contains_rect(b.rect) && b.rect != card && body.contains_rect(b.rect));
     }
     let report = audit_boxes(&boxes, MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
@@ -170,7 +174,12 @@ fn evidence_rows() {
         ],
         "SETTINGS-004-settings-google-rows",
     );
-    rows(&mut all, p, &["Azure \u{b7} OpenAI"], "SETTINGS-010-settings-azure");
+    rows(
+        &mut all,
+        p,
+        &["Azure \u{b7} OpenAI"],
+        "SETTINGS-010-settings-azure",
+    );
     rows(
         &mut all,
         p,
@@ -201,10 +210,18 @@ fn evidence_rows() {
         &["Anthropic \u{b7} Claude"],
         "SETTINGS-066-settings-accounts",
     );
-    let mut h = card(p, engine(&parse(&fixture("providers/auth-status-full.json"))));
+    let mut h = card(
+        p,
+        engine(&parse(&fixture("providers/auth-status-full.json"))),
+    );
     press(&mut h, "Anthropic \u{b7} Claude");
     scroll(&mut h, "Anthropic \u{b7} Claude", 120.0);
-    still(&mut h, &mut all, "Providers", "SETTINGS-007-settings-anthropic");
+    still(
+        &mut h,
+        &mut all,
+        "Providers",
+        "SETTINGS-007-settings-anthropic",
+    );
 }
 
 #[test]
@@ -215,13 +232,26 @@ fn evidence_row_states() {
     press(&mut h, "GitHub \u{b7} Copilot");
     press(&mut h, "Connect via OAuth");
     scroll(&mut h, "GitHub \u{b7} Copilot", 120.0);
-    still(&mut h, &mut all, "Providers", "SETTINGS-009-settings-copilot");
+    still(
+        &mut h,
+        &mut all,
+        "Providers",
+        "SETTINGS-009-settings-copilot",
+    );
 
-    let mut h = card("providers", engine(&parse(&fixture("providers/auth-status-full.json"))));
+    let mut h = card(
+        "providers",
+        engine(&parse(&fixture("providers/auth-status-full.json"))),
+    );
     press(&mut h, "OpenAI \u{b7} ChatGPT");
     press(&mut h, "Connect with a device code");
     scroll(&mut h, "OpenAI \u{b7} ChatGPT", 100.0);
-    still(&mut h, &mut all, "Providers", "SETTINGS-003-settings-device-code");
+    still(
+        &mut h,
+        &mut all,
+        "Providers",
+        "SETTINGS-003-settings-device-code",
+    );
 
     for (act, name) in [
         ("Rename this account", "SETTINGS-070-settings-rename"),
@@ -238,10 +268,19 @@ fn evidence_row_states() {
     press(&mut h, "Sign out of all providers");
     h.get_by_label("Sign out of all").scroll_to_me();
     h.run();
-    still(&mut h, &mut all, "Providers", "SETTINGS-064-settings-sign-out");
+    still(
+        &mut h,
+        &mut all,
+        "Providers",
+        "SETTINGS-064-settings-sign-out",
+    );
 
     let mut failed = auth();
-    for p in failed["data"]["majors"].as_array_mut().into_iter().flatten() {
+    for p in failed["data"]["majors"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
         if p["id"] == "google-ai-ultra" {
             p["oauthError"] = json!({ "message": "Error 403: this account needs a GOOGLE_CLOUD_PROJECT", "at": 4_000_000_000_000_u64 });
         }
@@ -249,7 +288,12 @@ fn evidence_row_states() {
     let mut h = card("providers", engine(&failed));
     press(&mut h, "Google \u{b7} AI Ultra plan (pilot)");
     scroll(&mut h, "Google \u{b7} AI Ultra plan (pilot)", 120.0);
-    still(&mut h, &mut all, "Providers", "SETTINGS-056-settings-failed");
+    still(
+        &mut h,
+        &mut all,
+        "Providers",
+        "SETTINGS-056-settings-failed",
+    );
 }
 
 #[test]
@@ -293,7 +337,12 @@ fn evidence_risk_gated() {
         h.run();
         press(&mut h, "Submit");
         scroll(&mut h, row, 100.0);
-        still(&mut h, &mut all, "Providers", "SETTINGS-048-settings-waiting");
+        still(
+            &mut h,
+            &mut all,
+            "Providers",
+            "SETTINGS-048-settings-waiting",
+        );
     }
 }
 
@@ -409,7 +458,10 @@ fn local_provider_toasts_in_settings() {
     assert!(t.iter().any(|t| t == "Endpoint reachable"), "{t:?}");
     first(&mut h, "Discover");
     let t = titles(&h);
-    assert!(t.iter().any(|t| t == "Asking the endpoint\u{2026}"), "{t:?}");
+    assert!(
+        t.iter().any(|t| t == "Asking the endpoint\u{2026}"),
+        "{t:?}"
+    );
     assert!(t.iter().any(|t| t == "Not reachable"), "{t:?}");
     first(&mut h, lucid_ui::areas::providers::local_ui::ENCLAVE_LABEL);
     let t = titles(&h);
