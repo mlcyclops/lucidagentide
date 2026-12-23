@@ -22,6 +22,7 @@ use super::popover_place::{PlaceOpts, Side, place_popover};
 pub struct Popover {
     id: Id,
     prefer: Side,
+    width: Option<f32>,
 }
 
 impl Popover {
@@ -30,6 +31,7 @@ impl Popover {
         Self {
             id: Id::unique(id_salt),
             prefer: Side::Below,
+            width: None,
         }
     }
 
@@ -37,6 +39,14 @@ impl Popover {
     #[must_use]
     pub fn prefer(mut self, side: Side) -> Self {
         self.prefer = side;
+        self
+    }
+
+    /// The card's width, border and padding included (`.popover` is 366px). Unset, it is as wide as its
+    /// content, so content that fills or ellipsizes to the room it gets needs this.
+    #[must_use]
+    pub fn width(mut self, px: f32) -> Self {
+        self.width = Some(px);
         self
     }
 
@@ -73,6 +83,9 @@ impl Popover {
             .show(ctx, |ui| {
                 let slot = ui.painter().add(Shape::Noop);
                 let out = frame.show(ui, |ui| {
+                    if let Some(px) = self.width {
+                        ui.set_width((px - chrome.x).max(0.0));
+                    }
                     // Both bounds: egui's default minimum (64) would otherwise cut a short card.
                     let cap = (place.max_height - chrome.y).max(0.0);
                     let out = ScrollArea::vertical()

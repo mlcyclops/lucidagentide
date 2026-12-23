@@ -95,10 +95,10 @@ mod tests {
             (INTER_TABULAR, "wght", 400.0, 800.0),
             (CASCADIA_ZERO, "wght", 400.0, 700.0),
         ] {
-            let axes = face(name).variation_axes();
-            let axis = axes
+            let all = face(name).variation_axes();
+            let axis = all
                 .iter()
-                .find(|a| a.tag.to_string() == tag)
+                .find(|a| a.tag == tag)
                 .unwrap_or_else(|| panic!("{name} has no {tag} axis"));
             assert!(
                 axis.range.min <= lo && axis.range.max >= hi,

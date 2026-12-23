@@ -173,10 +173,9 @@ impl ListRow<'_> {
             right -= part.gap;
         }
         let title_color = match self.kind {
-            RowKind::Palette => l.txt,
             // `.sess .t` is txt-2 until hovered or chosen.
             RowKind::Session if !lit => l.txt_2,
-            RowKind::Session => l.txt,
+            RowKind::Palette | RowKind::Session => l.txt,
             _ => painted.text,
         };
         let g = title_style.one_line(ctx, self.title, title_color, (right - left).max(0.0));
@@ -205,20 +204,22 @@ impl ListRow<'_> {
                 title_color,
             );
         }
-        self.edge(p, rect, on || (self.kind == RowKind::Palette && lit), l);
+        if on || (self.kind == RowKind::Palette && lit) {
+            self.edge(p, rect, l);
+        }
     }
 
     /// The bar at the left edge of a chosen session or palette row.
-    fn edge(&self, p: &egui::Painter, rect: Rect, on: bool, l: &Look) {
+    fn edge(&self, p: &egui::Painter, rect: Rect, l: &Look) {
         match self.kind {
-            RowKind::Session if on => {
+            RowKind::Session => {
                 let bar = Rect::from_min_max(
                     pos2(rect.left() + 1.0, rect.top() + 9.0),
                     pos2(rect.left() + 3.5, rect.bottom() - 9.0),
                 );
                 accent_bar(p, bar, &l.row_bar);
             }
-            RowKind::Palette if on => {
+            RowKind::Palette => {
                 let bar = Rect::from_center_size(
                     pos2(rect.left() + 5.5, rect.center().y),
                     vec2(3.0, 18.0),

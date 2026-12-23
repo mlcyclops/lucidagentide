@@ -2632,6 +2632,16 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
         &[("box-shadow", "inset 0 1px 2px rgb(var(--sh-rgb) / .4)")],
     ),
     (
+        ".model-badge .dot",
+        &[
+            ("width", "6px"),
+            ("height", "6px"),
+            ("border-radius", "50%"),
+            ("background", "var(--green)"),
+            ("box-shadow", "0 0 8px var(--green)"),
+        ],
+    ),
+    (
         ".titlebar .model-badge .dot",
         &[
             ("position", "relative"),

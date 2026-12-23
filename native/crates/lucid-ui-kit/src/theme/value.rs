@@ -19,8 +19,10 @@ pub(crate) fn rule(selector: &str) -> &'static [(&'static str, &'static str)] {
     tokens::RULES
         .iter()
         .find(|(s, _)| *s == selector)
-        .map(|(_, d)| *d)
-        .unwrap_or_else(|| panic!("RULE_SELECTORS in gen_tokens.ts has no {selector}"))
+        .map_or_else(
+            || panic!("RULE_SELECTORS in gen_tokens.ts has no {selector}"),
+            |(_, d)| *d,
+        )
 }
 
 /// Splits `s` at top-level `sep`s (outside parentheses), trimmed, empty pieces dropped.
@@ -184,9 +186,9 @@ fn color_stops(parts: &[&str]) -> Option<Vec<(f32, Color32)>> {
         let to = stops[next].0?;
         let from = out.last().map_or(0.0, |s| s.0);
         let mut share = 1.0;
-        let steps = (i..=next).fold(0.0_f32, |n, _| n + 1.0);
+        let count = (i..=next).fold(0.0_f32, |n, _| n + 1.0);
         for stop in &stops[i..=next] {
-            out.push((from + (to - from) * share / steps, stop.1));
+            out.push((from + (to - from) * share / count, stop.1));
             share += 1.0;
         }
         i = next + 1;

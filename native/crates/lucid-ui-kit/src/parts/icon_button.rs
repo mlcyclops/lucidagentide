@@ -201,23 +201,18 @@ impl IconButton<'_> {
             lift = 0.0;
         }
         let at = centered_square(rect, size).translate(vec2(0.0, -lift));
-        match icon_for(self.icon) {
-            Some(name) => {
-                if self.kind.has_hover_glow()
-                    && painted.hover > 0.0
-                    && painted.state != State::Pressed
-                {
-                    let glow = alpha(l.accent, 0.45 * painted.hover);
-                    paint_icon_glow(&painted.painter, at, name, 5.0, glow);
-                }
-                paint_icon(&painted.painter, at, name, painted.text);
+        if let Some(name) = icon_for(self.icon) {
+            if self.kind.has_hover_glow() && painted.hover > 0.0 && painted.state != State::Pressed
+            {
+                let glow = alpha(l.accent, 0.45 * painted.hover);
+                paint_icon_glow(&painted.painter, at, name, 5.0, glow);
             }
-            None => {
-                let style = crate::type_scale::NOTE.weight(600.0);
-                let g = style.one_line(ui.ctx(), self.icon, painted.text, rect.width());
-                let pos = rect.center() - g.size() / 2.0;
-                painted.painter.galley(pos, g, painted.text);
-            }
+            paint_icon(&painted.painter, at, name, painted.text);
+        } else {
+            let style = crate::type_scale::NOTE.weight(600.0);
+            let g = style.one_line(ui.ctx(), self.icon, painted.text, rect.width());
+            let pos = rect.center() - g.size() / 2.0;
+            painted.painter.galley(pos, g, painted.text);
         }
         let active = self.chosen == Chosen::Yes || painted.state == State::Selected;
         if self.kind == IconButtonKind::Rail && active {

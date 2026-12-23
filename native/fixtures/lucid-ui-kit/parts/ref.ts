@@ -47,7 +47,7 @@ const ROWS: [string, number, Cell][] = [
   ["primary", 38, (c, d) => `<button class="perm-btn ok ${c}" ${d}>Allow</button>`],
   ["refuse", 38, (c, d) => `<button class="perm-btn no ${c}" ${d}>Deny</button>`],
   ["outline", 38, (c, d) => `<button class="coach-btn ${c}" ${d}>Skip</button>`],
-  ["link", 32, (c, d) => `<span style="font-size:12px"><button class="btn-link ${c}" ${d}>Open the guide</button></span>`],
+  ["link", 32, (c, d) => `<span style="font-size:13px"><button class="btn-link ${c}" ${d}>Open the guide</button></span>`],
   ["ghost", 40, ib("fb-x", "close", 16)],
   ["boxed", 36, (c, d) => `<div style="display:flex;height:24px"><button class="btn-mini btn-icon ${c}" ${d}>${icon("refresh", 14)}</button></div>`],
   ["small", 36, ib("side-new", "plus", 15)],
@@ -57,7 +57,7 @@ const ROWS: [string, number, Cell][] = [
   ["pill", 40, (c, d) => `<div class="titlebar" style="all:unset"><button class="tb-chip ${c}" ${d}>${icon("user", 13)}Persona</button></div>`],
   ["model", 40, (c, d) => `<div class="titlebar" style="all:unset;display:flex"><button class="model-badge ${c}" ${d}><span class="dot"></span><span>GPT-5.5</span></button></div>`],
   ["seg", 42, box((c, d) => `<div class="seg"><button class="${c.replace("SELECTED", "on")}" ${d}>Plan</button><button class="${c.replace("SELECTED", "on")}" ${d}>Act</button></div>`)],
-  ["tabs", 56, box((c, d) => `<div class="insp-tabs" style="padding:8px 0"><button class="insp-tab sec ${c.replace("SELECTED", "active")}" ${d}>${icon("shield", 15)}Sec</button><button class="insp-tab mem ${c.replace("SELECTED", "active")}" ${d}>${icon("layers", 15)}Mem</button></div>`)],
+  ["tabs", 56, box((c, d) => `<div class="insp-tabs" style="padding:8px 0"><button class="insp-tab sec ${c.replace("SELECTED", "active")}" ${d}>${icon("shield", 15)}Sec</button></div>`)],
   ["input", 48, box((c, d) => `<input class="prov-key ${c}" ${d} style="width:100%" value="sk-local-0042">`)],
   ["hint", 48, box((c, d) => `<input class="prov-key ${c}" ${d} style="width:100%" placeholder="Paste a key">`)],
   ["search", 50, box((c, d) => `<div class="cfg-search ${c}" ${d} style="margin:0">${icon("search", 15)}<input style="min-width:0" placeholder="Search"></div>`)],
@@ -127,7 +127,7 @@ const DANGER = `<svg ${SVG}><g transform="translate(3.4 3.6) scale(1.2)" stroke-
 pages["floating"] = {
   w: 880, h: 560,
   body:
-    at(30, 30, 172, `<div class="ctx-menu" style="position:static"><button class="ctx-it" disabled><span>Cut</span><span class="kbd">Ctrl+X</span></button><button class="ctx-it is-hover"><span>Copy</span><span class="kbd">Ctrl+C</span></button><button class="ctx-it"><span>Paste</span><span class="kbd">Ctrl+V</span></button><button class="ctx-it"><span>Select all</span><span class="kbd">Ctrl+A</span></button></div>`) +
+    at(30, 30, 172, `<div class="ctx-menu" style="position:static"><button class="ctx-it" disabled><span>Cut</span><span class="kbd">Ctrl+X</span></button><button class="ctx-it"><span>Copy</span><span class="kbd">Ctrl+C</span></button><button class="ctx-it"><span>Paste</span><span class="kbd">Ctrl+V</span></button><button class="ctx-it"><span>Select all</span><span class="kbd">Ctrl+A</span></button></div>`) +
     at(260, 30, 200, `<div class="popover show" style="position:static;width:200px;padding:12px"><span style="font-size:13px">Pick a model</span></div>`) +
     at(30, 220, 380, `<div class="share-dock" style="position:static;width:380px;height:240px"><div class="share-dock-head"><span class="share-dock-grip">${icon("layers", 15)}</span><span class="share-dock-title">Fleet</span><button class="share-dock-btn" style="border:0">${icon("close", 14)}</button></div><div style="padding:12px;font-size:12px;color:var(--txt-2)">Three lanes are running.</div></div>`) +
     toast("ok", OK, "Key saved", "OpenAI is ready. The key is sealed in the vault.", 30) +
