@@ -45,7 +45,7 @@ impl Temp {
                 variable: None,
                 registry: registry.map_or(GroupPolicy::Absent, |r| GroupPolicy::Text(reg(r))),
             },
-            &|_| None,
+            &|_, _| None,
         )
         .policy
     }
@@ -94,7 +94,7 @@ fn group(text: &str) -> LoadedPolicy {
             variable: None,
             registry: GroupPolicy::Text(text.to_owned()),
         },
-        &|_| None,
+        &|_, _| None,
     )
 }
 
@@ -105,7 +105,7 @@ fn machine_alone(path: &Path) -> LoadedPolicy {
             variable: None,
             registry: GroupPolicy::Absent,
         },
-        &|_| None,
+        &|_, _| None,
     )
 }
 
@@ -416,7 +416,7 @@ fn a_json_value_that_is_there_and_empty_cannot_be_used_and_an_empty_object_is_a_
             variable: Some(variable.clone()),
             registry: GroupPolicy::Text(reg(&["Json    REG_SZ    {}"])),
         },
-        &|_| None,
+        &|_, _| None,
     );
     assert_eq!(loaded.policy, Policy::Managed(mc("{}")));
     assert_eq!(loaded.ignored_variable, Some(variable));
@@ -454,7 +454,7 @@ fn the_reason_a_policy_cannot_be_used_is_named() {
             variable: None,
             registry: GroupPolicy::Unusable,
         },
-        &|_| None,
+        &|_, _| None,
     );
     assert!(reason(none.policy).contains("Group Policy"));
 }
@@ -484,7 +484,7 @@ fn a_variable_that_names_no_file_or_the_machine_file_is_not_reported() {
                 variable: Some(variable),
                 registry: GroupPolicy::Absent,
             },
-            &|_| None,
+            &|_, _| None,
         )
     };
     let none = t.0.join("none.json");
@@ -544,7 +544,7 @@ fn a_path_that_is_no_plain_trusted_file_is_present_and_cannot_be_used() {
             variable: Some(link),
             registry: GroupPolicy::Absent,
         },
-        &|_| None,
+        &|_, _| None,
     );
     assert_eq!(variable.policy, Policy::Unmanaged);
 
@@ -567,7 +567,8 @@ fn a_path_that_is_no_plain_trusted_file_is_present_and_cannot_be_used() {
 #[test]
 fn every_machine_file_owner_case() {
     let cases = Value::parse(OWNERS).expect("the case file parses");
-    let cases = cases.as_array().expect("a list");
+    let cases = cases.as_array().expect("a list").iter();
+    let cases: Vec<&Value> = cases.filter(|c| c.get("system").is_none()).collect();
     assert!(cases.len() > 20, "{}", cases.len());
     let mut failed = Vec::new();
     for case in cases {
@@ -631,10 +632,10 @@ fn a_machine_file_that_does_not_pass_the_check_leaves_the_strictest_settings() {
         variable: None,
         registry: GroupPolicy::Text(reg(&["ExecDenylist    REG_SZ    npm"])),
     };
-    let loaded = load_policy_with(&sources, &|_| Some("others can write to it".to_owned()));
+    let loaded = load_policy_with(&sources, &|_, _| Some("others can write to it".to_owned()));
     assert_eq!(loaded.policy.config(), Some(strictest_policy()));
     assert_eq!(reason(loaded.policy), "others can write to it");
-    let passed = managed(load_policy_with(&sources, &|_| None).policy);
+    let passed = managed(load_policy_with(&sources, &|_, _| None).policy);
     assert!(!managed_asksage_only(Some(&passed)));
     assert!(passed.exec_policy().is_some());
 }
@@ -722,7 +723,7 @@ fn a_source_in_force_that_cannot_be_read_requires_fips_and_one_that_is_not_says_
                 variable: Some(variable.to_path_buf()),
                 registry: GroupPolicy::Absent,
             },
-            &|_| None,
+            &|_, _| None,
         )
         .fips_by
     };

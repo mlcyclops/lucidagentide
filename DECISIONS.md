@@ -30417,14 +30417,18 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 **Decision.**
 1. **Linux and macOS.** The file counts when root owns it and every folder on the way to it, and neither group nor others can write to any of them. A folder that others can write is fine when it has the sticky bit and the entry below it belongs to root. The way goes through every link, so the folders of the link and those of the real path both count.
-2. **Windows.** The file counts when Administrators, SYSTEM or TrustedInstaller own the file and its folder, and the access lists of both let nobody else write, delete or change rights. When a link leads to the file, the folder of the real file is checked too. An entry of a kind the engine does not know counts as one for somebody else, and so does a missing access list.
+2. **Windows.** The file counts when nobody but an administrator can change or replace it. Administrators, SYSTEM or TrustedInstaller own the file and every folder up to the drive. No other account has one of these rights, where Domain Admins and Enterprise Admins may have them too:
+   - on the file: write data, append data, write attributes, write extended attributes, delete, change permissions or take ownership;
+   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder that an administrator makes under `C:\ProgramData` passes with the rights it inherits.
+
+   The generic rights count as the rights they stand for. An entry that is only there to be inherited gives nothing on the folder itself; what the file got from it stands in the file's own list. An entry of a kind the engine does not know counts as one for somebody else, and a missing access list as one that lets everybody in. The file and its folders may not be links, junctions or other reparse points, and the file system has to keep access rights. Owner and rights of the file are read from the handle its text is read from. The reason names the file or folder, its owner, the account and what an administrator has to do.
 3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
 4. The order of the sources stays as in ADR-0068. The file `LUCID_MANAGED_CONFIG` names belongs to the user and is not checked this way.
 5. A source in which a setting is written twice cannot be used, at every level, compared after the escapes are decoded. In Group Policy only the values of the policy key itself count, and a line under it that cannot be read makes it unusable.
 
-**Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, the access list rules, and on Windows a file of the system and one in the user's temp folder.
+**Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
 
-**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a folder in which only Administrators and SYSTEM have write access.
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file that an administrator creates in a folder an administrator created.
 
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 

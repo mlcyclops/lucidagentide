@@ -235,7 +235,7 @@ fn problem(case: &Value, dir: &Path) -> Option<String> {
             variable: at("variable").map(|_| variable.clone()),
             registry: at("registry").map_or(GroupPolicy::Absent, registry),
         },
-        &|_| None,
+        &|_, _| None,
     );
     let key = PathBuf::from(GPO_KEY);
     let path = match at("path").and_then(Value::as_str) {

@@ -42,7 +42,7 @@ pub(crate) fn read_policy(path: &Path) -> FileRead {
 }
 
 fn read_text(path: &Path, cap: u64) -> FileRead {
-    match read_capped(path, cap) {
+    match read_capped(path, cap, None) {
         Ok(File { bytes, .. }) => FileRead::Text(String::from_utf8_lossy(&bytes).into_owned()),
         Err(Failure::Open(_)) if std::fs::metadata(path).is_err() => FileRead::Absent,
         Err(_) => FileRead::Unusable,
@@ -51,8 +51,14 @@ fn read_text(path: &Path, cap: u64) -> FileRead {
 
 /// A policy file's text: `None` when the file system says there is no such file, or why the file cannot be used, as
 /// a clause ("it is not a regular file"). A UTF-8 byte order mark is dropped; UTF-16 with a mark is decoded.
-pub(crate) fn read_policy_file(path: &Path) -> Result<Option<String>, String> {
-    match read_capped(path, MAX_POLICY_BYTES) {
+///
+/// `check` judges the open file before it is read, and gives the reason not to use it. With one, a link at `path` is
+/// not followed on Windows: the check gets the link itself.
+pub(crate) fn read_policy_file(
+    path: &Path,
+    check: Option<FileCheck<'_>>,
+) -> Result<Option<String>, String> {
+    match read_capped(path, MAX_POLICY_BYTES, check) {
         Ok(File {
             writable_by_others: true,
             ..
@@ -63,6 +69,7 @@ pub(crate) fn read_policy_file(path: &Path) -> Result<Option<String>, String> {
             io::ErrorKind::PermissionDenied => Err("LUCID has no permission to read it".to_owned()),
             _ => Err(format!("it cannot be opened ({e})")),
         },
+        Err(Failure::Refused(reason)) => Err(reason),
         Err(Failure::NotRegular) => Err("it is not a regular file".to_owned()),
         Err(Failure::TooLarge) => Err("it is larger than 64 MiB".to_owned()),
         Err(Failure::Read(e)) => Err(format!("it cannot be read ({e})")),
@@ -98,12 +105,16 @@ struct File {
 
 enum Failure {
     Open(io::Error),
+    Refused(String),
     NotRegular,
     TooLarge,
     Read(io::Error),
 }
 
-fn read_capped(path: &Path, cap: u64) -> Result<File, Failure> {
+/// Says why the open file at a path cannot be used, or `None`.
+pub(crate) type FileCheck<'a> = &'a dyn Fn(&Path, &std::fs::File) -> Option<String>;
+
+fn read_capped(path: &Path, cap: u64, check: Option<FileCheck<'_>>) -> Result<File, Failure> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(any(
@@ -117,12 +128,21 @@ fn read_capped(path: &Path, cap: u64) -> Result<File, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(O_NONBLOCK);
     }
+    #[cfg(windows)]
+    if check.is_some() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     // Windows refuses the open for a moment while the file is being replaced.
     #[cfg(windows)]
     let file = lucid_base::atomic_file::with_retry(|| options.open(path));
     #[cfg(not(windows))]
     let file = options.open(path);
     let file = file.map_err(Failure::Open)?;
+    if let Some(reason) = check.and_then(|check| check(path, &file)) {
+        return Err(Failure::Refused(reason));
+    }
     let meta = file.metadata().map_err(Failure::Read)?;
     if !meta.is_file() {
         return Err(Failure::NotRegular);

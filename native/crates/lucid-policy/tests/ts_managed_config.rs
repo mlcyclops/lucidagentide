@@ -480,7 +480,7 @@ fn load(machine: &Path, variable: Option<&Path>) -> LoadedPolicy {
             variable: variable.map(Path::to_path_buf),
             registry: GroupPolicy::Absent,
         },
-        &|_| None,
+        &|_, _| None,
     )
 }
 
@@ -502,7 +502,7 @@ fn ts_managed_config_any_one_source_requiring_fips_is_enough() {
                     ))
                 }),
             },
-            &|_| None,
+            &|_, _| None,
         )
         .fips_by
     };

@@ -13,7 +13,7 @@ use std::sync::{LazyLock, OnceLock};
 use lucid_attach::attach_kinds::ATTACH_LIMITS;
 use lucid_base::mcp_catalog::{McpCatalogEntry, normalize_org_catalog};
 
-use crate::fsread::read_policy_file;
+use crate::fsread::{FileCheck, read_policy_file};
 use crate::json::{REPEATED, Value};
 use crate::jsutil::{js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_parts};
@@ -401,27 +401,20 @@ fn parse_policy(json: &str) -> Result<ManagedConfig, String> {
     }
 }
 
-fn read_source(path: &Path) -> Source {
-    read_policy_file(path)?
+fn read_source(path: &Path, check: Option<FileCheck<'_>>) -> Source {
+    read_policy_file(path, check)?
         .map(|text| parse_policy(&text))
         .transpose()
 }
 
-/// Says why the machine file at a path is not an administrator's, or `None` when it is.
-type MachineCheck<'a> = &'a dyn Fn(&Path) -> Option<String>;
-
 /// The machine file, which counts only when `check` finds it to be an administrator's. A link there that leads nowhere
 /// is an administrator's file that is missing, not "no policy".
-fn read_machine_file(path: &Path, check: MachineCheck<'_>) -> Source {
+fn read_machine_file(path: &Path, check: FileCheck<'_>) -> Source {
     let broken = |p: &Path| p.is_symlink() && std::fs::metadata(p).is_err();
-    match read_source(path) {
+    match read_source(path, Some(check)) {
         Ok(None) if broken(path) || path.parent().is_some_and(broken) => {
             Err("it is a link to a missing file".to_owned())
         }
-        Ok(Some(config)) => match check(path) {
-            Some(reason) => Err(reason),
-            None => Ok(Some(config)),
-        },
         source => source,
     }
 }
@@ -456,11 +449,15 @@ pub fn load_policy(s: &PolicySources) -> LoadedPolicy {
     load_policy_with(s, &machine_file::problem)
 }
 
-/// [`load_policy`] with another check of who can write the machine file, for tests whose files are the user's.
-pub fn load_policy_with(s: &PolicySources, check: MachineCheck<'_>) -> LoadedPolicy {
+/// [`load_policy`] with another check of who can write the machine file, for tests whose files are the user's. It gets
+/// the path and the open file, and gives the reason not to use it.
+pub fn load_policy_with(
+    s: &PolicySources,
+    check: &dyn Fn(&Path, &std::fs::File) -> Option<String>,
+) -> LoadedPolicy {
     let machine = read_machine_file(&s.machine, check);
     let variable_path = s.variable.as_deref().filter(|p| !same_path(p, &s.machine));
-    let variable = variable_path.map_or(Ok(None), read_source);
+    let variable = variable_path.map_or(Ok(None), |p| read_source(p, None));
     let mut group_path = PathBuf::from(GPO_KEY);
     let group: Source = match &s.registry {
         GroupPolicy::Absent => Ok(None),

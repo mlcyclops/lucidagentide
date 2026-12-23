@@ -242,7 +242,7 @@ impl Case {
                 variable: Some(place("variable.json", variable)),
                 registry: registry.map_or(GroupPolicy::Absent, |t| GroupPolicy::Text(t.to_owned())),
             },
-            &|_| None,
+            &|_, _| None,
         );
         std::fs::remove_dir_all(&dir).expect("cleanup");
         Self { dir, loaded }

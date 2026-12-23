@@ -15,7 +15,7 @@ file is here and point the test at it.
 | `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
 | `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
 | `git_folder_changes.json` | written here | | `command_rules.rs` |
-| `machine_file_owner.json` | written here | | `policy_file.rs` |
+| `machine_file_owner.json` | written here | | `policy_file.rs`, and `src/managed_config/machine_file.rs` |
 | `repeated_keys.json` | written here | | `policy_file_cases.rs` |
 | `env_names.json` | 9325143b93ed702bd07c9339c4e32e7d42ad21ba | e40a9b29684ce0f755643ab9d38672c6da6e185d | `env_name_cases.rs` |
 
@@ -66,3 +66,8 @@ and macOS do not tell letters of different case apart in a path.
 One entry per machine policy file: `path`, and `entries`, which says for each path on the way its `owner` (a user id, 0
 is root), its `mode` (octal) and its `link` target. A path that is not in `entries` cannot be looked at. `expect` is
 `used` or `unusable`.
+
+With `system` `windows`, `/` is the drive, `owner` is a SID, and `access` is the access list: each entry has its `kind` (0
+allows, 1 denies), its `flags` (0x8: only there to be inherited), its `mask` of rights and its `sid`. Without `access`
+there is no list. `reparsePoint` marks a link or a junction, `noRights` a file system that keeps no rights. `names` holds
+words that the reason has to contain.

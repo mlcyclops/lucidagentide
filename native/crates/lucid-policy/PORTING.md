@@ -68,7 +68,7 @@ The rules as data are in `native/fixtures/policy_cases/policy_file.json`; `polic
 
 What the Rust code does (ADR-R009):
 
-- The machine file counts only when nobody but an administrator can write or replace it: `owner_problem` on POSIX (`every_machine_file_owner_case`), owner and access list of the file and its folder on Windows. `load_policy_with` takes another check, for tests whose files are the user's.
+- The machine file counts only when nobody but an administrator can write or replace it: `owner_problem` on POSIX (`every_machine_file_owner_case`), owner and access list of the file and every folder up to the drive on Windows (`every_windows_owner_case`). `load_policy_with` takes another check, for tests whose files are the user's.
 - A setting written twice, at any level, makes its source unusable (`every_repeated_key_case`).
 - Group Policy: only values of the policy key itself count, and a line under it that cannot be read makes it unusable (`values_below_a_subkey_are_not_the_policy`, `a_line_under_the_key_that_cannot_be_read_makes_group_policy_unusable`).
 - A policy file that cannot be opened for another reason than a missing one or a missing permission is reported with the system's text instead of node's error code.
