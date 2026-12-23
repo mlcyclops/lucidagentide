@@ -377,3 +377,27 @@ Rust: `src/omp_bin.rs`, `tests/ts_omp_bin.rs` (31 ported, 1 characterization), d
 Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no async twin), the "truthy non-boolean probe" case (unrepresentable), and the 6 `runtime.ts cannot go back to existence` cases, which read `desktop/runtime.ts` source. The actual `--version` spawn lives in the TS callers (acp_backend.ts, agent_run.ts, dev.ts) and is not part of this module.
 
 Preserved quirks: an empty or relative `home` gives a relative `.bun/bin/omp` candidate, as node's `join` does. A caller must pass the real home folder (on Windows: USERPROFILE), never an empty default, because the engine spawns the result with the agent's workspace as working folder. `env_bin` and `installed` are not required to be absolute.
+
+## engine_discovery (desktop/engine_discovery.ts d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220)
+
+Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (all 18 TS cases, plus 4 characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 4, written file bytes 2; off Windows only).
+
+Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, `pid_alive`, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
+
+| TS | Rust |
+| --- | --- |
+| `EngineDiscovery extends EngineNonceRecord` | `EngineDiscovery { record, token }` |
+| `env` object, `homedir()` | explicit `Option<&str>` values and `home: &Path` (the caller passes the real home; on Windows USERPROFILE) |
+| `writeNonceRecord(path, anyShape, gid)` dropping extra keys | takes `&EngineNonceRecord`, which has no token |
+| `verifyDiscovery(d, fetchImpl)` | `verify_discovery(record)`, `verify_discovery_with(nonce, fetch)` |
+
+Deliberate differences, all stricter:
+
+- A process check that cannot answer says ALIVE. TS `process.kill(pid, 0)` is false on every error but EPERM. Here unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX (TS: false) stays.
+- Files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB). TS stats the path then reads it, and blocks forever on a planted FIFO.
+- The nonce temp file is created exclusively and given to the group through its handle; TS chowns and chmods by path in a folder others may write to.
+- The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap; redirects are not followed (TS fetch follows them).
+- `pid` must fit u32 (TS accepts any positive integer).
+- Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
+
+Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
