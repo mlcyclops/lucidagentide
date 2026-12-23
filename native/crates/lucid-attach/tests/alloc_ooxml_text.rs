@@ -36,8 +36,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// A part name may be 64 KB and `workbook.xml` may list it millions of times. Copying the name per listing
-/// lets a 262 KB file exhaust memory, and a failed allocation aborts the process.
+/// A part name listed many times is not copied per listing.
 #[test]
 fn alloc_ooxml_text_a_long_part_name_listed_many_times_is_not_copied_per_listing() {
     let part = format!("worksheets/{}.xml", "n".repeat(60_000));
@@ -56,6 +55,6 @@ fn alloc_ooxml_text_a_long_part_name_listed_many_times_is_not_copied_per_listing
     let out = extract_ooxml_text(OoxmlFormat::Xlsx, &data, &OOXML_LIMITS).expect("xlsx");
     let peak = PEAK.load(Relaxed) - before;
     assert_eq!(out.parts, 2_000);
-    // 2,000 copies of the name would be 120 MB.
+    // Well under one copy of the name per listing.
     assert!(peak < 20_000_000, "peak allocation {peak} bytes");
 }

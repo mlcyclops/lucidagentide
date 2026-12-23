@@ -144,8 +144,8 @@ impl std::fmt::Debug for PickedElement {
     }
 }
 
-/// A field printed on one line of the context document: capped, and each run of line breaks a space, so a
-/// page cannot write lines of its own there.
+/// A field printed on one line of the context document: capped, and each run of line breaks a space
+/// (stricter than the original).
 fn line(v: Option<&Value>, max: usize) -> String {
     one_line(&text(v, max))
 }

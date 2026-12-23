@@ -240,7 +240,6 @@ fn char_ooxml_text_one_huge_shared_string_repeated_across_a_row_is_refused_not_b
         ("xl/sharedStrings.xml", &shared),
         ("xl/worksheets/sheet1.xml", &xml),
     ]);
-    // 16,000 copies of 800,000 characters would be 12.8 GB.
     has(
         &refusal(OoxmlFormat::Xlsx, &data),
         "more than 4000000 characters",

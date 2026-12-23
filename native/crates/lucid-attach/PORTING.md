@@ -56,12 +56,12 @@ TS test name to Rust test name, per file, with the counts: `tests/MAPPING.md`.
 
 - `inflateRawSync(maxOutputLength)` is one `Decompress` call into a buffer of the declared size; the stream must reach its end inside it. The words after `could not be inflated:` are flate2's, not zlib's.
 - `BoundedZip::read` borrows a stored entry instead of copying it; `names()` is an iterator.
-- A row is built as cells arrive: tabs only ahead of a value (same text as `join` plus the trailing-tab trim, and empty cells cost nothing). The TS builds the whole row first, so one huge shared string repeated across a row dies with `Invalid string length` there; here it is the ordinary character-budget error.
+- A row is built as cells arrive: tabs only ahead of a value (same text as `join` plus the trailing-tab trim, and empty cells cost nothing). A shared string repeated across a row is the ordinary character-budget error.
 - Runs of tabs and line breaks become one space once, when a shared string is loaded (a value written in the cell, when the cell closes), so a row costs what it is charged. The text is the TS text and, as there, the budget counts it collapsed.
-- Values copied into rows are budgeted across the whole file, `max_chars` UTF-16 units. For closed rows the text budget is always the tighter one. A row that is never closed prints nothing and the TS does not count it, so a file that drops more than that many characters in such rows is refused here and read there.
-- The total inflation budget charges each read the larger of its inflated and compressed sizes (TS: inflated only), so a part of empty DEFLATE blocks listed again and again runs out of budget.
+- Values copied into rows are budgeted across the whole file, `max_chars` UTF-16 units. For closed rows the text budget is always the tighter one. Stricter than the original: a row that is never closed counts too.
+- Stricter than the original: the total inflation budget charges each read the larger of its inflated and compressed sizes.
 - A sheet or slide is held as its entry index, not a copy of its name.
-- Errors are cut to 400 UTF-16 units (the cut `attachments.ts` makes), and the cell text in a shared-string or cell-reference error to 40. The TS messages carry any length.
+- Stricter than the original: errors are cut to 400 UTF-16 units (the cut `attachments.ts` makes), and the cell text in a shared-string or cell-reference error to 40.
 - Like the TS: CRCs are not checked, and a `<c t="s">` without a value names shared string 0 (`Number("") === 0`).
 - Callers today: nothing yet (`attachments.ts` and `kgw_groom_job.ts` are not ported).
 
@@ -69,7 +69,7 @@ TS test name to Rust test name, per file, with the counts: `tests/MAPPING.md`.
 
 - The in-frame code stays JavaScript: `src/preview_pick/pick_core.js` and `pick_mode.js`, the TS strings under an SPDX comment.
 - Two edits to them: `pickWell` replaces lone surrogates with U+FFFD in every posted string (`pickClean` walks the message in place, with no use of the page's `JSON` or `toJSON`) and in `pickLabel`. A page can hold them and the in-frame cuts can split a pair; `JSON.stringify` then writes `\udxxx` and a Rust JSON parser rejects the whole message. A selector built from such an id stops matching while `unique` stays true. `diff_preview_pick_in_frame_strings_are_the_ts_ones_plus_the_surrogate_guard` fails when the TS strings change.
-- `parse_pick_result` turns each run of line breaks (LF, VT, FF, CR, NEL, U+2028, U+2029) into one space in `selector`, `tag`, `label`, `text`, `hash` and the style values, so page text cannot write lines of the context document such as a fake user note. The TS keeps them. `html` stays as sent, inside its fence.
+- Stricter than the original: `parse_pick_result` turns each run of line breaks (LF, VT, FF, CR, NEL, U+2028, U+2029) into one space in `selector`, `tag`, `label`, `text`, `hash` and the style values. `html` stays as sent, inside its fence.
 - Renderer half: caps count UTF-16 units and drop a split pair (JS keeps the lone half); numbers are `f64`, and at 1e21 and above print in full where JS uses exponent form; `intersect_rect` ignores a NaN that `Math.max` would propagate (DOM geometry is finite).
 - The TS test's claim that the bridge embeds and routes pick mode belongs to `preview_bridge.ts`, which is not ported here; the parse and read-only checks on the frame script are.
 - Callers today: nothing yet (`preview_bridge.ts` and `renderer/preview_pick_ui.ts` are not ported).
@@ -81,4 +81,4 @@ TS test name to Rust test name, per file, with the counts: `tests/MAPPING.md`.
 - Differential fixtures are split per module under `tests/fixtures/*.json` (plus `viz_samples.json`) instead of one `differential.json`; `tests/differential.rs` reads all of them.
 - `VizArtifactStore::new` accepts an injected id minter (tests); production callers use `with_system_clock`, which draws a UUID v4 from the OS CSPRNG.
 - A panic inside the scan closure of `gate_viz_artifact` propagates; the TS catches a throw. Callers must map a panic to `Err(())` to keep the gate fail-closed.
-- Lexical root containment only (no realpath), identical to the TS: a symlink inside an allowed root can escape it, and root `/` or `C:\` never "contains" children because of the `root + sep` prefix test. Both kept on purpose.
+- Lexical root containment only (no realpath), kept as in the original; root `/` or `C:\` never "contains" children because of the `root + sep` prefix test. Both kept on purpose.
