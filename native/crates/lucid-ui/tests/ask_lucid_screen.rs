@@ -332,7 +332,7 @@ fn evidence_snapshots() {
                         .load_texture("sent", image.clone(), egui::TextureOptions::NEAREST)
                 });
                 // One image pixel per screen pixel: scaled text differs between GPU backends.
-                let at = Rect::from_min_size(egui::Pos2::ZERO, texture.size_vec2());
+                let at = Rect::from_min_size(egui::Pos2::ZERO, texture.resolution_vec2());
                 ui.painter().with_clip_rect(at).image(
                     texture.id(),
                     at,
