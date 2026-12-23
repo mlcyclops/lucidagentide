@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// P-RECOVER.1 (ADR-0385): live proof of the startup leftover reaper on a REAL process table.
+// P-RECOVER.1 (ADR-0385), P-RECOVER.5 (ADR-0848): live proof of the startup leftover reaper on a REAL
+// process table.
 //
 // Builds real process trees with bun, records one in a run ledger inside a temp userData exactly the way
 // main.ts does, then runs the shipping classifier (planLeftovers) and the shipping kill (stopProcesses):
@@ -11,8 +12,9 @@
 //   [B] pid reuse, live: a ledger naming the unrelated bun's pid with the same image but a start time
 //       60s off, and one with the right start but a different image. Expect: nothing selected.
 //   [C] main AND engine crashed (win32): oldmain2 -> engine2 -> omp2 -> ompbun2. Kill oldmain2 and
-//       engine2 (no tree). Expect: omp2 + ompbun2 selected as orphans of the dead engine and stopped.
-//       POSIX reparents orphans to init, so there the expectation is "nothing selected".
+//       engine2 (no tree). Expect: nothing selected; on win32 omp2 is reported as unproven (it names the
+//       gone engine's pid as parent, which proves nothing) and left running. POSIX reparents orphans to
+//       init, so there nothing names the engine pid.
 // Every spawned process is cleaned up at the end, by (pid, start time), whatever happened.
 //
 // Run with: bun run desktop/scripts/demo_p_recover_1_leftover_reaper.ts
@@ -159,18 +161,16 @@ try {
   console.log(`  engine verdict: ${planC.engineVerdict}`);
   for (const t of planC.targets) console.log(`  selected ${show(t)}`);
   const selC = planC.targets.map((t) => t.pid).sort((x, y) => x - y);
+  for (const u of planC.unproven ?? []) console.log(`  unproven ${show(u)}`);
+  check(planC.engineVerdict === "gone", "the recorded engine is gone");
+  check(selC.length === 0, "nothing is selected when the recorded engine is gone");
   if (PLATFORM === "win32") {
-    check(planC.engineVerdict === "gone", "the recorded engine is gone");
-    check(JSON.stringify(selC) === JSON.stringify([c.omp2!, c.ompbun2!].sort((x, y) => x - y)), "exactly omp2 and ompbun2 are selected as orphans of the dead engine");
-    const fateC = await stopProcesses(planC.targets);
-    for (const t of planC.targets) console.log(`  ${fateC.get(t.pid)}: ${show(t)}`);
-    const rowsC1 = await listProcesses(PLATFORM);
-    for (const role of ["omp2", "ompbun2"]) {
-      const r = spawned.find((s) => s.pid === c[role]);
-      check(!!r && !alive(rowsC1, r), `${role} (pid ${c[role]}) is gone`);
-    }
-  } else {
-    check(!selC.includes(c.engine2!), "POSIX: the dead engine is not selected (orphans were reparented to init)");
+    check((planC.unproven ?? []).some((u) => u.pid === c.omp2), "omp2 is reported as unproven and left running");
+  }
+  const rowsC1 = await listProcesses(PLATFORM);
+  for (const role of ["omp2", "ompbun2"]) {
+    const r = spawned.find((s) => s.pid === c[role]);
+    check(!!r && alive(rowsC1, r), `${role} (pid ${c[role]}) is still running`);
   }
   const rowsEnd = await listProcesses(PLATFORM);
   check(!!unrelatedRow && alive(rowsEnd, unrelatedRow), `unrelated (pid ${a.unrelated}) survived every scenario`);

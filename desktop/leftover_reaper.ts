@@ -1,14 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/leftover_reaper.ts - P-RECOVER.1 (ADR-0385): stop what the previous run PROVABLY left behind.
+// desktop/leftover_reaper.ts - P-RECOVER.1 (ADR-0385), P-RECOVER.5 (ADR-0848): stop what the previous run
+// PROVABLY left behind, and report what it may have left but cannot be proven.
 //
 // When the run ledger (run_ledger.ts) says the previous run did not exit cleanly, the processes that run
 // started may still be alive: its engine, the omp agent under it, whisper, headroom, the scanner. They hold
 // the port, the DuckDB file, and the omp session, and the user's only remedy used to be Task Manager.
-// P-PORTGUARD.3 (ADR-0382) already offers to reap a port holder that LOOKS like a LUCID engine, after a
-// dialog, because a name match proves nothing. The ledger lets this module go further WITHOUT asking,
-// because here ownership is proven, not guessed:
+// P-PORTGUARD.3 (ADR-0382) offers to reap a port holder that LOOKS like a LUCID engine, after a dialog,
+// because a name match proves nothing. This module stops processes WITHOUT asking only where the ledger
+// proves ownership:
 //
 //   1. The previous engine is ours only if its recorded pid is alive AND that process's image path equals
 //      the recorded exe (case-insensitive on win32) AND its creation time is within 5s of the recorded
@@ -17,11 +18,13 @@
 //      edge (a child must be created no earlier than its parent). Windows never clears ParentProcessId,
 //      so a process whose original parent died and whose pid was later recycled can "look like" a child
 //      of our engine; the creation-order check rejects it.
-//   3. When the engine itself is gone, Windows keeps its children's ParentProcessId pointing at the dead
-//      pid. Children still naming the recorded engine pid that were created after the recorded engine
-//      start (and, if some other process now holds that pid, before THAT process started) are the dead
-//      engine's orphans, plus their descendants by rule 2.
-//   4. Never the current main process or any of its descendants, never pids 0-4, and nothing else. Names
+//   3. When the recorded engine is not alive as ours (gone, or another program holds its pid), a parent
+//      pid proves nothing: the pid may have been reused, even across a restart of the machine. Processes
+//      that still name the recorded pid as parent are listed in `unproven` and left running; the caller
+//      reports them. Excluded from that list: ones created before the recorded engine, and, when another
+//      program holds the pid, ones created after that program started (they are its own).
+//   4. A process with an unknown creation time is never stopped and never counts as the same process.
+//   5. Never the current main process or any of its descendants, never pids 0-4, and nothing else. Names
 //      are never evidence: an unrelated `bun.exe` or `lucid-engine.exe` is left alone.
 //
 // Kill policy: every selected pid is named explicitly. win32 runs ONE `taskkill /F /PID a /PID b ...`
@@ -67,6 +70,9 @@ export interface LeftoverPlan {
   engineVerdict: EngineVerdict;
   /** Roots first, then descendants in walk order. */
   targets: LeftoverTarget[];
+  /** Processes that name the recorded engine pid as parent while the engine is not alive as ours. Left
+   *  running and reported. Absent when there is no engine record. */
+  unproven?: LeftoverTarget[];
 }
 
 export const START_TOLERANCE_MS = 5000;
@@ -146,6 +152,7 @@ export function planLeftovers(
     && sameImage(o.platform, holder, prev.exe) && Math.abs(holder.startedAt - prev.startedAt) <= tol;
   const engineVerdict: EngineVerdict = engineOurs ? "alive-ours" : holder ? "pid-reused" : "gone";
 
+  const unproven: LeftoverTarget[] = [];
   const picked = new Map<number, LeftoverTarget>();
   const add = (r: ProcRow, why: string, isEngine = false): void => {
     if (r.pid <= 4 || excluded.has(r.pid) || picked.has(r.pid)) return;
@@ -159,18 +166,15 @@ export function planLeftovers(
   if (engineOurs) {
     addTree(holder!, "the previous run's engine (pid, image path and start time match the run ledger)", true);
   } else {
-    // Orphans of the dead engine: still naming its pid as parent, created after it started, and (when a
-    // stranger now holds that pid) before the stranger started, since later ones are the stranger's.
-    const ceiling = holder ? holder.startedAt : Number.POSITIVE_INFINITY;
-    if (ceiling !== null) {
-      for (const r of rows) {
-        if (r.ppid !== prev.pid || r.pid === prev.pid || r.startedAt === null) continue;
-        if (!notBefore(o.platform, r.startedAt, prev.startedAt) || r.startedAt >= ceiling) continue;
-        addTree(r, `orphaned child of the previous run's engine (pid ${prev.pid}), created after it started`, false);
-      }
+    // Reported, never stopped: a parent pid is no proof once the parent is gone (header rule 3).
+    for (const r of rows) {
+      if (r.ppid !== prev.pid || r.pid === prev.pid || r.pid <= 4 || excluded.has(r.pid)) continue;
+      if (r.startedAt !== null && !notBefore(o.platform, r.startedAt, prev.startedAt)) continue;
+      if (r.startedAt !== null && holder?.startedAt != null && r.startedAt >= holder.startedAt) continue;
+      unproven.push({ ...r, role: roleOf(r.name), why: `names pid ${prev.pid}, the previous run's engine, as its parent; that engine is no longer running, so ownership is not proven` });
     }
   }
-  return { engineVerdict, targets: [...picked.values()] };
+  return { engineVerdict, targets: [...picked.values()], unproven };
 }
 
 /** The engine record a run writes to its ledger once the spawned engine is visible in the process table.
@@ -282,7 +286,8 @@ export function taskkillArgs(pids: number[]): string[] {
   return ["/F", ...pids.flatMap((p) => ["/PID", String(p)])];
 }
 
-const same = (a: ProcRow, b: ProcRow): boolean => a.pid === b.pid && a.startedAt === b.startedAt;
+/** Same process: pid and a KNOWN creation time both match. */
+const same = (a: ProcRow, b: ProcRow): boolean => a.startedAt !== null && a.pid === b.pid && a.startedAt === b.startedAt;
 
 /** Which of `targets` are still alive as the SAME process (pid and creation time). Enumeration failure
  *  counts as "all alive": never report a stop that was not observed. */
@@ -303,7 +308,8 @@ function pause(ms: number): Promise<void> {
 
 /**
  * Stop exactly `targets` and report each one's fate. win32: one taskkill /F naming every pid. POSIX:
- * SIGTERM, up to `graceMs` for them to go, then SIGKILL. Never throws.
+ * SIGTERM, up to `graceMs` for them to go, then SIGKILL. A target with an unknown creation time is never
+ * signalled (its pid alone proves nothing) and reports "stop-failed". Never throws.
  */
 export async function stopProcesses(
   targets: ProcRow[],
@@ -312,14 +318,16 @@ export async function stopProcesses(
   const platform = o.platform ?? process.platform;
   const grace = o.graceMs ?? 3000;
   const fate = new Map<number, "stopped" | "stop-failed">();
-  if (targets.length === 0) return fate;
+  for (const t of targets) if (t.startedAt === null) fate.set(t.pid, "stop-failed");
+  const known = targets.filter((t) => t.startedAt !== null);
+  if (known.length === 0) return fate;
   if (platform === "win32") {
     // taskkill exits non-zero when any one pid was already gone; the survivor check is the truth.
-    try { await run(system32Exe("taskkill.exe"), taskkillArgs(targets.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
+    try { await run(system32Exe("taskkill.exe"), taskkillArgs(known.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
   } else {
-    for (const t of targets) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
+    for (const t of known) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
   }
-  let left = await survivors(platform, targets);
+  let left = await survivors(platform, known);
   const deadline = Date.now() + grace;
   while (left.length && Date.now() < deadline) {
     await pause(250);
@@ -330,6 +338,6 @@ export async function stopProcesses(
     await pause(300);
     left = await survivors(platform, left);
   }
-  for (const t of targets) fate.set(t.pid, left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
+  for (const t of known) fate.set(t.pid, left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
   return fate;
 }

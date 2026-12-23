@@ -288,9 +288,10 @@ async function waitPortFree(ms: number): Promise<boolean> {
 
 /**
  * The previous run did not record a clean exit. Stop what it provably left running (the ownership rules
- * live in leftover_reaper.ts: recorded engine by pid + image + start time, its descendants, and orphans
- * still naming its pid; never this process or its children, never anything else), log it, and write ONE
- * incident with outcome "pending". The window settles it after it tries to resume the previous session.
+ * live in leftover_reaper.ts: recorded engine by pid + image + start time and its descendants; never this
+ * process or its children, never anything else). Processes that only name a gone engine's pid as parent
+ * are reported and left running. Log it, and write ONE incident with outcome "pending". The window
+ * settles it after it tries to resume the previous session.
  * Runs before the engine spawns and before P-PORTGUARD.3, whose dialog still covers what this cannot prove.
  */
 async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
@@ -308,12 +309,18 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
       const plan = planLeftovers(await listProcesses(process.platform), prev.engine, { selfPid: process.pid, platform: process.platform });
       events.push({ at: Date.now(), what: `${ENGINE_VERDICT_TEXT[plan.engineVerdict]}. ${plan.targets.length} leftover process(es) were proven to belong to it.` });
       lines.push(`- Engine: ${plan.engineVerdict}`);
+      const unproven = plan.unproven ?? [];
+      if (unproven.length) {
+        processes = unproven.map((u) => ({ pid: u.pid, name: u.name, role: u.role, startedAt: isoOrUndefined(u.startedAt), action: "left-running" as const }));
+        for (const u of unproven) lines.push(`- left running: pid ${u.pid} ${u.name}, started ${u.startedAt === null ? "at an unknown time" : new Date(u.startedAt).toISOString()}; ${u.why}`);
+        events.push({ at: Date.now(), what: `${unproven.length} process(es) name the previous engine's process id as their parent but could not be proven to be ${BUILD.productName}'s, so they were left running.` });
+      }
       if (plan.targets.length) {
         const fate = await stopProcesses(plan.targets);
-        processes = plan.targets.map((t) => ({ pid: t.pid, name: t.name, role: t.role, startedAt: isoOrUndefined(t.startedAt), action: fate.get(t.pid) ?? "stop-failed" }));
+        processes = [...processes, ...plan.targets.map((t) => ({ pid: t.pid, name: t.name, role: t.role, startedAt: isoOrUndefined(t.startedAt), action: fate.get(t.pid) ?? "stop-failed" }))];
         for (const t of plan.targets) lines.push(`- ${fate.get(t.pid) ?? "stop-failed"}: pid ${t.pid} ${t.name} (${t.role}), ${t.why}`);
         const stopped = processes.filter((p) => p.action === "stopped").length;
-        events.push({ at: Date.now(), what: `Stopped ${stopped} of ${processes.length} leftover process(es).` });
+        events.push({ at: Date.now(), what: `Stopped ${stopped} of ${plan.targets.length} leftover process(es).` });
         const free = await waitPortFree(6000);
         lines.push(`- Port ${PORT}: ${free ? "free" : "still in use"}`);
         events.push({ at: Date.now(), what: free ? `Port ${PORT} is free.` : `Port ${PORT} is still in use; startup continues and reports it if the engine cannot bind.` });
@@ -325,12 +332,16 @@ async function recoverFromUncleanExit(prev: RunLedger): Promise<void> {
   } else {
     events.push({ at: Date.now(), what: "The previous run recorded no engine process, so there was nothing to stop." });
   }
-  if (!processes.length) lines.push("- Nothing was stopped.");
+  if (!processes.some((p) => p.action !== "left-running")) lines.push("- Nothing was stopped.");
   appendEngineLog(`\n--- ${new Date().toISOString()} P-RECOVER.1 startup recovery ---\n${lines.join("\n")}\n`);
   const stoppedAny = processes.some((p) => p.action === "stopped");
+  const leftRunning = processes.filter((p) => p.action === "left-running").length;
+  const leftNote = leftRunning
+    ? ` ${leftRunning} process(es) that may have been started by the previous run were left running, because they could not be proven to be ${BUILD.productName}'s; they are listed in this report.`
+    : "";
   const summary = stoppedAny
-    ? `${BUILD.productName} did not shut down cleanly last time and left processes running. They were identified from the run ledger and stopped before the new engine started. The window will try to resume the previous chat session.`
-    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). No leftover processes needed stopping. The window will try to resume the previous chat session.`;
+    ? `${BUILD.productName} did not shut down cleanly last time and left processes running. They were identified from the run ledger and stopped before the new engine started.${leftNote} The window will try to resume the previous chat session.`
+    : `${BUILD.productName} did not shut down cleanly last time (a crash, a forced close, or a power loss). ${leftRunning ? "Nothing was stopped." : "No leftover processes needed stopping."}${leftNote} The window will try to resume the previous chat session.`;
   // Incidents live in userData, which the engine gets as LUCID_DATA_ROOT: never in ~/.omp, which the
   // contained agent may write (incident_store.ts).
   const meta = recordIncident({
@@ -366,11 +377,12 @@ async function engineAnswersHealth(): Promise<boolean> {
 
 /** Stop the CURRENT engine and everything under it, and say whether that is VERIFIED. The root is our own
  *  live child handle, so its pid cannot have been recycled; descendants are walked with the creation-order
- *  check, and every pid is killed by name (never taskkill /T). An engine that already exited is checked for
- *  what it left running (its orphans, by this run's ledger record and the same rules the next launch's
- *  reaper uses), and those are stopped. Verified means the process table was read, the engine is gone, and
- *  every process found was confirmed stopped. If the table cannot be read, only the child handle is killed
- *  (its omp child exits on stdin EOF) and nothing is verified. */
+ *  check, and every pid is killed by name (never taskkill /T). When the root's creation time is unknown,
+ *  no descendant can be proven, so only the child handle is killed and nothing is verified. An engine that
+ *  already exited proves nothing about processes that name its pid: they are logged and left running, and
+ *  the run is not verified, so the next launch reports them again. Verified means the process table was
+ *  read, the engine is gone, and every process found was confirmed stopped. If the table cannot be read,
+ *  only the child handle is killed (its omp child exits on stdin EOF) and nothing is verified. */
 async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: IncidentProcess[]; verified: boolean }> {
   const child = dev;
   if (!child?.pid) return { processes: [], verified: true }; // this run never started an engine
@@ -379,24 +391,27 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
   const exited = Promise.withResolvers<void>();
   child.once("exit", () => exited.resolve());
   let targets: Array<ProcRow & { role: string }> = [];
+  let unproven: Array<ProcRow & { role: string }> = [];
   let walked = false;
   try {
     const rows = await listProcesses(process.platform);
     if (wasRunning) {
       const root = rows.find((r) => r.pid === child.pid);
-      if (root) {
+      if (root?.startedAt != null) {
         targets = [{ ...root, role: "engine" }, ...strictDescendants(rows, root, process.platform).map((d) => ({ ...d, role: roleOf(d.name) }))];
         walked = true;
       }
     } else {
-      targets = runLedger?.engine ? planLeftovers(rows, runLedger.engine, { selfPid: process.pid, platform: process.platform }).targets : [];
+      const plan = runLedger?.engine ? planLeftovers(rows, runLedger.engine, { selfPid: process.pid, platform: process.platform }) : null;
+      targets = plan?.targets ?? [];
+      unproven = plan?.unproven ?? [];
       walked = true;
     }
   } catch { /* fall through to the handle kill; nothing is verified */ }
-  let processes: IncidentProcess[] = [];
+  let processes: IncidentProcess[] = unproven.map((u) => ({ pid: u.pid, name: u.name, role: u.role, startedAt: isoOrUndefined(u.startedAt), action: "left-running" as const }));
   if (targets.length) {
     const fate = await stopProcesses(targets);
-    processes = targets.map((t) => ({ pid: t.pid, name: t.name, role: t.role, startedAt: isoOrUndefined(t.startedAt), action: fate.get(t.pid) ?? "stop-failed" }));
+    processes = [...processes, ...targets.map((t) => ({ pid: t.pid, name: t.name, role: t.role, startedAt: isoOrUndefined(t.startedAt), action: fate.get(t.pid) ?? "stop-failed" }))];
   }
   if (running()) { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
   if (running()) await Promise.race([exited.promise, sleep(5000)]);
@@ -404,7 +419,7 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
   events.push({
     at: Date.now(),
     what: !wasRunning
-      ? `The engine process had already exited.${processes.length ? ` Stopped ${stopped} of ${processes.length} process(es) it left running.` : ""}`
+      ? `The engine process had already exited.${targets.length ? ` Stopped ${stopped} of ${targets.length} process(es) it left running.` : ""}${unproven.length ? ` ${unproven.length} process(es) naming its process id as parent could not be proven to be ${BUILD.productName}'s and were left running.` : ""}`
       : running() ? "The engine process did not exit when stopped." : `Stopped the engine and ${Math.max(0, stopped - 1)} process(es) under it.`,
   });
   appendEngineLog(processes.map((p) => `- ${p.action}: pid ${p.pid} ${p.name} (${p.role})\n`).join("")

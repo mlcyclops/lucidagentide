@@ -30150,3 +30150,20 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+
+## ADR-0848: P-RECOVER.5, leftover processes are stopped without asking only when the run ledger proves them LUCID's (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** P-RECOVER.1 (ADR-0385) stops what an unclean previous run left running, without a dialog, on the evidence in the run ledger. A process that names a pid as its parent says nothing about who started it once that parent has exited: the pid may have been given to another program since, or the machine may have restarted in between. The Rust port uses the same rule.
+
+**Decision.**
+1. Stopped without asking: the recorded engine, when its pid, image path and start time all match the ledger, and its strict descendants (every edge passes the creation-order check). Never the current main process or its descendants, never pids 0 to 4.
+2. When the recorded engine is not alive as ours (gone, or another program holds its pid), processes that name its pid as parent are listed in `LeftoverPlan.unproven` with name, pid and start time and are left running. Startup recovery writes them to engine.log and to the incident as `left-running`, and the summary says they were left running. Ones created before the recorded engine, or after the program now holding its pid, are not listed. The P-PORTGUARD.3 dialog still covers a program that holds the port.
+3. A process with an unknown start time is never stopped and never counts as the same process: `stopProcesses` does not signal it and reports `stop-failed`.
+4. `stopCurrentEngine` keeps stopping the app's own running engine by its child handle and the strict descendants of that pid. When the engine's start time is unknown it kills the handle only and the stop is not verified. An engine that already exited proves nothing about processes naming its pid: they are logged as left running and the run stays unclean.
+5. Not part of this: recording the engine's children in the ledger so a later launch can prove and stop them.
+
+**Proof.** `desktop/leftover_reaper.test.ts` with fixed Windows and POSIX process tables (engine alive, gone, pid held by another program, pid reused by a program that has also gone, a restart in between, unknown start time) and a real `sleep` with an unknown start time that is not signalled; `bun run desktop/scripts/demo_p_recover_1_leftover_reaper.ts` on a real process table.
+
+**Consequences.** After a crash where the engine also died, its omp child can keep running and hold the omp session or the DuckDB file until the user closes it; the incident names it. A program that only reuses the engine's old pid is never stopped.
