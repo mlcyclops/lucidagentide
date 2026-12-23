@@ -20,10 +20,10 @@ use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
     EgressPosture, HostEntry, ManagedLists, PartialEgressPosture, StoreFile, WhitelistContext,
-    WhitelistEntry, WhitelistStore, default_whitelist_path, empty_store, entry_allows,
-    entry_covers, ipv4_of, ipv6_groups, is_metadata_host, load_whitelist, managed_host_problem,
-    managed_lists_unreadable, match_ip, parse_host_entry, read_store_file, set_posture,
-    try_save_whitelist, whitelist_match, write_store_file,
+    WhitelistEntry, WhitelistStore, default_whitelist_path, entry_allows, entry_covers, ipv4_of,
+    ipv6_groups, is_metadata_host, load_whitelist, managed_host_problem, managed_lists_unreadable,
+    match_ip, parse_host_entry, read_store_file, set_posture, try_save_whitelist, unreadable_store,
+    whitelist_match, write_store_file,
 };
 
 /// The answer the user gave the approval dialog.
@@ -433,7 +433,7 @@ pub fn decide_egress(
     by(egress_verdict(&egress, url), EgressVia::Host)
 }
 
-/// `~/.omp/lucid-egress.json`.
+/// `~/.omp/lucid-egress.json`; `None` with no home folder, where the live functions read the store as unreadable.
 pub fn default_egress_path() -> Option<PathBuf> {
     Some(os_home_dir()?.join(".omp").join("lucid-egress.json"))
 }
@@ -441,14 +441,17 @@ pub fn default_egress_path() -> Option<PathBuf> {
 /// Reads the store. A missing file is the empty store; a file that cannot be read, or whose lists are not lists of
 /// strings, is marked, so every host prompts.
 pub fn load_egress(path: &Path) -> EgressStore {
-    let unreadable = || EgressStore {
-        unreadable: true,
-        ..EgressStore::default()
-    };
     match read_store_file(path, read_bounded) {
         StoreFile::Missing => EgressStore::default(),
-        StoreFile::Unreadable => unreadable(),
-        StoreFile::Object(v) => store_from(&v).unwrap_or_else(unreadable),
+        StoreFile::Unreadable => unreadable_egress(),
+        StoreFile::Object(v) => store_from(&v).unwrap_or_else(unreadable_egress),
+    }
+}
+
+fn unreadable_egress() -> EgressStore {
+    EgressStore {
+        unreadable: true,
+        ..EgressStore::default()
     }
 }
 
@@ -487,8 +490,18 @@ fn live_managed() -> Option<ManagedEgressPolicy> {
     managed_config().config.as_ref()?.egress_policy()
 }
 
+/// The whitelist at the default path. No path (no home folder) is a store that cannot be read.
+fn whitelist_at(path: Option<&Path>) -> WhitelistStore {
+    path.map_or_else(unreadable_store, load_whitelist)
+}
+
+/// The egress store at the default path. No path (no home folder) is a store that cannot be read.
+fn egress_at(path: Option<&Path>) -> EgressStore {
+    path.map_or_else(unreadable_egress, load_egress)
+}
+
 fn live_whitelist() -> WhitelistStore {
-    default_whitelist_path().map_or_else(empty_store, |p| load_whitelist(&p))
+    whitelist_at(default_whitelist_path().as_deref())
 }
 
 /// The user's posture clamped by the live policy (`egressPosture`).
@@ -498,7 +511,7 @@ pub fn egress_posture() -> EgressPosture {
 
 /// [`decide_egress`] over the live policy and the user's files (`egressDecisionDetailed`).
 pub fn egress_decision_detailed(url: &str, ctx: &WhitelistContext) -> EgressDecision {
-    let store = default_egress_path().map_or_else(EgressStore::default, |p| load_egress(&p));
+    let store = egress_at(default_egress_path().as_deref());
     decide_egress(url, ctx, live_managed().as_ref(), &live_whitelist(), &store)
 }
 
@@ -555,6 +568,18 @@ fn record_choice(egress: &Path, whitelist: &Path, url: &str, choice: EgressChoic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_default_path_both_stores_are_unreadable_and_every_host_asks() {
+        let (whitelist, egress) = (whitelist_at(None), egress_at(None));
+        assert!(whitelist.unreadable && egress.unreadable);
+        assert!(!whitelist.posture.allow_all && !whitelist.posture.allow_web_search);
+        let ctx = WhitelistContext::default();
+        for url in ["https://example.com/", "http://localhost:3000/"] {
+            let verdict = decide_egress(url, &ctx, None, &whitelist, &egress).verdict;
+            assert_eq!(verdict, EgressVerdict::Prompt, "{url}");
+        }
+    }
 
     #[test]
     fn a_choice_over_an_unreadable_file_is_saved_for_one_site_with_allow_all_off() {

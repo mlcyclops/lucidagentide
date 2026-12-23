@@ -807,7 +807,8 @@ pub fn remove_entry(store: &WhitelistStore, id: &str) -> WhitelistStore {
 
 // ---- thin persistence -------------------------------------------------------------------------
 
-/// `~/.omp/lucid-whitelist.json` (OS home dir, as node `homedir()`).
+/// `~/.omp/lucid-whitelist.json` (OS home dir, as node `homedir()`); `None` with no home folder, where the live
+/// functions read the store as unreadable.
 pub fn default_whitelist_path() -> Option<PathBuf> {
     Some(
         crate::jsutil::os_home_dir()?
@@ -934,14 +935,19 @@ pub fn load_whitelist(path: &Path) -> WhitelistStore {
     match read_store_file(path, read_policy) {
         StoreFile::Missing => empty_store(),
         StoreFile::Object(v) => sanitize_store(&v),
-        StoreFile::Unreadable => WhitelistStore {
-            posture: EgressPosture {
-                allow_all: false,
-                allow_web_search: false,
-            },
-            unreadable: true,
-            ..empty_store()
+        StoreFile::Unreadable => unreadable_store(),
+    }
+}
+
+/// The store that stands for one that cannot be read: no entries, both toggles off, marked.
+pub(crate) fn unreadable_store() -> WhitelistStore {
+    WhitelistStore {
+        posture: EgressPosture {
+            allow_all: false,
+            allow_web_search: false,
         },
+        unreadable: true,
+        ..empty_store()
     }
 }
 
