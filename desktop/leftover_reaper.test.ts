@@ -6,7 +6,7 @@
 // directions are pinned, including the Windows quirks (recycled pids, stale ParentProcessId).
 
 import { describe, expect, test } from "bun:test";
-import { parseProcessList, planLeftovers, processListSpec, taskkillArgs, type ProcRow } from "./leftover_reaper.ts";
+import { parseProcessList, planLeftovers, processListSpec, stopProcesses, taskkillArgs, type ProcRow } from "./leftover_reaper.ts";
 import type { EngineRecord } from "./run_ledger.ts";
 
 const T0 = 1_790_000_000_000; // recorded engine start
@@ -56,7 +56,9 @@ describe("planLeftovers", () => {
 
   test("a recycled pid with the same image but a different start time is not ours", () => {
     const rows = [row(100, 50, "lucid-engine.exe", ENGINE_EXE, T0 + 5_001), row(151, 100, "bun.exe", BUN_EXE, T0 + 6_000), ...bystanders()];
-    expect(planLeftovers(rows, prev, win)).toEqual({ engineVerdict: "pid-reused", targets: [] });
+    const reused = planLeftovers(rows, prev, win);
+    expect(reused.engineVerdict).toBe("pid-reused");
+    expect(reused.targets).toEqual([]);
     // ...while a start inside the tolerance is the same process.
     expect(planLeftovers([row(100, 50, "lucid-engine.exe", ENGINE_EXE, T0 - 4_000)], prev, win).engineVerdict).toBe("alive-ours");
   });
@@ -68,7 +70,16 @@ describe("planLeftovers", () => {
   });
 
   test("the current main and its descendants are never selected, even if they look like engine children", () => {
-    // Contrived: the current main claims the dead engine as parent and was created after it.
+    // Contrived: the current main claims the live recorded engine as parent and was created after it.
+    const live = planLeftovers([
+      row(100, 50, "lucid-engine.exe", ENGINE_EXE, T0 + 40),
+      row(SELF, 100, "LucidAgentIDE.exe", "C:\\app\\LucidAgentIDE.exe", T0 + 60_000),
+      row(SELF + 1, SELF, "lucid-engine.exe", ENGINE_EXE, T0 + 61_000),
+      row(101, 100, "omp.exe", "C:\\x\\omp.exe", T0 + 900),
+    ], prev, win);
+    expect(live.engineVerdict).toBe("alive-ours");
+    expect(pids(live.targets)).toEqual([100, 101]);
+    // The same with the engine gone.
     const rows = [
       row(SELF, 100, "LucidAgentIDE.exe", "C:\\app\\LucidAgentIDE.exe", T0 + 60_000),
       row(SELF + 1, SELF, "lucid-engine.exe", ENGINE_EXE, T0 + 61_000),
@@ -233,6 +244,20 @@ describe("parseProcessList", () => {
       pid: 4242, ppid: 1, command: "/opt/Lucid Agent/bin/lucid-engine --x",
       startedAt: new Date(2026, 8, 3, 10, 4, 5).getTime(),
     });
+  });
+});
+
+describe("stopProcesses", () => {
+  test.skipIf(process.platform === "win32")("a target with an unknown start time is not signalled", async () => {
+    const child = Bun.spawn(["sleep", "30"]);
+    try {
+      const fate = await stopProcesses([{ pid: child.pid, ppid: process.pid, name: "sleep", exe: null, command: "sleep 30", startedAt: null }], { graceMs: 300 });
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+      expect(fate.get(child.pid)).not.toBe("stopped");
+    } finally {
+      child.kill("SIGKILL");
+    }
   });
 });
 
