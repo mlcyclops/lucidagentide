@@ -30,7 +30,8 @@ const MAX_LOCK_BYTES: u64 = 4096;
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS option object")]
 pub struct LockOptions {
-    /// Give up after this long.
+    /// Give up after this long. Longer than `stale`, so a writer that meets the lock of one that just died
+    /// still gets its turn.
     pub wait: Duration,
     /// A lock younger than this is never taken over. Above the longest call a holder makes to the OS.
     pub stale: Duration,
@@ -40,7 +41,7 @@ impl Default for LockOptions {
     fn default() -> Self {
         LockOptions {
             wait: Duration::from_secs(45),
-            stale: Duration::from_secs(60),
+            stale: Duration::from_secs(30),
         }
     }
 }
@@ -106,7 +107,7 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
 
 /// Removes the lock at `path` if it is still stale.
 fn take_over(path: &Path, token: &str, stale: Duration) -> io::Result<()> {
-    // Stricter than the original: processes of this engine take turns to judge and remove.
+    // One process at a time judges and removes.
     let guard = create_or_open(&suffixed(path, ".takeover"))?;
     if matches!(guard.try_lock(), Err(TryLockError::WouldBlock)) {
         return Ok(());

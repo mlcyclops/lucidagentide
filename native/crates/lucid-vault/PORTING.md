@@ -74,7 +74,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 17 `char_market_auth_store_*`, plus one unit test in `src/market_auth_store.rs` (concurrent callers share one renewal). The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 27 `char_engine_vault_*`, 4 unit tests in `src/engine_vault*`. No recorded cases: 6 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). |
+| engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs, tests/crash_engine_vault.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 35 `char_engine_vault_*`, 13 unit tests in `src/engine_vault*`. No recorded cases: 7 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). `crash_engine_vault.rs` (Linux, needs `cc`) kills a write before each of its file calls. |
 | vault_v2.test.ts | 7 of 10 | tests/ts_vault_store.rs | 7 `ts_vault_v2_*`, 9 `char_vault_store_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` that makes the same 31 calls to the TS under Bun. The other 3 (HTTP routes, `dev.ts` wiring) belong to the port of `vault_routes.ts`, and so do the reply checks of the "no backend" and "unreadable" tests; the `settings_store` load in two tests belongs to that module. |
 | vault_backup.test.ts | 5 of 9 | tests/ts_vault_backup.rs | 5 `ts_vault_backup_*`, 3 `char_vault_backup_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` (each side opens the other's file). The other 4 belong to the port of `vault_backup_routes.ts`. |
 | harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
@@ -126,7 +126,7 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
 - A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
 - The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
-- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. CI runs Linux and macOS only, so it needs one manual Windows run before a Windows build uses it. Stricter than the original: `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`. Stricter than the original: `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
 
 ## meetings_hub
 
@@ -147,10 +147,6 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
 - When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
 - The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
-
-## delete_credential
-
-Kept as in the original: `delete_credential` answers `true` and deletes the metadata also when removing the blob failed.
 
 ## auth_vault
 
@@ -228,10 +224,10 @@ Differences from TS:
 - The module compiled in is RustCrypto and reports `rust-crypto` (TS: `bun-boringssl`). Its output is the same, byte for byte.
 - OpenSSL is called through `EVP_Cipher*` with a direction instead of the `EVP_Encrypt*` and `EVP_Decrypt*` pairs. Windows values are read with `RegGetValueW`, not by starting `reg.exe`.
 - `policy.rs` holds the part of `managed_config.ts` that decides whether FIPS is required (`managedRequireFipsBy`). The rest of that file belongs to `lucid-policy`; when it is ported, this part should be used from there or stay the only copy.
-- Stricter than the original: a policy source that is there but cannot be read or parsed requires FIPS. `LUCID_FIPS_REQUIRED` requires it for any value but an empty one, `0`, `false`, `no` and `off`. Policy files are read before each operation.
+- A policy source that is there but cannot be read or parsed requires FIPS (`char_fips_crypto_a_source_that_cannot_be_understood_requires`). `LUCID_FIPS_REQUIRED` requires it for any value but an empty one, `0`, `false`, `no` and `off`. Policy files are read before each operation (`char_fips_crypto_a_policy_file_change_applies_at_once`).
 - `LUCID_FIPS_REQUIRED` and `LUCID_MANAGED_CONFIG` are read once, by `FipsPolicy::current`.
-- Kept as in the original: `requireFips` counts only as a literal `true`; `CryptoRequireFips` in Group Policy wins over the `Json` value beside it.
-- Not tested: the OpenSSL FIPS provider itself (the binding is tested over the default provider), and CNG, which is type-checked only until a Windows runner runs these tests.
+- Kept as in the original: which policy values require FIPS (`ts_fips_crypto_only_a_literal_true_or_a_set_dword_requires`).
+- The OpenSSL binding is tested over the default provider; the CNG tests run on Windows.
 - Nothing in the app calls it yet.
 
 ## engine_vault
@@ -239,9 +235,11 @@ Differences from TS:
 The file format, who holds which key, the locks and what a crash leaves at each step are in the module's own documentation (`src/engine_vault.rs`).
 
 - The per-directory maps of the TS module become one `EngineVault` value per directory. `EngineVault::system` uses this machine's key store, `with_store` a given one (`_setVaultBackendForTest`).
-- Key stores are the `OsKeyStore` trait. All three of the TS have a real implementation: DPAPI through `windows-sys`, the Keychain through `/usr/bin/security`, the Secret Service through `secret-tool`. The last two run the same commands as the TS and are tested over a stand-in script. **None has been run against a real key store**: `vault-backends.yml` does that for the TS only.
-- Stricter than the original: `secret-tool` is started by its absolute path, looked up on `PATH` at each call. Each command has the 15 s limit of the TS, its output 64 KiB.
-- `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when the write failed after the old file had left its name; the caller must show it.
+- Key stores are the `OsKeyStore` trait. All three of the TS have an implementation: DPAPI through `windows-sys`, the Keychain through `/usr/bin/security`, the Secret Service through `secret-tool`. The last two run the same commands as the TS and are tested over a stand-in script.
+- `secret-tool` is started by its absolute path, looked up on `PATH` at each call. Each command has the 15 s limit of the TS, its output 64 KiB.
+- `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when a later step of the write failed (`stored` says whether the new secrets are in the vault); the caller must show it.
+- `status()` names every file that was set aside (`VaultStatus::set_aside_files`), so it is also heard of after a write that never returned.
+- A dead owner's lock is taken over after 30 s, and a writer waits up to 45 s for a lock.
 - `VaultMetaPatch` is typed. A stored field of the wrong type reads as in TS (present, not valid).
 - Not `unavailable` outside Bun: there is no Electron-main case here.
 - Entries are kept sorted by ref; the TS keeps insertion order. The order is only visible inside the ciphertext.
@@ -249,11 +247,9 @@ The file format, who holds which key, the locks and what a crash leaves at each 
 Stricter than the original:
 
 - A new file is opened and compared before it takes the name, and the directory is synced after the rename.
-- A file that does not open is moved only when the new file is ready, directly before that takes its name, and moved back if that fails. A change that stores nothing leaves it where it is.
+- A file that does not open is set aside only when the new file is ready, directly before that takes its name, and keeps its name if that fails. A change that stores nothing leaves it where it is.
 - A record whose `v` or `alg` no known build writes, a field that is not base64, and authentic content that is not understood are never set aside: the write is refused.
 - A failure the cryptography reports as something other than a wrong tag never sets a file aside.
-- A process takes over a stale lock while holding `secrets.lock.takeover`, so one at a time judges and removes. A lock dated in the future is judged by its distance from now. A folder that cannot be written is an error at once.
-- A writer whose lock file no longer carries its token when the new file is ready writes nothing and reports an error.
 - A lock whose body could not be written is removed again.
 - Files over 64 MiB are neither read nor written.
 
@@ -266,15 +262,14 @@ Other differences:
 Kept as in the original:
 
 - A write sets a file that does not open with this account's key aside under a new name and starts an empty vault. Reading never does.
-- A lock of a live process is never taken over, so a reused process id holds a dead owner's lock until that process ends.
-- A `.tmp` file left by a crash (ciphertext) is not cleaned up.
+- A lock of a live process is never taken over.
 
 Every method blocks, up to 45 s for a lock and for as long as a key store asks the user (15 s per command): a caller runs it off the UI thread. Nothing calls it yet; `settings_store.ts`, which owns the settings keys in this vault, is not ported.
 
 ## vault_store
 
 - The TS functions are methods of `VaultStore`, made over one `EngineVault`. Which directory that is, the caller says (`engine_vault_dir`): the TS asks `settings_store.ts` on each call.
-- `put`, `put_many` and `import_entries` return `Stored`, whose `set_aside` names a file that did not open and was kept: the caller tells the user.
+- `put`, `put_many` and `import_entries` return `Stored`, whose `set_aside` names a file that did not open and was kept: the caller tells the user. `status` names every such file (`StoreStatus::set_aside_files`).
 - `onVaultWrite` is `on_write` and `remove_listener`. A listener runs on the writing thread, after the lock is released; a panic in it is contained.
 - `localeCompare` is `compare_refs`: ICU's root order for ASCII. Refs with other characters (none pass `is_vault_ref`) sort last, by code point.
 - `importLegacyCredential` takes the metadata file as a JSON object. `CredView` is its own type: `cred_engine_client.ts` is not ported.

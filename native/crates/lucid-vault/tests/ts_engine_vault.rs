@@ -13,6 +13,8 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::*;
@@ -689,6 +691,20 @@ fn char_engine_vault_a_dead_owners_lock_from_the_future_is_stale() {
 }
 
 #[test]
+fn char_engine_vault_a_dead_owners_lock_is_taken_over_after_30_seconds() {
+    let s = Scratch::new("lock");
+    let lock = s.0.join("secrets.lock");
+    let pid = dead_pid();
+    fs::write(&lock, lock_body(pid, "dead", now_ms() - 20_000)).unwrap();
+    with_file_lock(&lock, quick(150), || Ok(())).expect_err("too young");
+    fs::write(&lock, lock_body(pid, "dead", now_ms() - 31_000)).unwrap();
+    with_file_lock(&lock, quick(150), || Ok(())).expect("taken over");
+    // A writer that meets the lock of a writer that just died still gets its turn.
+    let o = LockOptions::default();
+    assert!(o.wait > o.stale);
+}
+
+#[test]
 fn char_engine_vault_many_waiters_on_one_stale_lock_never_run_together() {
     let s = Scratch::new("lock");
     let lock = s.0.join("secrets.lock");
@@ -1011,6 +1027,111 @@ fn char_engine_vault_a_field_that_is_not_base64_refuses_and_is_never_set_aside()
             fs::read_to_string(secrets(&dir)).unwrap(),
             changed.to_string()
         );
+    }
+}
+
+// ---- the files that were set aside ----
+
+#[test]
+fn char_engine_vault_status_names_every_file_that_was_set_aside() {
+    let s = Scratch::new("vault");
+    let dir = s.vault();
+    put(&vault(&dir, FakeStore::with(&random_key())), &MAP);
+    let v = vault(&dir, FakeStore::with(&random_key()));
+    assert_eq!(
+        status(DPAPI, VaultState::Unreadable, &v).set_aside_files,
+        Vec::<String>::new()
+    );
+    let kept = put(&v, &[("a", "1")]).set_aside.expect("set aside");
+    let kept = kept.file_name().unwrap().to_str().unwrap().to_owned();
+    // Told on every later look, also by an engine that did not make the write.
+    let older = format!("{SECRETS_FILE}.unreadable-1");
+    fs::write(dir.join(&older), "x").unwrap();
+    fs::write(dir.join(format!("{SECRETS_FILE}.1.abc.tmp")), "x").unwrap();
+    let both = [older, kept];
+    assert_eq!(status(DPAPI, VaultState::Ok, &v).set_aside_files, both);
+    fs::remove_file(secrets(&dir)).unwrap();
+    assert_eq!(status(DPAPI, VaultState::Ok, &v).set_aside_files, both);
+    // No key for them, and no key store at all.
+    let none = vault(&dir, FakeStore::default());
+    let told = status(DPAPI, VaultState::Unreadable, &none);
+    assert_eq!(told.set_aside_files, both);
+    let without = EngineVault::with_store(&dir, crypto(), None);
+    assert_eq!(without.status().set_aside_files, both);
+}
+
+// ---- a first start that lost a lock, or is no longer first ----
+
+/// A store with no record that runs `then` when it is asked again, which is inside the locks.
+struct Meanwhile<F> {
+    asked: AtomicU32,
+    creates: Arc<AtomicU32>,
+    then: F,
+}
+
+impl<F: Fn() + Send + Sync> OsKeyStore for Meanwhile<F> {
+    fn kind(&self) -> VaultBackendKind {
+        VaultBackendKind::Dpapi
+    }
+    fn read(&self) -> MasterRead {
+        if self.asked.fetch_add(1, Ordering::SeqCst) == 1 {
+            (self.then)();
+        }
+        Err(MasterMiss::Absent)
+    }
+    fn create(&self, _: &VaultKey) -> bool {
+        self.creates.fetch_add(1, Ordering::SeqCst);
+        false
+    }
+}
+
+fn meanwhile(
+    dir: &Path,
+    creates: &Arc<AtomicU32>,
+    then: impl Fn() + Send + Sync + 'static,
+) -> EngineVault {
+    let store = Meanwhile {
+        asked: AtomicU32::new(0),
+        creates: Arc::clone(creates),
+        then,
+    };
+    EngineVault::with_store(dir, crypto(), Some(Box::new(store)))
+}
+
+#[test]
+fn char_engine_vault_no_master_key_is_made_by_a_writer_that_lost_a_lock() {
+    for lock in ["master.lock", "secrets.lock"] {
+        for derived in [false, true] {
+            let s = Scratch::new("vault");
+            let dir = s.vault();
+            let creates = Arc::default();
+            let gone = dir.join(lock);
+            let v = meanwhile(&dir, &creates, move || fs::remove_file(&gone).unwrap());
+            let e = if derived {
+                v.derived_key("a").expect_err("no lock")
+            } else {
+                v.update(delta(&[("a", "1")], &[])).expect_err("no lock")
+            };
+            assert!(matches!(e, VaultError::Lock(_)), "{lock} {derived}: {e}");
+            assert_eq!(creates.load(Ordering::SeqCst), 0, "{lock} {derived}");
+            assert_eq!(names(&dir), Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn char_engine_vault_no_master_key_is_made_over_sealed_data_that_appeared_meanwhile() {
+    for name in [SECRETS_FILE, "secrets.v1.json.unreadable-1"] {
+        let s = Scratch::new("vault");
+        let dir = s.vault();
+        let creates = Arc::default();
+        let file = dir.join(name);
+        let v = meanwhile(&dir, &creates, move || fs::write(&file, "theirs").unwrap());
+        let e = v.update(delta(&[("a", "1")], &[])).expect_err("not first");
+        assert!(e.to_string().contains(name), "{e}");
+        assert_eq!(creates.load(Ordering::SeqCst), 0);
+        assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), "theirs");
+        assert_eq!(names(&dir), [name]);
     }
 }
 

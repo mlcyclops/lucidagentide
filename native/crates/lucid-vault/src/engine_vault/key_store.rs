@@ -413,6 +413,32 @@ impl OsKeyStore for LibsecretStore {
 
 // ---- Windows ----
 
+/// Writes a new file and never replaces one: whole or not at all where the file system has hard links.
+#[cfg(any(windows, test))]
+fn write_new(file: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::ErrorKind;
+    lucid_base::atomic_file::write_atomic_with(file, data, |from, to| {
+        match fs::hard_link(from, to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {
+                let mut new = crate::secret_fallback::create_new_private(to)?;
+                let written = new.write_all(data).and_then(|()| new.sync_all());
+                drop(new);
+                if let Err(e) = written {
+                    let _ = fs::remove_file(to);
+                    return Err(e);
+                }
+            }
+        }
+        // The file has its name; a temporary one that stays is harmless.
+        let _ = fs::remove_file(from);
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 /// `CryptProtectData` for the current user, its output in `<vault dir>/master.dpapi`.
 #[cfg(windows)]
 #[derive(Debug)]
@@ -446,8 +472,7 @@ impl OsKeyStore for DpapiStore {
     }
 
     fn create(&self, key: &VaultKey) -> bool {
-        dpapi::protect(key.expose())
-            .is_some_and(|blob| lucid_base::atomic_file::write_atomic(&self.file, &blob).is_ok())
+        dpapi::protect(key.expose()).is_some_and(|blob| write_new(&self.file, &blob).is_ok())
     }
 }
 
@@ -562,6 +587,20 @@ mod tests {
         assert_eq!(r.err().as_deref(), Some("not installed"));
     }
 
+    #[test]
+    fn a_key_record_that_is_there_is_never_replaced() {
+        let dir = std::env::temp_dir().join(format!("lucid-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("master.dpapi");
+        write_new(&file, b"first").expect("made");
+        let e = write_new(&file, b"second").expect_err("there already");
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).expect("kept"), b"first");
+        assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_secret_tool_installed_later_is_found() {
@@ -577,6 +616,25 @@ mod tests {
         std::fs::write(&tool, script).expect("tool");
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
         assert!(matches!(store.read(), Err(MasterMiss::Absent)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_keeps_the_first_key_record() {
+        let dir = std::env::temp_dir().join(format!("lucid-dpapi-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let store = DpapiStore {
+            file: dir.join("master.dpapi"),
+        };
+        assert!(store.create(&VaultKey::from([1; 32])));
+        assert!(!store.create(&VaultKey::from([2; 32])));
+        assert_eq!(store.read(), Ok(VaultKey::from([1; 32])));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

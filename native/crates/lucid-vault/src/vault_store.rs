@@ -217,6 +217,8 @@ pub struct StoreStatus {
     pub crypto: CryptoInfo,
     /// How many entries can be read.
     pub entries: usize,
+    /// As [`crate::engine_vault::VaultStatus::set_aside_files`]: tell the user.
+    pub set_aside_files: Vec<String>,
 }
 
 /// A credential as the UI lists it (`CredView`).
@@ -597,6 +599,7 @@ impl VaultStore {
             detail: status.detail,
             crypto: self.vault.crypto().info(),
             entries: self.vault.read().entries.len(),
+            set_aside_files: status.set_aside_files,
         }
     }
 
