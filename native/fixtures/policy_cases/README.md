@@ -13,6 +13,12 @@ file is here and point the test at it.
 | `quoted_line_breaks.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | bec32d68e7335d134f952dd3d6e962f7dc6c4b0e | `command_cases.rs` |
 | `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
 | `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
+| `env_names.json` | 9325143b93ed702bd07c9339c4e32e7d42ad21ba | e40a9b29684ce0f755643ab9d38672c6da6e185d | `env_name_cases.rs` |
+
+## env_names.json
+
+One entry per name: its `group` (`reserved`, `credential`, or `ask`: the user confirms the name once), and whether the
+slot of one `workspace` and the `global` slot may hold it at all.
 
 ## commands.json, commands_more.json, quoted_line_breaks.json
 
