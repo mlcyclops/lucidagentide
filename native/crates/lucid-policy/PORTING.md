@@ -161,4 +161,22 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - The fs functions above are not differentially checkable via `differential.json`; their bytes are pinned by `tests/files.rs` against `fixtures/files.json`, generated from `diff/files.ts`.
 - Other notes: incident times and pids are `i64`; incident dir `""` means the cwd where TS `!dir` means no folder; the `json` parser copies input to `Vec<char>`, caps depth at 512 and finds a repeated key by index; voice engine names `constructor`/`__proto__` are refused with another text than in the TS.
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
-- Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data, so they come from the crate.
+- Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.
+
+## creator_registry (with cui_policy)
+
+TS: `desktop/creator_registry.ts` (blob `877972fc7cc75ab6fdd5174c698e602df2e51a10`) and `desktop/cui_policy.ts` (blob `bf47e27091578e89c1a7b5dc3646315e739d4ed3`). One Rust file, `src/creator_registry.rs`: the two TS files import each other.
+
+Names are the TS names in snake case. `creatorSpec`, `validateCreatorEndpoint` (returns `CreatorValidation`), `scanForInlineSecret`, `foldProviderStatus`, `providerCuiVerdict`, `creatorRegistryStatus`, `cuiProviderVerdict`, `gateCreatorProvider`, `cuiRefusal` keep their shape; `isLoopbackHost` is `is_cui_loopback_host` (the crate's `lockdown_route::is_loopback_host` is a different, wider test). `SECRET_SHAPE` is private behind `looks_like_secret`, which `lucid-media` also uses. String unions are enums with `as_str`.
+
+Dependencies added: `serde`, `serde_json` (the declarations come from and the rows go to JSON) and `url` (WHATWG parsing as `new URL`, including userinfo).
+
+Differences:
+- Stricter than the original: under lockdown, a declaration is refused when it belongs to another provider, when its zone is not `local`, `internal` or `external`, or when it gives an address that does not parse or is not `http`, `https`, `ws` or `wss`; the enclave flag is read after these. A `vaultRef` that starts like an `sk-` key is refused.
+- `CreatorEndpointDef` keeps `args`, `enclave` and `workflow` as JSON values so the validator can report them; `provider_id` and `zone` are strings for the same reason. A wrong JSON type in any other field (a number for `label`) fails to deserialize, where TS reaches the validator.
+- A `null` in `baseUrl`, `command`, `vaultRef` or `args` is read as absent, as in TS. A `null` in `id`, `providerId`, `label`, `zone` or `enabled` fails to deserialize, so a reader of the settings list decodes it entry by entry and one odd entry costs only itself.
+- The workflow JSON check is `serde_json`'s skipping parser, which has no depth limit, like `JSON.parse`.
+- `gate_creator_provider` takes a sink that returns a `Result`; TS catches a throwing one.
+- `Debug` of a declaration, a row view, a verdict or a refusal shows no free text.
+
+Tests: `tests/ts_creator_registry.rs` (34 of 34 TS tests, plus 7 `char_`), `tests/ts_cui_policy.rs` (16 of 16), `tests/diff_creator_registry.rs` over `tests/fixtures/creator_registry.json` (catalog, validator, loopback, verdicts, rows); the verdict cases where this is stricter are listed in that test with their reason.

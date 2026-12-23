@@ -6,6 +6,7 @@
 pub mod account_policy;
 pub mod address;
 mod command_words;
+pub mod creator_registry;
 pub mod egress_policy;
 pub mod egress_proxy;
 pub mod env_names;

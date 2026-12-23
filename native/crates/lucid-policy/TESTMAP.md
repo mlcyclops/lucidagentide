@@ -170,3 +170,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 ## env_names
 
 `tests/env_name_cases.rs` runs the shared cases of `env_name_policy.test.ts` and the states of `env_name_answer.test.ts` that need no vault.
+
+## creator_registry, cui_policy
+
+One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.

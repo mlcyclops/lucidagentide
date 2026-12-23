@@ -7,14 +7,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lucid-policy.workspace = true
 url = "2"
 regex = "1"
 encoding_rs = "0.8"
-
-[dev-dependencies]
+getrandom.workspace = true
 lucid-base.workspace = true
-serde_json = { version = "1", features = ["float_roundtrip"] }
+lucid-policy.workspace = true
+lucid-session.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [lints]
 workspace = true
