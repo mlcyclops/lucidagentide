@@ -503,12 +503,22 @@ fn stills(row: &str, fake: impl Fn() -> Fake, arrange: impl Fn(&mut Window)) {
         // audited among themselves, apart from it.
         let mut boxes = collect_boxes(&h);
         if h.state().prompt().is_some() {
-            for b in boxes.iter_mut().filter(|b| b.name.contains("\"Session: ")) {
+            let listed = |name: &str| name.contains("\"Session: ") || name.contains("\"Archived (");
+            for b in boxes.iter_mut().filter(|b| listed(&b.name)) {
                 b.rect = b.rect.translate(egui::vec2(10_000.0, 0.0));
             }
         }
         let report = audit_boxes(&boxes, MIN_GAP);
-        assert!(report.is_clean(), "{row} {theme} {tag}: {report:?}");
+        // A row's buttons sit on its card, as `.sess-del` does.
+        assert!(
+            report.violations.iter().all(|v| {
+                v.message.contains("button \"Session: ")
+                    && ["Archive", "Delete"]
+                        .iter()
+                        .any(|b| v.message.contains(&format!("button \"{b} session\"")))
+            }),
+            "{row} {theme} {tag}: {report:?}"
+        );
         let name = format!("WORKSPACE-{row}-after-{theme}-{tag}");
         let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
         h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));

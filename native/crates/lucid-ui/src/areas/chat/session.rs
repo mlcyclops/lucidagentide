@@ -66,7 +66,13 @@ impl ChatArea {
                     self.open_session(id, ctx);
                 }
             }
-            ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => return,
+            // Another folder: its conversation starts empty, and no page of the old one lands.
+            ShellEvent::WorkspaceOpened(_) => {
+                self.reset();
+                self.leave_view();
+                self.opened.id = None;
+            }
+            ShellEvent::TurnEnded => return,
         }
         self.hold_send();
     }

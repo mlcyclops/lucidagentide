@@ -805,12 +805,6 @@ impl Area for ChatArea {
         AreaId::Chat
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
-        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
-            self.reset();
-        }
-    }
-
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
