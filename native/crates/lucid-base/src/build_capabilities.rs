@@ -197,7 +197,7 @@ fn offset_number(s: &str) -> Option<f64> {
 /// The top-level package.json text inside an Electron asar archive (a size pickle, a header pickle holding
 /// the JSON file table, then the file bytes at 8 + header size + offset). None for anything off.
 ///
-/// Divergence: a negative `start` (TS would hand it to `read`) is None here.
+/// Stricter than the original: a negative `start` is None.
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,

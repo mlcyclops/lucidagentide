@@ -451,7 +451,8 @@ fn char_goal_memory_a_relative_workspace_is_not_joined_twice() {
     let relative = Path::new(&"../".repeat(up)).join(s.ws.strip_prefix("/").expect("absolute"));
     let store = GoalStore::new(&relative);
     let mem = store.start_memory("r", "g", "c", None).expect("memory");
-    assert_eq!(mem.path, s.loops().join("r-g.md"));
+    let real = s.loops().canonicalize().expect("loops");
+    assert_eq!(mem.path, real.join("r-g.md"));
     assert_eq!(store.list_resumable().len(), 1);
 }
 
@@ -548,11 +549,12 @@ fn char_goal_memory_writes_and_lists_nothing_through_a_linked_folder() {
 #[cfg(unix)]
 #[test]
 fn char_goal_memory_refuses_linked_files_and_follows_a_linked_workspace() {
-    use lucid_jobs::goal_memory::GoalMemory;
     use std::os::unix::fs::symlink;
     let s = Scratch::new();
     fs::create_dir_all(s.loops()).expect("loops");
     let outside = s.ws.join("outside");
+    let memory = s.store.start_memory("1", "g", "c", None).expect("memory");
+    fs::remove_file(&memory.path).expect("make room for the link");
     let text = "# Goal loop: g\n\n- condition: c\n";
     fs::write(&outside, text).expect("outside");
     for name in ["1-g.md", "1-g.report.md", "run-log.jsonl"] {
@@ -564,10 +566,6 @@ fn char_goal_memory_refuses_linked_files_and_follows_a_linked_workspace() {
     assert_eq!(s.store.read_run_log(), []);
     assert_eq!(s.store.list_reports(50, Shelf::Active), []);
     assert_eq!(s.store.list_resumable(), []);
-    let memory = GoalMemory {
-        path: s.loops().join("1-g.md"),
-        rel: ".omp/loops/1-g.md".to_owned(),
-    };
     finish_goal_memory(Some(&memory), "goal met");
     assert_eq!(read(&outside), text);
 

@@ -61,3 +61,22 @@ def test_scanner_exception_is_error_reply_not_crash(monkeypatch):
     assert resp["id"] == "r4"
     assert "error" in resp
     assert "findings" not in resp
+
+
+def test_nesting_has_a_fixed_limit():
+    """The same on every Python version. Brackets inside a string do not nest."""
+    import json
+
+    from server import MAX_DEPTH
+
+    def ask(depth):  # the request object is one level itself
+        return _handle('{"id": "n", "text": "x", "policy": ' + "[" * (depth - 1) + "]" * (depth - 1) + "}")
+
+    assert ask(MAX_DEPTH)["findings"] == []
+    for depth in (MAX_DEPTH + 1, 100_000):
+        resp = ask(depth)
+        assert resp["id"] is None and resp["error"].startswith("invalid-json: ")
+    text = '[{"\\' * 1000 + chr(0x200B)
+    for ascii_only in (True, False):
+        resp = _handle(json.dumps({"id": "t", "text": text}, ensure_ascii=ascii_only))
+        assert [f["index"] for f in resp["findings"]] == [len(text) - 1]

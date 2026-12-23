@@ -1068,7 +1068,7 @@ fn char_exec_policy_a_command_over_the_analysis_bound_is_never_auto_allowed() {
     );
     assert_eq!(
         (listed.key.as_deref(), &*listed.programs),
-        (None, &["ls".to_owned()][..])
+        (None, &["ls".to_owned(), UNKNOWN_PROGRAM.to_owned()][..])
     );
     assert_eq!(exec_verdict(&pinned(&["ls"]), &listed, TURN), Prompt);
     // The program is still known, so the managed denylist still applies under allow-all.

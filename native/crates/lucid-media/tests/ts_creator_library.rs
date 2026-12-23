@@ -21,6 +21,7 @@ struct FakeIo {
     clock: i64,
     files: HashMap<String, String>,
     big: HashMap<String, u64>,
+    ledger_full: bool,
 }
 
 impl FakeIo {
@@ -33,6 +34,7 @@ impl FakeIo {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             big: HashMap::new(),
+            ledger_full: false,
         }
     }
     fn ledger(&self) -> String {
@@ -71,10 +73,14 @@ impl LibraryIo for FakeIo {
     fn read_text(&mut self, path: &str) -> String {
         self.files.get(path).cloned().unwrap_or_default()
     }
-    fn append_line(&mut self, path: &str, line: &str) {
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()> {
+        if self.ledger_full {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
         let e = self.files.entry(path.to_string()).or_default();
         e.push_str(line);
         e.push('\n');
+        Ok(())
     }
     fn copy_in(&mut self, src: &str, dest: &str) -> std::io::Result<u64> {
         if let Some(n) = self.big.get(src).copied() {
@@ -563,8 +569,8 @@ fn char_creator_library_add_copy_failure_and_exact_limit() {
         fn read_text(&mut self, p: &str) -> String {
             self.0.read_text(p)
         }
-        fn append_line(&mut self, p: &str, l: &str) {
-            self.0.append_line(p, l);
+        fn append_line(&mut self, p: &str, l: &str) -> std::io::Result<()> {
+            self.0.append_line(p, l)
         }
         fn copy_in(&mut self, _s: &str, _d: &str) -> std::io::Result<u64> {
             Err(std::io::Error::other("denied"))
@@ -806,6 +812,45 @@ fn char_creator_library_lineage_bounded_to_twenty_and_missing_id_is_empty() {
 }
 
 #[test]
+fn char_creator_library_an_add_the_ledger_cannot_record_fails_and_leaves_no_copy() {
+    let mut io = with_song();
+    io.ledger_full = true;
+    let r = add_track(&mut io, B, &src("/downloads/Neon Skyline.mp3"));
+    assert_eq!(
+        (r.ok, r.error.as_deref()),
+        (false, Some("Could not record that in the library ledger."))
+    );
+    assert!(r.track.is_none());
+    assert!(!io.exists(&format!("{}/trk1.mp3", library_audio_dir(B))));
+    assert!(io.exists("/downloads/Neon Skyline.mp3"));
+}
+
+#[test]
+fn char_creator_library_an_update_or_remove_the_ledger_cannot_record_fails() {
+    let mut io = with_song();
+    let t = add_track(&mut io, B, &src("/downloads/Neon Skyline.mp3"))
+        .track
+        .expect("seed");
+    io.ledger_full = true;
+    let patch = TrackPatch {
+        title: Some("New".into()),
+        ..TrackPatch::default()
+    };
+    let r = update_track(&mut io, B, &t.id, &patch);
+    assert_eq!(
+        (r.ok, r.error.as_deref()),
+        (false, Some("Could not record that in the library ledger."))
+    );
+    let r = remove_track(&mut io, B, &t.id);
+    assert_eq!(
+        (r.ok, r.error.as_deref()),
+        (false, Some("Could not record that in the library ledger."))
+    );
+    // The track stays listed, so its audio stays too.
+    assert!(io.exists(&format!("{}/{}", library_audio_dir(B), t.file)));
+}
+
+#[test]
 fn char_creator_library_a_title_cut_through_an_emoji_keeps_the_track() {
     // JSON.stringify writes half an emoji as a lone surrogate escape; JSON.parse reads it back.
     let mut io = with_song();
@@ -823,4 +868,33 @@ fn char_creator_library_a_title_cut_through_an_emoji_keeps_the_track() {
     let folded = fold_library(&ledger);
     assert_eq!(folded.len(), 1);
     assert_eq!(folded[0].title, "Neon \u{fffd}");
+}
+
+#[test]
+fn char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted() {
+    for file in [
+        "../../secret",
+        "a/b.mp3",
+        r"..\secret",
+        "C:x.mp3",
+        "..",
+        ". ",
+        "",
+    ] {
+        let mut io = with_song();
+        let t = add_track(&mut io, B, &src("/downloads/Neon Skyline.mp3"))
+            .track
+            .unwrap();
+        let ledger = io.ledger().replace(
+            &format!("\"file\":\"{}\"", t.file),
+            &format!("\"file\":{}", serde_json::Value::from(file)),
+        );
+        io.files.insert(library_ledger(B), ledger);
+        // Whatever the joined path names is there.
+        let joined = format!("{}/{file}", library_audio_dir(B)).replace("//", "/");
+        io.files.insert(joined.clone(), "other".to_string());
+        assert!(!track_audio(&mut io, B, &t.id).ok, "{file:?}");
+        assert!(remove_track(&mut io, B, &t.id).ok, "{file:?}");
+        assert!(io.files.contains_key(&joined), "{file:?}");
+    }
 }

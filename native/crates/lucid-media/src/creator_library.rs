@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::jsutil::{join, slice_utf16};
+use crate::jsutil::{is_js_ws, join, js_trim, slice_utf16};
 use serde_json::{Value, json};
 
 /// Where a track came from (TS `TrackOrigin`), serialized kebab-case.
@@ -152,7 +152,10 @@ pub trait LibraryIo {
     /// Whole file as text, or "" when it does not exist.
     fn read_text(&mut self, path: &str) -> String;
     /// Append `line` plus a newline to `path`.
-    fn append_line(&mut self, path: &str, line: &str);
+    ///
+    /// # Errors
+    /// Any IO failure. The line is then not recorded, and the caller refuses the operation.
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()>;
     /// Copy the picked file into the library. Returns its size in bytes.
     ///
     /// # Errors
@@ -362,6 +365,9 @@ pub struct LibraryResult {
     pub tracks: Option<Vec<CreatorTrack>>,
 }
 
+/// Said when the ledger append fails (TS throws the IO error out of the operation).
+const UNRECORDED: &str = "Could not record that in the library ledger.";
+
 /// Import a file into the library under a generated id.
 pub fn add_track(io: &mut impl LibraryIo, base: &str, input: &AddTrackInput) -> LibraryResult {
     let src = js_trim(&input.source_path);
@@ -441,13 +447,25 @@ pub fn add_track(io: &mut impl LibraryIo, base: &str, input: &AddTrackInput) -> 
         kind,
     };
     let line = json!({ "op": "add", "at": at, "track": track });
-    io.append_line(&library_ledger(base), &line.to_string());
+    if io
+        .append_line(&library_ledger(base), &line.to_string())
+        .is_err()
+    {
+        // The ledger is the truth: an unrecorded copy would be an orphan.
+        let _ = io.remove_file(&dest);
+        return fail(UNRECORDED);
+    }
     LibraryResult {
         ok: true,
         error: None,
         track: Some(track),
         tracks: None,
     }
+}
+
+/// Whether a ledger row's `file` names a file in the audio folder itself, on every platform.
+fn is_plain_name(file: &str) -> bool {
+    !file.contains(['/', '\\', ':']) && !file.trim_end_matches(['.', ' ']).is_empty()
 }
 
 /// Apply `patch` to track `id` and log it to the ledger.
@@ -462,7 +480,12 @@ pub fn update_track(
     };
     let at = io.now();
     let line = json!({ "op": "update", "at": at, "id": id, "patch": patch });
-    io.append_line(&library_ledger(base), &line.to_string());
+    if io
+        .append_line(&library_ledger(base), &line.to_string())
+        .is_err()
+    {
+        return fail(UNRECORDED);
+    }
     LibraryResult {
         ok: true,
         error: None,
@@ -477,8 +500,15 @@ pub fn remove_track(io: &mut impl LibraryIo, base: &str, id: &str) -> LibraryRes
         return fail("That track is not in the library.");
     };
     let line = json!({ "op": "remove", "at": io.now(), "id": id });
-    io.append_line(&library_ledger(base), &line.to_string());
-    let _ = io.remove_file(&join(&[&library_audio_dir(base), &cur.file]));
+    if io
+        .append_line(&library_ledger(base), &line.to_string())
+        .is_err()
+    {
+        return fail(UNRECORDED);
+    }
+    if is_plain_name(&cur.file) {
+        let _ = io.remove_file(&join(&[&library_audio_dir(base), &cur.file]));
+    }
     LibraryResult {
         ok: true,
         error: None,
@@ -520,7 +550,7 @@ pub fn track_audio(io: &mut impl LibraryIo, base: &str, id: &str) -> TrackAudio 
         return err("That track is not in the library.");
     };
     let path = join(&[&library_audio_dir(base), &cur.file]);
-    if !io.exists(&path) {
+    if !is_plain_name(&cur.file) || !io.exists(&path) {
         return err("The audio file for that track is missing.");
     }
     match io.read_base64(&path) {
@@ -596,25 +626,6 @@ pub fn library_stats(tracks: &[CreatorTrack]) -> LibraryStats {
         st.bytes += t.bytes;
     }
     st
-}
-
-/// JS `\s` / `trim` whitespace set (includes U+FEFF, excludes U+0085).
-fn is_js_ws(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_ws)
 }
 
 fn js_truthy(v: &Value) -> bool {

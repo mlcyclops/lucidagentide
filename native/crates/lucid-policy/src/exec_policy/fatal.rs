@@ -140,14 +140,14 @@ fn fatal_word(part: &str, w: &str, at: usize) -> Option<Why> {
 
 // ---- interpreters -------------------------------------------------------------------------------
 
-fn is_shell(prog: &str) -> bool {
+pub(super) fn is_shell(prog: &str) -> bool {
     matches!(
         prog,
         "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash" | "fish"
     )
 }
 
-fn is_interpreter(prog: &str) -> bool {
+pub(super) fn is_interpreter(prog: &str) -> bool {
     is_shell(prog)
         || matches!(
             prog,
@@ -158,7 +158,7 @@ fn is_interpreter(prog: &str) -> bool {
             .is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
 }
 
-fn is_awk(prog: &str) -> bool {
+pub(super) fn is_awk(prog: &str) -> bool {
     matches!(prog, "awk" | "gawk" | "mawk" | "nawk")
 }
 
@@ -175,7 +175,7 @@ fn letters(arg: &str) -> Option<&str> {
 
 /// The launchers whose argument is itself a command (#616): a shell's `-c`, `bun exec`, cmd's `/c` or `/k`,
 /// `PowerShell`'s `-Command` (any abbreviation) or `-EncodedCommand`. Every text they could run as one.
-fn launched(prog: &str, rest: &[&str]) -> Vec<String> {
+pub(super) fn launched(prog: &str, rest: &[&str]) -> Vec<String> {
     if is_shell(prog) {
         // Options may stand between -c and its command, some with a value of their own, so every later word counts.
         let Some(i) = rest
@@ -223,7 +223,7 @@ fn launched(prog: &str, rest: &[&str]) -> Vec<String> {
 }
 
 /// `Buffer.from(s, "base64").toString("utf16le")`: either alphabet, other characters skipped, stops at `=`.
-fn utf16le_from_base64(s: &str) -> String {
+pub(super) fn utf16le_from_base64(s: &str) -> String {
     let mut bytes = Vec::with_capacity(s.len() / 4 * 3);
     let (mut bits, mut count) = (0_u32, 0_u32);
     for c in s.bytes() {
@@ -298,7 +298,7 @@ fn pipes_only_data(cmd: &str) -> bool {
 
 /// Whether `arg` is the option that is followed by code (`-c`, `-e`; for python also `-m` and a module), alone or in
 /// a group. deno has a subcommand for it.
-fn is_code_flag(prog: &str, arg: &str) -> bool {
+pub(super) fn is_code_flag(prog: &str, arg: &str) -> bool {
     let group = |any: &[char]| letters(arg).is_some_and(|l| l.contains(any));
     if is_shell(prog) {
         return group(&['c', 'C']) || arg.eq_ignore_ascii_case("--command");
@@ -401,16 +401,16 @@ fn takes_value(prog: &str, arg: &str) -> bool {
 }
 
 /// Where an interpreter takes its program from.
-struct Own {
+pub(super) struct Own {
     /// From an argument (code, a module or a script file) rather than from stdin.
-    found: bool,
+    pub(super) found: bool,
     /// The argument that names it. It may stand past the last one, when the code is missing.
-    at: Option<usize>,
+    pub(super) at: Option<usize>,
     /// That argument is code rather than a file.
-    code: bool,
+    pub(super) code: bool,
 }
 
-fn is_stdin_file(arg: &str) -> bool {
+pub(super) fn is_stdin_file(arg: &str) -> bool {
     arg == "/dev/stdin"
         || arg.starts_with("/dev/fd/")
         || arg
@@ -419,7 +419,7 @@ fn is_stdin_file(arg: &str) -> bool {
             .is_some_and(|(pid, below)| !pid.is_empty() && below.starts_with("fd/"))
 }
 
-fn own_program(prog: &str, args: &[&str]) -> Own {
+pub(super) fn own_program(prog: &str, args: &[&str]) -> Own {
     let shell = is_shell(prog);
     let python = prog.starts_with("python");
     // Code built at run time (a `$(...)` or backtick the outer shell expands) is as unknown as stdin.
@@ -554,7 +554,7 @@ fn is_device(path: &str) -> bool {
 }
 
 /// The files a call writes, as far as its options and operands say.
-fn write_targets<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn write_targets<'a>(prog: &str, args: &[&'a str]) -> Vec<&'a str> {
     let values = |short: Option<&Regex>, long: &str, min: usize| -> Vec<&'a str> {
         args.iter()
             .enumerate()
@@ -687,7 +687,7 @@ fn document_in(doc: &str) -> &str {
 
 /// Programs that start the command in their arguments in another way than the wrappers do (their own operands first,
 /// another machine, a container). Every later word is taken as a possible program.
-fn is_runner(prog: &str) -> bool {
+pub(super) fn is_runner(prog: &str) -> bool {
     matches!(
         prog,
         "timeout"
@@ -911,6 +911,12 @@ impl Reading {
         // with a space for each quote, and, when a quote stands inside a word, with the quotes taken out.
         if !line.unclosed && !line.heredoc {
             return None;
+        }
+        // A shell that does not know `$'...'` ends that text at the first quote.
+        if text.contains("$'")
+            && let Some(why) = self.line(&text.replace("$'", "'"), piped, depth + 1, None)
+        {
+            return Some(why);
         }
         let quotes = ['"', '\'', '`'];
         if let Some(why) = self.line(&text.replace(quotes, " "), piped, depth + 1, None) {
@@ -1243,7 +1249,7 @@ fn fatal_git(args: &[&str]) -> Option<Why> {
         at.map_or(&[][..], |at| &args[at + 1..])
     };
     let [hard, clean, push] = GIT_FATAL;
-    if from("reset").iter().any(|a| is_long(a, "hard", 2)) {
+    if from("reset").iter().any(|a| is_long(a, "hard", 1)) {
         return Some(hard);
     }
     let forced = |a: &&str| re!("^-[A-Za-z]*[Ff]").is_match(a) || is_long(a, "force", 1);

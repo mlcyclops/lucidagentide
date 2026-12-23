@@ -19,11 +19,11 @@ use crate::jsutil::{Json, js_trim, os_home_dir, utf16_len};
 use crate::managed_config::{ManagedEgressPolicy, PolicyList, managed_config};
 pub use crate::network_whitelist::normalize_host as extract_host;
 use crate::network_whitelist::{
-    EgressPosture, HostEntry, ManagedLists, PartialEgressPosture, StoreFile, WhitelistContext,
-    WhitelistEntry, WhitelistStore, default_whitelist_path, entry_allows, entry_covers, ipv4_of,
-    ipv6_groups, is_metadata_host, load_whitelist, managed_host_problem, managed_lists_unreadable,
-    match_ip, parse_host_entry, read_store_file, set_posture, try_save_whitelist, unreadable_store,
-    whitelist_match, write_store_file,
+    EgressPosture, HostEntry, ManagedLists, StoreFile, WhitelistContext, WhitelistEntry,
+    WhitelistStore, default_whitelist_path, entry_allows, entry_covers, ipv4_of, ipv6_groups,
+    is_metadata_host, load_whitelist, managed_host_problem, managed_lists_unreadable, match_ip,
+    parse_host_entry, read_store_file, turn_allow_all_off, unreadable_store, whitelist_match,
+    write_store_file,
 };
 
 /// The answer the user gave the approval dialog.
@@ -564,14 +564,7 @@ pub fn record_egress_at(egress: &Path, whitelist: &Path, url: &str, choice: Egre
     let store = load_egress(egress);
     let mut choice = choice;
     if store.unreadable {
-        let current = load_whitelist(whitelist);
-        let off = PartialEgressPosture {
-            allow_all: Some(false),
-            allow_web_search: None,
-        };
-        if current.posture.allow_all
-            && try_save_whitelist(whitelist, &set_posture(&current, &off)).is_err()
-        {
+        if turn_allow_all_off(whitelist).is_err() {
             return;
         }
         if choice == EgressChoice::Danger {

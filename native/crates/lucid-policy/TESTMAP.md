@@ -151,6 +151,9 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
 - diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).
 
+## creator_registry, cui_policy
+
+One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.
 ## managed_config
 
 58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. `tests/policy_file_cases.rs` runs the shared cases of `policy_file.test.ts`, `tests/policy_file.rs` holds the rest of that file and `policy_settings.test.ts`, and `src/managed_config/query.rs` holds `policy_registry.test.ts`. Differential cases: `diff/cases_managed_config.ts`.
@@ -165,7 +168,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 
 ## exec_policy
 
-72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=<n>` raises the count for a local run).
+72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; `tests/command_rules.rs` holds the rules beside them; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=<n>` raises the count for a local run).
 
 ## env_names
 

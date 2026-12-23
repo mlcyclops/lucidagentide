@@ -348,7 +348,7 @@ test("carriedAgentEnv (P-SANDBOX.21, ADR-0826 amendment 3): every variable the e
   const ENGINE_SET_UNPREFIXED = ["ASKSAGE_BASE_URL", "ASKSAGE_DATASETS", "ASKSAGE_PERSONA", "ASKSAGE_QUERY_MODEL", "SCANNER_PYTHON"];
   const desktop = join(import.meta.dir, "..", "..", "desktop");
   const set = new Set<string>();
-  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)|putEnv\("([A-Z][A-Z0-9_]*)"/g)) set.add((m[1] ?? m[2])!);
   for (const m of readFileSync(join(desktop, "runtime.ts"), "utf8").matchAll(/\benv\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
   set.delete("PATH");
   expect([...set].filter((k) => !/^(LUCID|PI|OMP)_/.test(k)).sort()).toEqual(ENGINE_SET_UNPREFIXED);

@@ -80,6 +80,8 @@ pub struct Outgoing {
     pub images: Vec<ImageBlock>,
     /// Staged files now marked sending (their ids are `attachments`).
     pub files: Vec<StagedAttachment>,
+    /// The strip entries behind `images`, for [`Composer::put_back_images`] if the send fails.
+    pub staged: Vec<Attachment>,
 }
 
 /// What the user asked for this frame.
@@ -154,11 +156,17 @@ impl Composer {
     /// files (held as sending until a [`Settler`] settles them).
     pub fn take_outgoing(&mut self) -> Outgoing {
         let images = prompt_image_blocks(&self.images);
-        self.images.clear();
         Outgoing {
             images,
             files: self.tray.hold(),
+            staged: std::mem::take(&mut self.images),
         }
+    }
+
+    /// Puts the images of a prompt that was not sent back on the strip, ahead of newer ones.
+    pub fn put_back_images(&mut self, mut staged: Vec<Attachment>) {
+        staged.append(&mut self.images);
+        self.images = staged;
     }
 
     /// Settles held files from an engine reply.
