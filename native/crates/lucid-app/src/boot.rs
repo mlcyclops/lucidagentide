@@ -447,15 +447,21 @@ impl EngineRun {
     ///
     /// # Errors
     /// The user-facing reason the restart failed or was refused.
-    pub(crate) fn restart(run: &Mutex<Self>, _ending: &AtomicBool) -> Result<(), RelaunchOutcome> {
+    pub(crate) fn restart(
+        run: &Mutex<Self>,
+        _ending: &AtomicBool,
+    ) -> Result<RelaunchOutcome, RelaunchOutcome> {
         lock(run).restart_now()
     }
 
-    fn restart_now(&mut self) -> Result<(), RelaunchOutcome> {
+    fn restart_now(&mut self) -> Result<RelaunchOutcome, RelaunchOutcome> {
         let out = self.sup.restart("requested from the window");
         self.record();
-        if out.ok || out.reason == RestartReason::EngineHealthy {
-            return Ok(());
+        if out.reason == RestartReason::EngineHealthy {
+            return Ok(RelaunchOutcome::LeftRunning);
+        }
+        if out.ok {
+            return Ok(RelaunchOutcome::Healthy);
         }
         Err(match out.reason {
             RestartReason::RateLimited => RelaunchOutcome::TooManyRestarts,

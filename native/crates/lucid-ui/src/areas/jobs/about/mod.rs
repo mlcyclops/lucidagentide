@@ -117,6 +117,11 @@ impl AboutPanel {
         }
     }
 
+    /// The version About shows and What's new replays, once the engine named it.
+    pub fn set_version(&mut self, version: impl Into<String>) {
+        self.version = version.into();
+    }
+
     /// Call when the updater answers that this build can check for updates (packaged and not
     /// managed by IT, `canCheckForUpdates`): only then does About show "Check for updates".
     pub fn allow_update_checks(&mut self) {

@@ -12,10 +12,10 @@
 use std::time::Duration;
 
 use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modifiers, PointerButton, Pos2,
-    Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, PointerButton, Pos2, Rect,
+    Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use lucid_ui_kit::widgets::{button, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
 
 use super::dock::{
     DOCK_LIMITS, DockMode, DockState, RawDockState, RawRect, STORAGE_KEY, SnapEdge, Viewport,
@@ -23,7 +23,7 @@ use super::dock::{
     place_float, resize_float, serialize_dock_state, snap_zone,
 };
 use super::panel::AskLucid;
-use crate::areas::{AreaCtx, EngineCall};
+use crate::areas::{AreaCtx, EngineCall, PrefsWriteError};
 
 /// The warm-up route the panel posts to when it opens (`bridge.askLucidWarm`, dev.ts:7576).
 pub const WARM_PATH: &str = "/api/ask-lucid/warm";
@@ -462,7 +462,7 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     };
     let first = w.state.is_none();
     if first {
-        let stored: Option<String> = ui.data_mut(|d| d.get_persisted(Id::unique(STORAGE_KEY)));
+        let stored = ctx.prefs().get(STORAGE_KEY);
         w.state = Some(parse_dock_state(stored.as_deref(), w.vp));
     }
     if first {
@@ -520,10 +520,14 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         // Hidden while a question is out: keep polling so the pill turns unread when it lands.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    if std::mem::take(&mut p.window.dirty)
+    // Not while a drag is under way: the store is a file, so it is written once, on release.
+    if p.window.drag.is_none()
+        && std::mem::take(&mut p.window.dirty)
         && let Some(s) = p.window.state
+        && let Err(e) = ctx.prefs().set(STORAGE_KEY, &serialize_dock_state(&s))
+        && e != PrefsWriteError::NoStore
     {
-        ui.data_mut(|d| d.insert_persisted(Id::unique(STORAGE_KEY), serialize_dock_state(&s)));
+        ctx.toast(ToastOpts::new("Ask Lucid", e.to_string()).tone(ToastTone::Warn));
     }
     p.recs_mut().flush(ui);
 }

@@ -67,6 +67,17 @@ impl Engine for FakeEngine {
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
+        // Nor the shell's own reads (the bell, What's new), which get no answer here.
+        if [
+            "/api/attention?names=app",
+            "/api/build-info",
+            "/api/settings",
+            "/api/auth",
+        ]
+        .contains(&call.path.as_str())
+        {
+            return reply(Err(EngineError::NotStarted));
+        }
         self.calls.lock().expect("calls lock").push(call);
         match self.body {
             Some(body) => reply(Ok(body.to_owned())),

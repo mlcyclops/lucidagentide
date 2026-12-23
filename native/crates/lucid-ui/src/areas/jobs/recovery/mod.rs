@@ -9,18 +9,11 @@
 //!
 //! # Mounting
 //!
-//! The chat area owns one [`RecoverySupervisor`] for the window and:
-//! - calls [`RecoverySupervisor::trigger`] when a turn stream reports `reconnecting` / `failed`
-//!   or a send is refused (`app.ts:3128`, `:3153`, `:14011`);
-//! - calls [`RecoverySupervisor::ui`] at the tail of the thread every frame, with the frame's
-//!   clock and whether the run's turn view is still the current one (`hooks.alive()`);
-//! - acts on the [`RecoveryRequest`]s it returns (reattach, resync, `Done`, `Retry`) and reports
-//!   back through [`RecoverySupervisor::remedy_result`], naming the [`RunId`] the request
-//!   carried (an answer for an older run is ignored). `RestartEngine`, `ReloadWindow` and
-//!   `ShowInFolder` are Electron-main work the shell does; it reports back through
-//!   [`RecoverySupervisor::engine_restart_result`] and [`RecoverySupervisor::report_reveal`];
-//! - while [`RecoverySupervisor::is_active`] it holds its own manual Reconnect banner, as
-//!   `active.deferred` does in the TS.
+//! The shell owns one [`RecoverySupervisor`] for the window and ticks it every frame, whatever
+//! area is open. The chat area reports triggers with [`AreaCtx::recovery_trigger`] and carries
+//! out [`crate::areas::RecoveryEvent`]s; the shell carries out `RestartEngine` (an engine
+//! relaunch), `ReloadWindow` and `ShowInFolder` itself, and draws the notices above the status
+//! line.
 //!
 //! The startup recovery (`startupRecovery`) shows an unseen incident through
 //! [`RecoverySupervisor::show_incident_notice`].
@@ -382,8 +375,7 @@ impl RecoverySupervisor {
         self.notices.retain(|n| n.id != id);
     }
 
-    /// Advances the run, draws the notices and the Submit dialog, and returns what the host
-    /// must do. `turn` says whether the run's turn view is still on screen.
+    /// [`Self::tick`] then [`Self::draw`], for a host that draws the notices where it ticks.
     pub fn ui(
         &mut self,
         ui: &mut Ui,
@@ -391,7 +383,24 @@ impl RecoverySupervisor {
         now_ms: i64,
         turn: Turn,
     ) -> Vec<RecoveryRequest> {
-        self.tick(ctx, now_ms, turn);
+        let mut out = self.tick(ctx, now_ms, turn);
+        self.draw(ui, ctx, now_ms);
+        out.append(&mut self.out);
+        out
+    }
+
+    /// Advances the run without drawing and returns what the host must do. `turn` says whether
+    /// the run's turn view is still on screen. A host calls it every frame, whatever it shows.
+    pub fn tick(&mut self, ctx: &AreaCtx<'_>, now_ms: i64, turn: Turn) -> Vec<RecoveryRequest> {
+        self.advance(ctx, now_ms, turn);
+        self.notices
+            .retain(|n| n.hide_at.is_none_or(|t| now_ms < t));
+        std::mem::take(&mut self.out)
+    }
+
+    /// Draws the notices and the Submit dialog. What their buttons ask comes back from the
+    /// next [`Self::tick`].
+    pub fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, now_ms: i64) {
         // Focus outside a modal is refused until egui forgets the closed modal layer.
         if let Some(id) = self.refocus
             && ui.memory(egui::Memory::top_modal_layer).is_none()
@@ -410,25 +419,40 @@ impl RecoverySupervisor {
                 .timeout(5000.0),
             );
         }
-        self.notices
-            .retain(|n| n.hide_at.is_none_or(|t| now_ms < t));
         self.draw_notices(ui);
         self.draw_submit(ui, ctx, now_ms);
-        if self.active.is_some()
+        if self.is_busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// Whether [`Self::draw`] has anything to show.
+    pub fn has_ui(&self) -> bool {
+        !self.notices.is_empty()
+            || self.submit.is_some()
+            || self.refocus.is_some()
+            || self.reveal_failed
+    }
+
+    /// Whether time alone will change something: the host keeps frames coming.
+    pub fn is_busy(&self) -> bool {
+        self.active.is_some()
             || self.finishing.is_some()
             || self.reload_at.is_some()
             || self.submit.as_ref().is_some_and(|s| s.report.is_some())
             || self.notices.iter().any(|n| n.hide_at.is_some())
-        {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
-        }
-        std::mem::take(&mut self.out)
+    }
+
+    /// The host reloaded after [`RecoveryRequest::ReloadWindow`]: the run's notice goes, as it
+    /// does with the old page.
+    pub fn reloaded(&mut self) {
+        self.clear(RUN_NOTICE);
     }
 }
 
 impl RecoverySupervisor {
-    fn tick(&mut self, ctx: &AreaCtx<'_>, now: i64, turn: Turn) {
+    fn advance(&mut self, ctx: &AreaCtx<'_>, now: i64, turn: Turn) {
         if self.reload_at.is_some_and(|t| now >= t) {
             self.reload_at = None;
             self.out.push(RecoveryRequest::ReloadWindow);
@@ -577,7 +601,7 @@ impl RecoverySupervisor {
         if a.incident_id.is_some() || matches!(end, Action::GiveUp { .. }) {
             let slot = send(ctx, EngineCall::get("/api/incidents"));
             self.finishing = Some((slot, now + INCIDENTS_TIMEOUT_MS, a, end));
-            self.tick(ctx, now, Turn::Current);
+            self.advance(ctx, now, Turn::Current);
         } else {
             self.finish(ctx, now, &a, end, Vec::new());
         }
