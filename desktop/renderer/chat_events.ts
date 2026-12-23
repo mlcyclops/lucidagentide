@@ -72,6 +72,7 @@ export type ChatEvent =
   | { type: "agent-builder-open"; spec: AgentSpec } // P-AGENT.8.2 (ADR-0134): open the Agent Builder pre-populated
   | { type: "slash-command-created"; command: UserCommand } // P-CMD.1 (ADR-0146): the agent created a user "/" command
   | { type: "secret-request"; request: SecretRequestView } // P-SECRET-INTAKE.1 (ADR-0476): the agent asks the user for a secret (names only)
+  | { type: "vault-env-names"; workspace: string; names: string[]; refs: string[] } // ADR-0849: ask once about workspace secrets under unusual names
   | { type: "usage"; used: number; size: number; cost: number }
   // P-STALL.1 (ADR-0186) / P-STALL.2 (ADR-0263): the provider is silent - the UI shows "still waiting";
   // `pending` names the open tool calls / spawned subagent tasks the turn is waiting on (longest first).

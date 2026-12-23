@@ -35,7 +35,7 @@ describe("vaultEnvScanHtml", () => {
     expect(h).toContain("••••001A");
     expect(h).toContain("git token · github.com");
     expect(h).not.toContain("<b>X</b>"); // names are escaped
-    expect(scan().rows.filter(preselected).map((r) => r.name)).toEqual(["STRIPE_SECRET_KEY", "<b>X</b>"]);
+    expect(scan().rows.filter(preselected).map((r) => r.name)).toEqual(["STRIPE_SECRET_KEY"]); // ADR-0849: "<b>X</b>" is not shaped like a credential, so it starts unticked
   });
 
   test("blank and gitignore are opt-in; an ignored file offers no gitignore box", () => {

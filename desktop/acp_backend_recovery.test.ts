@@ -471,3 +471,30 @@ describe("ACPClient.stop() ends the whole child tree", () => {
     }
   }, 30_000);
 });
+
+// ADR-0849: a cold start (the spawn happens inside the first prompt) still asks, in that first turn, about the
+// workspace secrets the spawn left out, and asks once.
+test("the first user turn after a cold start asks once about workspace secrets under unusual names", async () => {
+  const { _setVaultBackendForTest } = await import("./engine_vault.ts");
+  const { vaultDelete, vaultPut, workspaceRef } = await import("./vault_store.ts");
+  const { realpathSync } = await import("node:fs");
+  let held: Buffer | null = null;
+  _setVaultBackendForTest(() => ({ kind: "dpapi", read: () => (held ? Buffer.from(held) : { missing: "absent" as const }), create: (k: Buffer) => { held = Buffer.from(k); return true; } }));
+  const ws = realpathSync(WS);
+  const ref = workspaceRef(ws, "ORDERS_DB");
+  try {
+    vaultPut({ ref, value: "postgres://db.example.com/orders", kind: "apikey", source: "typed", scope: { workspace: ws }, envName: "ORDERS_DB" });
+    process.env.FAKE_ACP_MODE = "clean";
+    const asked: unknown[] = [];
+    const sink = (e: { type: string }) => { if (e.type === "vault-env-names") asked.push(e); };
+    await backend.prompt("an automation's turn", sink); // no user watching: the question waits
+    expect(asked).toEqual([]);
+    await backend.prompt("first message", sink, undefined, { userTurn: true });
+    expect(asked).toEqual([{ type: "vault-env-names", workspace: ws, names: ["ORDERS_DB"], refs: [ref] }]);
+    await backend.prompt("second message", sink, undefined, { userTurn: true });
+    expect(asked.length).toBe(1);
+  } finally {
+    vaultDelete(ref);
+    _setVaultBackendForTest(null);
+  }
+}, 30_000);

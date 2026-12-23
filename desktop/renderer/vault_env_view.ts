@@ -10,6 +10,7 @@
 // global provider key or git token is never ticked and carries its own "Replace my saved ..." box (sent
 // as `confirmReplace`); a git-tracked file's provider and git names are workspace overrides, not ticked.
 
+import { unusualSecretNameText } from "../env_name_reserved.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 
@@ -45,9 +46,15 @@ const STATUS_BADGE: Record<EnvScanRow["status"], { text: string; tone: string }>
  *  token)? Such a row needs its own "Replace my saved ..." confirmation (the server skips it otherwise). */
 export const replacesGlobal = (r: EnvScanRow): boolean => r.status === "replaces" && r.slot !== "workspace";
 
-/** Default selection (and what the one-time offer counts): importable rows not already stored as is,
- *  never one that replaces a saved global key, and never a repository file's provider or git name. */
-export const preselected = (r: EnvScanRow): boolean => !r.blocked && r.status !== "same" && !replacesGlobal(r) && !r.fromRepo;
+/** Rows an import could take (what the one-time offer counts): not already stored as is, never one that
+ *  replaces a saved global key, and never a repository file's provider or git name. */
+export const importable = (r: EnvScanRow): boolean => !r.blocked && r.status !== "same" && !replacesGlobal(r) && !r.fromRepo;
+/** The default selection: importable rows, minus unusual names (ADR-0849), which the user ticks. */
+export const preselected = (r: EnvScanRow): boolean => importable(r) && !unusualRow(r);
+
+/** A workspace row whose name is not shaped like a credential: the line to show, else "". Provider and git
+ *  rows fill slots LUCID names itself. */
+const unusualRow = (r: EnvScanRow): string => (r.slot === "workspace" && !r.blocked ? unusualSecretNameText(r.name) : "");
 
 /** The static card body: what import does, and the Scan button. */
 export function vaultEnvBodyHtml(): string {
@@ -74,7 +81,7 @@ export function vaultEnvScanHtml(scan: EnvScan): string {
     return `<div class="prov"><div class="prov-h">
       <label class="set-toggle"><input type="checkbox" data-venv-name="${esc(r.name)}"${preselected(r) ? " checked" : ""}${r.blocked ? " disabled" : ""} /><span class="prov-name">${esc(r.name)}</span></label>
       <span class="prov-status"><span class="abadge set">${r.fromRepo ? "this workspace (from the repository)" : slot}</span>${r.last4 ? `<span class="abadge set">••••${esc(r.last4)}</span>` : ""}${state}</span>
-    </div>${confirm}</div>`;
+    </div>${confirm}${unusualRow(r) ? `<div class="set-note" data-venv-unusual>${esc(unusualRow(r))}</div>` : ""}</div>`;
   }).join("");
   const tracked = scan.tracked
     ? `<div class="set-note" data-venv-tracked>${icon("info", 12)} Git tracks ${file}, so it came with the repository: provider keys and git tokens in it are kept for this workspace only and never replace your saved keys. They are not ticked; tick only the ones you trust.</div>`

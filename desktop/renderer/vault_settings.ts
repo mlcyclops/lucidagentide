@@ -39,6 +39,48 @@ async function vaultApi(path: string, body?: unknown): Promise<ApiResult> {
 
 const section = (): HTMLElement | null => document.querySelector(`#setBody [data-sec="${VAULT_SEC}"]`);
 
+type Shown = ReadonlyArray<{ ref: string; name: string }>;
+
+/** ADR-0849: the user's one answer for exactly the secrets a question showed (each ref with its name). */
+async function answerEnvNames(shown: Shown, answer: string): Promise<void> {
+  const r = await vaultApi("/api/vault/env/names", { shown, answer });
+  if (!r.ok) { showToast({ tone: "danger", title: "The answer was not saved", desc: r.error }); return; }
+  const taken = r.data && typeof r.data === "object" && "names" in r.data && Array.isArray(r.data.names) ? r.data.names.length : 0;
+  if (!taken) showToast({ tone: "info", title: "Already answered", desc: "These secrets were answered before or changed since the question was shown; nothing changed." });
+  else showToast({ tone: "ok", title: "Answer saved", desc: answer === "sessions" ? "Sessions get these secrets from their next start." : "These secrets stay in the vault and out of sessions." });
+  if (section()) await hydrateVaultSettings(true);
+}
+
+/** The toast's words. "Keep using" on a secret saved for every workspace (`key:`) puts it into every
+ *  workspace's sessions, so the text says so when one is listed. */
+export function envNamesToastText(names: readonly string[], refs: readonly string[]): string {
+  const one = names.length === 1;
+  const where = refs.some((r) => r.startsWith("key:")) ? "in sessions of every workspace" : "in sessions here";
+  return `${names.join(", ")} ${one ? "is not a usual name" : "are not usual names"} for a secret. This session started without ${one ? "it" : "them"}. Keep using ${one ? "it" : "them"} ${where} only if you know a program needs ${one ? "it" : "them"}.`;
+}
+
+/** ADR-0849: a session started without these secrets because their names wait for an answer. One
+ *  question for all of them; it comes back at the next session start until answered. A new question
+ *  replaces the one on screen, so only one toast stands and it carries the current refs. `names[i]` is the
+ *  name of `refs[i]`. */
+let dropAsk = (): void => {};
+export function askEnvNames(names: readonly string[], refs: readonly string[]): void {
+  if (!names.length) return;
+  const desc = envNamesToastText(names, refs);
+  const shown = names.map((name, i) => ({ ref: refs[i] ?? "", name }));
+  dropAsk();
+  dropAsk = showToast({
+    tone: "info",
+    title: "Secrets waiting for your answer",
+    desc,
+    timeout: 0,
+    actions: [
+      { label: "Keep using", kind: "ok", run: () => { void answerEnvNames(shown, "sessions"); } },
+      { label: "Not for sessions", run: () => { void answerEnvNames(shown, "not-sessions"); } },
+    ],
+  });
+}
+
 let restoreFile: File | null = null;
 let mounted = false;
 
@@ -72,7 +114,11 @@ function mount(): void {
     if (rm) { confirmRemove(rm.dataset.vaultRemove ?? ""); return; }
     if (t.closest("[data-vault-backup]")) { void backupNow(); return; }
     if (t.closest("[data-vault-pick]")) { sec.querySelector<HTMLInputElement>("#vaultRsFile")?.click(); return; }
-    if (t.closest("[data-vault-restore]")) void restoreNow();
+    if (t.closest("[data-vault-restore]")) { void restoreNow(); return; }
+    const ans = t.closest<HTMLElement>("[data-envnames-answer]");
+    const raw = ans?.closest<HTMLElement>("[data-envnames-shown]")?.dataset.envnamesShown;
+    const shown: Shown = raw ? JSON.parse(raw) : [];
+    if (ans && shown.length) void answerEnvNames(shown, ans.dataset.envnamesAnswer ?? "");
   });
   document.addEventListener("input", (ev) => {
     const t = ev.target instanceof HTMLInputElement ? ev.target : null;

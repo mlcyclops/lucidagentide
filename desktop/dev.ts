@@ -194,10 +194,10 @@ import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-U
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
 import { handleMarketAuthRoutes } from "./market_auth_routes.ts"; // P-MARKET.AUTH2 (ADR-0684): /api/market/auth*, /api/market/receipts
 import { configureSecretRequestEndpoint, handleSecretRoutes, SECRET_AGENT_ROUTE } from "./secret_routes.ts"; // P-SECRET-INTAKE.1 (ADR-0476): /api/secret/*
-import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
+import { workspaceSecrets } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): a lane's workspace-scoped secrets
 import { upsertVaultDestination } from "./vault_destinations.ts"; // ADR-0476 x ADR-0478: a remembered secrets manager becomes a destination
 import { vaultStartupCleanup } from "./vault_lifecycle.ts"; // security review: plaintext a dead engine left behind
-import { mayHoldGlobalEnv } from "./env_name_policy.ts"; // security review SECRET-INTAKE-ENVNAME-UNRESTRICTED: the one reserved-name rule
+import { globalEnvStates, mayUseGlobalEnv } from "./env_name_policy.ts"; // security review SECRET-INTAKE-ENVNAME-UNRESTRICTED: the one reserved-name rule
 import { engineDesktopDir } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260): compiled-engine base-dir resolution
 import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BROWSER.4 (ADR-0415): a hidden console the omp children share
 import { setDefaultWindowsHide } from "./acp.ts";
@@ -697,7 +697,7 @@ import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
-applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
+{ const states = globalEnvStates(); applyEnv((k) => mayUseGlobalEnv(k, states)); } // make stored API keys available to a spawned omp acp (never under a reserved env name); ADR-0849: an unusual global name waits for the user's answer
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
@@ -1937,7 +1937,11 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
   env: (laneId, cwd) => {
-    const wsSecrets = workspaceSecretEnv(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
+    const ws = workspaceSecrets(cwd); // P-VAULT-ENV.1; vaultRedactEnv: the lane's tool results hide them (security review)
+    // ADR-0849: a lane never asks; a name waiting for the user's answer stays out and the log says so.
+    const left = [...ws.pending, ...[...globalEnvStates()].filter(([, s]) => s.state === "ask").map(([n]) => n)];
+    if (left.length) console.log(`[fleet] lane ${laneId}: left out ${left.join(", ")} (names not confirmed for sessions; answer in Settings > Credential vault)`);
+    const wsSecrets = ws.env;
     return { ...wsSecrets, ...(process.platform === "win32" ? prependPathOverlay(process.env, gitCmdDir()) : {}), ...interjectChildEnv(laneId), ...vaultRedactEnv(wsSecrets) };
   },
   interject: (laneId, text) => { addInterject(laneId, text); },
@@ -8146,7 +8150,7 @@ return Bun.serve({
         // interject store (delivered into the turn at its next tool boundary). Attach BEFORE queueing:
         // if the turn ended in the race, fall through to a normal prompt and no orphan note is left.
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
-          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId });
+          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, userTurn: true });
           // Sharing observes execution independently of the originating browser connection.
           const shared = collabManager.active ? backend.attachTurn((event) => {
             try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }

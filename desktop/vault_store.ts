@@ -20,15 +20,19 @@ import type { CredView } from "./cred_engine_client.ts";
 import { isValidRef } from "./cred_vault.ts";
 import {
   isEnvName, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
-  type VaultEntryMeta, type VaultKind, type VaultMetaPatch, type VaultRead, type VaultSource, type VaultStatus,
+  type NameAnswer, type VaultEntryMeta, type VaultKind, type VaultMetaPatch, type VaultRead, type VaultSource, type VaultStatus,
 } from "./engine_vault.ts";
+import { workspaceNameState } from "./env_name_reserved.ts";
 import { keyVaultDir } from "./settings_store.ts";
 
-export type { VaultEntryMeta, VaultKind, VaultSource, VaultStatus } from "./engine_vault.ts";
+export type { NameAnswer, VaultEntryMeta, VaultKind, VaultSource, VaultStatus } from "./engine_vault.ts";
 
 export interface VaultPutInput {
   ref: string; value: string; kind: VaultKind; label?: string; source: VaultSource;
   scope?: { workspace?: string }; envName?: string; expiresAt?: number; rotationIntervalDays?: number;
+  /** ADR-0849: the user's answer for this env name; set by the agent request dialog's save and by a name
+   *  typed in Settings (the put route). */
+  nameAnswer?: NameAnswer;
 }
 export type VaultExportEntry = VaultEntryMeta & { value: string };
 
@@ -94,7 +98,8 @@ export function vaultPut(input: VaultPutInput): VaultEntryMeta {
   const entries = mutateVault(keyVaultDir(), (current) => {
     const prev = current[ref];
     const rotated = prev && prev.value !== value ? { rotatedAt: Date.now() } : {};
-    return { set: { [ref]: value }, del: [], meta: { [ref]: { ...patch, ...rotated } }, source: input.source };
+    const answers = input.nameAnswer ? { [ref]: input.nameAnswer } : undefined;
+    return { set: { [ref]: value }, del: [], meta: { [ref]: { ...patch, ...rotated } }, source: input.source, answers };
   });
   const stored = entries[ref];
   if (!stored || stored.value !== value) throw new Error("the vault did not keep the value");
@@ -106,14 +111,14 @@ export function vaultPut(input: VaultPutInput): VaultEntryMeta {
 /** Store many secrets in ONE locked write (the `.env` import, vault_env_import.ts): all or nothing. Each
  *  value is verified from what the vault handed back, like vaultPut, and only then is every write observer
  *  told about each stored entry (metadata only). Throws on any failure, notifying nobody. */
-export function vaultPutMany(set: Record<string, string>, meta: Record<string, VaultMetaPatch>, source: VaultSource): VaultEntryMeta[] {
+export function vaultPutMany(set: Record<string, string>, meta: Record<string, VaultMetaPatch>, source: VaultSource, answers?: Record<string, NameAnswer>): VaultEntryMeta[] {
   const refs = Object.keys(set);
   for (const ref of refs) {
     if (!isVaultRef(ref)) throw new Error("invalid vault ref");
     if (typeof set[ref] !== "string" || !set[ref]) throw new Error("refusing to store an empty value");
   }
   if (!isSource(source)) throw new Error("unknown secret source");
-  const entries = mutateVault(keyVaultDir(), () => ({ set, del: [], meta, source }));
+  const entries = mutateVault(keyVaultDir(), () => ({ set, del: [], meta, source, answers }));
   const stored = refs.map((ref) => {
     const e = entries[ref];
     if (!e || e.value !== set[ref]) throw new Error("the vault did not keep every value");
@@ -142,6 +147,32 @@ export function vaultRotate(ref: string, value: string, opts: { expiresAt?: numb
   const meta = metaOf(stored);
   notifyWrite(meta);
   return meta;
+}
+
+/** The env name a `ws:` or `key:` entry puts into an environment. */
+const envNameOf = (e: VaultEntryMeta): string | undefined => (e.ref.startsWith("key:") ? e.ref.slice(4) : e.ref.startsWith("ws:") ? e.envName : undefined);
+
+/** ADR-0849: the user's one answer for exactly the entries the question showed (`shown`: each ref with the
+ *  name the question printed), each only while the ref still holds that name and still waits for an answer
+ *  (a name neither reserved nor shaped like a credential, never answered). Returns the names answered;
+ *  values and dates stay. */
+export function vaultAnswerEnvNames(shown: ReadonlyArray<{ ref: string; name: string }>, answer: NameAnswer): string[] {
+  const names: string[] = [];
+  mutateVault(keyVaultDir(), (current) => {
+    names.length = 0;
+    const set: Record<string, string> = {};
+    const meta: Record<string, VaultMetaPatch> = {};
+    const answers: Record<string, NameAnswer> = {};
+    for (const { ref, name: shownName } of shown) {
+      const e = Object.hasOwn(current, ref) ? current[ref] : undefined;
+      const name = e && envNameOf(e);
+      if (!e || !name || name !== shownName || answers[ref] || workspaceNameState(name, e.nameAnswer) !== "ask") continue;
+      set[ref] = e.value; meta[ref] = { updatedAt: e.updatedAt }; answers[ref] = answer;
+      names.push(name);
+    }
+    return { set, del: [], meta, answers };
+  });
+  return names.sort();
 }
 
 /** Delete one ref. False when it was not there. Throws (changing nothing) when the vault is unreadable. */

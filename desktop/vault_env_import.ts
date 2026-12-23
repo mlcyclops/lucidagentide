@@ -40,7 +40,8 @@ import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { blankDotEnv, mapEnvName, parseDotEnv, type DotEnvAssignment, type DotEnvProblem, type EnvSlotKind } from "./env_file.ts";
 import { mayHoldWorkspaceEnv, providerKeyEnvs } from "./env_name_policy.ts";
-import { isEnvName, readVault, vaultLast4, type VaultKind, type VaultMetaPatch } from "./engine_vault.ts";
+import { workspaceNameState } from "./env_name_reserved.ts";
+import { isEnvName, readVault, vaultLast4, type NameAnswer, type VaultKind, type VaultMetaPatch } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
 import { isSyncedPath } from "./synced_path.ts";
 import { applyVaultEnv } from "./vault_env.ts";
@@ -300,9 +301,13 @@ export async function importEnvFile(workspace: string, file: string = DEFAULT_EN
   if (take.length) {
     const set: Record<string, string> = {};
     const meta: Record<string, VaultMetaPatch> = {};
+    const answers: Record<string, NameAnswer> = {};
     const now = Date.now();
     for (const { row, value } of take) {
       set[row.ref] = value;
+      // ADR-0849: the user ticked this row (an unusual name starts unticked); that is the answer. An import
+      // that names no rows ticked none, so its unusual names wait for the question.
+      if (want?.has(row.name) && row.slot === "workspace" && workspaceNameState(row.envName) === "ask") answers[row.ref] = "sessions";
       meta[row.ref] = {
         kind: row.kind,
         label: row.slot === "git-host" ? `${row.host} token (from ${file})`
@@ -314,7 +319,7 @@ export async function importEnvFile(workspace: string, file: string = DEFAULT_EN
       };
     }
     // One locked write, verified per value; the write observers (destination auto-backup) hear each entry.
-    try { vaultPutMany(set, meta, "env-import"); } catch (e) {
+    try { vaultPutMany(set, meta, "env-import", answers); } catch (e) {
       throw new Error(`${String((e as Error)?.message ?? e).slice(0, 160)}; the file was left as it was`);
     }
     // Provider keys live in process.env the way settings_store.setKey keeps them; git host tokens and the
@@ -370,21 +375,37 @@ export function owningWorkspace(cwdReal: string, workspaces: Iterable<string>): 
 
 /** Env overlay for an agent or lane session running in `cwd`: the `ws:` secrets of the workspace that
  *  cwd belongs to (name -> value), and nothing from any other workspace. Empty when the cwd is in no
- *  workspace that holds secrets, or the vault cannot be read (a session still starts, without them). */
-export function workspaceSecretEnv(cwd: string): Record<string, string> {
+ *  workspace that holds secrets, or the vault cannot be read (a session still starts, without them).
+ *  ADR-0849: `pending` names the secrets left out until the user answers for their names (`pendingRefs` their
+ *  refs), `saved` every name the workspace holds (sorted). */
+export function workspaceSecrets(cwd: string): { workspace: string; env: Record<string, string>; pending: string[]; pendingRefs: string[]; saved: string[] } {
+  const none = { workspace: "", env: {}, pending: [], pendingRefs: [], saved: [] };
   let real: string;
-  try { real = realpathSync(cwd); } catch { return {}; }
+  try { real = realpathSync(cwd); } catch { return none; }
   const vault = readVault(keyVaultDir());
-  if (vault.problem) return {};
+  if (vault.problem) return none;
   const scoped = Object.values(vault.entries).filter((e) => e.ref.startsWith("ws:") && e.scope?.workspace && e.envName);
   const ws = owningWorkspace(real, new Set(scoped.map((e) => e.scope!.workspace!)));
-  if (!ws) return {};
+  if (!ws) return none;
   const prefix = workspaceRef(ws, "X").slice(0, -1);
   const env: Record<string, string> = {};
+  const waiting: Array<{ name: string; ref: string }> = [];
+  const saved: string[] = [];
   for (const e of scoped) {
-    if (e.scope!.workspace === ws && e.ref.startsWith(prefix) && e.value && mayHoldWorkspaceEnv(e.envName!)) env[e.envName!] = e.value;
+    if (e.scope!.workspace !== ws || !e.ref.startsWith(prefix) || !e.value) continue;
+    saved.push(e.envName!);
+    if (!mayHoldWorkspaceEnv(e.envName!)) continue;
+    const state = workspaceNameState(e.envName!, e.nameAnswer);
+    if (state === "in") env[e.envName!] = e.value;
+    else if (state === "ask") waiting.push({ name: e.envName!, ref: e.ref });
   }
-  return env;
+  waiting.sort((a, b) => a.name.localeCompare(b.name));
+  return { workspace: ws, env, pending: waiting.map((w) => w.name), pendingRefs: waiting.map((w) => w.ref), saved: saved.sort() };
+}
+
+/** The env overlay alone (workspaceSecrets). */
+export function workspaceSecretEnv(cwd: string): Record<string, string> {
+  return workspaceSecrets(cwd).env;
 }
 
 // ── "write .env temporarily" (never the default) ─────────────────────────────────────────────────────
@@ -587,7 +608,7 @@ export function unmaterializeEnvFile(workspace: string, file: string = DEFAULT_E
   const rec = materialized.get(key);
   const exists = existsSync(path);
   const entry = mergeEntries(readJournal().find((e) => norm(e.path) === key), rec);
-  const names = entry?.names ?? Object.keys(workspaceSecretEnv(ws));
+  const names = entry?.names ?? workspaceSecrets(ws).saved;
   const blanked = exists && reblankAt(ws, path, entry ?? new Set(names)); // a refusal throws and keeps both records
   if (rec) clearTimeout(rec.timer);
   materialized.delete(key);

@@ -2383,3 +2383,9 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-VAULT-ENV.2
+demo-P-VAULT-ENV.2: ## P-VAULT-ENV.2 (ADR-0849): reserved env names from one list for engine and vault card; workspace secrets under unusual names wait for a one-time answer (request dialog, import ticks, the vault card question). Real-UI proof: LUCID_DEMO_CHROME=<chrome-headless-shell> bun desktop/scripts/demo_p_vault_env_2.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/env_name_policy.test.ts desktop/env_name_answer.test.ts desktop/renderer/vault_settings_view.test.ts desktop/renderer/vault_env_view.test.ts desktop/vault_env_import.test.ts desktop/secret_intake.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_vault_env_2.mjs
+	@if [ -n "$$LUCID_DEMO_CHROME" ]; then $(BUN) desktop/scripts/demo_p_vault_env_2.mjs; else echo "demo-P-VAULT-ENV.2: set LUCID_DEMO_CHROME to run the real-UI proof"; fi

@@ -19,6 +19,7 @@ import { $, el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { isMac, modCombo } from "./platform.ts";
 import { showToast } from "./ui.ts";
+import { unusualSecretNameText } from "../env_name_reserved.ts";
 import { SECRET_MANAGER_LABELS, type SecretCallResult, type SecretManagerAnswer, type SecretRequestView } from "../secret_intake_view.ts";
 
 /** "Copy the key (Ctrl+C), click the box, then paste it (Ctrl+V)." with the OS modifier (⌘ on macOS). */
@@ -41,6 +42,12 @@ export function secretWhereText(v: Pick<SecretRequestView, "envName" | "workspac
   return v.envName
     ? `Saved to LUCID's encrypted vault${scope}. Programs the agent runs can use it as $${v.envName}; LUCID hides the value from the agent.`
     : `Saved to LUCID's encrypted vault${scope}. The agent gets only its name, never the value.`;
+}
+
+/** ADR-0849: the line about an unusual name, for a workspace secret only (a global request names a
+ *  provider's own key, which is never asked about). Empty when there is nothing to say. */
+export function secretUnusualText(v: Pick<SecretRequestView, "envName" | "workspace">): string {
+  return v.envName && v.workspace ? unusualSecretNameText(v.envName) : "";
 }
 
 /** The second confirmation a replacement needs, naming what is saved now. */
@@ -101,6 +108,7 @@ function openDialog(view: SecretRequestView): void {
       <p class="modal-desc"><b class="secret-req"></b> asks for <b class="secret-name"></b>. In its words:</p>
       <div class="secret-purpose"></div>
       <p class="set-note secret-where"></p>
+      <p class="set-note secret-unusual" hidden></p>
       <label class="set-toggle secret-replace" hidden><input type="checkbox" class="secret-replace-ok" /><span class="secret-replace-text"></span></label>
       <div class="secret-step" data-step="enter">
         <div class="secret-field">
@@ -147,6 +155,9 @@ function openDialog(view: SecretRequestView): void {
   q(".secret-name").textContent = view.name;
   q(".secret-purpose").textContent = view.purpose;
   q(".secret-where").textContent = secretWhereText(view);
+  const unusual = secretUnusualText(view);
+  q(".secret-unusual").textContent = unusual;
+  q(".secret-unusual").hidden = !unusual;
   // Security review SECRET-INTAKE-ENVNAME-UNRESTRICTED: replacing a saved entry is a second, explicit choice
   // that names it; the engine refuses the write without it (code "confirm-replace").
   const replaceOk = q<HTMLInputElement>(".secret-replace-ok");

@@ -103,12 +103,17 @@ export interface VaultEntryMeta {
   envName?: string;
   addedAt: number; updatedAt: number; rotatedAt?: number; expiresAt?: number; rotationIntervalDays?: number;
   last4?: string;
+  /** ADR-0849: the user's answer for an env name (`ws:` or `key:`) not shaped like a credential. Set only through
+   *  VaultDelta.answers (the user's own actions), never by a metadata patch, a restore or a pull. */
+  nameAnswer?: NameAnswer;
 }
+export type NameAnswer = "sessions" | "not-sessions";
+export const isNameAnswer = (a: unknown): a is NameAnswer => a === "sessions" || a === "not-sessions";
 /** One sealed entry: metadata plus the secret. Engine-internal only. */
 export interface VaultEntry extends VaultEntryMeta { value: string }
 export type VaultEntries = Readonly<Record<string, Readonly<VaultEntry>>>;
 /** Metadata a write may set for a ref (`ref` is the map key, `last4` is always derived from the value). */
-export type VaultMetaPatch = Partial<Omit<VaultEntryMeta, "ref" | "last4">>;
+export type VaultMetaPatch = Partial<Omit<VaultEntryMeta, "ref" | "last4" | "nameAnswer">>;
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const isEnvName = (s: unknown): s is string => typeof s === "string" && s.length <= 128 && ENV_NAME_RE.test(s);
@@ -151,6 +156,7 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   const expiresAt = finite(m.expiresAt); if (expiresAt !== undefined) e.expiresAt = expiresAt;
   const interval = finite(m.rotationIntervalDays); if (interval !== undefined && interval > 0) e.rotationIntervalDays = interval;
   const last4 = vaultLast4(value, kind); if (last4) e.last4 = last4;
+  if (isNameAnswer(m.nameAnswer)) e.nameAnswer = m.nameAnswer;
   return e;
 }
 /** The metadata of an entry (the value dropped). */
@@ -614,7 +620,11 @@ function freezeEntries(entries: Record<string, VaultEntry>): VaultEntries {
  *  leaves out keep the stored value, or the inferred default for a new ref); `source` is the source a NEW
  *  ref gets when its patch names none (default "typed"). A ref whose value and metadata come out equal is
  *  left as it is (its `updatedAt` does not move). */
-export interface VaultDelta { set: Record<string, string>; del: string[]; meta?: Record<string, VaultMetaPatch>; source?: VaultSource }
+export interface VaultDelta {
+  set: Record<string, string>; del: string[]; meta?: Record<string, VaultMetaPatch>; source?: VaultSource;
+  /** ADR-0849: the user's answer for a ref in `set`. A patch's own `nameAnswer` is dropped. */
+  answers?: Record<string, NameAnswer>;
+}
 
 /** Apply `delta` to the vault under `secrets.lock`: the current map is read FRESH from disk and decrypted
  *  inside the lock, the delta is applied to it, the result is sealed, written atomically, read back and
@@ -675,8 +685,14 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       if (typeof value !== "string" || !value) throw new Error(`refusing to store an empty value for ${ref}`);
       const prev = current[ref];
       // An explicit `undefined` in a patch means "not given", never "clear the stored field".
-      const patch: VaultMetaPatch = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([, v]) => v !== undefined));
+      const patch: Partial<VaultEntryMeta> = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([k, v]) => v !== undefined && k !== "nameAnswer"));
+      const answer = delta.answers?.[ref];
+      if (answer) patch.nameAnswer = answer;
       const base: Partial<VaultEntryMeta> = prev ? metaOf(prev) : { source: delta.source ?? "typed", addedAt: now };
+      // ADR-0849: an answer belongs to the name it was given for; a write that renames the entry drops it.
+      if (!answer && patch.envName !== undefined && patch.envName !== prev?.envName) delete base.nameAnswer;
+      // A restore or pull that brings another value under the same ref drops the answer too.
+      if (!answer && delta.source === "restore" && prev && prev.value !== value) delete base.nameAnswer;
       const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed");
       const same = prev !== undefined && JSON.stringify(merged) === JSON.stringify(prev);
       next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed");

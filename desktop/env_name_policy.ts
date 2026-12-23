@@ -9,11 +9,9 @@
 // (vault_env_import.ts), the workspace session overlay (workspaceSecretEnv), and every engine-side
 // `key:<ENV>` refresh (vault_routes.ts afterWrite, the backup restore, the destination pull).
 //
-// A RESERVED name steers the process itself, the agent runtime, the network path or LUCID: setting it
-// would change what runs or where traffic goes, not what a program can reach. NODE_OPTIONS and PATH run
-// code, *_PROXY / *_BASE_URL / *_ENDPOINT redirect traffic (with the API key), *_CA_* / SSL_CERT_* trust
-// another certificate, GIT_* reconfigures git, LUCID_* / OMP_* / PI_* / BUN_* reconfigure LUCID and its
-// agent. Matched case-insensitively (Windows env names are).
+// A RESERVED name (env_name_reserved.ts, ADR-0849) steers the process itself, the agent runtime, the
+// network path or LUCID: setting it would change what runs or where traffic goes, not what a program can
+// reach. Matched case-insensitively (Windows env names are).
 //
 // The only exception is a name the user configures in Settings > Providers (a provider's key or one of its
 // extra fields, e.g. AZURE_OPENAI_BASE_URL or NODE_EXTRA_CA_CERTS): the user typed it there, so the
@@ -23,23 +21,8 @@
 
 import { GATEWAY, MAJORS, OTHERS } from "./auth_status.ts";
 import { isEnvName } from "./engine_vault.ts";
-
-/** Reserved env names (see the header). Prefixes, exact names, and suffix/infix patterns. */
-const RESERVED_ENV_RE = new RegExp(
-  "^(" +
-    [
-      "LUCID_", "OMP_", "PI_", "BUN_", "NODE_", "GIT_", "PYTHON", "SSL_CERT_", "DYLD_", "LD_",
-      "NODE_OPTIONS$", "PATH$", "PATHEXT$", "HOME$", "USERPROFILE$", "APPDATA$", "LOCALAPPDATA$", "SYSTEMROOT$",
-      "WINDIR$", "COMSPEC$", "TEMP$", "TMP$", "TMPDIR$", "SHELL$", "BASH_ENV$", "ENV$", "PROMPT_COMMAND$", "NO_PROXY$",
-    ].join("|") +
-    ")|_PROXY$|_BASE_URL$|_ENDPOINT$|_CA_",
-  "i",
-);
-
-/** True for a name no vault secret may set for a session or the engine (see the header). */
-export function isReservedEnvName(name: string): boolean {
-  return RESERVED_ENV_RE.test(name);
-}
+import { isReservedEnvName, workspaceNameState } from "./env_name_reserved.ts";
+import { vaultList } from "./vault_store.ts";
 
 /** The provider key slots (`key:<ENV>`): the primary key env of every provider Settings lists. The only
  *  names an agent's request_secret may store as a global (every workspace) env secret. */
@@ -58,6 +41,33 @@ export function providerConfigEnvs(): Set<string> {
  *  inherits)? A valid name that is not reserved, or one Settings > Providers configures. */
 export function mayHoldGlobalEnv(name: string): boolean {
   return isEnvName(name) && (!isReservedEnvName(name) || providerConfigEnvs().has(name));
+}
+
+/** ADR-0849: the three groups for the global slot (`key:<name>`). A name Settings > Providers configures
+ *  is "in"; otherwise as for a workspace: reserved "out", credential-shaped "in", any other name after the
+ *  user's "sessions" answer (a name typed in LUCID's own Settings is answered when it is saved). */
+export function globalNameState(name: string, answer?: string): "in" | "out" | "ask" {
+  if (!isEnvName(name)) return "out";
+  if (providerConfigEnvs().has(name)) return "in";
+  return workspaceNameState(name, answer);
+}
+
+/** The vault's global `key:<ENV>` entries by state, from metadata only (never a value). */
+export function globalEnvStates(): Map<string, { ref: string; state: "in" | "out" | "ask" }> {
+  const out = new Map<string, { ref: string; state: "in" | "out" | "ask" }>();
+  for (const m of vaultList()) {
+    if (!m.ref.startsWith("key:")) continue;
+    const name = m.ref.slice(4);
+    out.set(name, { ref: m.ref, state: globalNameState(name, m.nameAnswer) });
+  }
+  return out;
+}
+
+/** May the engine put `name` into its own process.env now (which every later child inherits)? A name the
+ *  vault holds follows its state; a key held only in the settings file (the vault unusable) follows the
+ *  groups without an answer. */
+export function mayUseGlobalEnv(name: string, states = globalEnvStates()): boolean {
+  return (states.get(name)?.state ?? globalNameState(name)) === "in";
 }
 
 /** May a workspace-scoped secret (`ws:`) be injected into a session's env under `name`? */

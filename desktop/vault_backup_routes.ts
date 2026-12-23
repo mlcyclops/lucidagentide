@@ -16,7 +16,7 @@
 // value is ever written to a response, a log line or an event. The passphrase is accepted on the way in
 // and never echoed. Shape: `{ ok: true, data }` or `{ ok: false, error }`, like vault_routes.ts.
 
-import { mayHoldGlobalEnv } from "./env_name_policy.ts";
+import { globalEnvStates, mayUseGlobalEnv } from "./env_name_policy.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { backupFileName, createVaultBackup, restoreVaultBackup, VaultBackupError } from "./vault_backup.ts";
 import { applyVaultEnv } from "./vault_env.ts";
@@ -48,8 +48,9 @@ function refusal(e: unknown, what: string): Response {
  *  credential env. Never fails the restore. */
 function refreshEnv(refs: string[]): void {
   try {
+    const states = globalEnvStates(); // one vault read for all refs
     for (const ref of refs) {
-      if (!ref.startsWith("key:") || !mayHoldGlobalEnv(ref.slice(4))) continue;
+      if (!ref.startsWith("key:") || !mayUseGlobalEnv(ref.slice(4), states)) continue;
       const v = vaultGet(ref);
       if (v) process.env[ref.slice(4)] = v;
     }

@@ -5823,6 +5823,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .wl-auth>summary::before{content:"▸ ";color:var(--txt-3)}
 .wl-auth[open]>summary::before{content:"▾ "}
 .wl-auth[open]>summary{margin-bottom:2px}
+.prov-row+.wl-auth{margin-top:var(--set-gap-row,8px)} /* the import button and the temporary-write disclosure never touch */
 .prov-id{flex:1;font-family:var(--mono);font-size:11.5px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prov-key{flex:1;min-width:0;background:var(--bg-1);border:1px solid var(--line);border-radius:8px;padding:8px 11px;
   color:var(--txt);font-size:13px;font-family:inherit;outline:none;

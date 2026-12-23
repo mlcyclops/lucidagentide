@@ -383,6 +383,18 @@ describe("SECRET-INTAKE-ENVNAME-UNRESTRICTED: env names an agent may ask for", (
     }
     expect(f.shown).toEqual([]);
   });
+  test("names that load code or pick a module proxy are refused before any dialog opens", async () => {
+    const f = fakeDeps();
+    const intake = new SecretIntake(f.deps);
+    for (const envName of ["JAVA_TOOL_OPTIONS", "GOPROXY"]) {
+      const known = parseSecretRequest({ ...ask, envName: "NODE_OPTIONS" });
+      const parsed = parseSecretRequest({ ...ask, envName });
+      expect(parsed.ok).toBe(false);
+      expect(!parsed.ok && parsed.reason).toBe(!known.ok && known.reason.replace("NODE_OPTIONS", envName));
+      expect((await collect(intake, { ...ask, envName, workspaceScoped: true })).stored).toBe(false);
+    }
+    expect(f.shown).toEqual([]);
+  });
   test("only a provider key env may be global; any other name is kept to the workspace", () => {
     const provider = parseSecretRequest(ask);
     expect(provider.ok && provider.request.workspaceScoped).toBe(false);

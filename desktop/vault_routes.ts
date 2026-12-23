@@ -33,7 +33,8 @@ import {
 } from "./cred_engine_client.ts"; // the one definition of the main <-> engine MAC layout
 import { isValidRef } from "./cred_vault.ts";
 import { isEnvName, VAULT_KINDS, type VaultKind } from "./engine_vault.ts";
-import { mayHoldGlobalEnv } from "./env_name_policy.ts";
+import { globalNameState, mayHoldGlobalEnv, mayUseGlobalEnv } from "./env_name_policy.ts";
+import { workspaceNameState } from "./env_name_reserved.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { applyVaultEnv } from "./vault_env.ts";
 import { handleVaultDestRoutes } from "./vault_dest_routes.ts"; // P-VAULT-DEST.1 (ADR-0478): /api/vault/destinations*, /push, /pull
@@ -87,10 +88,13 @@ const kindOf = (v: unknown): VaultKind | null => VAULT_KINDS.find((k) => k === v
  *  (env_name_policy.ts: a reserved name is neither set nor unset here). Never fails the write. */
 export function afterWrite(ref: string): void {
   try {
-    if (ref.startsWith("key:") && mayHoldGlobalEnv(ref.slice(4))) {
+    if (ref.startsWith("key:")) {
+      // ADR-0849: set only a name that may be used now; unset any name that is not reserved once the vault
+      // no longer holds it (a removed entry has no answer left, so its state alone would keep it set).
+      const name = ref.slice(4);
       const v = vaultGet(ref);
-      if (v) process.env[ref.slice(4)] = v;
-      else delete process.env[ref.slice(4)];
+      if (v && mayUseGlobalEnv(name)) process.env[name] = v;
+      else if (!v && mayHoldGlobalEnv(name)) delete process.env[name];
     }
     applyVaultEnv();
   } catch (e) {
@@ -112,7 +116,14 @@ export function derivedRef(envName: string, workspace: string | undefined, label
 async function uiRoute(req: Request, p: string): Promise<Response | null> {
   if (p === "/api/vault/list") {
     if (req.method !== "GET") return fail(405, "method not allowed");
-    return ok({ status: vaultStatus(), entries: vaultList() });
+    // ADR-0849: `nameState` ("in", "out" or "ask") says whether an env entry's name may go into an environment
+    // now (the engine decides, so the card needs no copy of the Settings > Providers names).
+    const entries = vaultList().map((m) => {
+      const nameState = m.ref.startsWith("key:") ? globalNameState(m.ref.slice(4), m.nameAnswer)
+        : m.ref.startsWith("ws:") && m.envName ? workspaceNameState(m.envName, m.nameAnswer) : undefined;
+      return nameState ? { ...m, nameState } : m;
+    });
+    return ok({ status: vaultStatus(), entries });
   }
   if (p === "/api/vault/put") {
     if (req.method !== "POST") return fail(405, "method not allowed");
@@ -135,6 +146,8 @@ async function uiRoute(req: Request, p: string): Promise<Response | null> {
       const meta = vaultPut({
         ref, value, kind, label: label || envName || undefined, source: "typed",
         scope: workspace ? { workspace } : undefined, envName: envName || undefined,
+        // ADR-0849: a global name the user types here, in LUCID's own Settings, is answered for.
+        ...(ref.startsWith("key:") && workspaceNameState(ref.slice(4)) === "ask" ? { nameAnswer: "sessions" as const } : {}),
         expiresAt: num(b.expiresAt), rotationIntervalDays: num(b.rotationIntervalDays),
       });
       afterWrite(ref);
