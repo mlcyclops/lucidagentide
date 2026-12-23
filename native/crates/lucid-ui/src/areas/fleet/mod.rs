@@ -190,6 +190,7 @@ impl Area for FleetArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        dock::restore(&mut self.fleet, ctx);
         if self.fleet.current.is_empty() {
             EVERYTHING.clone_into(&mut self.fleet.current);
         }
@@ -250,6 +251,7 @@ impl Area for FleetArea {
         let mut acts = std::mem::take(&mut self.fleet.acts);
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);
         self.fleet.acts = acts;
+        dock::remember(&mut self.fleet, ctx);
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx.palette(), ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.

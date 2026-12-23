@@ -11,14 +11,8 @@
 //! answer then replaces. A refused change toasts and reads the boards back on the next poll.
 //! Window drag and resize of the floating dock are the shell's: here the area fills the main area.
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "load_layout/save_layout: no layout store in the area yet"
-    )
-)]
 mod layout;
+mod persist;
 mod ui;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,6 +28,7 @@ use super::{Fleet, wire};
 use crate::areas::{AreaCtx, EngineCall};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
+pub(super) use persist::{remember, restore};
 pub(super) use ui::{body, header_controls, overlays, pill, settle, tabs};
 
 /// `BOARDS_MAX`.
@@ -126,9 +121,7 @@ enum Drag {
 pub(super) struct Dock {
     /// Shown as the pill (`dockState.minimized`).
     minimized: bool,
-    /// The tab row is shut (the handle's arrow). Deliberate: it starts open. The TS starts shut
-    /// unless `lucid.fleetBoardsOpen` says "1"; with no store here, open is what a person who made
-    /// boards wants to see.
+    /// The tab row is shut (the handle's arrow): shut until `lucid.fleetBoardsOpen` says "1".
     boards_shut: bool,
     /// A board being renamed inline.
     renaming: Option<Rename>,
@@ -136,7 +129,7 @@ pub(super) struct Dock {
     menu: Menu,
     /// How many cards the board shows (a lone card has no drag grip).
     shown: usize,
-    /// Named lane groups (`lucid.fleetGroups.v1`, held in memory).
+    /// Named lane groups (`lucid.fleetGroups.v1`).
     groups: LaneGroups,
     /// "Group by repo" (`lucid.fleetByRepo`).
     by_repo: bool,
@@ -152,6 +145,8 @@ pub(super) struct Dock {
     /// When boards were last pruned.
     pruned_at: Option<f64>,
     drag: Option<Drag>,
+    /// What the store holds; `None` until [`persist::restore`] ran.
+    saved: Option<persist::Saved>,
     /// Each card's Boards button, where its menu opens.
     card_anchor: std::collections::HashMap<String, egui::Rect>,
     actions: Vec<Action>,
@@ -312,7 +307,8 @@ fn post(
 /// Sends this frame's actions, keeps the card order in step with the lanes, and prunes gone
 /// agents off the boards at most once a minute.
 pub(super) fn apply(f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
-    if let Some(st) = &f.last {
+    // While lanes are still coming back, the remembered order must not lose them.
+    if let Some(st) = f.last.as_ref().filter(|s| !s.restoring) {
         let ids: Vec<&str> = st.lanes.iter().map(|l| l.id.as_str()).collect();
         // Only a changed lane SET reconciles; a user's reorder is not a change.
         let order = &f.dock.layout.order;
