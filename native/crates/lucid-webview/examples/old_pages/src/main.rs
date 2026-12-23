@@ -1,51 +1,65 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Trial: one page of the web renderer at a time inside an egui window.
+//! Trial: the old window (`desktop/renderer`) inside an egui window, on demand.
 //!
-//! The view is built by `open` and dropped by `close`; nothing of it exists before or after. A driver
-//! (`measure.ts`) writes JSON lines to stdin and reads `EV {json}` lines from stdout. The first line names the
-//! engine and its token, so the token is in no argument, environment, address or log.
+//! The view is built by `open`, at one place of the old window, and dropped by `close`; nothing of it exists before
+//! or after. A driver (`measure.ts`) writes JSON lines to stdin and reads `EV {json}` lines from stdout. The first
+//! line names the engine and its token, so the token is in no argument, environment, address or log.
 
+#[cfg(windows)]
+mod frames_windows;
 mod gate;
 
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::BufRead;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use gate::PageGate;
+use gate::WindowGate;
+use lucid_base::url_policy::external_http_url;
 use lucid_webview::geom::{Rect, visible_bounds};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wry::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
+const SHELL: &str = include_str!("../pages/shell.js");
 const METER: &str = include_str!("../pages/meter.js");
-/// Longest message a page may send to the driver.
-const MAX_MESSAGE: usize = 16 * 1024;
+/// Longest message the window may send.
+const MAX_MESSAGE: usize = 64 * 1024;
+/// How long a closing window has to hand over what the user typed.
+const LAST_WORDS: Duration = Duration::from_millis(500);
+/// The buttons of the trial's bar: label and place (`desktop/renderer/companion.ts`).
+const BUTTONS: [(&str, &str); 5] = [
+    ("Reports", "reports"),
+    ("Creator", "creator"),
+    ("Knowledge World", "world"),
+    ("Visualize", "viz"),
+    ("Trainer", "trainer"),
+];
 
 #[derive(Deserialize)]
 struct Engine {
     engine: String,
     token: String,
+    /// Folder of the old window's own settings (its local storage). They stay from one opening to the next.
+    store: PathBuf,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Command {
-    /// Build the view. `token`: the page calls the engine; `frames`: addresses its frames may load.
+    /// Build the view and open the old window at `place`; `query` goes behind its address (`?kgwDemo=1`).
     Open {
-        url: String,
+        place: String,
         #[serde(default)]
-        token: bool,
-        #[serde(default)]
-        frames: Vec<String>,
-        /// Page size in points; the whole panel without it.
-        size: Option<(f32, f32)>,
+        query: String,
     },
+    /// Ask the window for an unsent draft, then drop it.
     Close,
     /// Run a script of the driver in the page; a promise it returns is answered with an `answer` event.
     Eval {
@@ -56,14 +70,28 @@ enum Command {
     Cover {
         on: bool,
     },
+    /// Size of the whole window in points.
     Resize {
         w: f32,
         h: f32,
     },
     Quit,
+    /// The window's draft came, or it had its time.
+    #[serde(skip)]
+    Drop {
+        draft: Option<String>,
+    },
+    #[serde(skip)]
+    Zoom(f64),
+    /// Answer a call of the window's shell.
+    #[serde(skip)]
+    Answer {
+        call: u64,
+        value: Value,
+    },
 }
 
-fn ev(what: &str, mut fields: Value) {
+pub(crate) fn ev(what: &str, mut fields: Value) {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
@@ -72,99 +100,17 @@ fn ev(what: &str, mut fields: Value) {
     println!("EV {fields}");
 }
 
-/// What the page gets in place of Electron's preload: the engine token (when it calls the engine) and nothing else.
-/// Only the page's own document gets it, never a frame.
-fn shell_script(engine: &Engine, token: bool) -> String {
-    if token {
-        format!(
-            "if (window.top === window && location.origin === {}) {{ const t = {}; \
-             Object.defineProperty(window, 'lucid', {{ value: Object.freeze({{ token: () => t }}) }}); }}",
-            json!(engine.engine),
-            json!(engine.token)
-        )
-    } else {
-        String::new()
-    }
+/// The window's shell with its settings, for the engine's own document at the top only.
+fn shell_script(engine: &Engine, ticket: &str, place: &str) -> String {
+    let settings = json!({ "token": engine.token, "ticket": ticket, "openAt": place });
+    format!(
+        "if (window.top === window && location.origin === {}) {{ const SETTINGS = {settings};\n{SHELL}\n}}",
+        json!(engine.engine)
+    )
 }
 
-struct Page {
-    web: WebView,
-    /// Goes with every answer to the driver. WebKitGTK gives the message channel to every frame, so a message that
-    /// does not carry it is somebody else's and is refused.
-    ticket: String,
-    size: Option<(f32, f32)>,
-    shown: Option<bool>,
-}
-
-struct App {
-    engine: Engine,
-    commands: mpsc::Receiver<Command>,
-    page: Option<Page>,
-    text: String,
-    cover: bool,
-}
-
-fn build(
-    engine: &Engine,
-    url: &str,
-    token: bool,
-    frames: &[String],
-    frame: &eframe::Frame,
-) -> Result<(WebView, String), String> {
-    let gate = Rc::new(PageGate::new(&engine.engine, url, frames)?);
-    let loads = Rc::clone(&gate);
-    let random = || RandomState::new().build_hasher().finish();
-    let ticket = format!("{:016x}{:016x}", random(), random());
-    let expected = ticket.clone();
-    let web = WebViewBuilder::new()
-        .with_url(url)
-        .with_incognito(true)
-        .with_devtools(false)
-        .with_bounds(wry::Rect {
-            position: LogicalPosition::new(0, 0).into(),
-            size: LogicalSize::new(10, 10).into(),
-        })
-        .with_initialization_script_for_main_only(shell_script(engine, token), true)
-        .with_initialization_script_for_main_only(METER, false)
-        .with_navigation_handler(move |to| {
-            let ok = gate.navigate(&to);
-            ev("navigate", json!({ "ok": ok }));
-            ok
-        })
-        .with_on_page_load_handler(move |event, _| {
-            if matches!(event, wry::PageLoadEvent::Started) {
-                loads.committed();
-            }
-            ev(
-                "load",
-                json!({ "started": matches!(event, wry::PageLoadEvent::Started) }),
-            );
-        })
-        .with_new_window_req_handler(|_, _| {
-            ev("window-refused", json!({}));
-            NewWindowResponse::Deny
-        })
-        .with_download_started_handler(|_, _| {
-            ev("download-refused", json!({}));
-            false
-        })
-        .with_ipc_handler(move |req| {
-            let body = req.body();
-            if let Some(value) = answer(body, &expected) {
-                ev("answer", json!({ "value": value }));
-            } else {
-                ev("answer-refused", json!({ "bytes": body.len() }));
-            }
-        })
-        .build_as_child(frame)
-        .map_err(|e| e.to_string())?;
-    // The app draws its pages at 1.08 (ZOOM_BASE in app.ts); without it the canvases would be smaller here.
-    web.zoom(1.08).map_err(|e| e.to_string())?;
-    Ok((web, ticket))
-}
-
-/// The driver's answer in a message of the page, or `None` when it is too long, no JSON or carries another ticket.
-fn answer(body: &str, ticket: &str) -> Option<Value> {
+/// A message of the window's own document, or `None` when it is too long, no JSON or carries another ticket.
+fn message(body: &str, ticket: &str) -> Option<Value> {
     if body.len() > MAX_MESSAGE {
         return None;
     }
@@ -173,60 +119,190 @@ fn answer(body: &str, ticket: &str) -> Option<Value> {
     (given == ticket).then_some(value)
 }
 
+/// An address for the log: no query, because a query may carry a ticket or a path of the user.
+pub(crate) fn shown_address(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
+/// A call of the window's shell. The trial opens nothing: it answers as the app would and notes the call.
+fn host_call(m: &Value) -> Value {
+    if m["name"] == "openExternal" {
+        let ok = m["arg"].as_str().and_then(external_http_url).is_some();
+        ev("open-external", json!({ "ok": ok }));
+        return ok.into();
+    }
+    Value::Null
+}
+
+/// What a message that is not a frame's address asks for; `None`: it is the driver's answer.
+fn request(m: &Value) -> Option<Command> {
+    if let Some(factor) = m["zoom"].as_f64() {
+        return Some(Command::Zoom(factor));
+    }
+    if m["window"] == "close" {
+        return Some(Command::Close);
+    }
+    if let Some(call) = m["call"].as_u64() {
+        let value = host_call(m);
+        return Some(Command::Answer { call, value });
+    }
+    m.get("draft").map(|d| Command::Drop {
+        draft: d.as_str().map(str::to_owned),
+    })
+}
+
+struct Page {
+    web: WebView,
+    /// Goes with every message of the window's own document. WebKitGTK gives the message channel to every frame, so
+    /// a message without it is somebody else's and is refused.
+    ticket: String,
+    /// Set while the window hands over its draft.
+    until: Option<Instant>,
+    shown: Option<bool>,
+}
+
+struct App {
+    engine: Engine,
+    commands: mpsc::Receiver<Command>,
+    sender: mpsc::Sender<Command>,
+    page: Option<Page>,
+    text: String,
+    cover: bool,
+}
+
 impl App {
+    fn build(
+        &self,
+        place: &str,
+        query: &str,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+    ) -> Result<Page, String> {
+        let url = format!("{}/{query}", self.engine.engine);
+        let gate = Rc::new(WindowGate::new(&self.engine.engine, &url)?);
+        let word = || RandomState::new().build_hasher().finish();
+        let ticket = format!("{:016x}{:016x}", word(), word());
+        let (navigations, loads, frames) = (Rc::clone(&gate), Rc::clone(&gate), Rc::clone(&gate));
+        let (expected, sender, wake) = (ticket.clone(), self.sender.clone(), ctx.clone());
+        let mut store = wry::WebContext::new(Some(self.engine.store.clone()));
+        let web = WebViewBuilder::new_with_web_context(&mut store)
+            .with_url(&url)
+            .with_devtools(false)
+            .with_bounds(wry::Rect {
+                position: LogicalPosition::new(0, 0).into(),
+                size: LogicalSize::new(10, 10).into(),
+            })
+            .with_initialization_script_for_main_only(
+                shell_script(&self.engine, &ticket, place),
+                true,
+            )
+            .with_initialization_script_for_main_only(METER, false)
+            .with_navigation_handler(move |to| {
+                let ok = navigations.navigate(&to);
+                ev("navigate", json!({ "ok": ok, "to": shown_address(&to) }));
+                ok
+            })
+            .with_on_page_load_handler(move |event, _| {
+                let started = matches!(event, wry::PageLoadEvent::Started);
+                if started {
+                    loads.committed();
+                }
+                ev("load", json!({ "started": started }));
+            })
+            .with_new_window_req_handler(|to, _| {
+                // The app hands a web address to the browser here (`openOutsideApp`); the trial only notes it.
+                let outside = external_http_url(&to).is_some();
+                ev("window-refused", json!({ "outside": outside }));
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(|_, _| {
+                ev("download-refused", json!({}));
+                false
+            })
+            .with_ipc_handler(move |req| {
+                let Some(m) = message(req.body(), &expected) else {
+                    ev("message-refused", json!({ "bytes": req.body().len() }));
+                    return;
+                };
+                if let Some(url) = m["frame"].as_str() {
+                    frames.frame(url); // at once: the frame's own request comes right behind this message
+                } else if let Some(command) = request(&m) {
+                    let _ = sender.send(command);
+                    wake.request_repaint();
+                } else {
+                    ev("answer", json!({ "value": m }));
+                }
+            })
+            .build_as_child(frame)
+            .map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        frames_windows::guard(&web, gate)?;
+        Ok(Page {
+            web,
+            ticket,
+            until: None,
+            shown: None,
+        })
+    }
+
     fn run(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
         match command {
-            Command::Open {
-                url,
-                token,
-                frames,
-                size,
-            } => {
+            Command::Open { place, query } => {
                 self.page = None;
                 let begun = Instant::now();
-                match build(&self.engine, &url, token, &frames, frame) {
-                    Ok((web, ticket)) => {
-                        self.page = Some(Page {
-                            web,
-                            ticket,
-                            size,
-                            shown: None,
-                        });
-                        ev(
-                            "opened",
-                            json!({ "build_ms": begun.elapsed().as_secs_f64() * 1000.0 }),
-                        );
+                match self.build(&place, &query, ctx, frame) {
+                    Ok(page) => {
+                        self.page = Some(page);
+                        let ms = begun.elapsed().as_secs_f64() * 1000.0;
+                        ev("opened", json!({ "build_ms": ms }));
                     }
                     Err(e) => ev("open-failed", json!({ "why": e })),
                 }
             }
             Command::Close => {
+                // The composer keeps an unsent text only while its window lives, so the app takes it over.
+                if let Some(page) = &mut self.page {
+                    let ask = format!(
+                        "window.ipc.postMessage(JSON.stringify({{ ticket: '{}', draft: document.querySelector('#input')?.value ?? null }}))",
+                        page.ticket
+                    );
+                    let _ = page.web.evaluate_script(&ask);
+                    page.until = Some(Instant::now() + LAST_WORDS);
+                    ctx.request_repaint_after(LAST_WORDS);
+                }
+            }
+            Command::Drop { draft } => {
                 if let Some(page) = self.page.take() {
                     let _ = page.web.focus_parent();
+                    let chars = draft.map_or(0, |d| d.chars().count());
+                    ev("closed", json!({ "draft_chars": chars }));
                 }
-                ev("closed", json!({}));
+            }
+            Command::Zoom(factor) => {
+                if let Some(page) = &self.page {
+                    let _ = page.web.zoom(factor.clamp(0.5, 2.0));
+                }
+            }
+            Command::Answer { call, value } => {
+                if let Some(page) = &self.page {
+                    let answer = format!("window.__lucidAnswer({call}, {value})");
+                    let _ = page.web.evaluate_script(&answer);
+                }
             }
             Command::Eval { id, js } => {
-                let script = |ticket: &str| {
-                    format!(
-                        "Promise.resolve().then(() => ({js})).then((v) => ({{ v: v ?? null }}), (e) => ({{ error: String(e) }}))\
-                         .then((a) => window.ipc.postMessage(JSON.stringify({{ id: {id}, ticket: '{ticket}', ...a }})))"
-                    )
+                let failed = |why: &str| {
+                    ev("answer", json!({ "value": { "id": id, "error": why } }));
                 };
-                match self
-                    .page
-                    .as_ref()
-                    .map(|p| p.web.evaluate_script(&script(&p.ticket)))
-                {
-                    Some(Ok(())) => {}
-                    Some(Err(e)) => ev(
-                        "answer",
-                        json!({ "value": { "id": id, "error": e.to_string() } }),
-                    ),
-                    None => ev(
-                        "answer",
-                        json!({ "value": { "id": id, "error": "no page" } }),
-                    ),
+                let Some(page) = &self.page else {
+                    return failed("no page");
+                };
+                let script = format!(
+                    "Promise.resolve().then(() => ({js})).then((v) => ({{ v: v ?? null }}), (e) => ({{ error: String(e) }}))\
+                     .then((a) => window.ipc.postMessage(JSON.stringify({{ id: {id}, ticket: '{}', ...a }})))",
+                    page.ticket
+                );
+                if let Err(e) = page.web.evaluate_script(&script) {
+                    failed(&e.to_string());
                 }
             }
             Command::Cover { on } => self.cover = on,
@@ -239,36 +315,51 @@ impl App {
             }
         }
     }
+
+    fn bar(&mut self, ui: &mut egui::Ui) {
+        ui.label("LUCID");
+        for (label, place) in BUTTONS {
+            if ui.button(label).clicked() {
+                let _ = self.sender.send(Command::Open {
+                    place: place.to_owned(),
+                    query: String::new(),
+                });
+            }
+        }
+        if self.page.is_some() && ui.button("Close").clicked() {
+            let _ = self.sender.send(Command::Close);
+        }
+        if ui.text_edit_singleline(&mut self.text).changed() {
+            ev("egui-text", json!({ "text": self.text }));
+        }
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        egui::Panel::top("bar")
+            .exact_size(40.0)
+            .show(ui, |ui| ui.horizontal_centered(|ui| self.bar(ui)));
         while let Ok(command) = self.commands.try_recv() {
             self.run(command, &ctx, frame);
         }
-        egui::Panel::top("bar").exact_size(40.0).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.label("Old pages trial");
-                if ui.text_edit_singleline(&mut self.text).changed() {
-                    ev("egui-text", json!({ "text": self.text }));
-                }
-            });
-        });
+        if self
+            .page
+            .as_ref()
+            .and_then(|p| p.until)
+            .is_some_and(|t| t <= Instant::now())
+        {
+            self.run(Command::Drop { draft: None }, &ctx, frame);
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            let Some(page) = &self.page else {
-                ui.label("No page is open.");
+            if self.page.is_none() {
+                ui.label("The old window is closed.");
                 return;
-            };
-            let room = ui.available_size();
-            let size = page
-                .size
-                .map_or(room, |(w, h)| egui::vec2(w.min(room.x), h.min(room.y)));
-            ui.add(
-                egui::EmbeddedView::new(egui::Id::unique("page"))
-                    .above()
-                    .size(size),
-            );
+            }
+            let size = ui.available_size();
+            let id = egui::Id::unique("page");
+            ui.add(egui::EmbeddedView::new(id).above().size(size));
         });
         if self.cover {
             egui::Window::new("An egui window over the page")
@@ -324,12 +415,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (send, commands) = mpsc::channel();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 940.0]),
+        // GitHub's Windows machine has no OpenGL; there the window is drawn through Direct3D's software device.
+        #[cfg(feature = "wgpu")]
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     run(
         options,
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
+            let sender = send.clone();
             // One thread that sleeps in read(): the driver's commands wake the window, nothing polls.
             std::thread::spawn(move || {
                 for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -350,6 +445,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Box::new(App {
                 engine,
                 commands,
+                sender,
                 page: None,
                 text: String::new(),
                 cover: false,
@@ -424,9 +520,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_message_with_the_ticket_is_an_answer() {
+    fn only_a_message_with_the_ticket_is_taken() {
         assert_eq!(
-            answer(r#"{"id":1,"v":2,"ticket":"t"}"#, "t"),
+            message(r#"{"id":1,"v":2,"ticket":"t"}"#, "t"),
             Some(json!({ "id": 1, "v": 2 }))
         );
         for body in [
@@ -435,19 +531,45 @@ mod tests {
             r#""t""#,
             "t",
         ] {
-            assert_eq!(answer(body, "t"), None, "{body}");
+            assert_eq!(message(body, "t"), None, "{body}");
         }
         let long = format!(r#"{{"ticket":"t","v":"{}"}}"#, "x".repeat(MAX_MESSAGE));
-        assert_eq!(answer(&long, "t"), None);
+        assert_eq!(message(&long, "t"), None);
     }
 
     #[test]
-    fn only_a_page_that_calls_the_engine_gets_the_token() {
+    fn the_shell_carries_its_settings_as_data() {
         let engine = Engine {
             engine: "http://127.0.0.1:1".into(),
-            token: "abc".into(),
+            token: "a\"b".into(),
+            store: PathBuf::new(),
         };
-        assert!(shell_script(&engine, true).contains("abc"));
-        assert_eq!(shell_script(&engine, false), "");
+        let text = shell_script(&engine, "t", "world'); x('");
+        assert!(text.starts_with(
+            r#"if (window.top === window && location.origin === "http://127.0.0.1:1")"#
+        ));
+        let settings = text.split("const SETTINGS = ").nth(1).unwrap();
+        let settings: Value = serde_json::from_str(settings.split(";\n").next().unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            json!({ "token": "a\"b", "ticket": "t", "openAt": "world'); x('" })
+        );
+    }
+
+    #[test]
+    fn the_log_shows_no_query() {
+        assert_eq!(shown_address("http://h/a?k=1&path=x#y"), "http://h/a");
+    }
+
+    #[test]
+    fn the_browser_is_offered_web_addresses_only() {
+        for (url, ok) in [
+            ("https://example.com/", true),
+            ("file:///etc/hostname", false),
+        ] {
+            let m = json!({ "call": 1, "name": "openExternal", "arg": url });
+            assert_eq!(host_call(&m), json!(ok), "{url}");
+        }
+        assert_eq!(host_call(&json!({ "name": "relaunch" })), Value::Null);
     }
 }

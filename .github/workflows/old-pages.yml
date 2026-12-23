@@ -1,8 +1,9 @@
 name: Old pages trial
 
-# Opens each web page the Rust app keeps (native/crates/lucid-webview/examples/old_pages) in the system's own web view
-# and prints what it took. By hand only: "Run workflow", or `gh workflow run old-pages.yml --ref <branch>`.
-# windows-latest has no graphics card and nobody at its screen: memory and "it opens" count there, frames do not.
+# Opens the old window (desktop/renderer) at each place in the system's own web view, from the Rust trial window in
+# native/crates/lucid-webview/examples/old_pages, and prints what it took. By hand only: "Run workflow", or `gh workflow run old-pages.yml --ref <branch>`.
+# windows-latest has no graphics card: memory and "it opens" count there, frames do not. It has no OpenGL either, so
+# the trial's own window is drawn through Direct3D's software device there (feature wgpu).
 
 on:
   workflow_dispatch:
@@ -27,7 +28,7 @@ defaults:
 
 jobs:
   measure:
-    name: Six pages (${{ matrix.name }})
+    name: Old window (${{ matrix.name }})
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 90
     strategy:
@@ -52,12 +53,18 @@ jobs:
       - name: install
         run: bun install --frozen-lockfile && cd desktop && bun install --frozen-lockfile
       - name: clippy, test and build the example
+        env:
+          FEATURES: ${{ runner.os == 'Windows' && '--features wgpu' || '' }}
         working-directory: native/crates/lucid-webview/examples/old_pages
         run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
-          cargo build --release --locked
+          cargo clippy --all-targets --locked $FEATURES -- -D warnings
+          cargo test --locked $FEATURES
+          cargo build --release --locked $FEATURES
+      - name: two windows on one session
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        run: bun two_windows.ts --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: measure
+        if: always()
         working-directory: native/crates/lucid-webview/examples/old_pages
         env:
           SECONDS_OF_USE: ${{ inputs.seconds || '30' }}

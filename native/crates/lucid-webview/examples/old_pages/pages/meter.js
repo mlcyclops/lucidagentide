@@ -69,6 +69,7 @@
     viz: () => !!document.querySelector("#vizView canvas") && (window.__vizProbe?.nodes() ?? []).some((n) => n.box),
     creator: () => (document.querySelector("[data-dsn-overlay]")?.width ?? 0) > 1,
     game: () => frameReady > 0,
+    reports: () => (document.querySelector(".reports-modal")?.offsetWidth ?? 0) > 0,
     guide: () => frameReady > 0,
     trainer: () => frameLoaded > 0 && frames().length > 0, // its frame stays loaded in the app
   };
@@ -105,7 +106,7 @@
         void a.close();
       } catch (e) { audio = `error: ${e?.message ?? e}`; }
       return {
-        webgl2: !!gl, gpu, audio, tier: window.__opTier?.() ?? null, dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
+        webgl2: !!gl, gpu, audio, tier: window.__vizProbe?.quality()?.tier ?? null, dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
         shown: document.visibilityState, focus: document.hasFocus(), agent: navigator.userAgent,
         canvas: [...document.querySelectorAll("canvas")].map((x) => `${x.width}x${x.height}`),
       };
