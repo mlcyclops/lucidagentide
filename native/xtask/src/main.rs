@@ -3,7 +3,8 @@
 
 //! `cargo xtask`: workspace tasks for the Rust desktop app (ADR-R001).
 //!
-//! `cargo xtask parity [path]` reads the parity inventory (format in `docs/parity/README.md`),
+//! `cargo xtask parity [path]` reads the parity inventory (`docs/parity/inventory/`, one file per
+//! area; format in `docs/parity/README.md`),
 //! prints the row counts per status and per OS, and exits 0 only when the merge gate is met.
 //! A missing inventory prints "inventory not written yet" and exits 1: no inventory means the
 //! gate is unmet.
@@ -235,6 +236,24 @@ fn report(c: &Counts) -> String {
     out
 }
 
+/// The inventory text: one file, or every `.md` of a folder in name order.
+fn read_inventory(path: &std::path::Path) -> std::io::Result<String> {
+    if !path.is_dir() {
+        return std::fs::read_to_string(path);
+    }
+    let mut files = std::fs::read_dir(path)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    files.retain(|f| f.extension().is_some_and(|x| x == "md"));
+    files.sort();
+    let mut text = String::new();
+    for f in files {
+        text.push_str(&std::fs::read_to_string(f)?);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 #[expect(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -243,14 +262,14 @@ fn report(c: &Counts) -> String {
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some("parity") {
-        eprintln!("usage: cargo xtask parity [path to inventory.md]");
+        eprintln!("usage: cargo xtask parity [path to the inventory folder or file]");
         return ExitCode::from(2);
     }
     let path = args.next().map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/inventory.md"),
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/inventory"),
         PathBuf::from,
     );
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_inventory(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             println!(
@@ -427,6 +446,21 @@ mod tests {
         ));
         assert!(!parity.gate_met);
         assert!(report(&parity).contains("A-1: parity needs a Rust equivalent"));
+    }
+
+    #[test]
+    fn a_folder_is_read_as_its_area_files_in_name_order() {
+        let dir = std::env::temp_dir().join(format!("xtask-inventory-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let row = |id: &str| format!("{HEAD}| {id} | a | m:1 | | missing | no | no | no |\n");
+        std::fs::write(dir.join("B.md"), row("B-1")).expect("write");
+        std::fs::write(dir.join("A.md"), row("A-1")).expect("write");
+        std::fs::write(dir.join("notes.txt"), "| C-1 |").expect("write");
+        let text = read_inventory(&dir).expect("read");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert!(text.find("A-1") < text.find("B-1"));
+        assert_eq!(parse(&text).rows, 2);
+        assert!(read_inventory(&dir.join("gone")).is_err());
     }
 
     #[test]

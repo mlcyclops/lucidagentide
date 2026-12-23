@@ -3,7 +3,7 @@
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { checkInventory, HEADER } from "./parity_inventory_check";
+import { checkInventory, HEADER, readInventory } from "./parity_inventory_check";
 
 const root = join(import.meta.dir, "..");
 const doc = (rows: string[], intro = "") =>
@@ -45,7 +45,8 @@ test("a stored totals line is refused", () => {
   ]);
 });
 
-test("the real docs/parity/inventory.md passes", async () => {
-  const text = await Bun.file(join(root, "docs/parity/inventory.md")).text();
-  expect(checkInventory(text, root).errors).toEqual([]);
+test("the real docs/parity/inventory/ passes, one file per area", () => {
+  const r = checkInventory(readInventory(join(root, "docs/parity/inventory")), root);
+  expect(r.errors).toEqual([]);
+  expect(r.perArea.length).toBe(19);
 });

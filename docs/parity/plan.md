@@ -12,7 +12,7 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
   integration lead: ask before creating it.
 - Every unit's pull request is based on `staging/rust-integration` (a chain uses `gh stack`), ports the tests of
   its modules before the code (the `rust` skill's port reference), and updates the rows it moves in
-  `docs/parity/inventory.md` in the same pull request, with the after capture.
+  `docs/parity/inventory/<AREA>.md` in the same pull request, with the after capture.
 - A crate not in ADR-R001 needs a row here first.
 - An ADR written during the port takes the next `ADR-R` number from the integration lead, who appends it to
   `DECISIONS.md`. Units send the text; they do not edit `DECISIONS.md`.
@@ -23,7 +23,7 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
 | --- | --- |
 | `native/Cargo.toml`, `native/Cargo.lock`, `native/clippy.toml`, `native/deny.toml`, `native/xtask/`, `.github/workflows/rust-app.yml` | integration lead (r630). A unit that needs a workspace dependency adds it in its own pull request and nothing else in that file; the lead resolves `Cargo.lock` at merge |
 | `DECISIONS.md`, `docs/parity/README.md`, `docs/parity/plan.md` | integration lead |
-| `docs/parity/inventory.md` | parity lead (frmwrk) owns the structure and the Electron columns; a porting unit edits only the `Rust equivalent`, `Status` and OS cells of its own rows |
+| `docs/parity/inventory/<AREA>.md` | parity lead (frmwrk) owns the structure and the Electron columns; a porting unit edits only the `Rust equivalent`, `Status` and OS cells of its own rows |
 | `docs/parity/evidence/<ID>-before.*` | parity lead |
 | `docs/parity/evidence/<ID>-after.*` | the unit that ports the row |
 | `docs/parity/modules.md` | core lead (3090 host) |

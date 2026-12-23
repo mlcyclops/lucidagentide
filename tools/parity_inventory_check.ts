@@ -1,12 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// tools/parity_inventory_check.ts: validates docs/parity/inventory.md, the Electron to Rust parity inventory,
+// tools/parity_inventory_check.ts: validates docs/parity/inventory/, the Electron to Rust parity inventory
+// (one <AREA>.md per area, so two units porting different areas never edit the same file),
 // against the row format docs/parity/README.md fixes. Every area section must keep the table shape, unique
 // ascending ids, the four status words, the OS values, and file references that exist at this commit, and no
 // totals line may be stored (every two changes would conflict on it). The gate itself (counts per status and OS) is `cargo xtask parity`.
-// Usage: bun tools/parity_inventory_check.ts [file] [repo root]
-import { readFileSync, existsSync } from "node:fs";
+// Usage: bun tools/parity_inventory_check.ts [folder or file] [repo root]
+import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const HEADER = "| ID | Function | Electron location | Rust equivalent | Status | Windows | macOS | Linux |";
@@ -68,7 +69,9 @@ export function checkInventory(text: string, root: string): { errors: string[]; 
   const counts: Counts = { parity: 0, partial: 0, missing: 0, retired: 0, deferred: 0 };
   if (/[\u2013\u2014]/.test(text)) errors.push("contains an em or en dash");
   const parts = text.split(/^(?=## )/m);
-  for (const part of parts.slice(1)) {
+  // A folder's text starts at its first area heading: there is no intro to skip then.
+  const intro = parts[0]?.startsWith("## ") ? "" : (parts.shift() ?? "");
+  for (const part of parts) {
     const r = checkArea(part.trimEnd(), root, counts);
     const area = /^## ([A-Z]+)/.exec(part)?.[1] ?? "?";
     if (perArea.some(([a]) => a === area)) errors.push(`${area}: duplicate section`);
@@ -77,13 +80,20 @@ export function checkInventory(text: string, root: string): { errors: string[]; 
   }
   const rows = perArea.reduce((n, [, c]) => n + c, 0);
   const totals = totalsLine(rows, counts);
-  if (/^Rows: \d+\. Parity:/m.test(parts[0] ?? "")) errors.push("remove the stored totals line: this check counts the rows");
+  if (/^Rows: \d+\. Parity:/m.test(intro)) errors.push("remove the stored totals line: this check counts the rows");
   return { errors, rows, perArea, totals };
 }
 
+/** The inventory text: one file, or every `.md` of a folder in name order. */
+export function readInventory(path: string): string {
+  if (!statSync(path).isDirectory()) return readFileSync(path, "utf8");
+  const files = readdirSync(path).filter((f) => f.endsWith(".md")).sort();
+  return files.map((f) => readFileSync(join(path, f), "utf8")).join("\n");
+}
+
 if (import.meta.main) {
-  const [file = "docs/parity/inventory.md", root = "."] = process.argv.slice(2);
-  const { errors, rows, perArea, totals } = checkInventory(readFileSync(file, "utf8"), root);
+  const [file = "docs/parity/inventory", root = "."] = process.argv.slice(2);
+  const { errors, rows, perArea, totals } = checkInventory(readInventory(file), root);
   for (const e of errors.slice(0, 80)) console.log("FAIL " + e);
   console.log(errors.length ? `${errors.length} errors` : `OK ${rows} rows: ${perArea.map(([a, n]) => `${a} ${n}`).join(", ")}`);
   console.log(totals);
