@@ -16,6 +16,7 @@ use lucid_vault::auth_vault;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
+use lucid_vault::fips_crypto::{self, FipsCrypto, FipsPolicy};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
     device_code, env_file, env_name_policy, market_auth_store, market_token, meetings_hub,
@@ -1202,4 +1203,144 @@ fn diff_market_auth_renew() {
             "held": store.read_market_auth().map(|r| rec_json(&r)),
         })
     });
+}
+
+// ---- fips_crypto ----
+
+/// This machine's module, whatever its own policy says.
+fn crypto() -> FipsCrypto {
+    FipsCrypto::probe(FipsPolicy::new(None, None, None))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        write!(out, "{b:02x}").expect("a String takes any text");
+        out
+    })
+}
+
+/// `det` of `diff/cases_fips_crypto.ts`: SHA-256(label:counter) blocks.
+fn det(label: &str, n: usize) -> Vec<u8> {
+    let c = crypto_once();
+    (0..n.div_ceil(32))
+        .flat_map(|i| c.sha256(format!("{label}:{i}").as_bytes()).expect("sha256"))
+        .take(n)
+        .collect()
+}
+
+fn crypto_once() -> &'static FipsCrypto {
+    static CRYPTO: std::sync::OnceLock<FipsCrypto> = std::sync::OnceLock::new();
+    CRYPTO.get_or_init(crypto)
+}
+
+/// Long outputs are recorded as their hash.
+fn short(bytes: &[u8]) -> String {
+    if bytes.len() <= 100 {
+        hex(bytes)
+    } else {
+        hex(&crypto_once().sha256(bytes).expect("sha256"))
+    }
+}
+
+fn size(v: &Value) -> usize {
+    v.as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .expect("a length")
+}
+
+#[test]
+fn diff_aes_gcm_encrypt() {
+    check("aes_gcm_encrypt", |i| {
+        let (key, iv) = (det("gcm-key", 32), det("gcm-iv", 12));
+        let (plain, aad) = (det("pt", size(&i["n"])), det("aad", size(&i["aad"])));
+        let c = crypto_once();
+        let sealed = c.aes_gcm_encrypt(&key, &iv, &plain, &aad).expect("seal");
+        let back = c.aes_gcm_decrypt(&key, &iv, &sealed.ct, &sealed.tag, &aad);
+        assert_eq!(back.expect("open"), plain);
+        json!({"ct": short(&sealed.ct), "tag": hex(&sealed.tag)})
+    });
+}
+
+#[test]
+fn diff_pbkdf2_sha256() {
+    check("pbkdf2_sha256", |i| {
+        let mut out = vec![0; size(&i["len"])];
+        let rounds = u32::try_from(size(&i["iters"])).expect("rounds");
+        let (pw, salt) = (det("pw", size(&i["pw"])), det("salt", size(&i["salt"])));
+        crypto_once()
+            .pbkdf2_sha256(&pw, &salt, rounds, &mut out)
+            .expect("derive");
+        json!(short(&out))
+    });
+}
+
+#[test]
+fn diff_sha256() {
+    check("sha256", |i| {
+        json!(hex(&crypto_once()
+            .sha256(&det("sha", size(i)))
+            .expect("sha256")))
+    });
+}
+
+#[test]
+fn diff_hmac_sha256() {
+    check("hmac_sha256", |i| {
+        let (key, data) = (det("hk", size(&i["k"])), det("hd", size(&i["n"])));
+        json!(hex(&crypto_once().hmac_sha256(&key, &data).expect("hmac")))
+    });
+}
+
+#[test]
+fn diff_legacy_blob() {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut kek = [0; 32];
+    crypto_once()
+        .pbkdf2_sha256(
+            b"correct horse battery staple",
+            &det("kg-salt", 16),
+            1000,
+            &mut kek,
+        )
+        .expect("derive");
+    for c in fixtures()["legacy_blob"].as_array().expect("cases") {
+        let part = |k: &str| b64.decode(s(&c["expected"][k])).expect("base64");
+        let plain = crypto_once()
+            .aes_gcm_decrypt(&kek, &part("iv"), &part("ct"), &part("tag"), b"")
+            .expect("a blob sealed by node:crypto opens");
+        assert_eq!(plain, s(&c["input"]).as_bytes());
+        // The same nonce, so the same bytes: node:crypto would open ours too.
+        let again = crypto_once()
+            .aes_gcm_encrypt(&kek, &part("iv"), &plain, b"")
+            .expect("seal");
+        assert_eq!((again.ct, again.tag.to_vec()), (part("ct"), part("tag")));
+    }
+}
+
+fn number(v: &Value) -> Option<u32> {
+    v.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
+#[test]
+fn diff_windows_cng_claim() {
+    check("windows_cng_claim", |i| {
+        let build = number(&i["build"]).expect("build");
+        let c = fips_crypto::windows_cng_claim(i["policy"].as_bool(), build, number(&i["ubr"]));
+        json!({"fips": c.fips, "basis": c.basis})
+    });
+}
+
+#[test]
+fn diff_corecrypto_claim() {
+    check("corecrypto_claim", |i| {
+        let c = fips_crypto::corecrypto_claim(s(&i["rel"]), s(&i["arch"]));
+        json!({"fips": c.fips, "basis": c.basis})
+    });
+}
+
+#[test]
+fn diff_requires_fips() {
+    check("requires_fips", |i| json!(fips_crypto::requires_fips(i)));
 }

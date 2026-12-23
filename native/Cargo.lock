@@ -2558,17 +2558,21 @@ dependencies = [
 name = "lucid-vault"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "getrandom 0.3.4",
  "hmac",
+ "libloading",
  "lucid-base",
  "lucid-policy",
+ "pbkdf2",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

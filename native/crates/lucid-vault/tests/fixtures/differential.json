@@ -74573,5 +74573,3377 @@
     }
    }
   }
+ ],
+ "aes_gcm_encrypt": [
+  {
+   "name": "0/0",
+   "input": {
+    "n": 0,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "",
+    "tag": "a0fae16c0cde23d990f7c76f6d8e002e"
+   }
+  },
+  {
+   "name": "0/1",
+   "input": {
+    "n": 0,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "",
+    "tag": "ec2ee20791c7672ead83ca56786e7b1e"
+   }
+  },
+  {
+   "name": "0/13",
+   "input": {
+    "n": 0,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "",
+    "tag": "b8e2b8057a7f505d67abca87f6b18a9a"
+   }
+  },
+  {
+   "name": "0/16",
+   "input": {
+    "n": 0,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "",
+    "tag": "3c374d5a7ee4ec11260abe6127333c32"
+   }
+  },
+  {
+   "name": "0/20",
+   "input": {
+    "n": 0,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "",
+    "tag": "08ce3452380142a3df5eb1a9d79ecf0d"
+   }
+  },
+  {
+   "name": "0/71",
+   "input": {
+    "n": 0,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "",
+    "tag": "3b6cf95917ed43d81d48e7b211cfe1a5"
+   }
+  },
+  {
+   "name": "1/0",
+   "input": {
+    "n": 1,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "622a2836b1aeb296a6c11a219b751fab"
+   }
+  },
+  {
+   "name": "1/1",
+   "input": {
+    "n": 1,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "0ff3961a26d5bf8f4a8edae190dd35f2"
+   }
+  },
+  {
+   "name": "1/13",
+   "input": {
+    "n": 1,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "41fe35090512bb18a8fd44b51193a3d1"
+   }
+  },
+  {
+   "name": "1/16",
+   "input": {
+    "n": 1,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "8f034161ec56c4ce41483792d3f39843"
+   }
+  },
+  {
+   "name": "1/20",
+   "input": {
+    "n": 1,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "7d8715e1813c897a3dd589ce6f11ca27"
+   }
+  },
+  {
+   "name": "1/71",
+   "input": {
+    "n": 1,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92",
+    "tag": "f46a5d7da2745456d18d79c1a1740702"
+   }
+  },
+  {
+   "name": "15/0",
+   "input": {
+    "n": 15,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "3b5511d40275067ba7f501b7d37341a3"
+   }
+  },
+  {
+   "name": "15/1",
+   "input": {
+    "n": 15,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "568caff8950e0b624bbac177d8db6bfa"
+   }
+  },
+  {
+   "name": "15/13",
+   "input": {
+    "n": 15,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "18810cebb6c90ff5a9c95f235995fdd9"
+   }
+  },
+  {
+   "name": "15/16",
+   "input": {
+    "n": 15,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "d67c78835f8d7023407c2c049bf5c64b"
+   }
+  },
+  {
+   "name": "15/20",
+   "input": {
+    "n": 15,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "24f82c0332e73d973ce192582717942f"
+   }
+  },
+  {
+   "name": "15/71",
+   "input": {
+    "n": 15,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0d",
+    "tag": "ad15649f11afe0bbd0b96257e972590a"
+   }
+  },
+  {
+   "name": "16/0",
+   "input": {
+    "n": 16,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "0949bb6bfcfe80995e76d1f9a00dc26f"
+   }
+  },
+  {
+   "name": "16/1",
+   "input": {
+    "n": 16,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "649005476b858d80b2391139aba5e836"
+   }
+  },
+  {
+   "name": "16/13",
+   "input": {
+    "n": 16,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "2a9da65448428917504a8f6d2aeb7e15"
+   }
+  },
+  {
+   "name": "16/16",
+   "input": {
+    "n": 16,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "e460d23ca106f6c1b9fffc4ae88b4587"
+   }
+  },
+  {
+   "name": "16/20",
+   "input": {
+    "n": 16,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "16e486bccc6cbb75c5624216546917e3"
+   }
+  },
+  {
+   "name": "16/71",
+   "input": {
+    "n": 16,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3",
+    "tag": "9f09ce20ef246659293ab2199a0cdac6"
+   }
+  },
+  {
+   "name": "17/0",
+   "input": {
+    "n": 17,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "fb91823c8bb92b56e3b79b4edd727819"
+   }
+  },
+  {
+   "name": "17/1",
+   "input": {
+    "n": 17,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "a8e78f604111aaf02628a8f9088a4d79"
+   }
+  },
+  {
+   "name": "17/13",
+   "input": {
+    "n": 17,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "e1b040374b6cbbe7c6afff90b557693f"
+   }
+  },
+  {
+   "name": "17/16",
+   "input": {
+    "n": 17,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "3de886a539f27463636140dac9575a38"
+   }
+  },
+  {
+   "name": "17/20",
+   "input": {
+    "n": 17,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "659a8a7e95b5656c9782498346320ea5"
+   }
+  },
+  {
+   "name": "17/71",
+   "input": {
+    "n": 17,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0",
+    "tag": "0375dff251aaedb43b253969106febc2"
+   }
+  },
+  {
+   "name": "31/0",
+   "input": {
+    "n": 31,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "e144592bb8ff6c6e59080201651b3048"
+   }
+  },
+  {
+   "name": "31/1",
+   "input": {
+    "n": 31,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "b23254777257edc89c9731b6b0e30528"
+   }
+  },
+  {
+   "name": "31/13",
+   "input": {
+    "n": 31,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "fb659b20782afcdf7c1066df0d3e216e"
+   }
+  },
+  {
+   "name": "31/16",
+   "input": {
+    "n": 31,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "273d5db20ab4335bd9ded995713e1269"
+   }
+  },
+  {
+   "name": "31/20",
+   "input": {
+    "n": 31,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "7f4f5169a6f322542d3dd0ccfe5b46f4"
+   }
+  },
+  {
+   "name": "31/71",
+   "input": {
+    "n": 31,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda3",
+    "tag": "19a004e562ecaa8c819aa026a806a393"
+   }
+  },
+  {
+   "name": "32/0",
+   "input": {
+    "n": 32,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "04cb190c5b54fe4308e43a68cb6af89e"
+   }
+  },
+  {
+   "name": "32/1",
+   "input": {
+    "n": 32,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "57bd145091fc7fe5cd7b09df1e92cdfe"
+   }
+  },
+  {
+   "name": "32/13",
+   "input": {
+    "n": 32,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "1eeadb079b816ef22dfc5eb6a34fe9b8"
+   }
+  },
+  {
+   "name": "32/16",
+   "input": {
+    "n": 32,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "c2b21d95e91fa1768832e1fcdf4fdabf"
+   }
+  },
+  {
+   "name": "32/20",
+   "input": {
+    "n": 32,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "9ac0114e4558b0797cd1e8a5502a8e22"
+   }
+  },
+  {
+   "name": "32/71",
+   "input": {
+    "n": 32,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367",
+    "tag": "fc2f44c2814738a1d076984f06776b45"
+   }
+  },
+  {
+   "name": "33/0",
+   "input": {
+    "n": 33,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "52ffa8a4a39d80cf64813ca7980ab1dd"
+   }
+  },
+  {
+   "name": "33/1",
+   "input": {
+    "n": 33,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "0c150af64acdc1b99dfff47f7173d1f6"
+   }
+  },
+  {
+   "name": "33/13",
+   "input": {
+    "n": 33,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "a000e42dacb1562dc4fe2d7601c56a02"
+   }
+  },
+  {
+   "name": "33/16",
+   "input": {
+    "n": 33,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "8b484ce7ef04807081a542ee351d0753"
+   }
+  },
+  {
+   "name": "33/20",
+   "input": {
+    "n": 33,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "369e289365a2f07b0b1a8609c7fdba9b"
+   }
+  },
+  {
+   "name": "33/71",
+   "input": {
+    "n": 33,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda36719",
+    "tag": "03b8b71dd50533093f78e1ac8d600b1d"
+   }
+  },
+  {
+   "name": "63/0",
+   "input": {
+    "n": 63,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "861c07b13e21e3be8c1ab13cbb44c3bb"
+   }
+  },
+  {
+   "name": "63/1",
+   "input": {
+    "n": 63,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "091290ca4c6b2e9eb949971fcd6eabec"
+   }
+  },
+  {
+   "name": "63/13",
+   "input": {
+    "n": 63,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "82062fb0be5ce2a495495e63c97feeb2"
+   }
+  },
+  {
+   "name": "63/16",
+   "input": {
+    "n": 63,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "c097b77eb93e740002c36e6d1f8d3319"
+   }
+  },
+  {
+   "name": "63/20",
+   "input": {
+    "n": 63,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "0f6a3d6aedc84138c9184e8af6f08613"
+   }
+  },
+  {
+   "name": "63/71",
+   "input": {
+    "n": 63,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0",
+    "tag": "60b6c0e8c34328abc721c6bdd0314858"
+   }
+  },
+  {
+   "name": "64/0",
+   "input": {
+    "n": 64,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "a7456dde95d80f6a1441bf2d3d3431e9"
+   }
+  },
+  {
+   "name": "64/1",
+   "input": {
+    "n": 64,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "284bfaa5e792c24a2112990e4b1e59be"
+   }
+  },
+  {
+   "name": "64/13",
+   "input": {
+    "n": 64,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "a35f45df15a50e700d1250724f0f1ce0"
+   }
+  },
+  {
+   "name": "64/16",
+   "input": {
+    "n": 64,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "e1cedd1112c798d49a98607c99fdc14b"
+   }
+  },
+  {
+   "name": "64/20",
+   "input": {
+    "n": 64,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "2e3357054631adec5143409b70807441"
+   }
+  },
+  {
+   "name": "64/71",
+   "input": {
+    "n": 64,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d019",
+    "tag": "41efaa8768bac47f5f7ac8ac5641ba0a"
+   }
+  },
+  {
+   "name": "65/0",
+   "input": {
+    "n": 65,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "52fe0c4faedaa1454718d947f5df93a0"
+   }
+  },
+  {
+   "name": "65/1",
+   "input": {
+    "n": 65,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "ef0b29c9b630bdd2e6afd62d3549b4f0"
+   }
+  },
+  {
+   "name": "65/13",
+   "input": {
+    "n": 65,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "5da8a5e1e6fac1569a6b97e7757ce556"
+   }
+  },
+  {
+   "name": "65/16",
+   "input": {
+    "n": 65,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "286a6bddbfa99e6d5a118f48cec59a8c"
+   }
+  },
+  {
+   "name": "65/20",
+   "input": {
+    "n": 65,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "03d587b97c32119e85bbeed43efbdd81"
+   }
+  },
+  {
+   "name": "65/71",
+   "input": {
+    "n": 65,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e",
+    "tag": "56836c2a6a01f0b9d89ad3b29e2f1aee"
+   }
+  },
+  {
+   "name": "100/0",
+   "input": {
+    "n": 100,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "2481c3bc16daf14f0be7b6912ee3bae9"
+   }
+  },
+  {
+   "name": "100/1",
+   "input": {
+    "n": 100,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "0e58f8239fb02ba8662c6fcfe483416b"
+   }
+  },
+  {
+   "name": "100/13",
+   "input": {
+    "n": 100,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "f72c5065fe76bc6ab5a3c706d33462f4"
+   }
+  },
+  {
+   "name": "100/16",
+   "input": {
+    "n": 100,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "112a58a83d44d98ecd1ffb5c8e4a64ba"
+   }
+  },
+  {
+   "name": "100/20",
+   "input": {
+    "n": 100,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "466b1c89704b5648f08cf790a12c03e6"
+   }
+  },
+  {
+   "name": "100/71",
+   "input": {
+    "n": 100,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "92aa8a772c7a6ed8299a4887658b0da3a0ce55222ab4ac85c60116fa83fda367192db6cc132bcfeeeb31c29796574e6089e08dbfc0fb1b06c29f0bc022d5d0195e6853f5c05af2a058c269b6d4f1350edd32d171b6c3b3f598a8a0acd63362d50f8ffe2f",
+    "tag": "47d804bef82a85429f76aa69ac59cd2b"
+   }
+  },
+  {
+   "name": "1000/0",
+   "input": {
+    "n": 1000,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "e57c8aa1ea80e4abc5a6a1f7ea734da2"
+   }
+  },
+  {
+   "name": "1000/1",
+   "input": {
+    "n": 1000,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "256e8f29f774d1e00e9b52d4a0b03ff8"
+   }
+  },
+  {
+   "name": "1000/13",
+   "input": {
+    "n": 1000,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "e47a72bf4b39680fdef2ddb3f5567923"
+   }
+  },
+  {
+   "name": "1000/16",
+   "input": {
+    "n": 1000,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "93ea1bc2b016c63f4b0db67193f2a3ec"
+   }
+  },
+  {
+   "name": "1000/20",
+   "input": {
+    "n": 1000,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "cae8d628f4d66b66f24d4cd4b2d28db5"
+   }
+  },
+  {
+   "name": "1000/71",
+   "input": {
+    "n": 1000,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "b8d023550a72e5cb75c4fa55c15dc8643f9310fe0914a94decfe27295ea71c5e",
+    "tag": "708752b9f433b0cb2faa92a7332c0dc9"
+   }
+  },
+  {
+   "name": "4101/0",
+   "input": {
+    "n": 4101,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "56cebf0818e54d884e0c4fe692def6eb"
+   }
+  },
+  {
+   "name": "4101/1",
+   "input": {
+    "n": 4101,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "62a9eafc1f3e7ec3f77957d9a84e6879"
+   }
+  },
+  {
+   "name": "4101/13",
+   "input": {
+    "n": 4101,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "30a00472bf6aa92dfc875363e4e3ee5a"
+   }
+  },
+  {
+   "name": "4101/16",
+   "input": {
+    "n": 4101,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "168c9c562686f690938fefd9fa7c49f4"
+   }
+  },
+  {
+   "name": "4101/20",
+   "input": {
+    "n": 4101,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "75fdb3a015960e3bff8a1640436bd7ff"
+   }
+  },
+  {
+   "name": "4101/71",
+   "input": {
+    "n": 4101,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "a98924eb451df6ef3174582522735b8aad6e6933b6d961d3e9e89aebcce45755",
+    "tag": "8a058375772612f8226338e7858599b0"
+   }
+  },
+  {
+   "name": "65539/0",
+   "input": {
+    "n": 65539,
+    "aad": 0
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "bb8e53012ce2c2da211ff50f781c4794"
+   }
+  },
+  {
+   "name": "65539/1",
+   "input": {
+    "n": 65539,
+    "aad": 1
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "b3446b748f3bd76cde5b8f2e7a79032b"
+   }
+  },
+  {
+   "name": "65539/13",
+   "input": {
+    "n": 65539,
+    "aad": 13
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "6d738a6ff2f8b1d13386b376b2394cef"
+   }
+  },
+  {
+   "name": "65539/16",
+   "input": {
+    "n": 65539,
+    "aad": 16
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "6e1f1a7c9890e682fb569a8d9d26265a"
+   }
+  },
+  {
+   "name": "65539/20",
+   "input": {
+    "n": 65539,
+    "aad": 20
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "272ed323e5b073fc798a26fcc35431bd"
+   }
+  },
+  {
+   "name": "65539/71",
+   "input": {
+    "n": 65539,
+    "aad": 71
+   },
+   "expected": {
+    "ct": "4ef819a41d58a360d7e72d60590bb491dbc83a929d07ed4a77116d6ecf0caaf4",
+    "tag": "f61e90ea93c58b7cf0a564db505aadad"
+   }
+  }
+ ],
+ "pbkdf2_sha256": [
+  {
+   "name": "0/16/1/32",
+   "input": {
+    "pw": 0,
+    "salt": 16,
+    "iters": 1,
+    "len": 32
+   },
+   "expected": "d87abbd1a465a9892c6b15ff86d67ed8ab2ad633dfa76cd194e66f2fcf124d74"
+  },
+  {
+   "name": "1/16/2/32",
+   "input": {
+    "pw": 1,
+    "salt": 16,
+    "iters": 2,
+    "len": 32
+   },
+   "expected": "e9b904cacba2130637b66bba6c41a02bc0ed9628e22cb36d1072fc5aa3d86b61"
+  },
+  {
+   "name": "8/16/1000/32",
+   "input": {
+    "pw": 8,
+    "salt": 16,
+    "iters": 1000,
+    "len": 32
+   },
+   "expected": "e00e88cc92553dea3156365bec93e80bc971706fcd41fa80c67cadd0a1690bef"
+  },
+  {
+   "name": "24/36/4096/40",
+   "input": {
+    "pw": 24,
+    "salt": 36,
+    "iters": 4096,
+    "len": 40
+   },
+   "expected": "8acdf853a6aa5a996c4fbe980d08c9735110ec77cd9277a6be2100c365410847792c234db200c63f"
+  },
+  {
+   "name": "64/16/3/64",
+   "input": {
+    "pw": 64,
+    "salt": 16,
+    "iters": 3,
+    "len": 64
+   },
+   "expected": "6ae946239bf2e379905216b4912b6c42236182580b65b5d3a8392e614f6aa311df0e388026b99faaf2aa7ac215ec01223d8997f3d65752df036e46822b4999b4"
+  },
+  {
+   "name": "65/32/5/100",
+   "input": {
+    "pw": 65,
+    "salt": 32,
+    "iters": 5,
+    "len": 100
+   },
+   "expected": "b023727d67eee9297fe8312464dd54a947eed30610d7d407e9a342e9f48314b6e83b4f232a059bd49afa4a1c4bbf2ca74fe3a7ef79165963066a0b9f211c246e30b61d8b3196b5b38c6d8ae7ca5c7ae9132fef0216238f194aca85384680433f28a0f6ec"
+  },
+  {
+   "name": "13/0/7/17",
+   "input": {
+    "pw": 13,
+    "salt": 0,
+    "iters": 7,
+    "len": 17
+   },
+   "expected": "91df0a88359979450b0f5deb6b59f1a3d1"
+  },
+  {
+   "name": "200/64/2/1",
+   "input": {
+    "pw": 200,
+    "salt": 64,
+    "iters": 2,
+    "len": 1
+   },
+   "expected": "d1"
+  },
+  {
+   "name": "0/0/1/1",
+   "input": {
+    "pw": 0,
+    "salt": 0,
+    "iters": 1,
+    "len": 1
+   },
+   "expected": "f7"
+  },
+  {
+   "name": "32/16/100/33",
+   "input": {
+    "pw": 32,
+    "salt": 16,
+    "iters": 100,
+    "len": 33
+   },
+   "expected": "27e17acb8b4aa26a8ed4307da549a56753015893f4d256491de001a48af4098cb3"
+  }
+ ],
+ "sha256": [
+  {
+   "name": "0",
+   "input": 0,
+   "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "name": "1",
+   "input": 1,
+   "expected": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+   "name": "55",
+   "input": 55,
+   "expected": "66295ece4dd22198f4a5cca311e4c0b87870e4424ca42dd23edb4bd9a7ad2b65"
+  },
+  {
+   "name": "56",
+   "input": 56,
+   "expected": "f5a10843bf6de0fb23c650f3f0cf93e85a842f3b26e47e292eade4033cc43227"
+  },
+  {
+   "name": "63",
+   "input": 63,
+   "expected": "f29bbdac4eb554f7f8cb29513dc1338def214251cb89081ea52605da03228cf9"
+  },
+  {
+   "name": "64",
+   "input": 64,
+   "expected": "a3ccc94cc4586914e24cdf8df9b93523db52194b7e6a2e8602c991d20963e177"
+  },
+  {
+   "name": "65",
+   "input": 65,
+   "expected": "7eab3277793760fa550a7ad948e8a309571417ad646decfe39c25dba96534bd7"
+  },
+  {
+   "name": "119",
+   "input": 119,
+   "expected": "67853133c520cf65a16054ae0083ac59d7af0f254339aa082deaebbb60658105"
+  },
+  {
+   "name": "120",
+   "input": 120,
+   "expected": "769348a8c2077a6351c690f2acd4b1667ca4f580c01506b228f984c0a6ae796c"
+  },
+  {
+   "name": "1000",
+   "input": 1000,
+   "expected": "af42ae1db8334e02d356321741732a35536ddc8844f12a1c0f7c71baad03c146"
+  }
+ ],
+ "hmac_sha256": [
+  {
+   "name": "0/0",
+   "input": {
+    "k": 0,
+    "n": 0
+   },
+   "expected": "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"
+  },
+  {
+   "name": "0/1",
+   "input": {
+    "k": 0,
+    "n": 1
+   },
+   "expected": "c74a7f0e3acf82914ba8cd278e1f3f5bf898523ec89c72d66ca67ef3dd76311f"
+  },
+  {
+   "name": "0/100",
+   "input": {
+    "k": 0,
+    "n": 100
+   },
+   "expected": "b44c3392de64264b87febf02436382cdc22cbbe3eb0fffc6809a779a2981d550"
+  },
+  {
+   "name": "1/0",
+   "input": {
+    "k": 1,
+    "n": 0
+   },
+   "expected": "dc24479aace55e468bedb254fa6ee38275eb01152f723091d8fadbd8f2b46c1f"
+  },
+  {
+   "name": "1/1",
+   "input": {
+    "k": 1,
+    "n": 1
+   },
+   "expected": "a71d39f0c7744b40d2a051b6d148970fd36200cd89733f7634efdf025f3382ee"
+  },
+  {
+   "name": "1/100",
+   "input": {
+    "k": 1,
+    "n": 100
+   },
+   "expected": "e0ea1cbfcbfc6cef1ba9efcd657f70a021bb1ddf36c6c60f73c2381e1cd43747"
+  },
+  {
+   "name": "32/0",
+   "input": {
+    "k": 32,
+    "n": 0
+   },
+   "expected": "69a8775860b5388751518691271bb3e809595dc3613fe24f0caf613b2f565999"
+  },
+  {
+   "name": "32/1",
+   "input": {
+    "k": 32,
+    "n": 1
+   },
+   "expected": "a976ab5a529ae0f8feaeeb9daa611db86ab2abf55b78a197b8c74793693ac6ca"
+  },
+  {
+   "name": "32/100",
+   "input": {
+    "k": 32,
+    "n": 100
+   },
+   "expected": "df9734bc1070f3b5eee4cf0c1c516e59f5d3ffef796c6c06cc73e8d08c0b3f96"
+  },
+  {
+   "name": "64/0",
+   "input": {
+    "k": 64,
+    "n": 0
+   },
+   "expected": "a982f1c929489cafa0c7edd3717cbe3a640d42cc4144522d24f9f181d1331333"
+  },
+  {
+   "name": "64/1",
+   "input": {
+    "k": 64,
+    "n": 1
+   },
+   "expected": "066c6593790dc2b602696ae42b7d63042aca0c74a6fdc5af719060afd127c561"
+  },
+  {
+   "name": "64/100",
+   "input": {
+    "k": 64,
+    "n": 100
+   },
+   "expected": "944edf4d7e69cf83130058da680b9502cc080de4027dd55ab3a8fe8dfd6bd9b1"
+  },
+  {
+   "name": "65/0",
+   "input": {
+    "k": 65,
+    "n": 0
+   },
+   "expected": "f12b9035886f5fe191e2960c2e5481a3cae3500da25545e2ede80cf3469d3949"
+  },
+  {
+   "name": "65/1",
+   "input": {
+    "k": 65,
+    "n": 1
+   },
+   "expected": "573006e4c8f2f51724b284537a74ac4ba95335d11041a4348ef567c00e7416d9"
+  },
+  {
+   "name": "65/100",
+   "input": {
+    "k": 65,
+    "n": 100
+   },
+   "expected": "59cda9a7b8a42595335907f06c721aa3e20096c71d5ba171678bbf5bf7b9bad4"
+  },
+  {
+   "name": "200/0",
+   "input": {
+    "k": 200,
+    "n": 0
+   },
+   "expected": "b694f78c4bf9aa2f0c8afde0b2a4c172dabadeabe72b7aef522ec382ab9aacb6"
+  },
+  {
+   "name": "200/1",
+   "input": {
+    "k": 200,
+    "n": 1
+   },
+   "expected": "13e0ab5a2cc5934e82c222053ffce933081b796832d452d7eec2921f47cae8f5"
+  },
+  {
+   "name": "200/100",
+   "input": {
+    "k": 200,
+    "n": 100
+   },
+   "expected": "88940cb7fe40217c5880ec59da8bb9a0bf69adbacb7f0e9753bdae5a3f5d7052"
+  }
+ ],
+ "legacy_blob": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": {
+    "iv": "FDzManqca0Cw5fNC",
+    "tag": "CMzi0ch4qMaAA2SJgOOt/A==",
+    "ct": ""
+   }
+  },
+  {
+   "name": "1",
+   "input": "x",
+   "expected": {
+    "iv": "XZeYkpmCO8HM5qoz",
+    "tag": "3oPkNCUPrrMWdMTr0+Z1Tw==",
+    "ct": "YQ=="
+   }
+  },
+  {
+   "name": "2",
+   "input": "{\"nodes\":[],\"edges\":[]}",
+   "expected": {
+    "iv": "PwynMuSIQRAYcVsL",
+    "tag": "svc1rwHCfTxLcC0C3+DzTA==",
+    "ct": "gfg51ouky+2/2+mq93ZbBwI/6tPYC9w="
+   }
+  },
+  {
+   "name": "3",
+   "input": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü",
+   "expected": {
+    "iv": "2IhnW8Wu3PV9a2eI",
+    "tag": "dbBuHzQTNQsz0zuMX0gHtg==",
+    "ct": "p0cFlVIYnknwIkseHkm86NnSkPOdAD+yA9GpKLIyExguMs78gZy4JT96s5k8Ew8Y2vvMNNEghtbbG0Bzp3vky335eOZn9WjF66NugRPAXmO7Qc2wVXlDqub9OlIdXoLDo8K62fr7OXdhGMCWR8amkz6GZsjMNScjmIn+KdcfF5Sy+j+1AGt586JFqEz2KTtAerN0ADLnz6Tb8+yj6J3fRe6GIiXnwOpEYUn3lpunyxe6anX2wDCN3fgKEooqBDtpx+7gpP72iyk="
+   }
+  },
+  {
+   "name": "4",
+   "input": "1",
+   "expected": {
+    "iv": "AYASfNiFC0Ffb1gj",
+    "tag": "SVh1/jZX0JP+/rDCi0tBxA==",
+    "ct": "Cg=="
+   }
+  },
+  {
+   "name": "5",
+   "input": "22",
+   "expected": {
+    "iv": "Mu07GE5P/8WmpmsN",
+    "tag": "u/l0Yx6kL4kwm6KUV3Nq6Q==",
+    "ct": "FFQ="
+   }
+  },
+  {
+   "name": "6",
+   "input": "333",
+   "expected": {
+    "iv": "w3gqmo97Af7xrTuJ",
+    "tag": "6EsCGZ7uF4PLnpcKCHranA==",
+    "ct": "DUOp"
+   }
+  },
+  {
+   "name": "7",
+   "input": "4444",
+   "expected": {
+    "iv": "/TBjkCPoYJMJsVd6",
+    "tag": "weQQxTngTDWjbpfK4TK1HA==",
+    "ct": "HXhI0Q=="
+   }
+  },
+  {
+   "name": "8",
+   "input": "55555",
+   "expected": {
+    "iv": "JdERTcqcuEp9mNsn",
+    "tag": "uBkXcf7nE8TEH2I6NQkCWw==",
+    "ct": "Om4NzbA="
+   }
+  },
+  {
+   "name": "9",
+   "input": "666666",
+   "expected": {
+    "iv": "Yo8CAHSBS1zlR2Gm",
+    "tag": "OAG7Hjomt+yFsQxV69L0XA==",
+    "ct": "xpKXWcST"
+   }
+  }
+ ],
+ "windows_cng_claim": [
+  {
+   "name": "0/true/null",
+   "input": {
+    "policy": true,
+    "build": 0,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "0/true/9999",
+   "input": {
+    "policy": true,
+    "build": 0,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "0/false/null",
+   "input": {
+    "policy": false,
+    "build": 0,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "0/false/9999",
+   "input": {
+    "policy": false,
+    "build": 0,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "0/null/null",
+   "input": {
+    "policy": null,
+    "build": 0,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "0/null/9999",
+   "input": {
+    "policy": null,
+    "build": 0,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 0 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "10240/true/null",
+   "input": {
+    "policy": true,
+    "build": 10240,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "10240/true/9999",
+   "input": {
+    "policy": true,
+    "build": 10240,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "10240/false/null",
+   "input": {
+    "policy": false,
+    "build": 10240,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10240/false/9999",
+   "input": {
+    "policy": false,
+    "build": 10240,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10240/null/null",
+   "input": {
+    "policy": null,
+    "build": 10240,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10240/null/9999",
+   "input": {
+    "policy": null,
+    "build": 10240,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1507 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10586/true/null",
+   "input": {
+    "policy": true,
+    "build": 10586,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "10586/true/9999",
+   "input": {
+    "policy": true,
+    "build": 10586,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "10586/false/null",
+   "input": {
+    "policy": false,
+    "build": 10586,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10586/false/9999",
+   "input": {
+    "policy": false,
+    "build": 10586,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10586/null/null",
+   "input": {
+    "policy": null,
+    "build": 10586,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "10586/null/9999",
+   "input": {
+    "policy": null,
+    "build": 10586,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1511 (CMVP #2606) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "14393/true/null",
+   "input": {
+    "policy": true,
+    "build": 14393,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "14393/true/9999",
+   "input": {
+    "policy": true,
+    "build": 14393,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "14393/false/null",
+   "input": {
+    "policy": false,
+    "build": 14393,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "14393/false/9999",
+   "input": {
+    "policy": false,
+    "build": 14393,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "14393/null/null",
+   "input": {
+    "policy": null,
+    "build": 14393,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "14393/null/9999",
+   "input": {
+    "policy": null,
+    "build": 14393,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1607 / Server 2016 (CMVP #2937) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "15063/true/null",
+   "input": {
+    "policy": true,
+    "build": 15063,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "15063/true/9999",
+   "input": {
+    "policy": true,
+    "build": 15063,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "15063/false/null",
+   "input": {
+    "policy": false,
+    "build": 15063,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "15063/false/9999",
+   "input": {
+    "policy": false,
+    "build": 15063,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "15063/null/null",
+   "input": {
+    "policy": null,
+    "build": 15063,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "15063/null/9999",
+   "input": {
+    "policy": null,
+    "build": 15063,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1703 (CMVP #3095) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "16299/true/null",
+   "input": {
+    "policy": true,
+    "build": 16299,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "16299/true/9999",
+   "input": {
+    "policy": true,
+    "build": 16299,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "16299/false/null",
+   "input": {
+    "policy": false,
+    "build": 16299,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "16299/false/9999",
+   "input": {
+    "policy": false,
+    "build": 16299,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "16299/null/null",
+   "input": {
+    "policy": null,
+    "build": 16299,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "16299/null/9999",
+   "input": {
+    "policy": null,
+    "build": 16299,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1709 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17134/true/null",
+   "input": {
+    "policy": true,
+    "build": 17134,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "17134/true/9999",
+   "input": {
+    "policy": true,
+    "build": 17134,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "17134/false/null",
+   "input": {
+    "policy": false,
+    "build": 17134,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17134/false/9999",
+   "input": {
+    "policy": false,
+    "build": 17134,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17134/null/null",
+   "input": {
+    "policy": null,
+    "build": 17134,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17134/null/9999",
+   "input": {
+    "policy": null,
+    "build": 17134,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1803 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17763/true/null",
+   "input": {
+    "policy": true,
+    "build": 17763,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "17763/true/9999",
+   "input": {
+    "policy": true,
+    "build": 17763,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "17763/false/null",
+   "input": {
+    "policy": false,
+    "build": 17763,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17763/false/9999",
+   "input": {
+    "policy": false,
+    "build": 17763,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17763/null/null",
+   "input": {
+    "policy": null,
+    "build": 17763,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "17763/null/9999",
+   "input": {
+    "policy": null,
+    "build": 17763,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1809 / Server 2019 (CMVP #3197) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18362/true/null",
+   "input": {
+    "policy": true,
+    "build": 18362,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "18362/true/9999",
+   "input": {
+    "policy": true,
+    "build": 18362,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "18362/false/null",
+   "input": {
+    "policy": false,
+    "build": 18362,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18362/false/9999",
+   "input": {
+    "policy": false,
+    "build": 18362,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18362/null/null",
+   "input": {
+    "policy": null,
+    "build": 18362,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18362/null/9999",
+   "input": {
+    "policy": null,
+    "build": 18362,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1903 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18363/true/null",
+   "input": {
+    "policy": true,
+    "build": 18363,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "18363/true/9999",
+   "input": {
+    "policy": true,
+    "build": 18363,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "18363/false/null",
+   "input": {
+    "policy": false,
+    "build": 18363,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18363/false/9999",
+   "input": {
+    "policy": false,
+    "build": 18363,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18363/null/null",
+   "input": {
+    "policy": null,
+    "build": 18363,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "18363/null/9999",
+   "input": {
+    "policy": null,
+    "build": 18363,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 1909 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19041/true/null",
+   "input": {
+    "policy": true,
+    "build": 19041,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19041/true/9999",
+   "input": {
+    "policy": true,
+    "build": 19041,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19041/false/null",
+   "input": {
+    "policy": false,
+    "build": 19041,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19041/false/9999",
+   "input": {
+    "policy": false,
+    "build": 19041,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19041/null/null",
+   "input": {
+    "policy": null,
+    "build": 19041,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19041/null/9999",
+   "input": {
+    "policy": null,
+    "build": 19041,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 2004 (CMVP #4536) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19042/true/null",
+   "input": {
+    "policy": true,
+    "build": 19042,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19042/true/9999",
+   "input": {
+    "policy": true,
+    "build": 19042,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19042/false/null",
+   "input": {
+    "policy": false,
+    "build": 19042,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19042/false/9999",
+   "input": {
+    "policy": false,
+    "build": 19042,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19042/null/null",
+   "input": {
+    "policy": null,
+    "build": 19042,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19042/null/9999",
+   "input": {
+    "policy": null,
+    "build": 19042,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 20H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19043/true/null",
+   "input": {
+    "policy": true,
+    "build": 19043,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19043/true/9999",
+   "input": {
+    "policy": true,
+    "build": 19043,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "19043/false/null",
+   "input": {
+    "policy": false,
+    "build": 19043,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19043/false/9999",
+   "input": {
+    "policy": false,
+    "build": 19043,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19043/null/null",
+   "input": {
+    "policy": null,
+    "build": 19043,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19043/null/9999",
+   "input": {
+    "policy": null,
+    "build": 19043,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 10 21H1 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "19044/true/null",
+   "input": {
+    "policy": true,
+    "build": 19044,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "19044/true/9999",
+   "input": {
+    "policy": true,
+    "build": 19044,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "19044/false/null",
+   "input": {
+    "policy": false,
+    "build": 19044,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "19044/false/9999",
+   "input": {
+    "policy": false,
+    "build": 19044,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "19044/null/null",
+   "input": {
+    "policy": null,
+    "build": 19044,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "19044/null/9999",
+   "input": {
+    "policy": null,
+    "build": 19044,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19044 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "19045/true/null",
+   "input": {
+    "policy": true,
+    "build": 19045,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "19045/true/9999",
+   "input": {
+    "policy": true,
+    "build": 19045,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "19045/false/null",
+   "input": {
+    "policy": false,
+    "build": 19045,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "19045/false/9999",
+   "input": {
+    "policy": false,
+    "build": 19045,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "19045/null/null",
+   "input": {
+    "policy": null,
+    "build": 19045,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "19045/null/9999",
+   "input": {
+    "policy": null,
+    "build": 19045,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 19045 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "20348/true/null",
+   "input": {
+    "policy": true,
+    "build": 20348,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "20348/true/1",
+   "input": {
+    "policy": true,
+    "build": 20348,
+    "ubr": 1
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "20348/true/2401",
+   "input": {
+    "policy": true,
+    "build": 20348,
+    "ubr": 2401
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "20348/true/2402",
+   "input": {
+    "policy": true,
+    "build": 20348,
+    "ubr": 2402
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "20348/false/null",
+   "input": {
+    "policy": false,
+    "build": 20348,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.? predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/false/1",
+   "input": {
+    "policy": false,
+    "build": 20348,
+    "ubr": 1
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.1 predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/false/2401",
+   "input": {
+    "policy": false,
+    "build": 20348,
+    "ubr": 2401
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.2401 predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/false/2402",
+   "input": {
+    "policy": false,
+    "build": 20348,
+    "ubr": 2402
+   },
+   "expected": {
+    "fips": true,
+    "basis": "Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release (CMVP #5410 (build 20348.1668)) whose module self-tests run without the FIPS policy at build 20348.2402"
+   }
+  },
+  {
+   "name": "20348/null/null",
+   "input": {
+    "policy": null,
+    "build": 20348,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.? predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/null/1",
+   "input": {
+    "policy": null,
+    "build": 20348,
+    "ubr": 1
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.1 predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/null/2401",
+   "input": {
+    "policy": null,
+    "build": 20348,
+    "ubr": 2401
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release but build 20348.2401 predates its automatic self-tests (20348.2402); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "20348/null/2402",
+   "input": {
+    "policy": null,
+    "build": 20348,
+    "ubr": 2402
+   },
+   "expected": {
+    "fips": true,
+    "basis": "Windows Server 2022 (CMVP #4825; #5410 from build 20348.1668) is a Microsoft-listed FIPS 140 validated release (CMVP #5410 (build 20348.1668)) whose module self-tests run without the FIPS policy at build 20348.2402"
+   }
+  },
+  {
+   "name": "22000/true/null",
+   "input": {
+    "policy": true,
+    "build": 22000,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "22000/true/9999",
+   "input": {
+    "policy": true,
+    "build": 22000,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "22000/false/null",
+   "input": {
+    "policy": false,
+    "build": 22000,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22000/false/9999",
+   "input": {
+    "policy": false,
+    "build": 22000,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22000/null/null",
+   "input": {
+    "policy": null,
+    "build": 22000,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22000/null/9999",
+   "input": {
+    "policy": null,
+    "build": 22000,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 11 21H2 (CMVP #4825) is a Microsoft-listed FIPS 140 validated release whose self-tests need that policy; enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22621/true/null",
+   "input": {
+    "policy": true,
+    "build": 22621,
+    "ubr": null
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "22621/true/3446",
+   "input": {
+    "policy": true,
+    "build": 22621,
+    "ubr": 3446
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "22621/true/3447",
+   "input": {
+    "policy": true,
+    "build": 22621,
+    "ubr": 3447
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1); Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release"
+   }
+  },
+  {
+   "name": "22621/false/null",
+   "input": {
+    "policy": false,
+    "build": 22621,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release but build 22621.? predates its automatic self-tests (22621.3447); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22621/false/3446",
+   "input": {
+    "policy": false,
+    "build": 22621,
+    "ubr": 3446
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy is off and Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release but build 22621.3446 predates its automatic self-tests (22621.3447); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22621/false/3447",
+   "input": {
+    "policy": false,
+    "build": 22621,
+    "ubr": 3447
+   },
+   "expected": {
+    "fips": true,
+    "basis": "Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release (CMVP #5410) whose module self-tests run without the FIPS policy at build 22621.3447"
+   }
+  },
+  {
+   "name": "22621/null/null",
+   "input": {
+    "policy": null,
+    "build": 22621,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release but build 22621.? predates its automatic self-tests (22621.3447); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22621/null/3446",
+   "input": {
+    "policy": null,
+    "build": 22621,
+    "ubr": 3446
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: the Windows FIPS mode policy could not be read and Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release but build 22621.3446 predates its automatic self-tests (22621.3447); enable \"System cryptography: Use FIPS compliant algorithms\" to run CNG in its approved mode"
+   }
+  },
+  {
+   "name": "22621/null/3447",
+   "input": {
+    "policy": null,
+    "build": 22621,
+    "ubr": 3447
+   },
+   "expected": {
+    "fips": true,
+    "basis": "Windows 11 22H2 (CMVP #5410) is a Microsoft-listed FIPS 140 validated release (CMVP #5410) whose module self-tests run without the FIPS policy at build 22621.3447"
+   }
+  },
+  {
+   "name": "22631/true/null",
+   "input": {
+    "policy": true,
+    "build": 22631,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "22631/true/9999",
+   "input": {
+    "policy": true,
+    "build": 22631,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "22631/false/null",
+   "input": {
+    "policy": false,
+    "build": 22631,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "22631/false/9999",
+   "input": {
+    "policy": false,
+    "build": 22631,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "22631/null/null",
+   "input": {
+    "policy": null,
+    "build": 22631,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "22631/null/9999",
+   "input": {
+    "policy": null,
+    "build": 22631,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 22631 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "26100/true/null",
+   "input": {
+    "policy": true,
+    "build": 26100,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "26100/true/9999",
+   "input": {
+    "policy": true,
+    "build": 26100,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is on (FipsAlgorithmPolicy\\Enabled=1))"
+   }
+  },
+  {
+   "name": "26100/false/null",
+   "input": {
+    "policy": false,
+    "build": 26100,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "26100/false/9999",
+   "input": {
+    "policy": false,
+    "build": 26100,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy is off)"
+   }
+  },
+  {
+   "name": "26100/null/null",
+   "input": {
+    "policy": null,
+    "build": 26100,
+    "ubr": null
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  },
+  {
+   "name": "26100/null/9999",
+   "input": {
+    "policy": null,
+    "build": 26100,
+    "ubr": 9999
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: build 26100 is not a Microsoft-listed FIPS 140 validated release (the Windows FIPS mode policy could not be read)"
+   }
+  }
+ ],
+ "corecrypto_claim": [
+  {
+   "name": "19.6.0/x64",
+   "input": {
+    "rel": "19.6.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 19.6.0 on x64"
+   }
+  },
+  {
+   "name": "19.6.0/arm64",
+   "input": {
+    "rel": "19.6.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 19.6.0 on arm64"
+   }
+  },
+  {
+   "name": "19.6.0/ia32",
+   "input": {
+    "rel": "19.6.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 19.6.0 on ia32"
+   }
+  },
+  {
+   "name": "20.1.0/x64",
+   "input": {
+    "rel": "20.1.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 11 Big Sur user-space corecrypto module for Intel is FIPS 140 validated (CMVP #4389; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "20.1.0/arm64",
+   "input": {
+    "rel": "20.1.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 11 Big Sur user-space corecrypto module for Apple silicon is FIPS 140 validated (CMVP #4391; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "20.1.0/ia32",
+   "input": {
+    "rel": "20.1.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 20.1.0 on ia32"
+   }
+  },
+  {
+   "name": "21.6.0/x64",
+   "input": {
+    "rel": "21.6.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 12 Monterey user-space corecrypto module for Intel is FIPS 140 validated (CMVP #4951; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "21.6.0/arm64",
+   "input": {
+    "rel": "21.6.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 21.6.0 on arm64"
+   }
+  },
+  {
+   "name": "21.6.0/ia32",
+   "input": {
+    "rel": "21.6.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 21.6.0 on ia32"
+   }
+  },
+  {
+   "name": "22.0.0/x64",
+   "input": {
+    "rel": "22.0.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 13 Ventura user-space corecrypto module for Intel is FIPS 140 validated (CMVP #5348; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "22.0.0/arm64",
+   "input": {
+    "rel": "22.0.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 13 Ventura user-space corecrypto module for Apple silicon is FIPS 140 validated (CMVP #5065; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "22.0.0/ia32",
+   "input": {
+    "rel": "22.0.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 22.0.0 on ia32"
+   }
+  },
+  {
+   "name": "23.6.0/x64",
+   "input": {
+    "rel": "23.6.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 14 Sonoma user-space corecrypto module for Intel is FIPS 140 validated (CMVP #5201; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "23.6.0/arm64",
+   "input": {
+    "rel": "23.6.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 14 Sonoma user-space corecrypto module for Apple silicon is FIPS 140 validated (CMVP #5216; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "23.6.0/ia32",
+   "input": {
+    "rel": "23.6.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 23.6.0 on ia32"
+   }
+  },
+  {
+   "name": "24.1.0/x64",
+   "input": {
+    "rel": "24.1.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 15 Sequoia user-space corecrypto module for Intel is FIPS 140 validated (CMVP #5217; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "24.1.0/arm64",
+   "input": {
+    "rel": "24.1.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 15 Sequoia user-space corecrypto module for Apple silicon is FIPS 140 validated (CMVP #5184; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "24.1.0/ia32",
+   "input": {
+    "rel": "24.1.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 24.1.0 on ia32"
+   }
+  },
+  {
+   "name": "25.0.0/x64",
+   "input": {
+    "rel": "25.0.0",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 25.0.0 on x64"
+   }
+  },
+  {
+   "name": "25.0.0/arm64",
+   "input": {
+    "rel": "25.0.0",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 25.0.0 on arm64"
+   }
+  },
+  {
+   "name": "25.0.0/ia32",
+   "input": {
+    "rel": "25.0.0",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 25.0.0 on ia32"
+   }
+  },
+  {
+   "name": "garbage/x64",
+   "input": {
+    "rel": "garbage",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin garbage on x64"
+   }
+  },
+  {
+   "name": "garbage/arm64",
+   "input": {
+    "rel": "garbage",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin garbage on arm64"
+   }
+  },
+  {
+   "name": "garbage/ia32",
+   "input": {
+    "rel": "garbage",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin garbage on ia32"
+   }
+  },
+  {
+   "name": "/x64",
+   "input": {
+    "rel": "",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin  on x64"
+   }
+  },
+  {
+   "name": "/arm64",
+   "input": {
+    "rel": "",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin  on arm64"
+   }
+  },
+  {
+   "name": "/ia32",
+   "input": {
+    "rel": "",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin  on ia32"
+   }
+  },
+  {
+   "name": "24/x64",
+   "input": {
+    "rel": "24",
+    "arch": "x64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 15 Sequoia user-space corecrypto module for Intel is FIPS 140 validated (CMVP #5217; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "24/arm64",
+   "input": {
+    "rel": "24",
+    "arch": "arm64"
+   },
+   "expected": {
+    "fips": true,
+    "basis": "the macOS 15 Sequoia user-space corecrypto module for Apple silicon is FIPS 140 validated (CMVP #5184; see its Security Policy for the approved mode)"
+   }
+  },
+  {
+   "name": "24/ia32",
+   "input": {
+    "rel": "24",
+    "arch": "ia32"
+   },
+   "expected": {
+    "fips": false,
+    "basis": "not claimed as FIPS 140 validated: no active CMVP certificate is listed for the user-space corecrypto module of Darwin 24 on ia32"
+   }
+  }
+ ],
+ "requires_fips": [
+  {
+   "name": "0",
+   "input": {
+    "security": {
+     "crypto": {
+      "requireFips": true
+     }
+    }
+   },
+   "expected": true
+  },
+  {
+   "name": "1",
+   "input": {
+    "security": {
+     "crypto": {
+      "requireFips": false
+     }
+    }
+   },
+   "expected": false
+  },
+  {
+   "name": "2",
+   "input": {
+    "security": {
+     "crypto": {
+      "requireFips": "true"
+     }
+    }
+   },
+   "expected": false
+  },
+  {
+   "name": "3",
+   "input": {
+    "security": {
+     "crypto": {
+      "requireFips": 1
+     }
+    }
+   },
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": {
+    "security": {
+     "crypto": {}
+    }
+   },
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": {
+    "security": {
+     "crypto": null
+    }
+   },
+   "expected": false
+  },
+  {
+   "name": "6",
+   "input": {
+    "security": {}
+   },
+   "expected": false
+  },
+  {
+   "name": "7",
+   "input": {
+    "security": null
+   },
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": {},
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": null,
+   "expected": false
+  },
+  {
+   "name": "10",
+   "input": {
+    "requireFips": true
+   },
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": {
+    "security": {
+     "crypto": [
+      true
+     ]
+    }
+   },
+   "expected": false
+  }
  ]
 }

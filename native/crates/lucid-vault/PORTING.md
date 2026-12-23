@@ -1,12 +1,15 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
+| `aes-gcm`, `pbkdf2` | `fips_crypto`: the module compiled in for machines without a native one (std has neither; `lucid-relay-client` already uses both). |
+| `libloading` (Linux, macOS) | `fips_crypto`: OpenSSL 3 and `CommonCrypto` are looked up at run time, since a machine may lack them. |
+| `windows-sys` (Windows) | `fips_crypto`: CNG and the registry. |
 | `rusqlite` (`bundled`) | `auth_vault::sqlite` (owner approved). SQLite 3.55.0 is compiled in: omp writes `agent.db` too, a system library can carry the WAL-reset bug (3.7.0 to 3.51.2), and Windows has no standard one. SQLite updates are ours to follow. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
@@ -71,7 +74,8 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 11 `char_market_auth_store_*`. The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
+| harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 68 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -209,6 +213,18 @@ Differences from TS:
 - `constructor` is an ordinary receipt id.
 - A lone surrogate escape in a stored value reads as U+FFFD. A number outside the f64 range (`1e999`) makes the whole receipts value read as empty.
 - Nothing calls it yet.
+
+## fips_crypto
+
+- Module state becomes a `FipsCrypto` value (module, policy). `FipsCrypto::system()` is the one of this process; tests build their own with named policy sources, so no test depends on the machine's policy.
+- The module compiled in is RustCrypto and reports `rust-crypto` (TS: `bun-boringssl`). Its output is the same, byte for byte.
+- OpenSSL is called through `EVP_Cipher*` with a direction instead of the `EVP_Encrypt*` and `EVP_Decrypt*` pairs. Windows values are read with `RegGetValueW`, not by starting `reg.exe`.
+- `policy.rs` holds the part of `managed_config.ts` that decides whether FIPS is required (`managedRequireFipsBy`). The rest of that file belongs to `lucid-policy`; when it is ported, this part should be used from there or stay the only copy.
+- Stricter than the original: a policy source that is there but cannot be read or parsed requires FIPS. `LUCID_FIPS_REQUIRED` requires it for any value but an empty one, `0`, `false`, `no` and `off`. Policy files are read before each operation, not once per process.
+- `LUCID_FIPS_REQUIRED` and `LUCID_MANAGED_CONFIG` are read once, by `FipsPolicy::current`.
+- Kept as in the original: `requireFips` counts only as a literal `true`; `CryptoRequireFips` in Group Policy wins over the `Json` value beside it.
+- Not tested: the OpenSSL FIPS provider itself (the binding is tested over the default provider), and CNG, which is type-checked only until a Windows runner runs these tests.
+- Nothing in the app calls it yet.
 
 ## Gitignore trap
 
