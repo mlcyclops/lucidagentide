@@ -37,6 +37,7 @@ use self::frame::ZOOM_STEP;
 use self::paint::color;
 use self::places::{Form, form};
 use crate::areas::ask_lucid::screen::{self, Surface};
+use crate::areas::inspector as inspector_data;
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
@@ -176,6 +177,8 @@ pub struct Shell {
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     frame: frame::Frame,
+    /// The inspector's tabs and tiles, and the status bar's meters.
+    panels: inspector_data::Panels,
     docks: windows::Docks,
     /// Width of the title bar's right group last frame.
     bar_end_w: f32,
@@ -206,6 +209,7 @@ impl Shell {
             relaunch: None,
             mounts: mounts::Mounts::default(),
             frame: frame::Frame::default(),
+            panels: inspector_data::Panels::default(),
             docks: windows::Docks::default(),
             bar_end_w: 260.0,
             zoom_shown: false,
@@ -277,6 +281,11 @@ impl Shell {
                 .push(ToastOpts::new("Restart did not complete", why).tone(ToastTone::Danger));
         }
         self.requests.deliver_relaunch(tickets, outcome);
+    }
+
+    /// Holds the wall clock at `epoch_ms`, in UTC, for pictures and tests.
+    pub fn pin_clock(&mut self, epoch_ms: i64) {
+        self.panels.pin_clock(epoch_ms);
     }
 
     /// Current navigation.
@@ -372,6 +381,8 @@ impl Shell {
                 .with_prefs(self.prefs.as_ref())
                 .with_time(time);
             self.frame.poll(ui, &ctx);
+            let shown = self.inspector_shows();
+            self.panels.poll(ui, &ctx, shown);
             for area in &mut self.areas {
                 area.background(&ctx);
             }
@@ -650,6 +661,9 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
+        for e in &events {
+            self.panels.on_event(e);
+        }
         for a in &mut self.areas {
             for e in &events {
                 a.on_event(e, &ctx);

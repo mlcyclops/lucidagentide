@@ -29,6 +29,7 @@ pub mod creator;
 pub mod design;
 pub mod fleet;
 pub mod ide;
+pub(crate) mod inspector;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;

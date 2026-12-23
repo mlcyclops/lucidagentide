@@ -19,6 +19,7 @@ enum Act {
     Open(AreaId),
     Setting(&'static str),
     Inspect(Tab),
+    AiCode,
     Zoom(f32),
     ZoomReset,
     Sidebar,
@@ -51,6 +52,7 @@ impl Rankable for Entry {
 const COMMANDS: &[(&str, &str, Act)] = &[
     ("Security", "view", Act::Inspect(Tab::Security)),
     ("Memory & context", "view", Act::Inspect(Tab::Memory)),
+    ("Open AI-authored code ledger", "view", Act::AiCode),
     ("Zoom in", "Ctrl++", Act::Zoom(ZOOM_STEP)),
     ("Zoom out", "Ctrl+-", Act::Zoom(-ZOOM_STEP)),
     ("Reset text zoom to 100%", "Ctrl+0", Act::ZoomReset),
@@ -117,6 +119,11 @@ impl Shell {
             Act::Inspect(tab) => {
                 self.nav = self.nav.to_chat();
                 self.frame.inspector = Inspector::Open(tab);
+            }
+            Act::AiCode => {
+                self.nav = self.nav.to_chat();
+                self.frame.inspector = Inspector::Open(Tab::Memory);
+                self.panels.show_ai_code();
             }
             Act::Zoom(by) => {
                 let to = self.frame.zoom() + by;

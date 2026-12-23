@@ -73,11 +73,15 @@ impl Shell {
             ui.spacing_mut().item_spacing.x = 16.0;
             self.context_segment(ui, p);
             self.network_segment(ui, p);
+            let (model, _) = self.frame.model_id();
+            if let Some(act) = self.panels.status_ui(ui, p, &model) {
+                self.panel_act(ui, p, act);
+            }
         });
     }
 
     fn context_segment(&self, ui: &mut Ui, p: &Palette) {
-        let fill = self.frame.context_fill();
+        let fill = self.panels.context_fill();
         let (used, of) = fill.unwrap_or((0.0, 0.0));
         let share = if of > 0.0 { used / of } else { 0.0 };
         let percent = format!("{}%", pct(share));

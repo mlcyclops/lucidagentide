@@ -17,6 +17,7 @@ lucid-api.workspace = true
 lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-features.workspace = true
+lucid-models.workspace = true
 png.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true

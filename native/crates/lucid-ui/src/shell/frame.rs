@@ -6,7 +6,6 @@
 
 use egui::Ui;
 use lucid_ui_kit::widgets::CommandPalette;
-use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
 use crate::areas::providers::picker::{ModelConfig, clean_model_name, fallback_models};
@@ -71,7 +70,6 @@ pub(super) struct Frame {
     pub(super) zoom_pinned: bool,
     pub(super) search: CommandPalette,
     model: Fetch,
-    memory: Fetch,
     security: Fetch,
     net: NetMonitor,
     next_poll: f64,
@@ -99,7 +97,6 @@ impl Default for Frame {
             zoom_pinned: false,
             search: CommandPalette::default(),
             model: Fetch::new("/api/config"),
-            memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
             net: NetMonitor::new(0.0),
             next_poll: 0.0,
@@ -180,7 +177,7 @@ impl Frame {
         let up = ctx.engine().is_running();
         if up {
             let due = now >= self.next_poll;
-            for read in [&mut self.model, &mut self.memory, &mut self.security] {
+            for read in [&mut self.model, &mut self.security] {
                 // A failed first read asks again; a read in flight is never replaced.
                 if due && !read.pending() && *read.state() != Load::Idle {
                     read.reload(ctx);
@@ -258,66 +255,9 @@ impl Frame {
         }
     }
 
-    /// The metric tiles of the collapsed inspector (`renderMetricsRail`).
-    pub(super) fn tiles(&self) -> Vec<Tile> {
-        let session = data(&self.memory).and_then(|d| d.get("session"));
-        let n = |k: &str| session.and_then(|s| s.get(k)).and_then(Value::as_f64);
-        let (current, turns) = (n("current").unwrap_or(0.0), n("turns").unwrap_or(0.0));
-        let hit = session
-            .and_then(|s| s["cache"]["hit"].as_f64())
-            .unwrap_or(0.0);
-        let average = if turns > 0.0 { current / turns } else { 0.0 };
-        let security = data(&self.security);
-        let rows = |k: &str| security.and_then(|d| d[k].as_array());
-        // No snapshot is unknown, not zero.
-        let findings = rows("findings").map(|r| r.iter().filter_map(count_of).sum::<f64>());
-        let held = rows("quarantine").map(Vec::len);
-        let unknown = || "?".to_owned();
-        vec![
-            Tile {
-                value: format!("{:.0}%", hit * 100.0),
-                label: "savings",
-                tip: "How much the prompt cache saves you. The AI re-reads the same background every turn; that repeated part is billed at about one-tenth the price - roughly 90% off. This is how much of this turn was that cheap repeat, so a higher number means a smaller bill.",
-                alert: None,
-            },
-            Tile {
-                value: fmt_num(average.round()),
-                label: "avg/turn",
-                tip: "Average tokens per turn",
-                alert: None,
-            },
-            Tile {
-                value: fmt_num(current),
-                label: "context",
-                tip: "Context tokens in use this turn",
-                alert: None,
-            },
-            Tile {
-                value: fmt_num(turns),
-                label: "turns",
-                tip: "Agent turns in this session",
-                alert: None,
-            },
-            Tile {
-                value: findings.map_or_else(unknown, fmt_num),
-                label: "findings",
-                tip: "Scanner findings so far",
-                alert: findings.filter(|f| *f > 0.0).map(|_| "accent-2"),
-            },
-            Tile {
-                value: held.map_or_else(unknown, |h| h.to_string()),
-                label: "quarantined",
-                tip: "Artifacts currently quarantined",
-                alert: held.filter(|h| *h > 0).map(|_| "red"),
-            },
-        ]
-    }
-
-    /// Tokens in the context window and its size, `None` before a session has any.
-    pub(super) fn context_fill(&self) -> Option<(f64, f64)> {
-        let s = data(&self.memory)?.get("session")?;
-        let n = |k: &str| s.get(k).and_then(Value::as_f64);
-        Some((n("current")?, n("window").filter(|w| *w > 0.0)?))
+    /// The security snapshot, when the engine gave one.
+    pub(super) fn security_data(&self) -> Option<&Value> {
+        data(&self.security)
     }
 }
 
@@ -332,21 +272,6 @@ pub(super) enum Awaiting {
         /// Some of it is quarantined, not only suspicious.
         blocked: bool,
     },
-}
-
-/// One metric tile.
-#[derive(Debug, Clone)]
-pub(super) struct Tile {
-    pub(super) value: String,
-    pub(super) label: &'static str,
-    pub(super) tip: &'static str,
-    /// The token of a tile that needs a look (`.tile.attn`).
-    pub(super) alert: Option<&'static str>,
-}
-
-fn count_of(row: &Value) -> Option<f64> {
-    let n = row.get("n")?;
-    n.as_f64().or_else(|| n.as_str()?.parse().ok())
 }
 
 /// `data` of an `{ ok: true, data }` reply.

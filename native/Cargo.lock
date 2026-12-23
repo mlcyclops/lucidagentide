@@ -2574,6 +2574,7 @@ dependencies = [
  "lucid-audio",
  "lucid-base",
  "lucid-features",
+ "lucid-models",
  "lucid-relay-client",
  "lucid-scene",
  "lucid-skills",
