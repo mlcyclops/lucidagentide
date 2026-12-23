@@ -132,6 +132,10 @@ pub struct HandOver {
     pub settings_token: Option<String>,
 }
 
+/// omp and whisper-server start when they are needed and stop after this time without use, 10 minutes
+/// (`docs/parity/lean-start.md`).
+const IDLE_STOP_MS: u32 = 10 * 60 * 1000;
+
 /// The engine's start line (`docs/parity/engine-start-line.md`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,6 +148,8 @@ struct StartLine<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     settings_token: Option<&'a str>,
     engine_socket: &'a Path,
+    omp_idle_ms: u32,
+    whisper_idle_ms: u32,
 }
 
 impl HandOver {
@@ -162,6 +168,8 @@ impl HandOver {
             public_port: self.public_port,
             settings_token: self.settings_token.as_deref(),
             engine_socket: socket,
+            omp_idle_ms: IDLE_STOP_MS,
+            whisper_idle_ms: IDLE_STOP_MS,
         })?;
         line.push(b'\n');
         Ok(line)
@@ -476,6 +484,10 @@ mod tests {
             let Some(socket) = text("engineSocket") else {
                 continue;
             };
+            // This side always asks for the idle stop.
+            if accept["ompIdleMs"].is_null() {
+                continue;
+            }
             let port = accept["publicPort"].as_u64().expect("a port");
             let what = HandOver {
                 public_port: port.try_into().expect("a port"),

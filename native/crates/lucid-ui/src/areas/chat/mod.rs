@@ -11,6 +11,7 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+mod omp_needed;
 pub(crate) mod parts;
 pub mod queue;
 mod session;
@@ -180,6 +181,8 @@ pub struct ChatArea {
     restage_before: Option<QueueEntry>,
     /// When the latest turn ended, epoch ms; arms the delegation settle check.
     turn_ended_at: Option<f64>,
+    /// Has omp started before a prompt needs it.
+    omp_needed: omp_needed::OmpNeeded,
     /// The session opened from the list.
     opened: session::Opened,
 }
@@ -224,6 +227,7 @@ impl Default for ChatArea {
             downloads: None,
             restage_before: None,
             turn_ended_at: None,
+            omp_needed: omp_needed::OmpNeeded::default(),
             opened: session::Opened::default(),
         }
     }
@@ -1104,6 +1108,8 @@ impl Area for ChatArea {
         {
             self.stage_composer(ctx);
         }
+        self.omp_needed
+            .frame(ui, ctx, field, !self.staged.is_empty(), now_ms);
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {

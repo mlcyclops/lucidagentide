@@ -26,7 +26,7 @@
         "vaultToken": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "credentials": {
           "LUCID_GIT_PAT_GITHUB_COM": "dummy-1",
-          "LUCID_LP_EXAMPLE_KEY": "dummy \u00e9 \"2\"\nsecond line"
+          "LUCID_LP_EXAMPLE_KEY": "dummy é \"2\"\nsecond line"
         }
       }
     },
@@ -68,6 +68,19 @@
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "engineSocket": "/data/engine-socket/0a1b.sock"
+      }
+    },
+    {
+      "name": "a program in front that has omp and whisper-server stopped after ten minutes without use",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"ompIdleMs\":600000,\"whisperIdleMs\":600000}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "credentials": {},
+        "publicPort": 65535,
+        "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "engineSocket": "/data/engine-socket/0a1b.sock",
+        "ompIdleMs": 600000,
+        "whisperIdleMs": 600000
       }
     },
     {
@@ -174,6 +187,21 @@
       "name": "an empty socket file",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
       "refuse": "engineSocket"
+    },
+    {
+      "name": "an idle time of 0",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":0}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time written as text",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":\"600000\"}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time no timer can wait",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"whisperIdleMs\":2147483648}",
+      "refuse": "whisperIdleMs"
     }
   ]
 }
