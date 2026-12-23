@@ -355,6 +355,11 @@ impl Transcript {
         self.entries.push(Entry::Notice(notice));
     }
 
+    /// Adds a card of pictures after everything so far.
+    pub(super) fn push_images(&mut self, title: String, images: Vec<ChatImage>) {
+        self.entries.push(Entry::Images { title, images });
+    }
+
     /// Ends the live turn, if any.
     pub fn settle(&mut self) {
         if let Some(Entry::Assistant(t)) = self.live.take().and_then(|i| self.entries.get_mut(i)) {

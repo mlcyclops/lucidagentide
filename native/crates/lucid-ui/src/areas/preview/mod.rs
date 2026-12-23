@@ -1,23 +1,31 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `preview` area: the Yours, Agent and Ask Lucid tabs, each holding a local markdown, text or
-//! image file, with zoom. Pages, drawings and PDFs wait for the web view. See `PORTING.md`.
+//! The `preview` area: the Yours, Agent and Ask Lucid tabs. Markdown, text and pictures are drawn
+//! here; pages, drawings, PDFs and approved sites are shown by the system web view. See `PORTING.md`.
 
+mod desktop;
 mod device;
 mod doc;
 mod gate;
 mod markup;
 mod menu;
+mod notice;
 mod pan;
+mod relay;
 mod tabs;
+mod tool;
 mod view;
+mod web;
+
+pub use desktop::{Desktop, PathCall, place_of};
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Button, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Ui};
+use base64::Engine as _;
+use egui::{Color32, Event, Id, Key, Modifiers, MouseWheelUnit, Rect, Ui, Vec2};
 use lucid_ui_kit::markdown;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
 
 use self::device::Device;
 use self::doc::{Loaded, Target};
@@ -25,13 +33,19 @@ use self::gate::{Gate, Step};
 use self::markup::{Markup, Tool};
 use self::menu::{Menu, MenuPress};
 use self::pan::Pan;
+use self::relay::Relay;
 use self::tabs::{Strip, StripPress};
-use self::view::{At, Page, Picture, Zoom};
+use self::tool::{Glyph, Tool as Button};
+use self::view::{At, Page, Picture, Row, RowPress, Zoom};
+use self::web::{For, Signal, WebPage};
 use super::{
     Area, AreaCtx, AreaId, DialogTicket, EngineCall, FileDialog, FileDialogResult, FileFilter,
     ShellEvent,
 };
-use crate::preview_tabs::{PreviewTab, unquote, upsert_ask_lucid_tab};
+use crate::guides::external::link_request;
+use crate::preview_tabs::{
+    PreviewKind, PreviewTab, preview_path_kind, unquote, upsert_ask_lucid_tab,
+};
 use crate::preview_zoom::{
     PreviewWheelSteps, ZoomMode, ZoomStep, preview_layout, step_preview_zoom,
 };
@@ -65,6 +79,17 @@ pub enum Offer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity(pub String);
 
+/// A photograph of the preview for the conversation, as a PNG data URL (`screenshotPreviewToChat`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Screenshot(pub String);
+
+/// Without the picture.
+impl std::fmt::Debug for Screenshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Screenshot({} bytes)", self.0.len())
+    }
+}
+
 /// How long the pill stays (`flashPreviewTesting`).
 const PILL_S: f64 = 4.5;
 
@@ -84,7 +109,12 @@ type Inbox = Arc<Mutex<Option<Loaded>>>;
 #[derive(Debug)]
 enum Shown {
     Note(String),
-    Loading(Inbox),
+    /// A web document that is fetched once its tab shows: no web view starts before that. With the
+    /// page it replaces.
+    Waiting(Option<Box<WebPage>>),
+    /// Being fetched, with the page it replaces.
+    Loading(Inbox, Option<Box<WebPage>>),
+    Web(Box<WebPage>),
     Markdown(markdown::Doc),
     Text(Vec<String>),
     Image(Picture),
@@ -101,6 +131,8 @@ struct Doc {
     /// Which open this is, so each one starts at the top.
     load: u64,
     mode: ZoomMode,
+    /// The plain wheel zooms.
+    wheel_zoom: bool,
 }
 
 impl Default for Doc {
@@ -111,51 +143,86 @@ impl Default for Doc {
             shown: Shown::Note(view::EMPTY.to_owned()),
             load: 0,
             mode: ZoomMode::Fit,
+            wheel_zoom: false,
         }
     }
 }
 
 impl Doc {
-    /// Loads `target` (already unquoted and not empty), fresh from disk even for the same file.
-    fn open(&mut self, target: String, load: u64, max_side: usize, ctx: &AreaCtx<'_>) {
+    /// Loads `target` (already unquoted and not empty), fresh from disk even for the same file. What
+    /// needs the web view waits until the tab shows.
+    fn open(&mut self, target: String, load: u64, max_side: usize, web: Web, ctx: &AreaCtx<'_>) {
         self.load = load;
         self.name.clear();
+        let old = match std::mem::replace(&mut self.shown, Shown::Waiting(None)) {
+            Shown::Web(page) => Some(page),
+            Shown::Loading(_, old) | Shown::Waiting(old) => old,
+            _ => None,
+        };
         let kind = doc::classify(&target);
-        self.shown = match kind {
+        let shown = match kind {
             Target::Blocked => Shown::Note(doc::BLOCKED.to_owned()),
-            Target::Remote => Shown::Note(doc::REMOTE.to_owned()),
+            Target::Remote if web == Web::None => Shown::Note(doc::REMOTE.to_owned()),
+            Target::Remote => {
+                target.clone_into(&mut self.name);
+                Shown::Waiting(old)
+            }
             Target::Local => {
                 doc::label(&target).clone_into(&mut self.name);
-                let inbox = Inbox::default();
-                let reply_to = Arc::clone(&inbox);
-                ctx.engine().call(
-                    EngineCall::get(lucid_api::workspace::preview_file_path(&target)),
-                    Box::new(move |r| {
-                        let loaded = match r {
-                            Ok(body) => doc::load(&body, max_side),
-                            Err(e) => Loaded::Message(format!("Can't preview this file - {e}.")),
-                        };
-                        *reply_to.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
-                    }),
-                );
-                Shown::Loading(inbox)
+                if web == Web::Yes && web_kind(&target).is_some() {
+                    Shown::Waiting(old)
+                } else {
+                    let inbox = Inbox::default();
+                    let reply_to = Arc::clone(&inbox);
+                    ctx.engine().call(
+                        EngineCall::get(lucid_api::workspace::preview_file_path(&target)),
+                        Box::new(move |r| {
+                            let loaded = match r {
+                                Ok(body) => doc::load(&body, max_side),
+                                Err(e) => {
+                                    Loaded::Message(format!("Can't preview this file - {e}."))
+                                }
+                            };
+                            *reply_to.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded);
+                        }),
+                    );
+                    Shown::Loading(inbox, None)
+                }
             }
         };
+        self.shown = shown;
         // A target this panel will not load is not held (`showEmpty` clears the tab's path).
-        self.path = if kind == Target::Local {
-            target
-        } else {
+        self.path = if matches!(self.shown, Shown::Note(_)) {
             String::new()
+        } else {
+            target
         };
     }
 
-    fn land(&mut self, ui: &Ui) {
-        let Shown::Loading(inbox) = &self.shown else {
+    /// Fetches a web document that waited for its tab.
+    fn fetch(&mut self, ctx: &AreaCtx<'_>) {
+        let Shown::Waiting(old) = &mut self.shown else {
+            return;
+        };
+        let old = old.take();
+        let inbox = Inbox::default();
+        match web_kind(&self.path) {
+            Some(kind) if doc::classify(&self.path) == Target::Local => {
+                web::fetch(&self.path, kind, ctx, &inbox);
+            }
+            _ => web::fetch_remote(&self.path, ctx, &inbox),
+        }
+        self.shown = Shown::Loading(inbox, old);
+    }
+
+    fn land(&mut self, ui: &Ui, desktop: Option<&Desktop>) {
+        let Shown::Loading(inbox, old) = &mut self.shown else {
             return;
         };
         let Some(loaded) = inbox.lock().unwrap_or_else(PoisonError::into_inner).take() else {
             return;
         };
+        let old = old.take();
         self.shown = match loaded {
             Loaded::Markdown(doc) => Shown::Markdown(doc),
             Loaded::Text(text) => Shown::Text(text),
@@ -164,9 +231,42 @@ impl Doc {
                 pixels,
                 doc::PICTURE_SAMPLING,
             ))),
+            Loaded::Page(source) => match (old, desktop.and_then(|d| d.views.as_ref())) {
+                (Some(page), _) => Shown::Web(Box::new(page.load(source))),
+                (None, Some(views)) => Shown::Web(Box::new(WebPage::open(views, source))),
+                (None, None) => Shown::Note(doc::REMOTE.to_owned()),
+            },
             Loaded::Message(note) => Shown::Note(note),
         };
     }
+
+    fn page(&mut self) -> Option<&mut WebPage> {
+        match &mut self.shown {
+            Shown::Web(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    /// There is something on screen to photograph or draw on.
+    fn is_drawn(&self) -> bool {
+        matches!(
+            self.shown,
+            Shown::Web(_) | Shown::Markdown(_) | Shown::Text(_) | Shown::Image(_)
+        )
+    }
+}
+
+/// Whether this build can show web content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Web {
+    Yes,
+    None,
+}
+
+/// The kind of `target` if the web view shows it.
+fn web_kind(target: &str) -> Option<PreviewKind> {
+    preview_path_kind(target)
+        .filter(|k| matches!(k, PreviewKind::Html | PreviewKind::Svg | PreviewKind::Pdf))
 }
 
 /// The largest texture every GPU egui supports takes, until a frame says more.
@@ -207,6 +307,17 @@ pub struct PreviewArea {
     pill: Option<(String, Option<f64>)>,
     /// The agent's file behind the curtain; a newer one takes its place.
     gate: Option<Gate>,
+    /// What the app gives this panel, as of the last frame.
+    desktop: Option<Desktop>,
+    relay: Relay,
+    /// Where the page was last drawn.
+    page_rect: Rect,
+    /// A photograph of what egui drew, on its way.
+    capture: Capture,
+    /// The agent's page is photographed for its `preview_screenshot` at this egui time.
+    shoot_at: Option<f64>,
+    /// The link a page asked to open.
+    link: Option<(String, ToastAction)>,
 }
 
 impl Default for PreviewArea {
@@ -232,9 +343,25 @@ impl Default for PreviewArea {
             markup: Markup::default(),
             pill: None,
             gate: None,
+            desktop: None,
+            relay: Relay::default(),
+            page_rect: Rect::NOTHING,
+            capture: Capture::default(),
+            shoot_at: None,
+            link: None,
         }
     }
 }
+
+/// Where a photograph of the window lands, as PNG.
+type Capture = Arc<Mutex<Option<Result<Vec<u8>, String>>>>;
+
+/// One question about a link at a time.
+const LINK_TOAST: &str = "lucid-preview-link";
+/// How long a page gets to paint before the agent's photograph (`LANE_SHOT_PAINT_MS`).
+const PAINT_S: f64 = 0.9;
+/// The largest preview photograph the agent's tool is sent.
+const SHOT_MAX: usize = 16 * 1024 * 1024;
 
 impl PreviewArea {
     /// Shows what another area produced.
@@ -264,10 +391,11 @@ impl PreviewArea {
     /// Lets the agent's file through, or turns it away. Only one the user asked for is missed
     /// out loud.
     fn curtain(&mut self, ctx: &AreaCtx<'_>) {
+        let web = self.web();
         let Some(gate) = &mut self.gate else {
             return;
         };
-        let step = gate.poll(ctx);
+        let step = gate.poll(web, ctx);
         if matches!(step, Step::Wait) {
             return;
         }
@@ -315,8 +443,8 @@ impl PreviewArea {
     /// Loads `target` into `tab`.
     fn load(&mut self, tab: Tab, target: String, ctx: &AreaCtx<'_>) {
         self.loads += 1;
-        let (load, max_side) = (self.loads, self.max_side);
-        self.doc_of(tab).open(target, load, max_side, ctx);
+        let (load, max_side, web) = (self.loads, self.max_side, self.web());
+        self.doc_of(tab).open(target, load, max_side, web, ctx);
         if tab == self.tab {
             self.sync_field = true;
             self.pan = Pan::Off;
@@ -327,6 +455,13 @@ impl PreviewArea {
         } else if tab == Tab::Agent {
             // A background load badges the tab instead of taking the view.
             self.agent_dot = true;
+        }
+    }
+
+    fn web(&self) -> Web {
+        match &self.desktop {
+            Some(Desktop { views: Some(_), .. }) => Web::Yes,
+            _ => Web::None,
         }
     }
 
@@ -384,67 +519,261 @@ impl PreviewArea {
         }
     }
 
-    /// The zoom on screen. No native document reports a size of its own, so "Fit" is what
-    /// [`preview_layout`] picks without one. A device frame shows the picked zoom on top of its
-    /// own fit (`shownPreviewZoom`).
-    fn zoom(&self, ui: &Ui) -> f64 {
-        let mode = self.doc().mode;
+    /// The zoom on screen: "Fit" is what [`preview_layout`] picks, which only shrinks a page that
+    /// reports a size of its own. A device frame shows the picked zoom on top of its own fit
+    /// (`shownPreviewZoom`).
+    fn zoom(&self) -> f64 {
+        let doc = self.doc();
         if self.device != Device::Desktop {
-            return match mode {
+            return match doc.mode {
                 ZoomMode::Manual(zoom) => zoom,
                 _ => 1.0,
             };
         }
-        let size = ui.available_size();
-        preview_layout(f64::from(size.x), f64::from(size.y), None, mode).zoom
+        let room = self.page_rect.size().max(Vec2::ZERO);
+        match &doc.shown {
+            Shown::Web(page) => page.layout(room, doc.mode).zoom,
+            _ => preview_layout(f64::from(room.x), f64::from(room.y), None, doc.mode).zoom,
+        }
     }
 
     /// The shown document, in a device's frame when one is picked, under the markup layer.
-    fn body(&self, ui: &mut Ui, markup: &mut Markup) {
-        let zoom = self.zoom(ui);
-        let doc = self.doc();
+    fn body(&mut self, ui: &mut Ui, markup: &mut Markup, ctx: &AreaCtx<'_>) {
+        let room = ui.available_rect_before_wrap();
+        self.page_rect = room;
+        let zoom = self.zoom();
+        let (device, pan) = (self.device, self.pan);
+        let color = |name| ctx.palette().color(name).unwrap_or(Color32::GRAY);
+        let doc = self.doc_mut();
         let loading;
-        let page = match &doc.shown {
+        let page = match &mut doc.shown {
+            Shown::Web(web) => {
+                web.lay_out(room.size(), device, doc.mode, color("bg-0"));
+                web.pan(pan == Pan::On);
+                if markup.is_idle() {
+                    web.still = None;
+                }
+                let Some(still) = &web.still else {
+                    if !markup.is_idle() {
+                        web.shoot(For::Markup);
+                    }
+                    web.show(ui, &doc.name, color("txt-3"));
+                    return;
+                };
+                view::still(ui, still, room);
+                markup.show(ui, room, 1.0);
+                return;
+            }
             Shown::Note(note) => Page::Note(note),
-            Shown::Loading(_) => {
-                loading = format!("Loading {}\u{2026}", doc.name);
+            Shown::Loading(..) | Shown::Waiting(_) => {
+                loading = if doc::classify(&doc.path) == Target::Remote {
+                    format!("Checking whether {} is approved to load\u{2026}", doc.name)
+                } else {
+                    format!("Loading {}\u{2026}", doc.name)
+                };
                 Page::Note(&loading)
             }
             Shown::Markdown(markdown) => Page::Markdown(markdown),
             Shown::Text(text) => Page::Text(text),
             Shown::Image(picture) => Page::Image(picture),
         };
+        let load = doc.load;
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,
             reason = "a zoom between 0.25 and 4"
         )]
         let zoom = zoom as f32;
-        match self.device.size() {
+        match device.size() {
             Some(size) if !matches!(page, Page::Note(_)) => {
                 let scale = device::scale(ui.available_size(), size, zoom);
                 let at = At {
                     device: Some(size.x),
-                    pan: self.pan,
+                    pan,
                 };
-                device::frame(ui, size, scale, self.pan, |ui| {
+                device::frame(ui, size, scale, pan, |ui| {
                     let surface = ui.max_rect();
-                    view::body(ui, &page, scale, doc.load, at);
+                    view::body(ui, &page, scale, load, at);
                     markup.show(ui, surface, scale);
                 });
             }
             _ => {
-                let at = At {
-                    device: None,
-                    pan: self.pan,
-                };
-                let surface = ui.available_rect_before_wrap();
-                view::body(ui, &page, zoom, doc.load, at);
+                let at = At { device: None, pan };
+                view::body(ui, &page, zoom, load, at);
                 if !matches!(page, Page::Note(_)) {
-                    markup.show(ui, surface, zoom);
+                    markup.show(ui, room, zoom);
                 }
             }
         }
+    }
+
+    /// Reads what the pages sent, on every tab.
+    fn pages(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        for tab in [Tab::Yours, Tab::Agent, Tab::AskLucid] {
+            let Some(page) = self.doc_of(tab).page() else {
+                continue;
+            };
+            for signal in page.signals() {
+                self.signal(tab, signal, now, ui, ctx);
+            }
+        }
+    }
+
+    fn signal(&mut self, tab: Tab, signal: Signal, now: f64, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let shown = tab == self.tab;
+        match signal {
+            Signal::Loaded => {
+                let on = self.doc_of(tab).wheel_zoom;
+                self.wheel_mode(tab, on);
+                if tab == Tab::Agent {
+                    self.shoot_at = Some(now + PAINT_S);
+                }
+            }
+            Signal::Closed => {
+                // Its panel was put away; it loads again when the tab shows next.
+                self.doc_of(tab).shown = Shown::Waiting(None);
+            }
+            Signal::Failed(why) => {
+                self.doc_of(tab).shown = Shown::Note(format!("Can't show this page - {why}."));
+            }
+            Signal::Wheel(pixels) if shown => self.wheel_by(&[pixels]),
+            Signal::Escape if shown && self.pan == Pan::On => self.pan = Pan::Left,
+            Signal::Answer(id, result) if tab == Tab::Agent => {
+                if self.relay.answered(&id, &result, self.device, ctx) {
+                    self.shoot_at = Some(now + PAINT_S);
+                }
+            }
+            Signal::Shot(For::Chat, png) => Self::to_chat(png, ctx),
+            Signal::Shot(For::Agent, png) => {
+                // Without one the tool says that there is no screenshot.
+                if let Some(png) = png.ok().filter(|p| p.len() <= SHOT_MAX) {
+                    let body = serde_json::json!({ "png": data_url(&png) }).to_string();
+                    let call = EngineCall::post("/api/preview/shot-cache", body);
+                    ctx.engine().call(call, Box::new(|_| {}));
+                }
+            }
+            Signal::Shot(For::Markup, png) => {
+                let still = png.and_then(|png| view::upload(ui, &png));
+                match (still, self.doc_of(tab).page()) {
+                    (Ok(still), Some(page)) => page.still = Some(still),
+                    (Err(why), _) => {
+                        self.markup.tool = Tool::Off;
+                        let why = format!("The page could not be photographed: {why}.");
+                        let toast = ToastOpts::new("Can't draw on this page", why);
+                        ctx.toast(toast.tone(ToastTone::Warn).timeout(5000.0));
+                    }
+                    _ => {}
+                }
+            }
+            Signal::Link(message) if shown => {
+                if let Some(request) = link_request(&message) {
+                    let open = ToastAction::new("Open in browser");
+                    ctx.dismiss_toast(LINK_TOAST);
+                    ctx.toast(
+                        request
+                            .toast
+                            .key(LINK_TOAST)
+                            .action(open.clone())
+                            .action(ToastAction::new("Cancel")),
+                    );
+                    self.link = Some((request.url, open));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
+    fn wheel_mode(&mut self, tab: Tab, on: bool) {
+        let doc = self.doc_of(tab);
+        doc.wheel_zoom = on;
+        if let Some(page) = doc.page() {
+            let mut mode = serde_json::Map::new();
+            mode.insert("enabled".to_owned(), on.into());
+            page.view.post("preview-zoom-mode", mode);
+        }
+    }
+
+    /// The agent's tools on its own page, whichever tab shows.
+    fn agent_tools(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        if self.agent.path.is_empty() {
+            return;
+        }
+        if let Some(command) = self.relay.poll(ui, ctx, self.device) {
+            if matches!(self.agent.shown, Shown::Waiting(_)) {
+                self.agent.fetch(ctx);
+            }
+            match &self.agent.shown {
+                Shown::Web(page) => {
+                    page.view.post("inspect", command.message());
+                    self.relay.sent(command, now);
+                }
+                _ => self.relay.refuse(command, self.device, ctx),
+            }
+        }
+        // Only what shows can be photographed.
+        let due = self.shoot_at.filter(|_| self.tab == Tab::Agent);
+        let Some(at) = due else { return };
+        if now >= at {
+            self.shoot_at = None;
+            if let Some(page) = self.agent.page() {
+                page.shoot(For::Agent);
+            }
+        } else {
+            let wait = std::time::Duration::from_secs_f64(at - now);
+            ui.ctx().request_repaint_after(wait);
+        }
+    }
+
+    /// "Screenshot -> chat": the web view's own picture, or what egui drew.
+    fn screenshot(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if !self.doc().is_drawn() {
+            let toast = ToastOpts::new(
+                "Nothing to capture",
+                "Open a local file in the preview first.",
+            );
+            ctx.toast(toast.action(ToastAction::new("OK")).timeout(2600.0));
+            return;
+        }
+        if let Some(page) = self.doc_mut().page()
+            && page.still.is_none()
+        {
+            page.shoot(For::Chat);
+            return;
+        }
+        let (to, repaint) = (Arc::clone(&self.capture), ui.ctx().clone());
+        let (rect, ppp) = (self.page_rect, ui.ctx().pixels_per_point());
+        let taken = egui::ScreenshotCallback::new(move |image| {
+            let png = view::encode(&image.region(&rect, Some(ppp)));
+            *to.lock().unwrap_or_else(PoisonError::into_inner) = Some(png);
+            repaint.request_repaint();
+        });
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Screenshot(taken));
+    }
+
+    fn to_chat(png: Result<Vec<u8>, String>, ctx: &AreaCtx<'_>) {
+        let ok = ToastAction::new("OK");
+        let toast = match png {
+            Ok(png) => {
+                ctx.raise(ShellEvent::of(Screenshot(data_url(&png))));
+                ToastOpts::new(
+                    "Screenshot added to chat",
+                    "Captured the preview into the conversation.",
+                )
+            }
+            Err(why) => ToastOpts::new(
+                "Capture failed",
+                format!("Could not capture the preview: {why}."),
+            )
+            .tone(ToastTone::Warn),
+        };
+        ctx.toast(toast.action(ok).timeout(2600.0));
     }
 
     fn press(&mut self, press: Zoom, shown: f64) {
@@ -456,11 +785,13 @@ impl PreviewArea {
         };
     }
 
-    /// Ctrl/Meta+wheel over the panel, or the plain wheel over the zoom group.
-    fn wheel(&mut self, ui: &Ui, group: Rect, shown: f64) {
-        let over_group = ui.rect_contains_pointer(group);
+    /// Ctrl/Meta+wheel over the panel, or the plain wheel over the zoom group or with "Wheel zoom" on.
+    fn wheel(&mut self, ui: &Ui, group: Rect) {
+        let over_page = ui.rect_contains_pointer(self.page_rect) && self.doc().wheel_zoom;
+        let always = ui.rect_contains_pointer(group) || over_page;
         let over_panel = ui.rect_contains_pointer(ui.max_rect());
-        let deltas: Vec<f32> = ui.input(|i| {
+        // Scrolling up is positive here and negative in the DOM the steps were written for.
+        let deltas: Vec<f64> = ui.input(|i| {
             i.events
                 .iter()
                 .filter_map(|e| match e {
@@ -469,22 +800,27 @@ impl PreviewArea {
                         delta,
                         modifiers,
                         ..
-                    } if over_group || (over_panel && (modifiers.ctrl || modifiers.command)) => {
+                    } if always || (over_panel && (modifiers.ctrl || modifiers.command)) => {
                         // A line or a page is one mouse notch.
                         let per = match unit {
                             MouseWheelUnit::Point => 1.0,
                             MouseWheelUnit::Line | MouseWheelUnit::Page => 100.0,
                         };
-                        Some(delta.y * per)
+                        Some(f64::from(-delta.y * per))
                     }
                     _ => None,
                 })
                 .collect()
         });
+        self.wheel_by(&deltas);
+    }
+
+    /// Zooms by wheel travel in DOM pixels.
+    fn wheel_by(&mut self, deltas: &[f64]) {
+        let shown = self.zoom();
         let mut zoom = shown;
-        for up in deltas {
-            // Scrolling up is positive here and negative in the DOM the steps were written for.
-            match self.wheel.feed(f64::from(-up.clamp(-120.0, 120.0))) {
+        for down in deltas {
+            match self.wheel.feed(down.clamp(-120.0, 120.0)) {
                 1 => zoom = step_preview_zoom(zoom, ZoomStep::In),
                 -1 => zoom = step_preview_zoom(zoom, ZoomStep::Out),
                 _ => {}
@@ -552,48 +888,164 @@ impl PreviewArea {
             .request_repaint_after(std::time::Duration::from_secs_f64(left));
     }
 
-    /// The tab strip.
-    fn strip(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let strip = Strip {
-            current: self.tab,
-            agent_dot: self.agent_dot,
-            ask: self.ask_tab.first(),
+    /// The tab row: tabs, path, zoom and Pan.
+    fn row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let mut field = std::mem::take(&mut self.field);
+        let zoom = self.zoom();
+        let doc = self.doc();
+        let local = doc::classify(&doc.path) == Target::Local;
+        let row = Row {
+            strip: Strip {
+                current: self.tab,
+                agent_dot: self.agent_dot,
+                ask: self.ask_tab.first(),
+            },
+            path: &doc.path,
+            reveal: local && self.desktop.is_some(),
+            ask_image: local && self.tab == Tab::AskLucid,
+            mode: doc.mode,
+            zoom,
+            pan: self.pan,
         };
-        let mut pan = self.pan;
-        let can_pan = !self.doc().path.is_empty();
-        let press = tabs::show(ui, &strip, ctx.palette(), |ui| {
-            let on = pan == Pan::On;
-            let label = if on { "Panning \u{b7} Esc" } else { "Pan" };
-            let button = ui.add_enabled(can_pan, Button::new(label).selected(on));
-            let button = tooltip(
-                button,
-                "Grab and drag the preview to pan a zoomed or oversized page. Escape returns to \
-                 page interaction; arrow keys also pan.",
-            );
-            if pan == Pan::Left {
-                button.request_focus();
-                pan = Pan::Off;
-            }
-            if button.clicked() {
-                pan = if on { Pan::Off } else { Pan::On };
-            }
-        });
+        let (press, group, pan) = view::row(ui, &row, &mut field, field_id(), ctx.palette());
+        self.field = field;
         // Pan and drawing both take the drag, so turning one on puts the other down.
         if pan == Pan::On && self.pan != Pan::On {
             self.markup.tool = Tool::Off;
         }
         self.pan = pan;
+        self.wheel(ui, group);
         match press {
-            Some(StripPress::Show(tab)) => self.switch(tab),
-            Some(StripPress::CloseAsk) => self.close_ask(),
-            Some(StripPress::CopyPath) => {
+            Some(RowPress::Tab(StripPress::Show(tab))) => self.switch(tab),
+            Some(RowPress::Tab(StripPress::CloseAsk)) => self.close_ask(),
+            Some(RowPress::CopyPath | RowPress::Tab(StripPress::CopyPath)) => {
                 ui.ctx().copy_text(self.ask.path.clone());
                 let toast = ToastOpts::new("Path copied", self.ask.path.clone());
                 ctx.toast(toast.timeout(2600.0));
             }
+            Some(RowPress::Reveal) => self.reveal_file(&self.doc().path, ctx),
+            Some(RowPress::Tab(StripPress::Reveal)) => {
+                self.reveal_file(&self.ask.path, ctx);
+            }
+            Some(RowPress::Zoom(press)) => self.press(press, zoom),
+            Some(RowPress::Open) => {
+                let target = unquote(&self.field);
+                if !target.is_empty() {
+                    // A file you open always lands on your own tab (`openPreviewFile`).
+                    self.switch(Tab::Yours);
+                    self.field.clone_from(&target);
+                    self.load(Tab::Yours, target, ctx);
+                    self.sync_field = false;
+                }
+            }
             None => {}
         }
     }
+
+    /// Shows `path` in the file manager.
+    fn reveal_file(&self, path: &str, ctx: &AreaCtx<'_>) {
+        let Some(desktop) = &self.desktop else { return };
+        if !(desktop.show_in_folder)(&doc::file_path(path)) {
+            let toast = ToastOpts::new(
+                "Couldn't open the folder",
+                "The file must still exist on disk.",
+            );
+            ctx.toast(toast.tone(ToastTone::Warn).timeout(3000.0));
+        }
+    }
+
+    /// Opens the shown file in the system's browser (`openPreviewInBrowser`).
+    fn open_outside(&self, ctx: &AreaCtx<'_>) {
+        let Some(desktop) = &self.desktop else { return };
+        let doc = self.doc();
+        let toast = if (desktop.open_file)(&doc::file_path(&doc.path)) {
+            ToastOpts::new("Opened in your browser", doc.name.clone()).timeout(2600.0)
+        } else {
+            ToastOpts::new(
+                "Could not open it",
+                "The file may have moved. Use Show in folder and open it from there.",
+            )
+            .tone(ToastTone::Warn)
+            .timeout(5000.0)
+        };
+        ctx.toast(toast);
+    }
+
+    /// Loads the shown file again.
+    fn reload(&mut self, ctx: &AreaCtx<'_>) {
+        let target = self.doc().path.clone();
+        if !target.is_empty() {
+            self.load(self.tab, target, ctx);
+        }
+    }
+
+    /// What has to happen once a frame before anything of the panel draws, whichever part is first.
+    fn begin(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let frame = ui.ctx().cumulative_frame_nr();
+        if self.drawn == Some(frame) {
+            return;
+        }
+        let opened = self.drawn.is_none_or(|last| frame.saturating_sub(last) > 1);
+        self.drawn = Some(frame);
+        if let Some(views) = self.desktop.as_ref().and_then(|d| d.views.as_ref()) {
+            views.keep();
+        }
+        // What an offer asked to show matters only to a panel that was closed.
+        let wanted = self.reveal.take();
+        if opened {
+            self.pill = None;
+            self.switch(wanted.unwrap_or_else(|| self.default_tab()));
+            if self.tab == Tab::Yours && self.yours.path.is_empty() {
+                ui.memory_mut(|m| m.request_focus(field_id()));
+            }
+        }
+        if self.pan == Pan::On && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.pan = Pan::Left;
+        }
+        // A press in the web view takes the focus from the window too, so there it stays on.
+        let web = matches!(self.doc().shown, Shown::Web(_));
+        if !web
+            && ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, Event::WindowFocused(false)))
+            })
+        {
+            self.pan = Pan::Off;
+        }
+        self.pages(ui, ctx);
+        self.doc_mut().fetch(ctx);
+        let desktop = self.desktop.clone();
+        for tab in [Tab::Yours, Tab::Agent, Tab::AskLucid] {
+            self.doc_of(tab).land(ui, desktop.as_ref());
+        }
+        self.agent_tools(ui, ctx);
+        if self.pan == Pan::On {
+            self.pan_keys(ui);
+        }
+    }
+
+    /// The arrow keys move a panned web page; egui's own pages do it in [`pan::surface`].
+    fn pan_keys(&mut self, ui: &Ui) {
+        if ui.ctx().text_edit_focused() {
+            return;
+        }
+        if let Some(page) = self.doc_mut().page() {
+            let by = pan::arrows(ui);
+            if by != Vec2::ZERO {
+                page.view.scroll(-by.x, -by.y);
+            }
+        }
+    }
+}
+
+fn field_id() -> Id {
+    Id::unique("lucid-preview-path")
+}
+
+fn data_url(png: &[u8]) -> String {
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    format!("data:image/png;base64,{data}")
 }
 
 impl Area for PreviewArea {
@@ -604,12 +1056,25 @@ impl Area for PreviewArea {
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.picked(ctx);
         self.curtain(ctx);
+        let taken = self
+            .capture
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(png) = taken {
+            Self::to_chat(png, ctx);
+        }
+        if let Some((url, _)) = self.link.take_if(|(_, open)| open.take_press()) {
+            // `link_request` checked it already; the shell checks once more.
+            let _ = ctx.open_external(&url);
+        }
     }
 
     /// Draws nothing. The shell calls it every frame, shown or not, which is where a probe that
     /// waits gets its repaint and a load learns the texture limit.
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.max_side = ui.input(|i| i.max_texture_side);
+        self.desktop = Desktop::of(ui.ctx());
         if let Some(wait) = self.gate.as_ref().and_then(|g| g.due_in(ctx.time())) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -632,81 +1097,105 @@ impl Area for PreviewArea {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.max_side = ui.input(|i| i.max_texture_side);
-        let frame = ui.ctx().cumulative_frame_nr();
-        let opened = self.drawn.is_none_or(|last| frame.saturating_sub(last) > 1);
-        self.drawn = Some(frame);
-        let field_id = Id::unique("lucid-preview-path");
-        // What an offer asked to show matters only to a panel that was closed.
-        let wanted = self.reveal.take();
-        if opened {
-            self.pill = None;
-            self.switch(wanted.unwrap_or_else(|| self.default_tab()));
-            if self.tab == Tab::Yours && self.yours.path.is_empty() {
-                ui.memory_mut(|m| m.request_focus(field_id));
-            }
-        }
-        if self.pan == Pan::On && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            self.pan = Pan::Left;
-        }
-        if ui.input(|i| {
-            i.events
-                .iter()
-                .any(|e| matches!(e, Event::WindowFocused(false)))
-        }) {
-            self.pan = Pan::Off;
-        }
-        // An agent load never eats a path the user is typing.
-        if self.sync_field && !ui.memory(|m| m.has_focus(field_id)) {
-            self.follow();
-        }
-        self.sync_field = false;
-        self.doc_mut().land(ui);
-        let shown = self.zoom(ui);
+    /// The panel's buttons (`.kg-tools`) and the shown file's name.
+    fn head_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.begin(ui, ctx);
+        // `@container (max-width:520px)` of the head: only the glyphs stay.
+        let bare = ui.available_width() < 470.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let armed = self.markup.tool;
         let mut picked = self.device;
+        let wheel = self.doc().wheel_zoom;
         let (menu, markup) = (&mut self.menu, &mut self.markup);
-        let armed = markup.tool;
-        let mut chosen = None;
+        let more = menu::show(ui, menu, markup, wheel);
+        let icon = |name, label, tip| Button {
+            bare,
+            ..Button::new(Glyph::Icon(name), label, tip)
+        };
+        let shot = icon(
+            "eye",
+            "Screenshot to chat",
+            "Send a screenshot to chat|Capture the preview (with your markup) into the conversation.",
+        )
+        .show(ui)
+        .clicked();
         let doc = match self.tab {
             Tab::Yours => &self.yours,
             Tab::Agent => &self.agent,
             Tab::AskLucid => &self.ask,
         };
-        let (press, group) = view::header(ui, &doc.name, doc.mode, shown, |ui| {
-            chosen = menu::show(ui, menu, markup);
-            device::button(ui, &mut picked, menu);
-        });
+        let local = doc::classify(&doc.path) == Target::Local;
+        let outside = self.desktop.is_some()
+            && ui
+                .add_enabled_ui(local, |ui| {
+                    icon(
+                        "link",
+                        "Browser",
+                        "Open in your browser|Pop the file shown here out into your default browser, \
+                         full size. It runs there as an ordinary local file, outside this sandbox and \
+                         with normal network access, so use it for pages you trust.",
+                    )
+                    .show(ui)
+                })
+                .inner
+                .clicked();
+        device::button(ui, &mut picked, menu, bare);
+        let reload = icon("refresh", "Reload", "Reload the preview")
+            .show(ui)
+            .clicked();
+        let plugins = icon(
+            "plugins",
+            "Plugins",
+            "Plugins|Premium LUCID apps and free integrations.",
+        )
+        .show(ui)
+        .clicked();
+        view::name(ui, &doc.name, ctx.palette());
         self.device = picked;
         if self.markup.tool != armed && self.markup.tool != Tool::Off {
             self.pan = Pan::Off;
         }
-        match chosen {
+        match more {
             Some(MenuPress::Browse) => self.browse(ctx),
+            Some(MenuPress::WheelZoom) => self.wheel_mode(self.tab, !wheel),
             None => {}
         }
-        if let Some(press) = press {
-            self.press(press, shown);
+        if shot {
+            self.screenshot(ui, ctx);
         }
-        self.wheel(ui, group, shown);
-        ui.add_space(4.0);
-        self.strip(ui, ctx);
-        ui.add_space(4.0);
-        if view::path_row(ui, field_id, &mut self.field) {
-            let target = unquote(&self.field);
-            if !target.is_empty() {
-                // A file you open always lands on your own tab (`openPreviewFile`).
-                self.switch(Tab::Yours);
-                self.field.clone_from(&target);
-                self.load(Tab::Yours, target, ctx);
-                self.sync_field = false;
+        if outside {
+            self.open_outside(ctx);
+        }
+        if reload {
+            self.reload(ctx);
+        }
+        if plugins {
+            ctx.open(AreaId::SkillsPlugins);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.begin(ui, ctx);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // An agent load never eats a path the user is typing.
+        if self.sync_field && !ui.memory(|m| m.has_focus(field_id())) {
+            self.follow();
+        }
+        self.sync_field = false;
+        self.row(ui, ctx);
+        self.pill(ui, ctx);
+        let doc = self.doc_mut();
+        let path = doc.path.clone();
+        if let Some(page) = doc.page()
+            && let Some(notice) = &mut page.notice
+        {
+            notice.poll(&path, ctx);
+            if !notice.show(ui, &path, ctx.palette(), ctx) {
+                page.notice = None;
             }
         }
-        self.doc_mut().land(ui);
-        ui.separator();
-        self.pill(ui, ctx);
         let mut markup = std::mem::take(&mut self.markup);
-        self.body(ui, &mut markup);
+        self.body(ui, &mut markup, ctx);
         self.markup = markup;
     }
 }

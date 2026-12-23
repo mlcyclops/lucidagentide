@@ -3,6 +3,8 @@
 
 //! The Preview panel drawn through the UI against a fake engine.
 
+mod preview_fake;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
@@ -110,7 +112,7 @@ fn harness_full(engine: Fake, theme_id: &str, size: Vec2) -> Harness<'static, St
         |ui, s: &mut State| {
             theme::apply(ui.ctx(), s.palette);
             let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
-            egui::CentralPanel::default().show(ui, |ui| s.area.ui(ui, &ctx));
+            preview_fake::panel(ui, s.area.as_mut(), &ctx);
         },
         state,
     );

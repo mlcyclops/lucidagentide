@@ -4,11 +4,12 @@
 //! Device viewports (`PREV_DEVICES`, `applyDeviceScale`, `openDeviceMenu`): the button, its menu and
 //! the frame a document is laid out in.
 
-use egui::{Button, CornerRadius, Rect, ScrollArea, StrokeKind, Ui, UiBuilder, Vec2, vec2};
-use lucid_ui_kit::widgets::{Popover, tooltip};
+use egui::{CornerRadius, Rect, ScrollArea, StrokeKind, Ui, UiBuilder, Vec2, vec2};
+use lucid_ui_kit::widgets::Popover;
 
 use super::menu::Menu;
 use super::pan::{self, Pan};
+use super::tool::{self, Glyph, Tool};
 
 /// The space kept around the frame (`.preview-body.device .preview-viewport{padding:14px}`).
 const AROUND: f32 = 14.0;
@@ -16,6 +17,16 @@ const AROUND: f32 = 14.0;
 const MIN_FIT: f32 = 0.2;
 /// `.preview-frame{border-radius:18px}`.
 const RADIUS: f32 = 18.0;
+
+macro_rules! svg {
+    ($body:literal) => {
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            $body,
+            "</svg>"
+        )
+    };
+}
 
 /// The viewport the preview is reviewed at.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +56,34 @@ impl Device {
         }
     }
 
+    /// Its name in the agent's tools.
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::PhonePortrait => "phone-portrait",
+            Self::PhoneLandscape => "phone-landscape",
+            Self::TabletLandscape => "tablet-landscape",
+        }
+    }
+
+    /// `devSvg`.
+    fn glyph(self) -> Glyph {
+        Glyph::Svg(match self {
+            Self::Desktop => svg!(
+                r#"<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="9" y1="21" x2="15" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>"#
+            ),
+            Self::PhonePortrait => svg!(
+                r#"<rect x="7" y="2" width="10" height="20" rx="2.2"/><line x1="11" y1="18.5" x2="13" y2="18.5"/>"#
+            ),
+            Self::PhoneLandscape => svg!(
+                r#"<rect x="2" y="7" width="20" height="10" rx="2.2"/><line x1="18.5" y1="11" x2="18.5" y2="13"/>"#
+            ),
+            Self::TabletLandscape => svg!(
+                r#"<rect x="2" y="5" width="20" height="14" rx="2.2"/><line x1="18.5" y1="11" x2="18.5" y2="13"/>"#
+            ),
+        })
+    }
+
     /// The device's size in CSS pixels; none for the desktop.
     pub(super) fn size(self) -> Option<Vec2> {
         match self {
@@ -66,33 +105,43 @@ pub(super) fn scale(room: Vec2, device: Vec2, zoom: f32) -> f32 {
 }
 
 /// The toolbar button and its menu.
-pub(super) fn button(ui: &mut Ui, device: &mut Device, menu: &mut Option<Menu>) {
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+pub(super) fn button(ui: &mut Ui, device: &mut Device, menu: &mut Option<Menu>, bare: bool) {
     let mut open = *menu == Some(Menu::Device);
-    let label = if *device == Device::Desktop {
-        "Device"
+    // At rest it reads as a phone: the way to the small sizes.
+    let (glyph, label) = if *device == Device::Desktop {
+        (Device::PhonePortrait.glyph(), "Device")
     } else {
-        device.label()
+        (device.glyph(), device.label())
     };
-    let anchor = tooltip(
-        ui.add(Button::new(label).selected(*device != Device::Desktop)),
-        "Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA \
-         or a mobile / responsive layout.",
-    );
+    let anchor = Tool {
+        bare,
+        on: *device != Device::Desktop,
+        chevron: true,
+        ..Tool::new(
+            glyph,
+            label,
+            "Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing \
+             a PWA or a mobile / responsive layout.",
+        )
+    }
+    .show(ui);
     if anchor.clicked() {
         open = !open;
     }
     let mut picked = None;
-    Popover::new("lucid-preview-device").show(ui.ctx(), anchor.rect, &mut open, |ui| {
-        ui.set_min_width(210.0);
+    let pop = Popover::new("lucid-preview-device").width(264.0);
+    pop.show(ui.ctx(), anchor.rect, &mut open, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
         for choice in Device::ALL {
-            let mut row = Button::new(choice.label()).selected(*device == choice);
-            if let Some(size) = choice.size() {
-                row = row.shortcut_text(format!("{}\u{d7}{}", size.x, size.y));
-            }
-            if ui
-                .add_sized(vec2(ui.available_width(), 28.0), row)
-                .clicked()
-            {
+            let size = choice
+                .size()
+                .map_or_else(String::new, |s| format!("{}\u{d7}{}", s.x, s.y));
+            let on = *device == choice;
+            if tool::row(ui, Some(choice.glyph()), choice.label(), &size, on).clicked() {
                 picked = Some(choice);
             }
         }

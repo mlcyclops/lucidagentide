@@ -9,17 +9,20 @@
     reason = "each test target uses its own part of the harness"
 )]
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use egui::{Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lucid_ui::areas::preview::{Offer, PreviewArea};
+use lucid_ui::areas::preview::{Desktop, Offer, PathCall, PreviewArea};
 use lucid_ui::areas::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineReply, Requests};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack};
+use lucid_webview::views::Views;
 use serde_json::json;
 
 pub const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
@@ -45,6 +48,12 @@ fn png() -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Fake {
     pub calls: Arc<Mutex<Vec<String>>>,
+    /// The bodies posted, with their paths.
+    pub posts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// The agent's commands the relay hands out, first one first.
+    pub commands: Arc<Mutex<VecDeque<serde_json::Value>>>,
+    /// Calls to this path get no answer.
+    pub silent: &'static str,
 }
 
 impl Fake {
@@ -60,6 +69,9 @@ impl Fake {
             ),
             "chart.png" => {
                 json!({"ok": true, "data": {"kind": "image", "label": name, "html": "", "mime": "image/png", "bytes": png()}})
+            }
+            "report.pdf" => {
+                json!({"ok": true, "data": {"kind": "pdf", "label": name, "html": "", "mime": "application/pdf", "bytes": "JVBERi0xLjQ="}})
             }
             _ => json!({"ok": false, "error": "file not found or unreadable"}),
         }
@@ -82,7 +94,8 @@ impl Fake {
             "mine.md" | "agent.md" | "wide.md" => found("markdown", 40),
             "chart.png" => found("image", 900),
             "blank.md" => found("markdown", 0),
-            "page.html" => found("html", 120),
+            "page.html" | "wide.html" | "window.html" => found("html", 120),
+            "empty.html" => found("html", 0),
             "logo.svg" => found("svg", 120),
             "report.pdf" => found("pdf", 120),
             "late.md" if probes > 2 => found("markdown", 40),
@@ -99,7 +112,37 @@ impl Engine for Fake {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(call.path.clone());
+        if let Some(body) = &call.body {
+            let body = serde_json::from_str(body).expect("a JSON body");
+            let mut posts = self.posts.lock().unwrap_or_else(PoisonError::into_inner);
+            posts.push((call.path.clone(), body));
+        }
+        if !self.silent.is_empty() && call.path.starts_with(self.silent) {
+            return;
+        }
         let name = call.path.rsplit("%2F").next().unwrap_or_default();
+        let data = |data: serde_json::Value| Ok(json!({"ok": true, "data": data}).to_string());
+        if call.path == "/api/preview/inspect/next" {
+            let next = self.commands.lock().expect("commands").pop_front();
+            return reply(data(next.unwrap_or_else(|| json!({"none": true}))));
+        }
+        if call.path.starts_with("/api/preview/serve?") {
+            return reply(Ok(format!("<h1>{name}</h1>")));
+        }
+        if call.path.starts_with("/api/preview/egress-check?") {
+            return reply(data(json!({"allow": name.ends_with("approved")})));
+        }
+        if call.path.starts_with("/api/preview/electron-detect?") {
+            let electron = name == "window.html";
+            return reply(data(
+                json!({"electron": electron, "reasons": [], "appDir": "/home/n/app", "launchable": electron, "via": null}),
+            ));
+        }
+        if call.path == "/api/preview/electron-launch" {
+            return reply(data(
+                json!({"launched": false, "via": null, "appDir": null, "reason": "no display"}),
+            ));
+        }
         let body = if call.path.starts_with("/api/preview/probe?") {
             self.probe(name)
         } else {
@@ -123,6 +166,23 @@ pub struct State {
     stack: ToastStack,
     /// False while the shell shows another area.
     pub drawn: bool,
+    /// The web views, in a build that has them; the test plays their host.
+    pub views: Option<Views>,
+    /// Paths handed to the file manager and to the system's browser.
+    pub outside: Arc<Mutex<Vec<String>>>,
+    /// What those two answer.
+    pub outside_works: Arc<AtomicBool>,
+}
+
+/// The panel as the shell draws it: the head's buttons, then the rest.
+pub fn panel(ui: &mut egui::Ui, area: &mut dyn Area, ctx: &AreaCtx<'_>) {
+    let ground = egui::Frame::new().fill(ctx.palette().color("bg-1").expect("bg-1"));
+    egui::CentralPanel::default().frame(ground).show(ui, |ui| {
+        let width = ui.available_width();
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(vec2(width, 39.0), right, |ui| area.head_ui(ui, ctx));
+        area.ui(ui, ctx);
+    });
 }
 
 pub fn harness_at(theme_id: &str, size: Vec2) -> Harness<'static, State> {
@@ -134,6 +194,9 @@ pub fn harness_at(theme_id: &str, size: Vec2) -> Harness<'static, State> {
         toasts: Vec::new(),
         stack: ToastStack::default(),
         drawn: true,
+        views: None,
+        outside: Arc::default(),
+        outside_works: Arc::new(AtomicBool::new(true)),
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -141,12 +204,13 @@ pub fn harness_at(theme_id: &str, size: Vec2) -> Harness<'static, State> {
             let time = ui.input(|i| i.time);
             let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine).with_time(time);
             s.area.background(&ctx);
-            egui::CentralPanel::default().show(ui, |ui| {
-                s.area.titlebar_chip_ui(ui, &ctx);
-                if s.drawn {
-                    s.area.ui(ui, &ctx);
-                }
-            });
+            if let Some(views) = &s.views {
+                desktop(views, s).install(ui.ctx());
+            }
+            s.area.titlebar_chip_ui(ui, &ctx);
+            if s.drawn {
+                panel(ui, &mut s.area, &ctx);
+            }
             for toast in s.requests.take_toasts() {
                 s.stack.push(toast.clone());
                 s.toasts.push(toast);
@@ -156,6 +220,29 @@ pub fn harness_at(theme_id: &str, size: Vec2) -> Harness<'static, State> {
         state,
     );
     h.run_steps(3);
+    h
+}
+
+fn desktop(views: &Views, s: &State) -> Desktop {
+    let call = |tag: &'static str| -> PathCall {
+        let (log, works) = (Arc::clone(&s.outside), Arc::clone(&s.outside_works));
+        Arc::new(move |path| {
+            log.lock().expect("log").push(format!("{tag} {path}"));
+            works.load(Ordering::SeqCst)
+        })
+    };
+    Desktop {
+        views: Some(views.clone()),
+        show_in_folder: call("folder"),
+        open_file: call("open"),
+    }
+}
+
+/// The panel in the desktop app, with web views the test answers for.
+pub fn with_web(theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    let mut h = harness_at(theme_id, size);
+    h.state_mut().views = Some(Views::default());
+    h.run_steps(2);
     h
 }
 

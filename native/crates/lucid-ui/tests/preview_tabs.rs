@@ -124,7 +124,9 @@ fn copy_path_is_on_the_ask_lucid_tabs_menu() {
     offer(&mut h, ask("/tmp/chart.png"));
     h.get_by_label("Ask Lucid").click_secondary();
     h.run_steps(3);
-    click(&mut h, "Copy path");
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Copy path")
+        .click();
+    h.run_steps(3);
     let toast = h.state().toasts.last().expect("a toast");
     assert_eq!(
         (toast.title.as_str(), toast.desc.as_str()),

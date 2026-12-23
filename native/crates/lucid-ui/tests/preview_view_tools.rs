@@ -88,7 +88,7 @@ fn corner(h: &Harness<'static, State>) -> egui::Pos2 {
 
 /// A picture zoomed well past a small panel.
 fn zoomed() -> Harness<'static, State> {
-    let mut h = preview_fake::harness_at("lucid-dark", preview_fake::NARROW);
+    let mut h = preview_fake::harness_at("lucid-dark", vec2(590.0, 640.0));
     open(&mut h, "/tmp/chart.png");
     for _ in 0..25 {
         click(&mut h, "+");

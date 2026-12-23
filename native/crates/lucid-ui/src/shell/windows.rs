@@ -5,10 +5,11 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin, Modal,
+    Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::tooltip;
 
 use super::paint::{self, color};
 use super::places::{self, Form, form};
@@ -33,11 +34,25 @@ const EDGE: f32 = 7.0;
 #[derive(Debug, Default)]
 pub(super) struct Docks {
     fleet: Option<Rect>,
+    /// The width the user gave the Preview; `Some(None)` when none is kept.
+    #[expect(
+        clippy::option_option,
+        reason = "not read yet, none kept, or the width"
+    )]
+    preview: Option<Option<f32>>,
 }
 
-/// `.set-head`: icon, title and the close button. True when closed.
-fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+/// `.preview-panel .set-head{padding:4px 10px;min-height:38px}`: a row of buttons, not a heading.
+const PREVIEW_HEAD_H: f32 = 39.0;
+
+/// `.set-head`: icon, title and the close button. Returns whether it was closed and the room left
+/// between the two.
+fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> (bool, Rect) {
+    let (high, pad, size) = match id {
+        AreaId::Preview => (PREVIEW_HEAD_H, 10.0, 13.0),
+        _ => (HEAD_H, 16.0, 14.0),
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
     let y = rect.center().y;
     let painter = ui.painter();
     painter.hline(
@@ -47,16 +62,20 @@ fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> bool {
     );
     paint::icon(
         painter,
-        pos2(rect.left() + 24.5, y),
+        pos2(rect.left() + pad + 8.5, y),
         17.0,
         id.icon(),
         color(p, "accent-2"),
     );
-    let font = FontId::proportional(14.0);
-    let room = rect.width() - 42.0 - 60.0;
+    let font = FontId::proportional(size);
+    let left = pad + 26.0;
+    let room = rect.width() - left - pad - 44.0;
     let title = paint::line(ui, id.title(), font, color(p, "txt"), 0.0, room);
-    paint::put(painter, rect.left() + 42.0, y, title);
-    close(ui, p, pos2(rect.right() - 31.0, y), id)
+    let end = rect.left() + left + title.size().x + 9.0;
+    paint::put(painter, rect.left() + left, y, title);
+    let closed = close(ui, p, pos2(rect.right() - pad - 15.0, y), id);
+    let free = rect.with_min_x(end).with_max_x(rect.right() - pad - 36.0);
+    (closed, free)
 }
 
 /// `.set-close` around `center`.
@@ -66,7 +85,47 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
     icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
 }
 
+/// Where the Preview's width is kept, as in the original.
+const PREVIEW_W: &str = "lucid.preview-w";
+/// The least and, as a share of the window, the most it can be dragged to.
+const PREVIEW_MIN: f32 = 360.0;
+
 impl Shell {
+    /// `data-resize="preview"`: the Preview's width, which its left edge drags. `width` is what it has
+    /// until the user moves it.
+    fn preview_width(&mut self, ui: &Ui, width: f32, window: f32) -> f32 {
+        let kept = *self.docks.preview.get_or_insert_with(|| {
+            let kept = self.prefs.get(PREVIEW_W)?.parse::<f32>().ok()?;
+            (kept.is_finite() && kept > 0.0).then_some(kept)
+        });
+        let most = (window * 0.5).round();
+        let fit = |w: f32| w.min(most).max(PREVIEW_MIN.min(most));
+        let width = kept.map_or(width, fit);
+        let all = ui.available_rect_before_wrap();
+        let edge = Rect::from_x_y_ranges(
+            all.right() - width - 3.0..=all.right() - width + 3.0,
+            all.y_range(),
+        );
+        let grip = ui
+            .interact(edge, Id::unique("lucid-preview-edge"), Sense::drag())
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        let grip = tooltip(
+            grip,
+            "Drag to resize|Widen the preview or collapse toward the chat",
+        );
+        if let Some(to) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
+            self.docks.preview = Some(Some(fit((all.right() - to.x).round())));
+            ui.ctx().request_repaint();
+        }
+        if grip.drag_stopped()
+            && let Some(Some(w)) = self.docks.preview
+        {
+            // Not kept: the width holds for this run.
+            let _ = self.prefs.set(PREVIEW_W, &w.to_string());
+        }
+        width
+    }
+
     fn draw_area(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) {
         let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
@@ -77,7 +136,10 @@ impl Shell {
     /// `.kg`, `#preview`: a column beside the chat. Returns the rect of the area's content.
     pub(super) fn side_panel(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
         let window = ui.ctx().content_rect().width();
-        let width = places::side_width(id, window, ui.available_width());
+        let mut width = places::side_width(id, window, ui.available_width());
+        if id == AreaId::Preview {
+            width = self.preview_width(ui, width, window);
+        }
         Panel::right("lucid-side")
             .frame(Frame::new().fill(color(p, "bg-1")))
             .exact_size(width.round())
@@ -90,10 +152,26 @@ impl Shell {
                     Stroke::new(1.0, color(p, "line-soft")),
                 );
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if head(ui, p, id) {
+                let (closed, free) = head(ui, p, id);
+                if closed {
                     self.nav = self.nav.to_chat();
                 }
-                let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
+                let tools = UiBuilder::new()
+                    .max_rect(free)
+                    .layout(Layout::right_to_left(Align::Center));
+                ui.scope_builder(tools, |ui| {
+                    ui.reset_style();
+                    let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                        .with_prefs(self.prefs.as_ref())
+                        .with_time(ui.input(|i| i.time));
+                    self.areas[slot(id)].head_ui(ui, &ctx);
+                });
+                // The page fills the Preview from edge to edge.
+                let pad = match id {
+                    AreaId::Preview => vec2(1.0, 0.0),
+                    _ => vec2(14.0, 10.0),
+                };
+                let body = ui.available_rect_before_wrap().shrink2(pad);
                 ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
                     ui.reset_style();
                     self.draw_area(ui, p, id);
@@ -109,7 +187,7 @@ impl Shell {
         ui.spacing_mut().item_spacing.y = 0.0;
         let free = !egui::Popup::is_any_open(ui.ctx()) && self.nav.overlay().is_none();
         let esc = free && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if head(ui, p, id) || esc {
+        if head(ui, p, id).0 || esc {
             self.nav = self.nav.to_chat();
             ui.ctx().request_repaint();
         }
@@ -189,7 +267,7 @@ impl Shell {
                     let closed = if own_head {
                         close(ui, p, rect.right_top() + vec2(-31.0, 28.0), top)
                     } else {
-                        head(ui, p, top)
+                        head(ui, p, top).0
                     };
                     let pad = if own_head {
                         vec2(16.0, 12.0)

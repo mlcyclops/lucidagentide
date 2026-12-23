@@ -10,17 +10,20 @@ Ctrl/Meta+wheel; the Yours, Agent and Ask Lucid tabs (badge, close, Copy path me
 open, the Agent tab dropped with a new conversation); the Device menu and its phone and tablet frames, on
 every tab; pan mode (drag, arrow keys, Escape, window blur) and the overflow menu with Browse; the markup layer (pen, rectangle, text, five colours, cursor, clear); the curtain in front of the agent's files, with its retries and "Preview unavailable".
 
-## Not wired yet
+## Web pages
 
-`PreviewArea::offer(Offer)` is how the agent's files and Ask Lucid's edited images arrive. Nothing calls it
-in the app until these edits land outside this area:
+HTML, SVG, PDF and approved https sites go to the system web view through `lucid_webview::views`; `web.rs` lays them out,
+`relay.rs` answers the agent's inspect, click and type tools, `notice.rs` explains a page that stayed blank. A view starts
+when its tab first shows and closes with the panel. `lucid-app` hosts the views. On Linux that needs a build with
+`RUSTFLAGS="--cfg lucid_webkitgtk"`; any other Linux build says that the web view is missing.
 
-1. `areas/mod.rs`: `ShellEvent::PreviewOffer(preview::Offer)`.
-2. `areas/preview/mod.rs` `on_event`: `ShellEvent::PreviewOffer(o) => self.offer(o.clone(), ctx)`.
-3. `areas/chat`: type the stream's `preview-available` event and raise
-   `PreviewOffer(Offer::Agent { path, requested: false })`.
-4. `areas/ask_lucid`: after a saved edit (and on the path link) raise
-   `PreviewOffer(Offer::AskLucid { path })`.
+Open: no web view has been watched running in the app yet, on any system. Photographs of a page (Screenshot to chat, markup
+on a page, the agent's `preview_screenshot`) exist on Linux only; elsewhere the panel says that it failed. The stills are
+from before this panel. Later sections that say "needs the web view", "not wired" or "no Show in folder", Reload or
+screenshot describe the build without one.
+
+Files arrive as events: the chat raises `Offer::Agent` and `Activity`, Ask Lucid raises `Offer::AskLucid`, and the panel
+raises `Screenshot` for the thread.
 
 Intended differences:
 

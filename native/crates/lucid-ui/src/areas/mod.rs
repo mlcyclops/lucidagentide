@@ -233,6 +233,10 @@ pub trait Area: fmt::Debug {
     /// Draws the area into the main area (or into its overlay, see [`AreaId::is_overlay`]).
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>);
 
+    /// Draws into the head of the side panel this area is in, right to left from its close button.
+    /// The default draws nothing.
+    fn head_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
     /// Runs once a frame whether or not the area is drawn, for work started here that must
     /// finish after the user has moved on. The default does nothing.
     fn background(&mut self, _ctx: &AreaCtx<'_>) {}

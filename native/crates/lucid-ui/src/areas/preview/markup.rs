@@ -77,6 +77,11 @@ impl Default for Markup {
 }
 
 impl Markup {
+    /// Nothing is drawn and nothing will be: the live page can show.
+    pub(super) fn is_idle(&self) -> bool {
+        self.tool == Tool::Off && self.marks.is_empty() && self.typing.is_none()
+    }
+
     /// Erases the layer.
     pub(super) fn clear(&mut self) {
         self.marks.clear();

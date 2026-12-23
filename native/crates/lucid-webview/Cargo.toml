@@ -10,6 +10,17 @@ publish.workspace = true
 lucid-base.workspace = true
 serde_json.workspace = true
 url.workspace = true
+raw-window-handle = "0.6"
+
+# The system web view (ADR-R001 rule 3): WebView2, WKWebView, WebKitGTK. The other crates are the ones
+# wry is built on, for the photograph it has no call for.
+[target.'cfg(any(windows, target_os = "macos", all(target_os = "linux", lucid_webkitgtk)))'.dependencies]
+wry = "0.58"
+
+[target.'cfg(all(target_os = "linux", lucid_webkitgtk))'.dependencies]
+gtk = "0.19"
+png.workspace = true
+webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [lints]
 workspace = true

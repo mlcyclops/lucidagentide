@@ -3,8 +3,8 @@
 
 //! The curtain in front of a file the agent wrote (`curtainGate`): the engine is asked whether it
 //! resolves, again for a write still landing, and only what this panel can draw gets through. The
-//! verdict is [`crate::preview_curtain`]'s. Paint looks need a web view, so a page that would need
-//! them is turned away.
+//! verdict is [`crate::preview_curtain`]'s. The original also renders a page out of sight first; here
+//! no web view starts before the user looks, so a page that turns out blank says so in the panel.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,6 +12,7 @@ use lucid_api::knowledge::encode_uri_component;
 use lucid_api::workspace::PreviewProbeInfo;
 use serde_json::Value;
 
+use super::Web;
 use super::doc::{self, Target};
 use crate::areas::{AreaCtx, EngineCall};
 use crate::preview_curtain::{
@@ -67,11 +68,36 @@ impl Gate {
 
     fn ask(&mut self, ctx: &AreaCtx<'_>) {
         self.inbox = Arc::default();
-        // The engine only probes local files and loopback servers; this build draws no address.
+        let reply_to = Arc::clone(&self.inbox);
         if doc::classify(&self.path) == Target::Remote {
+            // Never fetched from here: only whether the site is approved is asked.
+            let https = self.path.to_ascii_lowercase().starts_with("https://");
+            let path = format!(
+                "/api/preview/egress-check?url={}",
+                encode_uri_component(&self.path)
+            );
+            ctx.engine().call(
+                EngineCall::get(path),
+                Box::new(move |r| {
+                    let allowed = r.ok().and_then(|body| {
+                        let reply: Value = serde_json::from_str(&body).ok()?;
+                        reply.get("data")?.get("allow")?.as_bool()
+                    });
+                    let resolves = https && allowed == Some(true);
+                    let why = match allowed {
+                        None => NO_ANSWER,
+                        Some(_) => "the site is not approved for preview",
+                    };
+                    *reply_to.lock().unwrap_or_else(PoisonError::into_inner) = Some(CurtainProbe {
+                        resolves,
+                        kind: Some("remote".to_owned()),
+                        error: (!resolves).then(|| why.to_owned()),
+                        ..CurtainProbe::default()
+                    });
+                }),
+            );
             return;
         }
-        let reply_to = Arc::clone(&self.inbox);
         let path = format!(
             "/api/preview/probe?path={}",
             encode_uri_component(&self.path)
@@ -92,8 +118,8 @@ impl Gate {
     }
 
     /// Moves the gate on.
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>) -> Step {
-        if doc::classify(&self.path) == Target::Remote {
+    pub(super) fn poll(&mut self, web: Web, ctx: &AreaCtx<'_>) -> Step {
+        if web == Web::None && doc::classify(&self.path) == Target::Remote {
             return refused(CurtainVerdict::Error, NEEDS_WEB_VIEW);
         }
         if let Some(at) = self.retry_at {
@@ -134,8 +160,9 @@ impl Gate {
             CurtainVerdict::Blank | CurtainVerdict::Error => {
                 refused(decision.verdict, &decision.reason)
             }
-            // `Loading` is a page waiting for its paint looks.
-            _ if matches!(probe.kind.as_deref(), Some("html" | "svg" | "pdf")) => {
+            _ if web == Web::None
+                && matches!(probe.kind.as_deref(), Some("html" | "svg" | "pdf")) =>
+            {
                 refused(CurtainVerdict::Error, NEEDS_WEB_VIEW)
             }
             _ => Step::Through,
@@ -153,7 +180,7 @@ fn refused(verdict: CurtainVerdict, reason: &str) -> Step {
 }
 
 /// The probe in the engine's reply body.
-fn read(body: &str) -> Option<CurtainProbe> {
+pub(super) fn read(body: &str) -> Option<CurtainProbe> {
     let mut reply: Value = serde_json::from_str(body).ok()?;
     let data = reply.get_mut("data")?.take();
     let info: PreviewProbeInfo = serde_json::from_value(data).ok()?;
