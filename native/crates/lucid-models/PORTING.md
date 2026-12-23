@@ -28,6 +28,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 | result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
 | result_window_overlay | desktop/result_window_overlay.ts | e33970d78339a8475929ca93605e4d955fe860e0 |
 | usage_meter | desktop/usage_meter.ts | c56e856d27a4003ef7a842a818a2a372a499ff7d |
+| short_answers | desktop/acp_backend.ts (in part) | f44679ab67a1b8704c15d43aae2d8a67b910d8e9 |
 
 ## Dependencies
 
@@ -504,3 +505,31 @@ Deliberate differences:
 Kept as in the original: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; what goes into the log from stderr and into the exit message; on POSIX `stop()` ends the agent process only.
 
 Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holder link itself (`lane_holder.ts` is not ported; a double stands in).
+
+## short_answers (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: `complete`, `completeOn`, `warmSpare`, `startUtil`, and the start arguments in `ompConfigArgs`)
+
+Rust: `src/short_answers/` (`mod.rs` questions and process, `launch.rs` arguments and variables, `queue.rs`), `tests/short_answers.rs`. Here and not in `lucid-features`: it needs only the ACP client, `omp_bin` and `repo_root`. Nothing calls it yet.
+
+The cases are a table, `diff/short_answers_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-models/diff/short_answers.ts` runs the original and records arguments, variables, messages, answers and progress; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `complete(system, user, opts)` | blocking `ShortAnswers::ask(&Question, progress) -> Answer { text, end }` |
+| `onPhase`, `onModel` | `Progress`, called on the asking thread |
+| `warmSpare(model)` | blocking `warm(model)` |
+| `restart()` for this process | `restart()`; `close()` for good, also when dropped |
+| settings, lock, workspace, servers | the `Host` trait, asked each time |
+
+Differences:
+
+- No fallback to the chat's process: the answer is none, with `End::NotStarted`.
+- The allowed models are an input (`ModelRule`). Unknown refuses.
+- The gate, the other extensions and every settings file must be on disk, or nothing starts. Only the preview extension may be absent, as in the original.
+- An answer takes only pieces of its own session. A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
+- An answer over 16 MiB ends the question. A question canceled while it waits for its turn ends at once.
+- A prepared session of another workspace is replaced by the next `warm`.
+- No new process starts until the end of the one before is confirmed.
+
+Kept as in the original: whatever came before the end is the answer; thinking does not restart the stall clock; a stalled turn is closed, not canceled; without a lock, a model omp refuses means omp's own.
+
+Not ported: writing the per-call-model and the skills file (the host does), and the shared-connection path.
