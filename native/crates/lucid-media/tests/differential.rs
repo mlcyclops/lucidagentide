@@ -11,6 +11,10 @@ mod creator_library;
 mod creator_preamble;
 #[path = "differential/figma_client.rs"]
 mod figma_client;
+#[path = "differential/resample.rs"]
+mod resample;
+#[path = "differential/tts_backend.rs"]
+mod tts_backend;
 #[path = "differential/voice_flags.rs"]
 mod voice_flags;
 #[path = "differential/whisper_binaries.rs"]
@@ -79,4 +83,12 @@ fn differential_whisper_runtime() {
 #[test]
 fn differential_whisper_manager() {
     whisper_manager::run(&load());
+}
+#[test]
+fn differential_resample() {
+    resample::run(&load());
+}
+#[test]
+fn differential_tts_backend() {
+    tts_backend::run(&load());
 }

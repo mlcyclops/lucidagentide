@@ -610,6 +610,39 @@ Not ported:
 New deps: none.
 
 
+## tts_backend (WAV helpers)
+
+TS: `harness/brief/tts_backend.ts`, sha `e0e8bc5687701bd8e498f87e81ece503b3de1eb5`. Only the WAV half is ported.
+
+| TS export | Rust |
+|---|---|
+| `WavFormat` | `struct WavFormat { channels: u16, sample_rate: u32, bits_per_sample: u16 }` (camelCase) |
+| `parseWav(bytes)` | `parse_wav(&[u8]) -> Result<Wav { fmt, data: &[u8] }, WavError>` |
+| `buildWav(fmt, data)` | `build_wav(WavFormat, &[u8]) -> Vec<u8>` |
+| `concatWav(segments)` | `concat_wav(&[&[u8]]) -> Result<Vec<u8>, WavError>` |
+
+TS tests: the 6 `WAV helpers` tests are `ts_tts_backend_*`. The 3 `OpenAiCompatibleTtsBackend` tests are not ported with the backend (an HTTP client over `PodcastScript`, not in this unit). `char_` tests (3) cover truncation, hostile sizes and word alignment. Differential: buildWav 12, parseWav 12, concatWav 5.
+
+Differences:
+- Chunk sizes are unsigned. TS builds them with `<< 24`, so a size of 2^31 or more is negative there: `data` comes out empty and the scan walks backwards (size 0xFFFFFFF8 loops forever). Rust clamps `data` to the buffer and ends the scan.
+- A `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`); TS reads the missing bytes as 0.
+- `build_wav` saturates the two length fields above 4 GiB (TS wraps). Unreachable: every caller caps far lower.
+
+## resample
+
+TS: `harness/voice/resample.ts`, sha `45a5fd338f6e50638a0fb9834d00c53add6e2057`.
+
+| TS export | Rust |
+|---|---|
+| `resampleLinearPcm(input, from, to)` | `resample_linear_pcm(&[f32], f64, f64) -> Result<Vec<f32>, ResampleError>` |
+| `pcm16ToMonoFloat(data, channels)` | `pcm16_to_mono_float(&[u8], u16) -> Result<Vec<f32>, ResampleError>` |
+
+TS tests: all 6 are `ts_resample_*`; 1 `char_` test. Differential: resampleLinearPcm 10 (compared within 1e-6), pcm16ToMonoFloat 4.
+
+Differences:
+- A ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge`. The rate comes from a WAV header: 4 GHz asks TS for a 9 GB kernel table, and in Rust a failed allocation aborts the process.
+- `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

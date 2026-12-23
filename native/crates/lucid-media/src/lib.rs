@@ -8,6 +8,8 @@ pub mod creator_library;
 pub mod creator_preamble;
 pub mod figma_client;
 mod jsutil;
+pub mod resample;
+pub mod tts_backend;
 pub mod voice_flags;
 pub mod whisper_binaries;
 pub mod whisper_capability;

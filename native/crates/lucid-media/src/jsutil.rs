@@ -27,3 +27,8 @@ pub(crate) fn slice_utf16(s: &str, max: usize) -> String {
     }
     s.to_string()
 }
+
+/// JS `Math.round`: ties go towards positive infinity.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
