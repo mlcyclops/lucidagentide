@@ -3,6 +3,8 @@
 
 //! Minimal JSON.parse-compatible reader (std only), used for untrusted JSON input.
 
+use std::collections::HashMap;
+
 /// The error of a document nested past the parser's limit: valid JSON may get it, unlike every other error.
 pub(crate) const TOO_DEEP: &str = "too deep";
 
@@ -141,6 +143,8 @@ impl P {
             Some('{') => {
                 self.i += 1;
                 let mut m: Vec<(String, Value)> = Vec::new();
+                // Where each key sits in `m`, so a repeated one is found without a scan.
+                let mut at: HashMap<String, usize> = HashMap::new();
                 self.ws();
                 if self.c.get(self.i) == Some(&'}') {
                     self.i += 1;
@@ -160,9 +164,11 @@ impl P {
                     self.ws();
                     let v = self.value(depth + 1)?;
                     // JS: a repeated key keeps its first position with the last value.
-                    match m.iter_mut().find(|(kk, _)| *kk == k) {
-                        Some(e) => e.1 = v,
-                        None => m.push((k, v)),
+                    if let Some(&i) = at.get(&k) {
+                        m[i].1 = v;
+                    } else {
+                        at.insert(k.clone(), m.len());
+                        m.push((k, v));
                     }
                     self.ws();
                     match self.c.get(self.i) {
