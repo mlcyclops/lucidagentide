@@ -23,3 +23,13 @@ Deliberate differences:
 
 Not ported, because the screen they start from is not ported: code-graph file opens
 (`POST /api/editor/file`, WORKSPACE-438) and tool-step drilldown highlighting (WORKSPACE-464).
+
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/ide_panel.ts` | `7b16ba09626f8ca98473831c73655558e7d6bf47` | `486cb49b3f` |
+| `desktop/renderer/theme.ts` | `16635c2adb9fdff58d537f460cb137bb52b8409f` | `486cb49b3f` |
