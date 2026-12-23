@@ -5,6 +5,8 @@
 //! chips, search, zoom, the bell, Ask Lucid and the window buttons. The window has no frame of
 //! its own (`frame: false`, desktop/main.ts:722), so the bar moves and maximizes it.
 
+use std::sync::Arc;
+
 use egui::{
     Align, Area as EguiArea, Color32, CursorIcon, FontId, Id, Key, Layout, Order, PointerButton,
     Rect, Response, Role, Sense, Ui, UiBuilder, ViewportCommand, WidgetInfo, pos2, vec2,
@@ -192,7 +194,12 @@ fn brand(ui: &mut Ui, p: &Palette, sense: Sense) -> Response {
     let (rect, r) = ui.allocate_exact_size(size, sense);
     let painter = ui.painter();
     // Weight 800 until the kit brings a bold face: the word twice, a third of a pixel apart.
-    paint::put(painter, rect.left() + 0.35, rect.center().y, word.clone());
+    paint::put(
+        painter,
+        rect.left() + 0.35,
+        rect.center().y,
+        Arc::clone(&word),
+    );
     paint::put(painter, rect.left(), rect.center().y, word);
     let pi = pos2(rect.right() - 8.0, rect.center().y);
     let pi = Rect::from_center_size(pi, vec2(16.0, 16.0));
@@ -214,32 +221,33 @@ struct Chip<'a> {
     max_w: f32,
 }
 
-fn chip(ui: &mut Ui, p: &Palette, c: &Chip<'_>, tip: &str) -> Response {
-    let lead = if c.icon.is_some() { 19.0 } else { 0.0 } + if c.dot.is_some() { 13.0 } else { 0.0 };
-    let tail = if c.chevron { 20.0 } else { 0.0 };
+fn chip(ui: &mut Ui, p: &Palette, chip: &Chip<'_>, tip: &str) -> Response {
+    let lead =
+        if chip.icon.is_some() { 19.0 } else { 0.0 } + if chip.dot.is_some() { 13.0 } else { 0.0 };
+    let tail = if chip.chevron { 20.0 } else { 0.0 };
     let text = paint::line(
         ui,
-        c.text,
+        chip.text,
         FontId::proportional(12.0),
         Color32::PLACEHOLDER,
         0.0,
-        c.max_w - 22.0 - lead - tail,
+        chip.max_w - 22.0 - lead - tail,
     );
     let size = vec2(text.size().x + 22.0 + lead + tail, CHIP_H);
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, c.name));
-    let hot = r.hovered();
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, chip.name));
+    let hot = resp.hovered();
     let painter = ui.painter();
     paint::pill(painter, p, rect, hot);
     let ink = color(p, if hot { "txt" } else { "txt-2" });
     let (mut x, y) = (rect.left() + 11.0, rect.center().y);
-    if let Some(token) = c.dot {
+    if let Some(token) = chip.dot {
         let at = pos2(x + 3.0, y);
         painter.circle_filled(at, 5.0, color(p, token).gamma_multiply(0.16));
         painter.circle_filled(at, 3.0, color(p, token));
         x += 13.0;
     }
-    if let Some(icon) = c.icon {
+    if let Some(icon) = chip.icon {
         let tint = if hot {
             color(p, "accent-2")
         } else {
@@ -249,13 +257,13 @@ fn chip(ui: &mut Ui, p: &Palette, c: &Chip<'_>, tip: &str) -> Response {
         x += 19.0;
     }
     painter.galley(pos2(x, y - text.size().y / 2.0), text, ink);
-    if c.chevron {
+    if chip.chevron {
         paint::icon(painter, pos2(rect.right() - 17.5, y), 13.0, "chevron", ink);
     }
-    if r.has_focus() {
+    if resp.has_focus() {
         paint::focus_ring(painter, p, rect, 14);
     }
-    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip)
+    tooltip(resp.on_hover_cursor(CursorIcon::PointingHand), tip)
 }
 
 /// The bar of a window that shows no shell yet (the splash, a failed start): the mark and the
@@ -464,15 +472,15 @@ impl Shell {
         let card = ui.ctx().read_response(layer.with("card")).map(|r| r.rect);
         // The strip between the icon and the card counts too, so the pointer can cross it.
         let bridge = |c: Rect| c.union(rect).expand2(vec2(8.0, 0.0));
-        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let hover = ui.input(|i| i.pointer.hover_pos());
         let near = r.hovered()
-            || pointer.is_some_and(|q| card.is_some_and(|c| bridge(c).contains(q)))
+            || hover.is_some_and(|q| card.is_some_and(|c| bridge(c).contains(q)))
                 && self.zoom_shown;
         if r.clicked() {
             self.frame.zoom_pinned = !lit;
         }
         let pressed_away = ui.input(|i| i.pointer.any_pressed())
-            && pointer.is_some_and(|q| !rect.contains(q) && card.is_none_or(|c| !c.contains(q)));
+            && hover.is_some_and(|q| !rect.contains(q) && card.is_none_or(|c| !c.contains(q)));
         if lit
             && (pressed_away || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)))
         {

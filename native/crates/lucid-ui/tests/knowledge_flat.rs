@@ -426,8 +426,11 @@ fn snap(
     // A toast floats at the top right for a moment, over the panel's head, as in the original.
     let mut boxes = collect_boxes(h);
     boxes.retain(|b| !b.name.contains("Dismiss notification"));
-    if ["022", "078"].contains(&row) {
-        // The open menu lies over or just under the second row of the head.
+    if boxes
+        .iter()
+        .any(|b| b.name.contains("Filter graphs") || b.name.contains("Relate nodes"))
+    {
+        // An open menu lies over or just under the second row of the head.
         boxes.retain(|b| !["\"Data\"", "\"Packs\""].iter().any(|n| b.name.contains(n)));
     }
     let report = audit_boxes(&boxes, MIN_GAP);

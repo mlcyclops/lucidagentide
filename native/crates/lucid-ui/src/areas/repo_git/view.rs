@@ -227,26 +227,7 @@ pub(super) fn draw(
     state: State<'_>,
     groups: Groups<'_>,
 ) -> Option<Act> {
-    let mut act = None;
-    // `.side-head`.
-    ui.horizontal(|ui| {
-        let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
-        let head = RichText::new("SESSIONS").size(11.0).color(ink);
-        // `.side-head { padding: 13px 14px 8px }`, of which the sidebar has 8.
-        ui.add_space(6.0);
-        ui.label(head.extra_letter_spacing(1.4));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            ui.add_space(6.0);
-            let small = |icon, tip| IconButton::new(icon, tip).kind(IconButtonKind::Small);
-            if ui.add(small("expand", "Collapse panel")).clicked() {
-                signals::collapse_sidebar(ui.ctx());
-            }
-            if ui.add(small("plus", "New session")).clicked() {
-                act = Some(Act::New);
-            }
-        });
-    });
+    let mut act = side_head(ui, palette).then_some(Act::New);
     ui.add_space(ROW_GAP);
     if let Some(found) = find_bar(ui, palette, bar) {
         act = Some(found);
@@ -552,6 +533,30 @@ fn note(ui: &mut Ui, text: &str) {
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 14))
         .show(ui, |ui| TypeStyle::new(12.0).line(1.6).label(ui, text, ink));
+}
+
+/// `.side-head`: the title with the new and collapse buttons. True when New session is pressed.
+fn side_head(ui: &mut Ui, palette: &Palette) -> bool {
+    let mut new = false;
+    ui.horizontal(|ui| {
+        let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
+        let head = RichText::new("SESSIONS").size(11.0).color(ink);
+        // `.side-head { padding: 13px 14px 8px }`, of which the sidebar has 8.
+        ui.add_space(6.0);
+        ui.label(head.extra_letter_spacing(1.4));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.add_space(6.0);
+            let small = |icon, tip| IconButton::new(icon, tip).kind(IconButtonKind::Small);
+            if ui.add(small("expand", "Collapse panel")).clicked() {
+                signals::collapse_sidebar(ui.ctx());
+            }
+            if ui.add(small("plus", "New session")).clicked() {
+                new = true;
+            }
+        });
+    });
+    new
 }
 
 /// The search box (Esc clears it) and the Agents toggle.

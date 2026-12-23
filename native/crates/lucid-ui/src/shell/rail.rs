@@ -117,6 +117,10 @@ fn name_of(tip: &str) -> &str {
 }
 
 /// `.rail-btn` in the slot `rect`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 fn button(ui: &Ui, p: &Palette, rect: Rect, icon: &str, tip: &str, on: bool) -> Response {
     let name = name_of(tip);
     // The slots sit 4 px apart; a press counts from 1 px inside, so no press is ambiguous.
@@ -173,6 +177,10 @@ fn button(ui: &Ui, p: &Palette, rect: Rect, icon: &str, tip: &str, on: bool) -> 
 }
 
 /// `.rail-btn .badge`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 fn badge(ui: &Ui, p: &Palette, rect: Rect, text: &str, urgent: bool) {
     let (ground, ink) = if urgent {
         ("red", "on-fill")
@@ -279,9 +287,8 @@ impl Shell {
     fn lit(&self) -> Option<Press> {
         match (self.nav.overlay(), self.nav.main(), self.frame.inspector) {
             (Some(AreaId::Settings), ..) => None,
-            (Some(id), ..) => Some(Press::Open(id)),
             (None, AreaId::Chat, Inspector::Open(tab)) => Some(Press::Inspect(tab)),
-            (None, id, _) => Some(Press::Open(id)),
+            (Some(id), ..) | (None, id, _) => Some(Press::Open(id)),
         }
     }
 }

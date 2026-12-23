@@ -81,7 +81,7 @@ pub(super) fn dialog_size(id: AreaId, window: Vec2) -> Vec2 {
     vec2((window.x * share).min(w), h)
 }
 
-/// The Fleet dock's first place (`fleetFallback`, fleet_grid.ts:321), clamped as
+/// The Fleet dock's first place (`fleetFallback`, `fleet_grid.ts:321`), clamped as
 /// `clampToViewport` does.
 pub(super) fn fleet_dock(window: Rect) -> Rect {
     let vp = window.size();
@@ -98,7 +98,7 @@ pub(super) fn fleet_dock(window: Rect) -> Rect {
     )
 }
 
-/// `DOCK_MIN_W`, `DOCK_MIN_H` and `MARGIN` of share_dock.ts.
+/// `DOCK_MIN_W`, `DOCK_MIN_H` and `MARGIN` of `share_dock.ts`.
 pub(super) const DOCK_MIN: Vec2 = vec2(296.0, 200.0);
 const DOCK_MARGIN: f32 = 12.0;
 
@@ -149,7 +149,7 @@ mod tests {
         Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h))
     }
 
-    /// The first place of share_dock.ts and fleet_grid.ts at 1440 x 900 and in the least window.
+    /// The first place of `share_dock.ts` and `fleet_grid.ts` at 1440 x 900 and in the least window.
     #[test]
     fn fleet_opens_bottom_right_and_never_covers_the_title_bar() {
         let d = fleet_dock(window(1440.0, 900.0));

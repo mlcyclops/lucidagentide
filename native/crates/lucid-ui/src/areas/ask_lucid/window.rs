@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, PointerButton, Pos2, Rect,
-    Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2,
 };
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
 

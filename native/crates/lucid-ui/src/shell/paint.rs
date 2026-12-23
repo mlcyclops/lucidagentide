@@ -79,6 +79,10 @@ pub(super) fn border(painter: &Painter, rect: Rect, radius: u8, color: Color32) 
 }
 
 /// The raised pill of the title bar (`.titlebar .tb-chip`, `.model-badge`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 pub(super) fn pill(painter: &Painter, p: &Palette, rect: Rect, hot: bool) {
     let r = rect.height() / 2.0;
     let radius = 14;

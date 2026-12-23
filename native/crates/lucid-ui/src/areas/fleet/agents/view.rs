@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Button, Color32, CornerRadius, Frame, Id, Key, Label, Margin, Modifiers, Order,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui,
-    WidgetInfo, pos2, vec2,
+    Button, Color32, CornerRadius, Frame, Id, Key, Label, Margin, Modifiers, Order, Rect, Response,
+    RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2,
+    vec2,
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{BoxShadow, Gradient, alpha, box_shadows, fill_rect, mix, paint_icon};
@@ -98,7 +98,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
     let all = ui.max_rect();
     let hot = ui.rect_contains_pointer(all.expand(8.0));
     let (w, h, gap) = HEAD;
-    let at = pos2(all.center().x + (w + gap) / 2.0, all.top() + h / 2.0);
+    let at = pos2(all.center().x + f32::midpoint(w, gap), all.top() + h / 2.0);
     ui.scope(|ui| {
         if s.shown && !hot {
             ui.multiply_opacity(REST);
@@ -109,7 +109,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
         let body = all.with_min_y(all.top() + h + gap);
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, TILE_GAP);
-            rail(ui, ctx, s, now);
+            rail(ui, s, now);
         });
     }
     if s.shown {
@@ -232,7 +232,7 @@ enum Step {
 }
 
 /// The list with its arrows and the Undo button.
-fn rail(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
+fn rail(ui: &mut Ui, s: &mut Agents, now: f64) {
     let pitch = TILE_H + TILE_GAP;
     let undo_live = s.undo.as_ref().is_some_and(|(_, t)| now - t < UNDO_S);
     let footer = if undo_live { 34.0 } else { 0.0 };
@@ -317,13 +317,7 @@ fn triangle(ui: &Ui, center: egui::Pos2, dir: egui::Vec2, color: Color32) {
 }
 
 /// Paints one tile (its box, brick, LED and name) at `drawn`.
-fn paint_tile(
-    ui: &Ui,
-    a: &AgentRecord,
-    name: &str,
-    drawn: Rect,
-    state: (ArtState, bool),
-) {
+fn paint_tile(ui: &Ui, a: &AgentRecord, name: &str, drawn: Rect, state: (ArtState, bool)) {
     let (st, lit) = state;
     let pal = palette_of(a);
     let l = look(ui.ctx());
@@ -335,7 +329,11 @@ fn paint_tile(
     }
     let fill = Gradient::linear(162.0, l.bg_3, l.bg_2);
     fill_rect(&quiet, drawn, TILE_R, &fill.into());
-    let border = if lit { mix(pal.g, 0.34, l.line) } else { l.line };
+    let border = if lit {
+        mix(pal.g, 0.34, l.line)
+    } else {
+        l.line
+    };
     quiet.rect_stroke(drawn, TILE_R, Stroke::new(1.0, border), StrokeKind::Inside);
     let art = Rect::from_center_size(pos2(drawn.center().x, drawn.top() + 5.0 + ART.y / 2.0), ART);
     agent_art(&quiet, art, &pal, st);
@@ -349,7 +347,10 @@ fn paint_tile(
 fn caption(ui: &Ui, tile: Rect, text: &str, color: Color32) {
     let style = TypeStyle::new(10.0).weight(600.0).line(1.15).spacing(-0.2);
     let g = style.one_line(ui.ctx(), text, color, tile.width() - 8.0);
-    let at = pos2(tile.center().x - g.size().x / 2.0, tile.bottom() - 5.0 - g.size().y);
+    let at = pos2(
+        tile.center().x - g.size().x / 2.0,
+        tile.bottom() - 5.0 - g.size().y,
+    );
     ui.painter().galley(at, g, color);
 }
 

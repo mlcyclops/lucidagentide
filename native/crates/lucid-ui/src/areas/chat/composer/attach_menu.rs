@@ -210,11 +210,7 @@ impl PlusMenu {
     }
 
     /// Draws the "+" button (and its menu while open). Returns a pick.
-    pub fn button_ui(
-        &mut self,
-        ui: &mut Ui,
-        cfg: &PlusMenuConfig,
-    ) -> Option<PlusEvent> {
+    pub fn button_ui(&mut self, ui: &mut Ui, cfg: &PlusMenuConfig) -> Option<PlusEvent> {
         let tip = plus_button_tip(cfg);
         let btn = ui.add(
             IconButton::new("plus", &tip)

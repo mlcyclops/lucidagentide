@@ -27,7 +27,8 @@ fn later(ui: &mut Ui, ctx: &AreaCtx<'_>, icon: &str, tip: &str, what: &str) {
 
 impl ChatArea {
     pub(super) fn tools_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        ui.add_space(9.0);
+        // `margin-top: 9px`, 8 of which the column leaves between its parts.
+        ui.add_space(1.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             self.composer.plus_ui(ui, ctx);

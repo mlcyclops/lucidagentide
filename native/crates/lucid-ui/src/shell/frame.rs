@@ -136,6 +136,10 @@ impl Frame {
     // next launch its choice.
 
     /// `toggleSidebar(force)`.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     pub(super) fn show_sidebar(&mut self, open: bool, prefs: &dyn UiPrefs) {
         if self.sidebar.open != open {
             self.sidebar.open = open;

@@ -75,6 +75,10 @@ pub struct Shortcut {
 }
 
 /// Ctrl, or Cmd on macOS, and `key`.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 const fn command(key: Key, shift: bool, action: ShortcutAction) -> Shortcut {
     Shortcut {
         keys: KeyboardShortcut::new(
@@ -507,7 +511,7 @@ impl Shell {
                     let left = (all.center().x - w / 2.0).round();
                     let column = Rect::from_x_y_ranges(left..=left + w, all.y_range());
                     ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.spacing_mut().item_spacing.y = 8.0;
                         area.composer_ui(ui, &ctx);
                     });
                 })

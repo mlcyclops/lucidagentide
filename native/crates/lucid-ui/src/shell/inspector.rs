@@ -39,8 +39,10 @@ fn label_line(ui: &Ui, t: &Tile, ink: egui::Color32) -> std::sync::Arc<egui::Gal
 
 /// `.tile`: the number over its label.
 fn tile(ui: &mut Ui, p: &Palette, t: &Tile) {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), TILE_H), Sense::hover());
-    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}: {}", t.label, t.value)));
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TILE_H), Sense::hover());
+    resp.widget_info(|| {
+        WidgetInfo::labeled(Role::Label, true, format!("{}: {}", t.label, t.value))
+    });
     let painter = ui.painter();
     let accent = t.alert.map(|a| color(p, a));
     if let Some(a) = accent {
@@ -57,16 +59,16 @@ fn tile(ui: &mut Ui, p: &Palette, t: &Tile) {
     let line = color(p, "line");
     let edge = match accent {
         Some(a) => paint::mix(a, 0.42, line),
-        None if r.hovered() => paint::mix(color(p, "accent-2"), 0.34, line),
+        None if resp.hovered() => paint::mix(color(p, "accent-2"), 0.34, line),
         None => line,
     };
     paint::border(painter, rect, 12, edge);
-    let n = number_line(ui, t, accent.unwrap_or(color(p, "txt")));
-    let l = label_line(ui, t, color(p, "txt-3"));
+    let number = number_line(ui, t, accent.unwrap_or(color(p, "txt")));
+    let label = label_line(ui, t, color(p, "txt-3"));
     let middle = |w: f32| rect.center().x - w / 2.0;
-    paint::put(painter, middle(n.size().x), rect.top() + 18.0, n);
-    paint::put(painter, middle(l.size().x), rect.bottom() - 14.0, l);
-    tooltip(r, t.tip);
+    paint::put(painter, middle(number.size().x), rect.top() + 18.0, number);
+    paint::put(painter, middle(label.size().x), rect.bottom() - 14.0, label);
+    tooltip(resp, t.tip);
 }
 
 impl Shell {
@@ -262,7 +264,7 @@ impl Shell {
             );
             let font = FontId::proportional(12.5);
             let text = paint::line(ui, name, font, ink, 0.0, w - 40.0);
-            let x = rect.center().x - (22.0 + text.size().x) / 2.0;
+            let x = rect.center().x - f32::midpoint(22.0, text.size().x);
             paint::icon(painter, pos2(x + 7.5, rect.center().y), 15.0, icon, ink);
             paint::put(painter, x + 22.0, rect.center().y, text);
             if r.has_focus() {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The empty conversation (`.chat-hint`): the pi tile and two lines.
+//! The empty conversation (`.chat-hint`): the pi block and two lines.
 
 use egui::{Rect, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
@@ -23,7 +23,7 @@ pub(super) fn ui(ui: &mut Ui, title: &str, detail: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space(TOP);
         let (slot, _) = ui.allocate_exact_size(vec2(BOX, BOX), Sense::hover());
-        let tile = Rect::from_center_size(slot.center(), slot.size() * SCALE);
+        let block = Rect::from_center_size(slot.center(), slot.size() * SCALE);
         let radius = 14.0 * SCALE;
         let glow = BoxShadow {
             offset: vec2(0.0, 0.0),
@@ -40,16 +40,23 @@ pub(super) fn ui(ui: &mut Ui, title: &str, detail: &str) {
             ..glow
         };
         let p = ui.painter();
-        box_shadows(p, tile, radius, [glow].iter());
-        fill_rect(p, tile, radius, &Gradient::linear(150.0, l.accent, l.accent_deep).into());
-        box_shadows(p, tile, radius, [top].iter());
-        let mark = Rect::from_center_size(tile.center(), vec2(16.0, 16.0) * SCALE);
+        box_shadows(p, block, radius, [glow].iter());
+        fill_rect(
+            p,
+            block,
+            radius,
+            &Gradient::linear(150.0, l.accent, l.accent_deep).into(),
+        );
+        box_shadows(p, block, radius, [top].iter());
+        let mark = Rect::from_center_size(block.center(), vec2(16.0, 16.0) * SCALE);
         paint_svg(p, mark, PI_MARK, l.on_fill);
 
         ui.add_space(GAP + 8.0);
         let h = TypeStyle::new(18.0).weight(600.0).spacing(-0.18);
         h.line_label(ui, title, l.txt);
         ui.add_space(GAP);
-        TypeStyle::new(13.5).line(1.62).line_label(ui, detail, l.txt_2);
+        TypeStyle::new(13.5)
+            .line(1.62)
+            .line_label(ui, detail, l.txt_2);
     });
 }

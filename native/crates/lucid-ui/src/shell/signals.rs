@@ -25,6 +25,10 @@ pub(super) fn take_collapse_sidebar(ctx: &Context) -> bool {
 }
 
 /// Settings lies at the right edge instead of centered (`#settings[data-layout="panel"]`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 pub(crate) fn set_settings_panel(ctx: &Context, panel: bool) {
     if settings_panel(ctx) != panel {
         ctx.data_mut(|d| d.insert_temp(settings(), panel));
@@ -41,6 +45,10 @@ fn agents() -> Id {
 }
 
 /// The right rail shows the Agents instead of the metrics (`.agents-view`).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 pub(crate) fn set_agents_view(ctx: &Context, shown: bool) {
     if agents_view(ctx) != shown {
         ctx.data_mut(|d| d.insert_temp(agents(), shown));

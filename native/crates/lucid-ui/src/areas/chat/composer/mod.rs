@@ -12,8 +12,8 @@ pub mod kinds;
 pub mod tray;
 
 use egui::{
-    Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui,
-    UiBuilder, vec2,
+    Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder,
+    vec2,
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
@@ -478,8 +478,7 @@ impl Composer {
         self.field_ui(ui, rect.with_max_x(send.left() - 8.0));
         // Staged images or files are a prompt too (app.ts send: text, images or files). Read after
         // the field, so this frame's typing counts (app.ts: Send disabled when empty).
-        let has =
-            !self.images.is_empty() || self.tray.count() > 0 || !self.text.trim().is_empty();
+        let has = !self.images.is_empty() || self.tray.count() > 0 || !self.text.trim().is_empty();
         let pressed = ui
             .scope_builder(UiBuilder::new().max_rect(send), |ui| {
                 self.send_ui(ui, running, has)
@@ -560,7 +559,9 @@ impl Composer {
     fn send_ui(&self, ui: &mut Ui, running: bool, has: bool) -> bool {
         if running {
             let stop = IconButton::new("square", "Stop|Interrupt the reply + tool calls");
-            return ui.add(stop.kind(IconButtonKind::Stop).glyph_size(16.0)).clicked();
+            return ui
+                .add(stop.kind(IconButtonKind::Stop).glyph_size(16.0))
+                .clicked();
         }
         let send = IconButton::new("send", "Send|Enter").kind(IconButtonKind::Send);
         // A disabled control shows only its disabled-hover tip.
