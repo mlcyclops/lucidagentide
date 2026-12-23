@@ -158,7 +158,7 @@ impl Client {
     pub async fn read_reply<T: DeserializeOwned>(res: reqwest::Response) -> Result<T, ApiError> {
         const NO_ANSWER: &str = "The engine did not answer. Try again in a moment.";
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let r: Reply = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let r: Reply = lucid_base::json::from_slice(&bytes).map_err(ApiError::from)?;
         match r {
             Reply {
                 ok: Some(true),
@@ -267,8 +267,8 @@ impl Client {
                 .map_err(ApiError::from_reqwest)?,
         )
         .await?;
-        crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
-            .map_err(ApiError::Decode)
+        lucid_base::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+            .map_err(ApiError::from)
     }
 
     /// Pass a 2xx response through; anything else becomes [`ApiError::Status`] with the body's `error`.
@@ -285,7 +285,7 @@ impl Client {
             .bytes()
             .await
             .ok()
-            .and_then(|b| crate::json::from_slice::<ErrorBody>(&b).ok())
+            .and_then(|b| lucid_base::json::from_slice::<ErrorBody>(&b).ok())
             .and_then(|b| b.error);
         Err(ApiError::Status { status, error })
     }
@@ -299,8 +299,8 @@ impl Client {
         res: reqwest::Response,
     ) -> Result<Option<T>, ApiError> {
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        Ok(crate::json::from_slice::<Envelope<T>>(&bytes)
-            .map_err(ApiError::Decode)?
+        Ok(lucid_base::json::from_slice::<Envelope<T>>(&bytes)
+            .map_err(ApiError::from)?
             .data)
     }
 }
