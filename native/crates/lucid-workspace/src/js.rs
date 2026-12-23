@@ -3,6 +3,8 @@
 
 //! JavaScript string, number and node:path (POSIX) semantics the ports need.
 
+use std::cmp::Ordering;
+
 /// ECMAScript `WhiteSpace` + `LineTerminator` (what `String.prototype.trim` strips). Not Rust's `char::is_whitespace`:
 /// that one strips U+0085 and keeps U+FEFF.
 pub(crate) fn is_js_ws(c: char) -> bool {
@@ -25,6 +27,11 @@ pub(crate) const WS_CLASS: &str =
 
 pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_ws)
+}
+
+/// JS string order (UTF-16 code units).
+pub(crate) fn js_cmp(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// `Number(s)` for a string; NaN when it does not parse.

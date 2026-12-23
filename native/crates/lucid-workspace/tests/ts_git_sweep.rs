@@ -295,6 +295,22 @@ fn char_git_sweep_debug_does_not_print_the_command_line() {
     assert!(!debug.contains("c2VjcmV0"), "{debug}");
 }
 
+#[test]
+fn char_git_sweep_the_refusal_quotes_only_plain_commands() {
+    let refusal =
+        |cmd: &str| sweep_decision(&git_sweeps(cmd), &me(), &[dirty("a.ts", Some(a()))]).unwrap();
+    for cmd in [
+        "TOKEN=s3cret git add -A",
+        "git -c http.extraHeader='Authorization: s3cret' add -A",
+        "git commit -am \"s3cret\"",
+    ] {
+        let text = refusal(cmd);
+        assert!(!text.contains("s3cret"), "{text}");
+        assert!(text.starts_with("Refused: `git "), "{text}");
+    }
+    assert!(refusal("git -C /repo add --all").starts_with("Refused: `git -C /repo add --all`"));
+}
+
 fn kinds_of(sweeps: &[GitSweep]) -> Vec<SweepKind> {
     sweeps.iter().map(|s| s.kind).collect()
 }

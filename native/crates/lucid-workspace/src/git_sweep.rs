@@ -14,14 +14,13 @@
 //! between cooperating sessions, not a trust boundary, so a missed exotic spelling costs a collision,
 //! not a breach.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
 
-use crate::js::{WS_CLASS, is_js_ws, js_trim};
+use crate::js::{WS_CLASS, is_js_ws, js_cmp, js_trim};
 
 /// What a sweeping git call does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -38,7 +37,7 @@ pub enum SweepKind {
     StashAll,
 }
 
-/// One sweeping git call. `Debug` prints no part of the command line: it can carry a token.
+/// One sweeping git call. `Debug` prints no part of the command line.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct GitSweep {
@@ -439,14 +438,27 @@ pub struct DirtyFile {
     pub owner: Option<Owner>,
 }
 
+/// The command as the refusal quotes it. Stricter than the original: anything but plain words, flags
+/// and paths is named by the kind of sweep instead, so no value in it travels with the text.
+fn quoted(sweep: &GitSweep) -> &str {
+    let plain = sweep
+        .text
+        .chars()
+        .all(|c| c.is_alphanumeric() || " -_./".contains(c));
+    if plain {
+        return &sweep.text;
+    }
+    match sweep.kind {
+        SweepKind::AddAll => "git add -A",
+        SweepKind::AddUpdate => "git add -u",
+        SweepKind::CommitAll => "git commit -a",
+        SweepKind::StashAll => "git stash",
+    }
+}
+
 const OWNER_FILES_CAP: usize = 8;
 const UNOWNED_CAP: usize = 8;
 const MINE_CAP: usize = 12;
-
-/// JS string order (UTF-16 code units).
-fn js_cmp(a: &str, b: &str) -> Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
 
 fn file_list(files: &mut [&str], cap: usize) -> String {
     files.sort_by(|a, b| js_cmp(a, b));
@@ -483,7 +495,7 @@ pub fn sweep_decision(sweeps: &[GitSweep], me: &Owner, dirty: &[DirtyFile]) -> O
     foreign.sort_by(|a, b| js_cmp(&a.0.name, &b.0.name));
     let mut lines = vec![format!(
         "Refused: `{}` would sweep uncommitted edits owned by another session in this checkout.",
-        first.text
+        quoted(first)
     )];
     for (o, mut files) in foreign {
         let list = file_list(&mut files, OWNER_FILES_CAP);
