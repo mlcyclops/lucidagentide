@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::Mutex;
 
 use egui::accesskit::Role;
-use egui::{Event, Id, Key, Modifiers, PointerButton, Pos2, Vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::ask_lucid::AskLucid;
@@ -20,7 +20,9 @@ use lucid_ui::areas::ask_lucid::dock::{
     serialize_dock_state,
 };
 use lucid_ui::areas::ask_lucid::window::{BAR_H, PILL_NAME, WARM_BODY, WARM_PATH};
-use lucid_ui::areas::{Area, AreaCtx, Engine, EngineCall, EngineReply, Method, Requests};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineReply, MemPrefs, Method, Requests, UiPrefs,
+};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -100,8 +102,8 @@ struct App {
     engine: Fake,
     requests: Requests,
     palette: &'static Palette,
-    /// Stored dock text put into egui memory before the first frame (a relaunch).
-    seed: Option<String>,
+    /// The preference store; a seeded dock entry stands for an earlier run.
+    prefs: MemPrefs,
 }
 
 fn harness_with(
@@ -115,18 +117,19 @@ fn harness_with(
         engine,
         requests: Requests::default(),
         palette,
-        seed,
+        prefs: MemPrefs::default(),
     };
+    if let Some(s) = seed {
+        app.prefs.set(STORAGE_KEY, &s).expect("seed");
+    }
     let mut h = Harness::builder()
         .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, app: &mut App| {
                 theme::apply(ui.ctx(), app.palette);
-                if let Some(s) = app.seed.take() {
-                    ui.data_mut(|d| d.insert_persisted(Id::unique(STORAGE_KEY), s));
-                }
-                let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
+                let ctx =
+                    AreaCtx::new(app.palette, &app.requests, &app.engine).with_prefs(&app.prefs);
                 app.panel.ui(ui, &ctx);
             },
             app,
@@ -140,8 +143,7 @@ fn harness(engine: Fake) -> Harness<'static, App> {
 }
 
 fn stored(h: &Harness<'_, App>) -> Option<String> {
-    h.ctx
-        .data_mut(|d| d.get_persisted::<String>(Id::unique(STORAGE_KEY)))
+    h.state().prefs.get(STORAGE_KEY)
 }
 
 fn click(h: &mut Harness<'_, App>, role: Role, label: &str) {

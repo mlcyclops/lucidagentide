@@ -401,10 +401,12 @@ impl Area for RepoGitArea {
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => self.refresh(),
+            // The conversation handles these; the session list does not change.
             ShellEvent::SessionSwitching
             | ShellEvent::SessionOpened { .. }
             | ShellEvent::SessionReset
-            | ShellEvent::SessionKept => {}
+            | ShellEvent::SessionKept
+            | ShellEvent::Recovery(_) => {}
         }
     }
 }

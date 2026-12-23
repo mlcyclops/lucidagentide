@@ -353,6 +353,7 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
         let above = m.layer_ids().filter(|&l| m.is_above_modal_layer(l));
         Some(above.map(|l| l.id.accesskit_id()).collect())
     });
+    let clips = crate::clip::reported(&harness.ctx);
     let mut ids = Vec::new();
     let mut parents = Vec::new();
     for node in harness.root().children_recursive() {
@@ -371,21 +372,26 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
         let mut up = Vec::new();
         let mut at = ak.parent();
         let mut covered = reachable.is_some();
+        let mut rect = node.rect();
         while let Some(p) = at {
+            if let Some((_, clip)) = clips.iter().find(|(id, _)| *id == p.locate().0) {
+                rect = rect.intersect(*clip);
+            }
             up.push(p.id());
             covered &= !reachable
                 .as_ref()
                 .is_some_and(|r| r.contains(&p.locate().0));
             at = p.parent();
         }
-        if covered {
+        // Scrolled wholly out of its viewport: nothing to collide with.
+        if covered || !rect.is_positive() {
             continue;
         }
         ids.push(ak.id());
         parents.push(up);
         boxes.push(AuditBox {
             name,
-            rect: node.rect(),
+            rect,
             kind,
             parent: None,
         });

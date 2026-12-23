@@ -57,6 +57,10 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - `isNewerVersion`'s `localeCompare(.., {numeric:true})` is approximated for ASCII prerelease tags (punctuation < digits < letters, case-blind, then lowercase first); the goldens agree.
 - Glyphs the bundled fonts lack are dropped: the button icons, the link arrows, the X is a plain multiplication sign, and the change-date arrow reads "to". The What's new images are not drawn (no image loader); a framed "Image: <alt>" line stands in. The TechLead avatar (SHELL-396) is not drawn.
 - "Take the tour" opens the onboarding area; the role-aware `startTour` belongs to onboarding.
+- Mounted by the shell (`shell/mounts.rs`): About at the foot of the rail, What's new 1.2 s after the engine
+  answers, the update card over the window. The native updater is not ported (`lucid-updater` is empty), so
+  nothing feeds the card (`Shell::set_update_state`), "Check for updates" never shows and no "Updates" toast
+  is raised.
 - The kit toast has no action buttons, so the "What's new is saved in About" hint is drawn as its own top-right card with Open About and Got it (9 s).
 - `place` measured the card through the DOM; the port measures last frame's card and the shell passes the avoided rects, since egui has no selectors. Progress is also kept from going back within one version and phase (main's `UpdateProgress` already does).
 
@@ -75,6 +79,13 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 
 - Contract gap (`areas/mod.rs` `EngineError`, not owned here): an HTTP error reply (401, 500) is indistinguishable from "not reached", so the probe counts it as unreachable where `probeRead` counts it as reached. Destructive: a burst of 401/500 answers on three probes asks the shell to restart the engine. Fix needs an `EngineError` variant for "reached, non-2xx". Golden `probe_from` cases with `reached && !ok` are skipped.
 - Call deadlines are the TS ones, checked against the injected clock: probe reads 5 s (unanswered = unreached), recover 90 s (= not recovered), incidents 10 s (= empty list). A run cannot start while the last run's incidents lookup is out.
+- Mounted by the shell, which ticks it every frame. Notices draw above the composer in the conversation and
+  above the status line in every other area (the TS draws them in the thread only).
+- `RestartEngine` is the app's engine relaunch, which leaves a healthy engine alone (`engine-healthy`), so the
+  401/500 gap above costs a probe burst, not a restart. The native restart writes no incident.
+- `Resync` answers "failed": the Rust conversation cannot reload a session's thread yet. A send refused while
+  another turn runs cannot adopt that turn either, so `Reattach` fails there too.
+- `startupRecovery` (unclean exit: restore the session, show unseen incidents at launch) is not ported.
 - Electron-only steps are `RecoveryRequest`s the shell acts on: `RestartEngine` (answer with `engine_restart_result`, `None` = main could not be asked, reason `unavailable`), `ReloadWindow` (1200 ms after "The engine was restarted."), `ShowInFolder` (answer with `report_reveal`).
 - `hooks.onDone` may add a sentence to the success notice; the port emits `RecoveryRequest::Done` and adds none. The held manual Reconnect banner (`active.deferred`) stays the chat area's: it holds it while `is_active()`.
 - "Copy failed / Clipboard unavailable in this view." is not reachable: `egui::Context::copy_text` cannot report a failure.

@@ -7,13 +7,14 @@
 //! graph toggle, passphrase change, Lock, and the isolated CUI store. Engine routes:
 //! `/api/personal*`, `/api/kb/list`, `/api/kb/counts` (`desktop/dev.ts`).
 //!
-//! Every passphrase is typed into the kit's masked `secret_field`, sent once and cleared.
+//! Every passphrase is typed into the kit's masked `secret_field_hint` and cleared once sent; the
+//! change form keeps its entries until the change works, as the original does.
 //! Not here: Windows Hello / Touch ID unlock (`kgDevice*`, main process). The original asks to
 //! confirm a compartment switch and a CUI destroy in a toast with buttons; the kit's toast has no
 //! actions yet, so the same question is asked inline in the card.
 
 use egui::{CollapsingHeader, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, secret_field, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, secret_field_hint, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, s};
@@ -259,9 +260,12 @@ impl Personal {
             ctx.toast(t);
         }
         // A failed passphrase change keeps the form (`if (r?.ok) hydratePersonal()`).
-        if !matches!(act, Act::Pass(_)) || ok {
-            self.hydrate(ctx);
+        match act {
+            Act::Pass(_) if !ok => return,
+            Act::Pass(which) => self.change[usize::from(which == Which::Cui)] = Default::default(),
+            _ => {}
         }
+        self.hydrate(ctx);
     }
 }
 
@@ -530,7 +534,7 @@ fn body(
             ui,
             "New passphrase",
             w,
-            |ui| secret_field(ui, pass, "New passphrase"),
+            |ui| secret_field_hint(ui, pass, "New passphrase", "New passphrase (min 8 chars)"),
             |ui| button(ui, "Create").clicked(),
         );
         if click || entered(ui, &r) {
@@ -548,7 +552,7 @@ fn body(
             ui,
             "Passphrase",
             w,
-            |ui| secret_field(ui, pass, "Passphrase"),
+            |ui| secret_field_hint(ui, pass, "Passphrase", "Passphrase"),
             |ui| button(ui, "Unlock").clicked(),
         );
         if click || entered(ui, &r) {
@@ -816,9 +820,12 @@ fn change_form(ui: &mut Ui, which: Which, f: &mut [String; 3], todo: &mut Option
             let hello = if which == Which::Main { " Windows Hello / Touch ID unlock keeps working." } else { "" };
             ui.label(format!("Your store's key stays the same; it is re-sealed under the new {what}, and the old one stops opening the store.{hello}"));
             let [cur, new, conf] = f;
-            field_row(ui, "Current", w, |ui| secret_field(ui, cur, &format!("Current {what}")), |_| {});
-            field_row(ui, "New", w, |ui| secret_field(ui, new, &format!("New {what}")), |_| {});
-            let (_, click) = field_row(ui, "Confirm", w, |ui| secret_field(ui, conf, &format!("Confirm new {what}")), |ui| button(ui, "Change").clicked());
+            let name = format!("Current {what}");
+            field_row(ui, "Current", w, |ui| secret_field_hint(ui, cur, &name, &name), |_| {});
+            let name = format!("New {what}");
+            field_row(ui, "New", w, |ui| secret_field_hint(ui, new, &name, &format!("{name} (min 8 chars)")), |_| {});
+            let name = format!("Confirm new {what}");
+            let (_, click) = field_row(ui, "Confirm", w, |ui| secret_field_hint(ui, conf, &name, &name), |ui| button(ui, "Change").clicked());
             if !click {
                 return;
             }
@@ -828,9 +835,6 @@ fn change_form(ui: &mut Ui, which: Which, f: &mut [String; 3], todo: &mut Option
                 Todo::Toast(toast("The new passphrases don't match", "Type the new passphrase the same way twice.", 3000.0).tone(ToastTone::Warn))
             } else {
                 let body = json!({ "which": which.id(), "current": cur.as_str(), "next": new.as_str() });
-                for x in f.iter_mut() {
-                    x.clear();
-                }
                 Todo::Send(Act::Pass(which), "/api/personal/passphrase", body)
             });
         });
@@ -852,7 +856,7 @@ fn cui_block(
             ui,
             "CUI passphrase",
             w,
-            |ui| secret_field(ui, pass, "New CUI passphrase"),
+            |ui| secret_field_hint(ui, pass, "New CUI passphrase", "New CUI passphrase (min 8)"),
             |ui| button(ui, "Create CUI store").clicked(),
         );
         if click || entered(ui, &r) {
@@ -892,7 +896,7 @@ fn cui_block(
             ui,
             "CUI passphrase",
             w,
-            |ui| secret_field(ui, pass, "CUI passphrase"),
+            |ui| secret_field_hint(ui, pass, "CUI passphrase", "CUI passphrase"),
             |ui| button(ui, "Unlock CUI").clicked(),
         );
         if click || entered(ui, &r) {

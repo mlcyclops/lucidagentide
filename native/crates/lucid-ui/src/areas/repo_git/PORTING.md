@@ -18,8 +18,6 @@ Differences from the Electron app:
 - While the engine is still starting it is not called: the skeleton or the cache stays.
 - The load error writes "launcher, then G": the UI fonts have no arrow glyph.
 - The highlighted row follows `/api/session/busy`'s `sessionId`, then the session a switch confirmed.
-- The empty line also shows when only ingest sessions exist, since their group is not ported.
-- Not ported: ingest and archived groups, row actions (delete, archive, restore).
 - `ShellEvent::WorkspaceOpened` reloads the list; nothing raises it yet.
 
 ## Open a session and new session (WORKSPACE-568..586)
@@ -56,4 +54,20 @@ Differences from the Electron app:
 
 - The magnifier and the share glyph are painted; the hidden count is also in the toggle's accessible name.
 - The 200 limit on a query counts characters; the engine counts UTF-16 units and cuts again.
-- A hit is marked archived as a row is, but has no Restore button (row actions are not ported); opening it restores it.
+
+## Archive, restore, delete and the ingest group (WORKSPACE-510..515, 536..547, 561..567)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `archiveOne`, `restoreOne`, `loadArchived`, `confirmDeleteSession`, `confirmClearIngest` | `archive.rs` |
+| `app.ts` `sessRow` buttons, ingest group, `archivedGroup` | `view.rs` |
+| `ui.ts` `showToast` actions | `lucid-ui-kit` `ToastAction` |
+| `sessions.ts` move and delete, `dev.ts` routes, `session_steps.ts` `deleteSteps` | the engine, unchanged |
+
+Differences from the Electron app:
+
+- Delete asks `/api/session/busy` first: it refuses while Main works (the original reads the composer's own stream), and the conversation resets only when the deleted session is the one Main holds (the original goes by the highlighted row).
+- An archived list that does not load says so (the original shows "Nothing archived yet.").
+- Row buttons show on the hovered or focused row and take keyboard focus; the original keeps them out of the tab order.
+- The ingest group's trash button is always visible.
+- Not ported: the auto-archive rule button on the Archived header.

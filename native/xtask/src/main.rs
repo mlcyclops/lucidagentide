@@ -82,45 +82,10 @@ fn is_area_shape(line: &str) -> bool {
             .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
 }
 
-/// The five numbers a totals line must carry, in order.
-struct Totals {
-    rows: usize,
-    parity: usize,
-    partial: usize,
-    missing: usize,
-    retired: usize,
-}
-
-/// `Rows: 10188. Parity: 0. Partial: 27. Missing: 10161. Retired: 0.` gives the five counts.
-fn totals(line: &str) -> Option<Totals> {
-    let mut parts = line.strip_prefix("Rows: ")?.split('.').map(str::trim);
-    let rows = parts.next()?.parse().ok()?;
-    let parity = parts.next()?.strip_prefix("Parity:")?.trim().parse().ok()?;
-    let partial = parts
-        .next()?
-        .strip_prefix("Partial:")?
-        .trim()
-        .parse()
-        .ok()?;
-    let missing = parts
-        .next()?
-        .strip_prefix("Missing:")?
-        .trim()
-        .parse()
-        .ok()?;
-    let retired = parts
-        .next()?
-        .strip_prefix("Retired:")?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Totals {
-        rows,
-        parity,
-        partial,
-        missing,
-        retired,
-    })
+/// True for a stored `Rows: 9. Parity: 1. ...` line. The counts come from the rows, so a stored copy only goes
+/// stale and makes every two inventory changes conflict.
+fn is_totals_line(line: &str) -> bool {
+    line.starts_with("Rows: ") && line.contains("Parity:")
 }
 
 /// True when the cell names an ADR-R with a number after the prefix, e.g. `adr-r009`.
@@ -160,11 +125,9 @@ fn parse(text: &str) -> Counts {
     let mut c = Counts::default();
     let mut all_done = true;
     let mut in_table = false;
-    let mut want_total = None;
     let mut seen = std::collections::HashSet::new();
     // (area, rows the heading says, rows counted, header found)
     let mut area: Option<(String, usize, usize, bool)> = None;
-    let mut any_area = false;
     // An area heading (`## <NAME> ...`) that does not match `## <NAME> (<N> rows)`: the area
     // heading check is off, so a parity table under it is an error.
     let mut damaged_heading = false;
@@ -174,10 +137,11 @@ fn parse(text: &str) -> Counts {
             if line.starts_with("## ") {
                 close_area(&mut c, area.take());
                 area = area_heading(line).map(|(a, n)| (a.to_owned(), n, 0, false));
-                any_area |= area.is_some();
                 damaged_heading = area.is_none() && is_area_shape(line);
-            } else if want_total.is_none() {
-                want_total = totals(line);
+            } else if is_totals_line(line) {
+                c.errors.push(
+                    "remove the stored totals line: the counts come from the rows".to_owned(),
+                );
             }
             continue;
         };
@@ -241,34 +205,8 @@ fn parse(text: &str) -> Counts {
         }
     }
     close_area(&mut c, area);
-    match want_total {
-        Some(want) => check_totals(&mut c, &want),
-        // An area was seen but no totals line parsed: the totals line is missing.
-        None if any_area => c
-            .errors
-            .push("totals line \"Rows: <N>. Parity: ...\" missing".to_owned()),
-        None => {}
-    }
     c.gate_met = c.rows > 0 && all_done && c.errors.is_empty();
     c
-}
-
-/// Checks the parsed totals line against the counted rows and per-status counts.
-fn check_totals(c: &mut Counts, want: &Totals) {
-    let status = |name: &str| *c.status.get(name).unwrap_or(&0);
-    for (what, want, got) in [
-        ("rows", want.rows, c.rows),
-        ("parity", want.parity, status("parity")),
-        ("partial", want.partial, status("partial")),
-        ("missing", want.missing, status("missing")),
-        ("retired", want.retired, status("retired")),
-    ] {
-        if want != got {
-            c.errors.push(format!(
-                "totals line says {want} {what}, inventory has {got}"
-            ));
-        }
-    }
 }
 
 fn report(c: &Counts) -> String {
@@ -344,7 +282,7 @@ mod tests {
     #[test]
     fn all_parity_or_retired_meets_the_gate() {
         let t = format!(
-            "# Shell\n\nRows: 2. Parity: 1. Partial: 0. Missing: 0. Retired: 1.\n\n## SHELL (2 rows)\n\n{HEAD}| SHELL-001 | a | m.ts:1 | x | parity | yes | n/a | yes |\n| SHELL-002 | b | m.ts:2 | | `retired` (ADR-R009) | no | no | no |\n"
+            "# Shell\n\n## SHELL (2 rows)\n\n{HEAD}| SHELL-001 | a | m.ts:1 | x | parity | yes | n/a | yes |\n| SHELL-002 | b | m.ts:2 | | `retired` (ADR-R009) | no | no | no |\n"
         );
         let c = parse(&t);
         assert_eq!(c.rows, 2);
@@ -427,7 +365,7 @@ mod tests {
     #[test]
     fn altered_header_under_an_area_fails_loudly() {
         let t = format!(
-            "Rows: 1.\n\n## A (1 rows)\n\n| ID | Function | Electron location | Rust | Status | Windows | macOS | Linux |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n{ROW}"
+            "## A (1 rows)\n\n| ID | Function | Electron location | Rust | Status | Windows | macOS | Linux |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n{ROW}"
         );
         let c = parse(&t);
         assert!(!c.gate_met);
@@ -436,54 +374,36 @@ mod tests {
 
     #[test]
     fn duplicate_ids_fail_the_gate() {
-        let c = parse(&format!("Rows: 2.\n\n## A (2 rows)\n\n{HEAD}{ROW}{ROW}"));
+        let c = parse(&format!("## A (2 rows)\n\n{HEAD}{ROW}{ROW}"));
         assert!(!c.gate_met);
         assert!(report(&c).contains("A-1: duplicate id"));
     }
 
     #[test]
-    fn row_count_below_heading_or_totals_fails_the_gate() {
-        let deleted = parse(&format!("Rows: 1.\n\n## A (2 rows)\n\n{HEAD}{ROW}"));
+    fn row_count_below_heading_fails_the_gate() {
+        let deleted = parse(&format!("## A (2 rows)\n\n{HEAD}{ROW}"));
         assert!(!deleted.gate_met);
         assert!(report(&deleted).contains("A: heading says 2 rows, table has 1"));
-        let totals = parse(&format!(
-            "Rows: 2. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## A (1 rows)\n\n{HEAD}{ROW}"
-        ));
-        assert!(!totals.gate_met);
-        assert!(report(&totals).contains("totals line says 2 rows, inventory has 1"));
-        assert!(parse(&format!(
-            "Rows: 1. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## A (1 rows)\n\n{HEAD}{ROW}"
-        ))
-        .gate_met);
+        assert!(parse(&format!("## A (1 rows)\n\n{HEAD}{ROW}")).gate_met);
     }
 
     #[test]
-    fn totals_line_checks_every_number() {
-        let wrong = parse(&format!(
-            "Rows: 1. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## A (1 rows)\n\n{HEAD}| A-1 | a | m:1 | | missing | no | no | no |\n"
+    fn stored_totals_line_fails_the_gate() {
+        let c = parse(&format!(
+            "Rows: 1. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## A (1 rows)\n\n{HEAD}{ROW}"
         ));
-        assert!(!wrong.gate_met);
-        assert!(report(&wrong).contains("totals line says 1 parity, inventory has 0"));
-        let bare = parse(&format!("Rows: 1.\n\n## A (1 rows)\n\n{HEAD}{ROW}"));
-        assert!(!bare.gate_met);
-        assert!(report(&bare).contains("totals line \"Rows: <N>. Parity: ...\" missing"));
+        assert!(!c.gate_met);
+        assert!(report(&c).contains("remove the stored totals line"));
     }
 
     #[test]
     fn damaged_area_heading_under_a_table_fails_loudly() {
-        let damaged = parse(&format!(
-            "Rows: 1. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## A (1 row)\n\n{HEAD}{ROW}"
-        ));
+        let damaged = parse(&format!("## A (1 row)\n\n{HEAD}{ROW}"));
         assert!(!damaged.gate_met);
         assert!(report(&damaged).contains(
             "area heading must read \"## <AREA> (<N> rows)\"; the table below it is unchecked"
         ));
-        assert!(
-            parse(&format!(
-                "Rows: 1. Parity: 1. Partial: 0. Missing: 0. Retired: 0.\n\n## Notes\n\n{HEAD}{ROW}"
-            ))
-            .gate_met
-        );
+        assert!(parse(&format!("## Notes\n\n{HEAD}{ROW}")).gate_met);
     }
 
     #[test]
