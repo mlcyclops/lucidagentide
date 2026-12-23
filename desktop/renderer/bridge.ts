@@ -1315,7 +1315,7 @@ export interface LucidBridge {
   /** P-FLEET.WT1: `worktree` runs the lane in its own git worktree on a new branch (the user accepted the merge risk). */
   /** P-PUSH.PAR1 (ADR-pending): `code: "no-repo"` marks a worktree refusal because the folder is not a git
    *  repo with a commit, so the composer's Push now can fall back to steering the running turn. */
-  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
+  fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; patHost?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
   /** P-FLEET.L3: `images` ride as ACP image blocks after the text, exactly like the master chat.
    *  P-ATTACH.1 (ADR-0598): `attachments` are staged file ids, as for sendPrompt. */
   fleetPrompt(laneId: string, text: string, onEvent: (e: LaneEvent) => void, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<void>;
@@ -1684,7 +1684,7 @@ export interface LucidBridge {
   // workspace (folder the agent works in; local or cloned remote)
   workspace(): Promise<WorkspaceInfo | null>;
   setWorkspace(path: string): Promise<WorkspaceInfo | null>;
-  cloneWorkspace(url: string, pat?: string): Promise<WorkspaceInfo | null>; // pat: optional inline git token (ADR-0216)
+  cloneWorkspace(url: string, pat?: string): Promise<WorkspaceInfo | null>; // pat: the general Settings git token (ADR-0216), sent as patSaved (P-FLEET.L21)
   /** Remove one folder from the recents list (does NOT change the active workspace, so no respawn). */
   removeRecentWorkspace(path: string): Promise<WorkspaceInfo | null>;
   // P-WSSETUP: the workspace-initialization offer - profile the current folder, scaffold the
@@ -1704,7 +1704,7 @@ export interface LucidBridge {
   // P-NETWL.1 (ADR-0106): native FILE picker + OS-encrypted credential vault. All Electron-only; in a plain
   // browser pickFile/credList resolve null/[] and credStore reports the vault as unavailable (fail-closed).
   pickFile(opts?: { title?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null>;
-  credStore(input: { ref?: string; kind: string; secret: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
+  credStore(input: { ref?: string; kind: string; secret: string; label?: string; host?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
   credStoreFile(input: { kind: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string } | null>;
   // P-KEYS.2 (ADR-0107): rotate a stored secret in place (same ref) by paste or file.
   credRotate(input: { ref: string; secret: string; expiresAt?: number }): Promise<CredMetaView | { error: string }>;
@@ -1952,7 +1952,7 @@ interface NativeShell {
   saveTextFile?(opts: { title?: string; defaultName?: string; filters?: { name: string; extensions: string[] }[]; text: string }): Promise<string | { error: string } | null>;
   // P-ASKLUCID.9 (ADR-0600): copy an Ask Lucid edited image (main checks it is inside the managed folder).
   saveEditedImageAs?(path: string): Promise<string | { error: string } | null>;
-  credStore?(input: { ref?: string; kind: string; secret: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
+  credStore?(input: { ref?: string; kind: string; secret: string; label?: string; host?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string }>;
   credStoreFile?(input: { kind: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }): Promise<CredMetaView | { error: string } | null>;
   credRotate?(input: { ref: string; secret: string; expiresAt?: number }): Promise<CredMetaView | { error: string }>;
   credRotateFile?(input: { ref: string }): Promise<CredMetaView | { error: string } | null>;
@@ -2823,7 +2823,7 @@ export const bridge: LucidBridge = {
   personalExports: () => getData("/api/personal/exports"),
   workspace: () => getData("/api/workspace"),
   setWorkspace: (path) => post("/api/workspace", { path }),
-  cloneWorkspace: (url, pat) => post("/api/workspace/clone", { url, ...(pat ? { pat } : {}) }),
+  cloneWorkspace: (url, pat) => post("/api/workspace/clone", { url, ...(pat ? { pat, patSaved: true } : {}) }),
   removeRecentWorkspace: (path) => post("/api/workspace/recent-remove", { path }),
   workspaceSetupProfile: () => getData("/api/workspace/setup-profile"), // P-WSSETUP
   agentsInit: (purpose, scan) => post("/api/workspace/agents-init", { purpose, scan }), // P-WSSETUP

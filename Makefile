@@ -2383,3 +2383,9 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.L21
+demo-P-FLEET.L21: ## P-FLEET.L21 (ADR-0846): a clone token belongs to the host it was typed or saved for: one host decision for typed, saved and CI tokens, the header in git's environment scoped to the address origin, same-origin renames only. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_clonehost_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/clone_token_host.test.ts desktop/renderer/clone_token_host_http.test.ts desktop/workspace_token_host.test.ts desktop/workspace_host_decision.test.ts desktop/workspace_clone_redirect.test.ts desktop/saved_token_host.test.ts desktop/clone_token_round3.test.ts desktop/workspace.test.ts desktop/git_url.test.ts
+	node --check desktop/scripts/demo_p_clonehost_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_clonehost_1.mjs; else echo "demo-P-FLEET.L21: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
