@@ -7,6 +7,7 @@
 
 pub mod blend;
 pub mod color;
+pub mod doc;
 mod jsnum;
 pub mod limits;
 pub mod tiles;
