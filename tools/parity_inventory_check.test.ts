@@ -14,11 +14,14 @@ test("a well-formed inventory passes", () => {
   expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([]);
 });
 
-test("deferred rows need a named decision and may have no Rust equivalent", () => {
-  const ok = "| SHELL-001 | Splash window while the engine boots | View, launch the app, `desktop/main.ts:10-20` | | deferred (ADR-R005) | no | no | no |";
-  expect(checkInventory(doc([ok], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors).toEqual([]);
-  const bare = ok.replace("deferred (ADR-R005)", "deferred");
-  expect(checkInventory(doc([bare], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors.join("\n")).toContain("deferred must name the decision");
+test("deferred rows need a numbered ADR-R and may have no Rust equivalent", () => {
+  const check = (status: string) => {
+    const row = `| SHELL-001 | Splash window while the engine boots | View, launch the app, \`desktop/main.ts:10-20\` | | ${status} | no | no | no |`;
+    return checkInventory(doc([row], "Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Deferred: 1."), root).errors;
+  };
+  expect(check("deferred (ADR-R004)")).toEqual([]);
+  for (const status of ["deferred", "deferred (later)", "deferred (owner 2026-12-22)", "deferred (ADR-R pending)"])
+    expect(check(status)).toEqual(["SHELL: SHELL-001: deferred needs a numbered ADR-R reference"]);
 });
 
 test("bad rows and stale totals are reported", () => {
