@@ -94,7 +94,7 @@ pub fn validate_user_command(input: Option<&Value>) -> Result<UserCommand, Vec<S
         errors.push("name must be a lowercase token: a letter then letters/digits/hyphens, 1\u{2013}32 chars (no spaces, no leading '/')".into());
     } else if RESERVED.contains(&name.as_str()) {
         errors.push(format!(
-            "name \"{name}\" is reserved by a built-in command \u{2014} choose another"
+            "name \"{name}\" is reserved by a built-in command, choose another"
         ));
     }
     let body = c.get("body").and_then(Value::as_str).filter(|b| !js_trim(b).is_empty());

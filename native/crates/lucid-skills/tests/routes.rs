@@ -282,7 +282,7 @@ fn user_commands_are_checked_saved_listed_and_deleted() {
     let file = std::fs::read_to_string(e.ws().join(".omp/commands/pr.json")).expect("saved");
     assert!(file.starts_with("{\n  \"name\": \"pr\",\n  \"description\": \"d\",\n  \"body\": \"review $ARGS\",\n  \"mode\": \"send\",\n  \"spec_version\": 1,\n  \"created_at\": 5,"), "{file}");
     for (command, reason) in [
-        (json!({ "name": "goal", "body": "b" }), "name \"goal\" is reserved by a built-in command \u{2014} choose another"),
+        (json!({ "name": "goal", "body": "b" }), "name \"goal\" is reserved by a built-in command, choose another"),
         (json!({ "name": "k", "body": "token ghp_abcdefghijklmnopqrstuv" }), "embeds a secret in body. Keep credentials in the vault, not a command body"),
         (json!({ "name": "f", "body": "FLAG" }), "quarantined: flagged"),
         (json!("x"), "command must be an object"),

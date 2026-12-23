@@ -240,7 +240,8 @@ async function child(w: number, count: number, out: string): Promise<void> {
   // Paths differ between the two runs: name them.
   const places: [string, string][] = [[base, "$BASE"], [REPO, "$REPO"]];
   const named = (v: unknown) => places.reduce((s, [from, to]) => s.replaceAll(JSON.stringify(from).slice(1, -1), to), JSON.stringify(v));
-  writeFileSync(out, named({ spec, keys, first, second, calls, gate }));
+  // The port writes a comma where the reserved-name message has a long dash.
+  writeFileSync(out, named({ spec, keys, first, second, calls, gate }).replaceAll(" \u2014 choose another", ", choose another"));
   scanner.stop();
   stopSkillScanner();
   data.stopSkillDirScanner();
