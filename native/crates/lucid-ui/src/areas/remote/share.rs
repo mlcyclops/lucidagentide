@@ -295,6 +295,12 @@ impl Share {
         self.next_poll = 0.0;
     }
 
+    /// Hosting here replaced the relay: the form that was changing it is done with.
+    pub(super) fn close_form(&mut self) {
+        self.form.changing = false;
+        self.form.error = None;
+    }
+
     /// The relay changed under the screen: drops what was read and any read under way.
     pub(super) fn refresh(&mut self) {
         self.generation += 1;

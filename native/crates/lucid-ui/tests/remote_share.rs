@@ -643,7 +643,10 @@ fn stop_is_in_view_beside_the_live_line_on_a_narrow_window() {
     let stop = h.get_by_label("Stop sharing").rect();
     let live = h.get_by_label("Live \u{b7} 192.168.1.5:8790").rect();
     assert!(stop.bottom() <= NARROW.y, "{stop:?}");
-    assert!(stop.y_range().contains(live.center().y), "{stop:?} {live:?}");
+    assert!(
+        stop.y_range().contains(live.center().y),
+        "{stop:?} {live:?}"
+    );
 }
 
 #[test]

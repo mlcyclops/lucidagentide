@@ -21,7 +21,7 @@ use crate::areas::{AreaCtx, EngineCall};
 
 const STATUS: &str = "/api/collab/relay/status";
 const SERVE: &str = "/api/collab/relay/serve";
-const DEFAULT_PORT: &str = "8790";
+const DEFAULT_PORT: u16 = 8790;
 const LOOPBACK: &str = "127.0.0.1";
 const LOOPBACK_LABEL: &str = "127.0.0.1 - this machine only";
 const CUSTOM: &str = "Custom address\u{2026}";
@@ -107,7 +107,7 @@ impl Default for Host {
             status: None,
             choice: Choice::First,
             custom: String::new(),
-            port: DEFAULT_PORT.into(),
+            port: DEFAULT_PORT.to_string(),
             error: None,
             busy: false,
             focus_custom: false,
@@ -151,12 +151,12 @@ impl Host {
         });
     }
 
-    /// Applies the replies that came in. True when a toggle was answered, so the share's relay
-    /// may have changed.
-    pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    /// Applies the replies that came in. `Some` when a toggle was answered, so the share's relay
+    /// may have changed; `Some(true)` when hosting started.
+    pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) -> Option<bool> {
         let replies =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
-        let mut toggled = false;
+        let mut toggled = None;
         for reply in replies {
             match reply {
                 Reply::Status(generation, a) => {
@@ -170,7 +170,7 @@ impl Host {
                 Reply::Served(asked, a) => {
                     self.busy = false;
                     self.next_poll = 0.0;
-                    toggled = true;
+                    toggled = Some(false);
                     let title = match asked {
                         Toggle::Host => "Couldn't host the relay",
                         Toggle::StopHosting => "Couldn't stop the relay",
@@ -178,6 +178,7 @@ impl Host {
                     match a.and_then(parse) {
                         Ok(status) => {
                             if asked == Toggle::Host && status.running {
+                                toggled = Some(true);
                                 ctx.toast(
                                     ToastOpts::new(
                                         "Relay hosting on this device",
@@ -200,6 +201,14 @@ impl Host {
         toggled
     }
 
+    /// The engine is not running: the relay it last described died with it.
+    pub(super) fn forget(&mut self) {
+        self.status = None;
+        self.generation += 1;
+        self.polling = false;
+        self.next_poll = 0.0;
+    }
+
     fn serve(&mut self, ctx: &AreaCtx<'_>, asked: Toggle, addresses: &[Address]) {
         let host = match &self.choice {
             Choice::First => addresses.first().map(|a| a.ip.as_str()),
@@ -208,9 +217,14 @@ impl Host {
         }
         .filter(|h| !h.is_empty())
         .unwrap_or(LOOPBACK);
-        let Some(port) = self.port.trim().parse::<u16>().ok().filter(|p| *p != 0) else {
-            self.error = Some(BAD_PORT);
-            return;
+        let port = match self.port.trim().parse::<u16>() {
+            Ok(port) if port != 0 => port,
+            // The engine ignores the port when stopping, so a bad one must not block it.
+            _ if asked == Toggle::StopHosting => DEFAULT_PORT,
+            _ => {
+                self.error = Some(BAD_PORT);
+                return;
+            }
         };
         self.error = None;
         let body =
@@ -268,7 +282,7 @@ impl Host {
                 ),
             );
         } else {
-            ui.add_enabled_ui(!locked, |ui| self.address(ui, &addresses));
+            ui.add_enabled_ui(!locked && !self.busy, |ui| self.address(ui, &addresses));
             note(
                 ui,
                 "Defaults to a LAN/VPN address so a peer on your network reaches you directly; loopback (bottom of the list) reaches only this machine or a guest over a tunnel/VPN. A LAN bind may require an admin allowlist.",

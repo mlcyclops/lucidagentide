@@ -158,36 +158,41 @@ fn live(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share) {
             "Couldn't reach the engine; the share may still be live.",
         );
     }
-    header(ui, palette, status);
-    invite(ui, ctx, status);
-    roster(ui, &status.participants);
-    let stopping = share.busy == Some(Busy::Stopping);
-    let label = if stopping {
-        "Stopping\u{2026}"
-    } else {
-        "Stop sharing"
-    };
-    if ui
-        .add_enabled(share.busy.is_none(), Button::new(label))
-        .clicked()
-    {
+    if header(ui, palette, status, share.busy) {
         share.stop(ctx);
     }
+    invite(ui, ctx, status);
+    roster(ui, &status.participants);
 }
 
-fn header(ui: &mut Ui, palette: &Palette, status: &CollabShareStatus) {
+/// The live line, with Stop at its end so no QR code or roster can push it out of view. True when
+/// Stop was pressed.
+fn header(ui: &mut Ui, palette: &Palette, status: &CollabShareStatus, busy: Option<Busy>) -> bool {
     let relay = status
         .relay_label
         .as_deref()
         .unwrap_or_else(|| source_tag(status.relay_source.as_deref().unwrap_or_default()));
+    let label = if busy == Some(Busy::Stopping) {
+        "Stopping\u{2026}"
+    } else {
+        "Stop sharing"
+    };
     ui.horizontal(|ui| {
-        let (dot, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-        let green = palette
-            .color("green")
-            .unwrap_or_else(|| ui.visuals().text_color());
-        ui.painter().circle_filled(dot.center(), 4.0, green);
-        one_line_label(ui, &format!("Live \u{b7} {relay}"));
-    });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let stop = ui.add_enabled(busy.is_none(), Button::new(label)).clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
+                let green = palette
+                    .color("green")
+                    .unwrap_or_else(|| ui.visuals().text_color());
+                ui.painter().circle_filled(dot.center(), 4.0, green);
+                one_line_label(ui, &format!("Live \u{b7} {relay}"));
+            });
+            stop
+        })
+        .inner
+    })
+    .inner
 }
 
 fn invite(ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabShareStatus) {
@@ -214,15 +219,12 @@ fn invite(ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabShareStatus) {
                         "This is a local-network address, so it opens only on a phone on the same Wi-Fi / VPN.",
                     );
                 }
-                qr(ui, phone.url);
-                note(
-                    ui,
-                    if phone.lan_only {
-                        "Scan with a phone on the same Wi-Fi / VPN"
-                    } else {
-                        "Scan with your phone camera"
-                    },
-                );
+                let caption = if phone.lan_only {
+                    "Scan with a phone on the same Wi-Fi / VPN"
+                } else {
+                    "Scan with your phone camera"
+                };
+                qr(ui, phone.url, caption);
             }
             None => note(ui, "No phone link yet - this room only has a desktop link."),
         }
@@ -249,7 +251,7 @@ const QR_MARGIN: usize = 2;
 
 /// Paints `url` as a QR code, black on white whatever the theme. Nothing when it does not fit a
 /// code.
-fn qr(ui: &mut Ui, url: &str) {
+fn qr(ui: &mut Ui, url: &str, caption: &str) {
     let Ok(code) = encode_qr(url) else {
         return;
     };
@@ -274,6 +276,7 @@ fn qr(ui: &mut Ui, url: &str) {
             }
         }
     }
+    note(ui, caption);
 }
 
 fn link_row(ui: &mut Ui, ctx: &AreaCtx<'_>, url: &str, action: &str, what: &str, then: &str) {

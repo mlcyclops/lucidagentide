@@ -29,8 +29,11 @@ pub struct RemoteArea {
 
 impl RemoteArea {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
-        if self.host.land(ctx) {
+        if let Some(hosting_started) = self.host.land(ctx) {
             self.share.refresh();
+            if hosting_started {
+                self.share.close_form();
+            }
         }
         self.share.land(ctx);
     }
@@ -41,6 +44,7 @@ impl RemoteArea {
         self.share.land(ctx);
         if !ctx.engine().is_running() {
             self.share.forget();
+            self.host.forget();
         }
     }
 }
