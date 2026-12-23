@@ -81,7 +81,7 @@ pub(super) struct Share {
 fn answer(reply: Result<String, EngineError>) -> Answer {
     let body = reply.map_err(|e| e.to_string())?;
     let mut v =
-        lucid_api::parse_json(&body).map_err(|_| "The engine did not answer.".to_owned())?;
+        lucid_base::json::parse(&body).map_err(|_| "The engine did not answer.".to_owned())?;
     if v.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(v.get_mut("data").map(Value::take).unwrap_or_default());
     }
