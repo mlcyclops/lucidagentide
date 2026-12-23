@@ -127,27 +127,15 @@ pub(crate) fn run(m: &Value) {
             .iter()
             .map(|(k, v)| (k.clone(), text(v).to_owned()))
             .collect();
+        // Compared as a set of variables: two JSON objects are equal in any order.
         let out: BTreeMap<String, String> = without_agent_token(&env).into_iter().collect();
-        // As a set of variables: the fixture's order is the TS object's.
-        let expected: BTreeMap<&String, &Value> = m["without_agent_token"]
-            .as_array()
-            .expect("cases")
-            .iter()
-            .find(|c| c["in"] == *i)
-            .expect("this case")["out"]
-            .as_object()
-            .expect("env")
-            .iter()
-            .collect();
-        assert_eq!(json!(out), json!(expected));
-        m["without_agent_token"]
-            .as_array()
-            .expect("cases")
-            .iter()
-            .find(|c| c["in"] == *i)
-            .expect("this case")["out"]
-            .clone()
+        json!(out)
     });
+    rules(m);
+}
+
+/// The table of routes, the record and the endpoint file.
+fn rules(m: &Value) {
     check(m, "routes", |_| {
         CHANNEL_ROUTES
             .iter()
@@ -180,7 +168,7 @@ pub(crate) fn run(m: &Value) {
         let port = u16::try_from(i[0].as_u64().expect("port")).expect("port");
         let pid = u32::try_from(i[1].as_u64().expect("pid")).expect("pid");
         write_engine_endpoint(&path, port, pid).expect("written");
-        assert_eq!(read_engine_port(&path), Some(port));
+        assert_eq!(read_engine_port(&path), Some(port), "read back");
         json!(std::fs::read_to_string(&path).expect("text"))
     });
     std::fs::remove_dir_all(&dir).expect("clean up");

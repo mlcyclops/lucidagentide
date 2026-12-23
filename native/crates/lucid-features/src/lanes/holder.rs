@@ -48,6 +48,7 @@ const LAUNCH: Duration = Duration::from_secs(25);
 const CONNECT: Duration = Duration::from_secs(10);
 const KILL_WAIT: Duration = Duration::from_secs(10);
 /// A send the holder does not take within this long ends the link.
+#[cfg(unix)]
 const SEND_WAIT: Duration = Duration::from_secs(10);
 /// The handshake version this engine speaks. A holder that speaks another is refused.
 pub const HANDSHAKE: u64 = 2;
@@ -356,12 +357,23 @@ struct Closer {
 }
 
 impl Closer {
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::unused_self,
+            reason = "a pipe ends when its peer or this process does"
+        )
+    )]
     fn close(&self) {
         #[cfg(unix)]
         let _ = self.stream.shutdown(std::net::Shutdown::Both); // already closed
     }
 
     /// Bound the next reads; `None` waits for ever.
+    #[cfg_attr(
+        windows,
+        expect(clippy::unused_self, reason = "a pipe has no read timeout")
+    )]
     fn read_timeout(&self, limit: Option<Duration>) {
         #[cfg(unix)]
         let _ = self.stream.set_read_timeout(limit); // a zero limit is never passed
@@ -378,12 +390,34 @@ fn open_wire(endpoint: &str) -> io::Result<(Reader, Writer, Closer)> {
     Ok((Box::new(reader), Box::new(writer), Closer { stream }))
 }
 
+/// One half of a pipe that is read and written at once.
+#[cfg(windows)]
+struct PipeHalf(Arc<interprocess::local_socket::Stream>);
+
+#[cfg(windows)]
+impl Read for PipeHalf {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+#[cfg(windows)]
+impl Write for PipeHalf {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.0).flush()
+    }
+}
+
 #[cfg(windows)]
 fn open_wire(endpoint: &str) -> io::Result<(Reader, Writer, Closer)> {
     use interprocess::local_socket::traits::Stream as _;
     use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
-    let stream = Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?)?;
-    let (reader, writer) = stream.split();
+    let stream = Arc::new(Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?)?);
+    let (reader, writer) = (PipeHalf(Arc::clone(&stream)), PipeHalf(stream));
     Ok((Box::new(reader), Box::new(writer), Closer {}))
 }
 
@@ -1334,6 +1368,10 @@ impl HolderPool {
     }
 
     #[cfg(windows)]
+    #[expect(
+        clippy::unused_self,
+        reason = "the pipe's name does not depend on the folder"
+    )]
     fn endpoint_of(&self, holder_id: &str, endpoint: &str) -> bool {
         endpoint
             .strip_prefix(&format!(r"\\.\pipe\lucid-holder-{holder_id}-"))

@@ -12,7 +12,7 @@ use lucid_features::lanes::channel::{
     write_engine_endpoint,
 };
 use lucid_features::lanes::holder::{
-    HolderIdentity, HolderPool, ProcessProbe, end_holder_process, holder_process_alive,
+    HolderIdentity, ProcessProbe, end_holder_process, holder_process_alive,
 };
 use lucid_features::lanes::manager::{is_lane_id, parse_stage_id};
 use lucid_features::lanes::view::{LaneEvent, LaneStatus, ToolStatus};
@@ -133,6 +133,7 @@ fn temp(name: &str) -> std::path::PathBuf {
 #[cfg(unix)]
 #[test]
 fn ts_lane_holder_a_record_that_names_another_endpoint_or_another_lane_is_not_trusted() {
+    use lucid_features::lanes::holder::HolderPool;
     use std::os::unix::fs::PermissionsExt as _;
     let dir = temp("records");
     let pool = HolderPool::new(&dir, "/nonexistent/lucid-holder").expect("pool");

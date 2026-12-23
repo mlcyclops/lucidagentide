@@ -6,6 +6,10 @@
 //! Unix socket here, and the processes are looked at by their pids.
 
 #![cfg(unix)]
+#![expect(
+    clippy::fn_params_excessive_bools,
+    reason = "held or not is the one switch of a test fleet"
+)]
 
 #[path = "../../lucid-models/tests/support/omp.rs"]
 mod omp;
@@ -73,6 +77,7 @@ const PROMPTS: &str = r#"{
   "slow": [{ "chunk": "one " }, { "file": "go" }, { "chunk": "two three" }],
   "ask": [{ "ask": "run it" }, { "chunk": "ran" }],
   "again": [{ "chunk": "back" }],
+  "twice": [{ "ask": "first" }, { "chunk": "a " }, { "file": "go" }, { "ask": "second" }, { "chunk": "b" }],
   "hang": [{ "hang": true }]
 }"#;
 
@@ -91,11 +96,19 @@ fn bench(name: &str) -> PathBuf {
 
 struct Rule {
     ask: Arc<AtomicBool>,
+    always: Arc<AtomicBool>,
 }
 
 impl Judge for Rule {
     fn judge(&self, _request: Request<'_>) -> Verdict {
-        if self.ask.load(Ordering::SeqCst) {
+        if self.always.load(Ordering::SeqCst) {
+            let command = Asked {
+                program: None,
+                reason: "the test always asks".into(),
+                always_ask: true,
+            };
+            Verdict::AskCommand(command)
+        } else if self.ask.load(Ordering::SeqCst) {
             Verdict::Ask
         } else {
             Verdict::Allow {
@@ -110,6 +123,7 @@ impl Judge for Rule {
 struct Host {
     root: PathBuf,
     ask: Arc<AtomicBool>,
+    always: Arc<AtomicBool>,
     cap: Option<usize>,
     main_session: Mutex<Option<String>>,
     ledger: Mutex<Vec<LaneSessionRecord>>,
@@ -120,6 +134,7 @@ impl Host {
         Arc::new(Self {
             root: root.to_owned(),
             ask: Arc::new(AtomicBool::new(false)),
+            always: Arc::new(AtomicBool::new(false)),
             cap: None,
             main_session: Mutex::new(None),
             ledger: Mutex::new(Vec::new()),
@@ -154,6 +169,7 @@ impl LaneHost for Host {
     fn judge(&self, _lane: &LaneRef) -> Box<dyn Judge> {
         Box::new(Rule {
             ask: Arc::clone(&self.ask),
+            always: Arc::clone(&self.always),
         })
     }
     fn master_model(&self) -> String {
@@ -185,7 +201,8 @@ fn fleet_with(root: &Path, host: Arc<Host>, held: bool, park_after: Option<Durat
     let history = Arc::new(Mutex::new(DurationHistory::default()));
     let mut config = LaneConfig::new(holders, Arc::clone(&claims), history);
     config.park_after = park_after;
-    let manager = LaneManager::new(Arc::clone(&host) as Arc<dyn LaneHost>, config);
+    let dynamic: Arc<dyn LaneHost> = Arc::<Host>::clone(&host);
+    let manager = LaneManager::new(dynamic, config);
     let running = manager.clone();
     claims.set_is_running(move |id| running.lane_running(id) == Some(true));
     Fleet {
@@ -515,6 +532,28 @@ fn a_question_waits_for_a_person_and_every_other_end_refuses() {
     m.set_auto(&other, true).expect("auto");
     turn.join().expect("turn");
     assert_eq!(fleet.status(&other), LaneStatus::Done);
+
+    // What the judge always asks about reaches a person, auto mode or not.
+    fleet.host.always.store(true, Ordering::SeqCst);
+    let (turn, _) = start(&fleet, &other, "ask");
+    until("the question", || {
+        m.lane_views()[1].pending_approval.is_some()
+    });
+    let asked = m.lane_views()[1].pending_approval.clone().expect("asked");
+    assert!(
+        asked
+            .summary
+            .ends_with("(always asks: the test always asks)"),
+        "{}",
+        asked.summary
+    );
+    m.set_auto(&other, true).expect("auto stays on");
+    assert!(
+        m.lane_views()[1].pending_approval.is_some(),
+        "auto mode does not answer it"
+    );
+    assert!(m.answer(&other, false, ApprovalScope::Once));
+    turn.join().expect("turn");
     fleet.manager.shutdown();
     let _ = fs::remove_dir_all(&fleet.root);
 }
@@ -765,6 +804,18 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
     assert_eq!(ids, expected);
     assert_eq!(second.status(&idle), LaneStatus::AwaitingInput);
     assert_eq!(second.status(&busy), LaneStatus::Working);
+    // The omp's calls back carry the channel key the first engine gave it: this engine takes them.
+    for id in [&idle, &busy] {
+        let record =
+            fs::read_to_string(root.join(format!("lane-holders/{id}.lane.json"))).expect("record");
+        let record: Value = serde_json::from_str(&record).expect("JSON");
+        assert!(
+            second
+                .manager
+                .channels()
+                .knows(id, record["channel"].as_str().expect("key"))
+        );
+    }
     assert_eq!(second.manager.lane_transcript(&idle).len(), 2);
     assert_eq!(
         errors_of(&say(&second, &busy, "hello")),
@@ -804,6 +855,61 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
 }
 
 #[test]
+fn an_answer_given_before_the_engine_went_is_not_asked_again_and_an_open_question_is() {
+    let root = bench("answers");
+    let first_host = Host::new(&root);
+    first_host.ask.store(true, Ordering::SeqCst);
+    let first = fleet_with(&root, first_host, true, None);
+    let id = first.open();
+    let asked = |fleet: &Fleet| fleet.manager.lane_views()[0].pending_approval.clone();
+    let (turn, heard) = start(&first, &id, "twice");
+    until("the first question", || asked(&first).is_some());
+    assert_eq!(asked(&first).expect("asked").summary, "first");
+    assert!(first.manager.answer(&id, true, ApprovalScope::Once));
+    until("the first piece", || text_of(&heard) == "a ");
+    first.signal("go");
+    until("the second question", || {
+        asked(&first).is_some_and(|q| q.summary == "second")
+    });
+    first.manager.shutdown();
+    turn.join().expect("the turn's caller is let go");
+    drop(first);
+
+    let second_host = Host::new(&root);
+    second_host.ask.store(true, Ordering::SeqCst);
+    let second = fleet_with(&root, second_host, true, None);
+    second.manager.restore()[0].1.as_ref().expect("came back");
+    until("the open question again", || asked(&second).is_some());
+    assert_eq!(
+        asked(&second).expect("asked").summary,
+        "second",
+        "the first has its answer"
+    );
+    assert_eq!(second.manager.questions(&id).len(), 1);
+    assert!(second.manager.answer(&id, true, ApprovalScope::Once));
+    assert!(second.manager.join_resumed(&id));
+    assert_eq!(
+        second
+            .manager
+            .lane_transcript(&id)
+            .last()
+            .expect("the answer")
+            .text
+            .lines()
+            .last(),
+        Some("a b")
+    );
+    let trace = fs::read_to_string(root.join("trace")).expect("trace");
+    assert_eq!(
+        trace.matches("\"reply\"").count(),
+        2,
+        "each question got one answer"
+    );
+    second.manager.remove(&id, Force::No).expect("removed");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_lane_whose_holder_is_gone_comes_back_parked_and_none_is_started_over_a_silent_one() {
     let root = bench("gone");
     let first = fleet_with(&root, Host::new(&root), true, None);
@@ -812,6 +918,35 @@ fn a_lane_whose_holder_is_gone_comes_back_parked_and_none_is_started_over_a_sile
     let (_, holder, agent) = first.records()[0].clone();
     first.manager.shutdown();
     drop(first);
+
+    // The holder lives, and its endpoint does not answer: the record stays, and no lane is started
+    // under its id over the omp that may still run.
+    let record =
+        fs::read_to_string(root.join(format!("lane-holders/{id}.lane.json"))).expect("record");
+    let record: Value = serde_json::from_str(&record).expect("JSON");
+    let socket = PathBuf::from(record["endpoint"].as_str().expect("endpoint"));
+    let away = socket.with_extension("away");
+    fs::rename(&socket, &away).expect("moved");
+    let silent = fleet_with(&root, Host::new(&root), true, None);
+    let back = silent.manager.restore();
+    let why = back[0].1.as_ref().expect_err("not reached");
+    assert!(why.starts_with("its holder did not answer ("), "{why}");
+    assert!(why.ends_with(
+        "its record is kept for the next start, and the agent is not started again over it"
+    ));
+    assert!(silent.manager.unreached_holder(&id).is_some());
+    let mut over = SpawnOptions::in_folder(silent.ws());
+    over.id = Some(id.clone());
+    let refused = silent.manager.spawn(over).expect_err("not started over it");
+    assert!(
+        refused.contains("still runs under a holder that did not answer"),
+        "{refused}"
+    );
+    assert_eq!(silent.records().len(), 1);
+    assert!(alive(holder) && alive(agent));
+    drop(silent);
+    fs::rename(&away, &socket).expect("moved back");
+
     // The holder ends while no engine is there, as after its keep-for.
     SystemProbe.kill_group(agent);
     SystemProbe.kill(holder);
@@ -922,6 +1057,10 @@ fn engine_process() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run from the first engine to the last process"
+)]
 fn twelve_lanes_survive_an_engine_that_is_killed() {
     let root = bench("twelve");
     for n in 0..LANES {
