@@ -31,3 +31,5 @@ pub mod update_progress;
 pub mod update_schedule;
 /// Workspace setup port.
 pub mod workspace_setup;
+/// File-scoped write waits (port of `desktop/write_claims.ts`).
+pub mod write_claims;

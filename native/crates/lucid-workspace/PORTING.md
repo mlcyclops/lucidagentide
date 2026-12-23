@@ -196,3 +196,21 @@ Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTIN
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
 - Differences: an environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
 - Untested: every `cfg(windows)` path (the `icacls` grant, `win32` path joining, rename retry on a locked file).
+
+## Third batch
+
+Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts`, `tests/diff_<module>.rs`. No new dependency.
+
+### write_claims (desktop/write_claims.ts)
+
+- 9 of 9 TS tests. On Linux the TS suite passes 8: `Windows paths compare case-insensitively with either separator` fails there, because `path.resolve` is POSIX even when the constructor gets platform `win32`. Here the path rules (`PathRules`) follow the constructor, so the test runs on every host; on the host's own rules, the production case, nothing differs.
+- `char_` tests: 7. Differential: 420 `normalizeCheckoutPath` inputs, 60 scripts of 20 zero-wait acquires and turn ends, 24 refusal texts.
+- API: `WriteClaims::{new, with_rules, set_is_running, acquire, end_turn}`, `write_refusal`, `normalize_checkout_path`, `WRITE_WAIT_MAX`, `Claimant`, `WaitView`, `Held`, `HeldWhy`, `WriteVerdict` (serializes to the TS `{ held, on, file, why }`).
+- `acquire` blocks the calling thread (the TS returns a promise). Callers run it off the UI thread.
+- `normalize_checkout_path` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the function there.
+- Differences, all from real threads where the TS has one:
+  - `on_wait` and the running probe are called outside the lock, so either may call back into the claims.
+  - A caller whose own turn ends at any moment of `acquire` claims nothing afterwards: the verdict is `ended` when another session holds a file, else `claimed` with no claim kept. In the TS an `endTurn` can only land during the wait.
+  - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
+  - `set_is_running` keeps the first probe (TS: an assignable property).
+- Untested: `cfg(windows)` as the host (`PathRules::HOST`); the Windows rules themselves are tested on Linux.

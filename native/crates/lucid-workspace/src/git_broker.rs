@@ -261,7 +261,7 @@ pub(crate) mod w {
         res
     }
 
-    pub(super) fn is_absolute(p: &str) -> bool {
+    pub(crate) fn is_absolute(p: &str) -> bool {
         let b = p.as_bytes();
         !b.is_empty()
             && (sep(b[0]) || (b.len() > 2 && device_root(b[0]) && b[1] == b':' && sep(b[2])))
@@ -400,7 +400,7 @@ pub(crate) mod w {
         clippy::cast_sign_loss,
         reason = "JS-parity loop down to -1 (the cwd slot); arg counts never exceed isize::MAX"
     )]
-    pub(super) fn resolve(args: &[&str]) -> String {
+    pub(crate) fn resolve(args: &[&str]) -> String {
         let mut resolved_device = String::new();
         let mut resolved_tail = String::new();
         let mut resolved_absolute = false;
@@ -675,7 +675,7 @@ pub(crate) mod w {
         path[..end as usize].into()
     }
 
-    pub(super) fn basename(path: &str) -> String {
+    pub(crate) fn basename(path: &str) -> String {
         let b = path.as_bytes();
         let mut start = 0;
         let mut end: Option<usize> = None;
