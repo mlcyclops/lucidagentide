@@ -10,7 +10,7 @@ commit in the last column, the one that brought the port in.
 | TypeScript source | blob | as of |
 |---|---|---|
 | `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
-| `desktop/kgw_url_fetch.ts` | `44a6a0af48ce0e4b4bb03843ec8db1a7a9c15e13` | recorded above |
+| `desktop/kgw_url_fetch.ts` | `9899ff808c7ccf9595b47cebc7c917416c56b468` | e41333d41 |
 | `desktop/plugins/mcp.ts` | `6290f7ee317324e3298c77f4eb3d2f75dcd85b63` | recorded above |
 
 ## Dependencies
@@ -43,9 +43,9 @@ TS blob `6290f7ee317324e3298c77f4eb3d2f75dcd85b63`.
 
 ## desktop/kgw_url_fetch.ts
 
-TS blob `44a6a0af48ce0e4b4bb03843ec8db1a7a9c15e13`.
+TS blob `9899ff808c7ccf9595b47cebc7c917416c56b468`.
 
-Ported: `blocked_address`, `html_to_text`, `URL_FETCH_DEFAULTS`, `safe_fetch_text`. Reason strings are byte-identical to TS.
+Ported: `html_to_text`, `URL_FETCH_DEFAULTS`, `safe_fetch_text`. `blockedAddress` is `lucid_policy::address::blocked_address`, which the egress judgement of resolved addresses uses too. Reason strings are byte-identical to TS.
 
 ### Injected I/O
 
