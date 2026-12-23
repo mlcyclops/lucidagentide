@@ -7,6 +7,8 @@
 pub mod blender_cli;
 pub mod comfy_stream;
 pub mod creator_blender;
+pub mod creator_dgx_avatar;
+pub mod creator_dgx_cad;
 pub mod creator_drift;
 pub mod creator_editor;
 pub mod creator_hyperframes;
@@ -17,6 +19,7 @@ pub mod creator_mixer;
 pub mod creator_monitor;
 pub mod creator_openfilm;
 pub mod creator_preamble;
+pub mod dgx_client;
 pub mod figma_client;
 pub mod imaging;
 mod jsutil;

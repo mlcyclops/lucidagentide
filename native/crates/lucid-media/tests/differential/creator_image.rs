@@ -232,6 +232,7 @@ impl ComfyTransport for Recorder {
         Ok(ComfyResponse {
             status: 200,
             content_type: None,
+            content_disposition: None,
             body: r#"{"prompt_id":"p","a b/é?#%'":{}}"#.as_bytes().to_vec(),
         })
     }

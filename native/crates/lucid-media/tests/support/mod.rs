@@ -122,11 +122,15 @@ pub(crate) mod http {
     };
     use serde_json::Value;
 
+    /// A form field as sent: name, (file name, media type), bytes.
+    pub(crate) type Field = (String, Option<(String, String)>, Vec<u8>);
+
     pub(crate) struct Sent {
         pub(crate) method: ComfyMethod,
         pub(crate) url: String,
         pub(crate) headers: Vec<(String, String)>,
         pub(crate) body: String,
+        pub(crate) form: Vec<Field>,
         pub(crate) timeout_ms: u64,
     }
 
@@ -169,6 +173,16 @@ pub(crate) mod http {
                     ComfyBody::Json(json) => json.to_string(),
                     _ => String::new(),
                 },
+                form: match request.body {
+                    ComfyBody::Form(parts) => parts
+                        .iter()
+                        .map(|p| {
+                            let file = p.file.map(|(n, m)| (n.to_string(), m.to_string()));
+                            (p.name.to_string(), file, p.bytes.to_vec())
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
                 timeout_ms: request.timeout_ms,
             });
             self.replies
@@ -183,6 +197,7 @@ pub(crate) mod http {
         Ok(ComfyResponse {
             status,
             content_type: Some("application/json".to_string()),
+            content_disposition: None,
             body: body.to_vec(),
         })
     }

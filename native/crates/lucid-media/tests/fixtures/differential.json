@@ -1584,6 +1584,1392 @@
    }
   ]
  },
+ "creator_dgx": {
+  "avatarHealth": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-avatar"
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-avatar",
+      "version": "",
+      "engines": {
+       "musetalk": {
+        "ready": false,
+        "detail": "not reported"
+       },
+       "echomimic": {
+        "ready": false,
+        "detail": "not reported"
+       }
+      },
+      "compose": {
+       "ready": false,
+       "detail": "not reported"
+      }
+     },
+     "caps": []
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-avatar",
+     "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+     "engines": {
+      "musetalk": {
+       "ready": true,
+       "detail": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "echomimic": []
+     },
+     "compose": {
+      "ready": 1
+     }
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-avatar",
+      "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "engines": {
+       "musetalk": {
+        "ready": true,
+        "detail": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+       },
+       "echomimic": {
+        "ready": false
+       }
+      },
+      "compose": {
+       "ready": false
+      }
+     },
+     "caps": [
+      "avatar-video"
+     ]
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-avatar",
+     "version": 3,
+     "engines": "no",
+     "compose": {
+      "ready": true,
+      "detail": ""
+     }
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-avatar",
+      "version": "",
+      "engines": {
+       "musetalk": {
+        "ready": false,
+        "detail": "not reported"
+       },
+       "echomimic": {
+        "ready": false,
+        "detail": "not reported"
+       }
+      },
+      "compose": {
+       "ready": true
+      }
+     },
+     "caps": [
+      "video-compose"
+     ]
+    }
+   }
+  ],
+  "templates": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "templates": []
+    },
+    "output": {
+     "templates": [],
+     "folders": []
+    }
+   },
+   {
+    "input": {
+     "templates": [
+      null,
+      "s",
+      [],
+      {
+       "path": 5
+      },
+      {
+       "path": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+       "name": 3,
+       "sizeBytes": "1"
+      },
+      {
+       "path": "a",
+       "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+       "sizeBytes": 1.5
+      }
+     ],
+     "folders": "x"
+    },
+    "output": {
+     "templates": [
+      {
+       "path": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+       "name": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+       "sizeBytes": 0
+      },
+      {
+       "path": "a",
+       "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+       "sizeBytes": 1.5
+      }
+     ],
+     "folders": []
+    }
+   },
+   {
+    "input": {
+     "templates": [],
+     "folders": [
+      1,
+      "a",
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     ]
+    },
+    "output": {
+     "templates": [],
+     "folders": [
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     ]
+    }
+   }
+  ],
+  "jobs": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "id": "j",
+     "state": "queued"
+    },
+    "output": {
+     "id": "j",
+     "state": "queued",
+     "stage": "render",
+     "message": "",
+     "outputs": {
+      "avatar": false,
+      "composed": false
+     }
+    }
+   },
+   {
+    "input": {
+     "id": 1,
+     "state": "done"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "id": "j",
+     "state": "DONE"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+     "state": "done",
+     "stage": "done",
+     "message": 4,
+     "error": "",
+     "renderMs": 1.5,
+     "composeMs": "2",
+     "outputs": []
+    },
+    "output": {
+     "id": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+     "state": "done",
+     "stage": "done",
+     "message": "",
+     "renderMs": 1.5,
+     "outputs": {
+      "avatar": false,
+      "composed": false
+     }
+    }
+   },
+   {
+    "input": {
+     "id": "j",
+     "state": "running",
+     "stage": "other",
+     "outputs": {
+      "avatar": 1,
+      "composed": true
+     }
+    },
+    "output": {
+     "id": "j",
+     "state": "running",
+     "stage": "render",
+     "message": "",
+     "outputs": {
+      "avatar": false,
+      "composed": true
+     }
+    }
+   }
+  ],
+  "specs": [
+   {
+    "input": {},
+    "output": {
+     "ok": false,
+     "error": "engine must be musetalk or echomimic."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk"
+    },
+    "output": {
+     "ok": false,
+     "error": "Pick a template clip on the box (templatePath)."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Pick a template clip on the box (templatePath)."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": " t "
+    },
+    "output": {
+     "ok": true,
+     "spec": {
+      "engine": "musetalk",
+      "templatePath": "t"
+     }
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+    },
+    "output": {
+     "ok": false,
+     "error": "That template path carries control characters or is too long."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": null,
+     "compose": null
+    },
+    "output": {
+     "ok": true,
+     "spec": {
+      "engine": "musetalk",
+      "templatePath": "t"
+     }
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": []
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning must be an object."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning must be an object."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "compose": "x"
+    },
+    "output": {
+     "ok": false,
+     "error": "compose must be an object."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {},
+     "compose": {}
+    },
+    "output": {
+     "ok": true,
+     "spec": {
+      "engine": "musetalk",
+      "templatePath": "t"
+     }
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {
+      "steps": null
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning.steps must be a number."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {
+      "prompt": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+      "parsingMode": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "extraMargin": -1.5,
+      "audioGuidanceScale": 3,
+      "rightCheekWidth": 0,
+      "leftCheekWidth": 9,
+      "guidanceScale": 1,
+      "steps": 2
+     }
+    },
+    "output": {
+     "ok": true,
+     "spec": {
+      "engine": "musetalk",
+      "templatePath": "t",
+      "tuning": {
+       "extraMargin": -1.5,
+       "leftCheekWidth": 9,
+       "rightCheekWidth": 0,
+       "steps": 2,
+       "guidanceScale": 1,
+       "audioGuidanceScale": 3,
+       "parsingMode": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+       "prompt": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+      }
+     }
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {
+      "parsingMode": "a\nb"
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning.parsingMode must be plain text."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {
+      "parsingMode": 1
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning.parsingMode must be plain text."
+    }
+   },
+   {
+    "input": {
+     "engine": "musetalk",
+     "templatePath": "t",
+     "tuning": {
+      "prompt": 1
+     }
+    },
+    "output": {
+     "ok": false,
+     "error": "tuning.prompt must be text."
+    }
+   },
+   {
+    "input": {
+     "engine": "echomimic",
+     "templatePath": "t",
+     "compose": {
+      "title": "  ",
+      "subtitle": " s ",
+      "captionText": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    },
+    "output": {
+     "ok": true,
+     "spec": {
+      "engine": "echomimic",
+      "templatePath": "t",
+      "compose": {
+       "subtitle": "s",
+       "captionText": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+     }
+    }
+   }
+  ],
+  "cadHealth": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-cad"
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-cad",
+      "version": "",
+      "capabilities": {
+       "model": false,
+       "dxf": false,
+       "ifc": false,
+       "dwg": false
+      },
+      "detail": {}
+     },
+     "caps": []
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "service": "dgx-cad",
+     "version": "1",
+     "capabilities": {
+      "model": true,
+      "dxf": true,
+      "ifc": true,
+      "dwg": true
+     },
+     "detail": {
+      "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "dxf": "",
+      "ifc": 3
+     }
+    },
+    "output": {
+     "health": {
+      "ok": true,
+      "service": "dgx-cad",
+      "version": "1",
+      "capabilities": {
+       "model": true,
+       "dxf": true,
+       "ifc": true,
+       "dwg": true
+      },
+      "detail": {
+       "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+      }
+     },
+     "caps": [
+      "cad-model",
+      "cad-drawing",
+      "cad-convert",
+      "bim-inspect"
+     ]
+    }
+   }
+  ],
+  "names": [
+   {
+    "input": "",
+    "output": {
+     "ok": false,
+     "error": "Name the file being inspected (name=drawing.dxf)."
+    }
+   },
+   {
+    "input": " ",
+    "output": {
+     "ok": false,
+     "error": "Name the file being inspected (name=drawing.dxf)."
+    }
+   },
+   {
+    "input": "a.dxf",
+    "output": {
+     "ok": true,
+     "name": "a.dxf"
+    }
+   },
+   {
+    "input": " A.STEP ",
+    "output": {
+     "ok": true,
+     "name": "A.STEP"
+    }
+   },
+   {
+    "input": "a.stp",
+    "output": {
+     "ok": true,
+     "name": "a.stp"
+    }
+   },
+   {
+    "input": ".ifc",
+    "output": {
+     "ok": true,
+     "name": ".ifc"
+    }
+   },
+   {
+    "input": "a.dwg.exe",
+    "output": {
+     "ok": false,
+     "error": "Only .dxf, .dwg, .ifc, .step, .stp files can be inspected."
+    }
+   },
+   {
+    "input": "a/b.dxf",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": "a\\b.dxf",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": "..",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": ".",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": "a\n.dxf",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.dxf",
+    "output": {
+     "ok": false,
+     "error": "The file name must be a bare name, not a path."
+    }
+   },
+   {
+    "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.dxf",
+    "output": {
+     "ok": true,
+     "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.dxf"
+    }
+   }
+  ],
+  "requests": [
+   {
+    "input": {},
+    "output": {
+     "ok": false,
+     "error": "Send the CadQuery or build123d script; it must assign `result`."
+    }
+   },
+   {
+    "input": {
+     "script": "  "
+    },
+    "output": {
+     "ok": false,
+     "error": "Send the CadQuery or build123d script; it must assign `result`."
+    }
+   },
+   {
+    "input": {
+     "script": 1
+    },
+    "output": {
+     "ok": false,
+     "error": "Send the CadQuery or build123d script; it must assign `result`."
+    }
+   },
+   {
+    "input": {
+     "script": "s"
+    },
+    "output": {
+     "ok": false,
+     "error": "Pick at least one output: step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": "step"
+    },
+    "output": {
+     "ok": false,
+     "error": "Pick at least one output: step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      1
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "Unknown output 1; pick from step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      null
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "Unknown output null; pick from step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      {
+       "a": "b"
+      }
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "Unknown output {\"a\":\"b\"}; pick from step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "Unknown output \"ooooooooooooooooooooooooooooooooooooooo; pick from step, stl, svg, dxf."
+    }
+   },
+   {
+    "input": {
+     "script": "a\u0000",
+     "outputs": [
+      "step"
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "That script carries a NUL byte."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ]
+    },
+    "output": {
+     "ok": true,
+     "request": {
+      "script": "s",
+      "outputs": [
+       "dxf",
+       "svg",
+       "stl"
+      ],
+      "timeoutSec": 60
+     }
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": 1
+    },
+    "output": {
+     "ok": true,
+     "request": {
+      "script": "s",
+      "outputs": [
+       "dxf",
+       "svg",
+       "stl"
+      ],
+      "timeoutSec": 1
+     }
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": 120
+    },
+    "output": {
+     "ok": true,
+     "request": {
+      "script": "s",
+      "outputs": [
+       "dxf",
+       "svg",
+       "stl"
+      ],
+      "timeoutSec": 120
+     }
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": 0.999
+    },
+    "output": {
+     "ok": false,
+     "error": "timeoutSec must be between 1 and 120."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": 120.5
+    },
+    "output": {
+     "ok": false,
+     "error": "timeoutSec must be between 1 and 120."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": 60.9
+    },
+    "output": {
+     "ok": true,
+     "request": {
+      "script": "s",
+      "outputs": [
+       "dxf",
+       "svg",
+       "stl"
+      ],
+      "timeoutSec": 60
+     }
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": "5"
+    },
+    "output": {
+     "ok": false,
+     "error": "timeoutSec must be between 1 and 120."
+    }
+   },
+   {
+    "input": {
+     "script": "s",
+     "outputs": [
+      "dxf",
+      "svg",
+      "dxf",
+      "stl"
+     ],
+     "timeoutSec": null
+    },
+    "output": {
+     "ok": false,
+     "error": "timeoutSec must be between 1 and 120."
+    }
+   }
+  ],
+  "results": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": {
+     "ok": true,
+     "artifacts": [],
+     "log": ""
+    }
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": false
+    },
+    "output": {
+     "ok": false,
+     "artifacts": [],
+     "log": ""
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "artifacts": "x",
+     "svg": "",
+     "log": 1,
+     "error": ""
+    },
+    "output": {
+     "ok": true,
+     "artifacts": [],
+     "log": ""
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "artifacts": [
+      1,
+      null,
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789ABCDEF0123456789ABCDEF"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef\n"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+       "kind": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+       "bytes": 1.5
+      }
+     ],
+     "svg": "<svg/>",
+     "log": "l",
+     "error": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "output": {
+     "ok": true,
+     "artifacts": [
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+       "kind": "kkkkkkkkkkkkkkkkkkkk",
+       "bytes": 1.5
+      }
+     ],
+     "svg": "<svg/>",
+     "log": "l",
+     "error": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+   },
+   {
+    "input": {
+     "ok": true,
+     "artifacts": [
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef"
+      }
+     ]
+    },
+    "output": {
+     "ok": true,
+     "artifacts": [
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      },
+      {
+       "id": "0123456789abcdef0123456789abcdef",
+       "name": "",
+       "kind": "",
+       "bytes": 0
+      }
+     ],
+     "log": ""
+    }
+   }
+  ],
+  "inspects": [
+   {
+    "input": null,
+    "output": null
+   },
+   {
+    "input": 1,
+    "output": null
+   },
+   {
+    "input": "x",
+    "output": null
+   },
+   {
+    "input": [],
+    "output": null
+   },
+   {
+    "input": {},
+    "output": null
+   },
+   {
+    "input": {
+     "ok": true
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "ok": 1,
+     "service": "dgx-avatar"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "kind": "dxf",
+     "layers": [
+      1
+     ]
+    },
+    "output": {
+     "kind": "dxf",
+     "layers": [
+      1
+     ]
+    }
+   },
+   {
+    "input": {
+     "kind": "ifc"
+    },
+    "output": {
+     "kind": "ifc"
+    }
+   },
+   {
+    "input": {
+     "kind": "step"
+    },
+    "output": {
+     "kind": "step"
+    }
+   },
+   {
+    "input": {
+     "kind": "pdf"
+    },
+    "output": null
+   },
+   {
+    "input": {
+     "kind": 1
+    },
+    "output": null
+   }
+  ]
+ },
  "creator_drift": {
   "path": [
    {

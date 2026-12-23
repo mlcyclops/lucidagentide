@@ -36,6 +36,7 @@ impl ComfyTransport for Once {
         Ok(ComfyResponse {
             status: self.0,
             content_type: None,
+            content_disposition: None,
             body: self.1.clone(),
         })
     }

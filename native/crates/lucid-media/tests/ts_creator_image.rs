@@ -126,6 +126,7 @@ fn reply(body: Value) -> ComfyResponse {
     ComfyResponse {
         status: 200,
         content_type: Some("application/json".to_string()),
+        content_disposition: None,
         body: body.to_string().into_bytes(),
     }
 }
@@ -622,11 +623,13 @@ fn char_creator_image_upload_fetch_and_output_waits() {
             Some(ComfyResponse {
                 status: 200,
                 content_type: Some("video/webm; codecs=vp9".to_string()),
+                content_disposition: None,
                 body: vec![1, 2],
             }),
             Some(ComfyResponse {
                 status: 404,
                 content_type: None,
+                content_disposition: None,
                 body: Vec::new(),
             }),
             None,

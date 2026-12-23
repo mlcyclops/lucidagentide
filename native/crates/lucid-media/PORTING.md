@@ -838,6 +838,19 @@ Differences:
 
 Tests: `tests/ts_creator_drift.rs` (12 of 12 TS tests and 2 `char_`); differential: session path, session parsing, executable paths, library import, tool call replies.
 
+## creator_dgx_avatar, creator_dgx_cad
+
+TS: `desktop/creator_dgx_avatar.ts` (blob `7aaf8b867f4b9ba7f04551f5766998a2f40b570a`) and `desktop/creator_dgx_cad.ts` (blob `fbd44165c1656c0389f45f249f6d94239edb472c`). Rust: `src/creator_dgx_avatar.rs`, `src/creator_dgx_cad.rs`, and `src/dgx_client.rs` for the request and error the clients share (TS repeats it in each).
+
+Names are the TS names in snake case. `ClientResult<T>` is `Result<T, ClientError>`. `FetchLike` is `ComfyTransport`, which gained `ComfyBody::Bytes`, `ComfyBody::Form` and the reply's `content-disposition`. `modelRunBody(req, true)` is `model_run_body(req, ExecApproved)`, and only it builds a `CadModelRunBody`. The TS input objects stay JSON values, so each wrong type gets its TS message.
+
+Differences:
+- Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
+- A lone surrogate escape in a reply reads as U+FFFD.
+- An address holding `@` is not repeated in an error line.
+
+Tests: `tests/ts_creator_dgx_avatar.rs` and `tests/ts_creator_dgx_cad.rs` (11 of 11 TS tests of `creator_dgx_clients.test.ts`, and `char_` tests); differential: health, templates, job, spec, inspect name, model request and result, inspect result.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

@@ -5,6 +5,8 @@
 //! and runs each module checker in tests/differential/<module>.rs.
 #[path = "differential/creator_blender.rs"]
 mod creator_blender;
+#[path = "differential/creator_dgx.rs"]
+mod creator_dgx;
 #[path = "differential/creator_drift.rs"]
 mod creator_drift;
 #[path = "differential/creator_editor.rs"]
@@ -151,4 +153,8 @@ fn differential_creator_openfilm() {
 #[test]
 fn differential_creator_drift() {
     creator_drift::run(&load());
+}
+#[test]
+fn differential_creator_dgx() {
+    creator_dgx::run(&load());
 }

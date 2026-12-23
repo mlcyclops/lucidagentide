@@ -787,6 +787,26 @@ pub enum ComfyMethod {
     Post,
 }
 
+/// One field of a form. `Debug` shows its name and size.
+#[derive(Clone, Copy)]
+pub struct FormPart<'a> {
+    /// The field's name.
+    pub name: &'a str,
+    /// A file name and media type, for a file field.
+    pub file: Option<(&'a str, &'a str)>,
+    /// The value.
+    pub bytes: &'a [u8],
+}
+
+impl fmt::Debug for FormPart<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FormPart")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What a request carries. `Debug` shows the kind only.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
@@ -795,6 +815,10 @@ pub enum ComfyBody<'a> {
     None,
     /// A JSON document.
     Json(&'a str),
+    /// Bytes as they are; the content type is in the headers.
+    Bytes(&'a [u8]),
+    /// A `multipart/form-data` form. The implementor picks the boundary and the content type header.
+    Form(&'a [FormPart<'a>]),
     /// The `/upload/image` form: file field `image`, plus `overwrite=true`.
     Upload {
         /// The file's name.
@@ -812,6 +836,8 @@ impl fmt::Debug for ComfyBody<'_> {
             Self::None => "None",
             Self::Json(_) => "Json(..)",
             Self::Upload { .. } => "Upload(..)",
+            Self::Bytes(_) => "Bytes(..)",
+            Self::Form(_) => "Form(..)",
         })
     }
 }
@@ -848,6 +874,8 @@ pub struct ComfyResponse {
     pub status: u16,
     /// The `content-type` header.
     pub content_type: Option<String>,
+    /// The `content-disposition` header.
+    pub content_disposition: Option<String>,
     /// The body.
     pub body: Vec<u8>,
 }
@@ -975,7 +1003,7 @@ fn shown(base: &str) -> String {
 }
 
 /// JS `encodeURIComponent`.
-fn encode_uri_component(text: &str) -> String {
+pub(crate) fn encode_uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
