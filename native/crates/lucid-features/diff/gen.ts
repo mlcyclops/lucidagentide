@@ -13,6 +13,7 @@ import { cases as ask_lucid_features } from "./cases_ask_lucid_features.ts";
 import { cases as browser_snapshot } from "./cases_browser_snapshot.ts";
 import { cases as ask_lucid_followups } from "./cases_ask_lucid_followups.ts";
 import { cases as attention } from "./cases_attention.ts";
+import { cases as turn_progress } from "./cases_turn_progress.ts";
 
 const fixture = {
   aos: aos(),
@@ -21,6 +22,7 @@ const fixture = {
   browser_snapshot: browser_snapshot(),
   ask_lucid_followups: ask_lucid_followups(),
   attention: attention(),
+  turn_progress: turn_progress(),
 };
 const out = join(dirname(import.meta.dir), "tests", "fixtures", "differential.json");
 mkdirSync(dirname(out), { recursive: true });

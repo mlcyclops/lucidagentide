@@ -19,6 +19,8 @@ mod ask_lucid_followups;
 mod attention;
 #[path = "differential/browser_snapshot.rs"]
 mod browser_snapshot;
+#[path = "differential/turn_progress.rs"]
+mod turn_progress;
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let p = concat!(
@@ -73,4 +75,9 @@ fn diff_ask_lucid_followups() {
 #[test]
 fn diff_attention() {
     attention::run(&FIXTURE["attention"]);
+}
+
+#[test]
+fn diff_turn_progress() {
+    turn_progress::run(&FIXTURE["turn_progress"]);
 }

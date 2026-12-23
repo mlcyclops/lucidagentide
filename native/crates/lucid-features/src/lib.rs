@@ -18,3 +18,4 @@ pub mod console_host;
 pub mod fleet_goal;
 mod js;
 mod state_file;
+pub mod turn_progress;

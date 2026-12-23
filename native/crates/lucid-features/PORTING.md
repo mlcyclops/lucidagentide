@@ -119,3 +119,12 @@ Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_r
 - `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
 
 Tests: 7 of the 8 in `call_pulse.test.ts` (the other is `workerProcesses`), plus branch tests.
+
+## turn_progress (`desktop/turn_progress.ts`)
+
+- `ProgressInput::new(history)` gives an idle worker; the caller sets the rest. `estimate_from_samples` takes the floor and basis that TS defaults to 2 and "any".
+- `ledger_turns` reads a line with `lucid_policy::json`; a model or session id with a lone surrogate reads with U+FFFD, and a label or scope cut never splits a pair (TS keeps half).
+- `Debug` of `OpenStep` and `Liveness` prints lengths, since labels carry command text.
+- The client side already has parts of it: `human_ms` in `lucid-ui/src/areas/chat/subagent.rs` and `areas/fleet/lane/transcript.rs`, and the line and aging rules in `areas/fleet/lane/progress.rs` and `areas/chat/hud.rs`. `lucid-api::fleet::ProgressView` is the client's view of the serialized shape.
+
+Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
