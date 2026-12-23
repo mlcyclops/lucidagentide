@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { whisperListenerAction } from "./whisper_reap.ts";
+import { lsofTextImage, netstatListeners, whisperListenerAction } from "./whisper_reap.ts";
 
 describe("whisperListenerAction", () => {
   const managed = "/opt/Lucid Agent/whisper/whisper-server";
@@ -24,5 +24,28 @@ describe("whisperListenerAction", () => {
   });
   test("POSIX paths are case-sensitive", () => {
     expect(whisperListenerAction(managed.toUpperCase(), managed, "linux")).toBe("leave");
+  });
+});
+
+describe("lsofTextImage", () => {
+  test("the first text file is the main executable, spaces kept", () => {
+    const out = "p4242\nftxt\nn/Applications/Lucid Agent.app/Contents/Resources/whisper-server\nftxt\nn/usr/lib/dyld\n";
+    expect(lsofTextImage(out)).toBe("/Applications/Lucid Agent.app/Contents/Resources/whisper-server");
+  });
+  test("no text entry gives null", () => {
+    expect(lsofTextImage("p4242\n")).toBeNull();
+    expect(lsofTextImage("")).toBeNull();
+  });
+});
+
+describe("netstatListeners", () => {
+  test("a listener is found by its foreign address, in any language", () => {
+    const out = [
+      "  TCP    127.0.0.1:9111         0.0.0.0:0              ABH\u00d6REN         4242",
+      "  TCP    [::1]:9111             [::]:0                 LISTENING       4243",
+      "  TCP    127.0.0.1:9111         127.0.0.1:50000        HERGESTELLT     4244",
+      "  TCP    127.0.0.1:19111        0.0.0.0:0              ABH\u00d6REN         4245",
+    ].join("\r\n");
+    expect(netstatListeners(out, 9111)).toEqual([4242, 4243]);
   });
 });
