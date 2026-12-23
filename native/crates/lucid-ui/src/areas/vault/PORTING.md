@@ -60,7 +60,7 @@ Filled in per PR below as each screen lands.
   something this build cannot read"; the original names the HTTP status, which an `Engine` reply
   does not carry. `EngineError::Failed(why)` shows `why`; `NotStarted` shows the original's "the
   engine could not be reached".
-- Replies are parsed with `lucid_api::from_json_slice`, which reads a lone surrogate escape (a
+- Replies are parsed with `lucid_base::json::from_slice`, which reads a lone surrogate escape (a
   `last4` that splits an emoji) as U+FFFD. `last4` is shown without it (the UI fonts have no
   glyph for it), where the original shows a replacement mark. A number beyond f64 such as `1e400`
   is still refused: such a list reads as unreadable (fail-closed).

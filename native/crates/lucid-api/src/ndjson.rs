@@ -176,7 +176,7 @@ fn envelope(line: &[u8]) -> Option<Value> {
     if s.is_empty() {
         return None;
     }
-    let v: Value = crate::json::from_slice(s.as_bytes()).ok()?;
+    let v: Value = lucid_base::json::from_slice(s.as_bytes()).ok()?;
     v.get("type")?.as_str()?;
     Some(v)
 }

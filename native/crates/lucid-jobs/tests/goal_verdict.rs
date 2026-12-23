@@ -143,3 +143,18 @@ fn char_goal_verdict_lone_surrogate_keeps_explicit_false() {
     let r = parse_goal_verdict(r#"{"done": true, "reason": "ok \ud83d\ude00"}"#);
     assert_eq!(r, v(true, "ok \u{1f600}"));
 }
+
+#[test]
+fn char_goal_verdict_a_reply_that_cannot_be_held_is_not_done() {
+    // JSON.parse reads it; the port cannot, and must not let the keyword guess say "passed".
+    let r = parse_goal_verdict(
+        r#"{"done": false, "score": 1e999, "reason": "tests passed, one missing"}"#,
+    );
+    assert_eq!(
+        r,
+        v(
+            false,
+            "checker reply could not be read (treated as not done)"
+        )
+    );
+}
