@@ -11,7 +11,7 @@ import { describeCron, firesBetween, nextFire, parseCron } from "../../../../des
 import { addTurnSpend, normalizeBudget, overBudget } from "../../../../desktop/loop_budget.ts";
 import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../../desktop/loop_estimate.ts";
 import { parseGoalVerdict } from "../../../../desktop/goal_verdict.ts";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,7 +181,8 @@ for (const sc of listScen) {
 }
 
 type BOp = [string, string, boolean?];
-const tree = () => [briefs, archive].map((d) => (existsSync(d) ? readdirSync(d).filter((n) => n !== "archived").sort().map((n) => [n, readFileSync(join(d, n), "utf8")]) : []));
+const names = (d: string) => { try { return readdirSync(d); } catch { return []; } }; // a missing folder lists as empty
+const tree = () => [briefs, archive].map((d) => names(d).filter((n) => n !== "archived").sort().map((n) => [n, readFileSync(join(d, n), "utf8")]));
 const opScen: BOp[][] = [
   [["delete", "1-a.md"], ["archive", "1-a.md"], ["archive", "1-a.md"], ["read", "1-a.md"], ["read", "1-a.md", true], ["restore", "1-a.md"], ["archive", "1-a.md"], ["delete", "1-a.md"], ["delete", "1-a.md"]],
   [["restore", "1-a.md"]], [["archive", "missing.md"], ["restore", "missing.md"], ["delete", "missing.md"], ["read", "missing.md"]],
