@@ -41,6 +41,8 @@ two-face = { version = "0.5", default-features = false, features = ["syntect-fan
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 getrandom = { version = "0.3", features = ["std"] }
 reqwest = { version = "0.13", default-features = false }
+# SQLite compiled in: omp writes agent.db too, and a system library can carry the WAL-reset bug.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

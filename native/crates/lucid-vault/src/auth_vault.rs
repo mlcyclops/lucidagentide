@@ -8,21 +8,22 @@
 //! reversible and lossless. A row omp disabled for its own reason is only resurrected by the explicit repair
 //! ([`clear_disabled_credential`]) or a login to that identity ([`activate_landed_identity`]).
 //!
-//! **This module does not read SQLite.** Every decision is made here over [`AuthStore`]; the adapter that
-//! implements it over the database file is not written (no workspace dependency reads SQLite). Each
-//! method is one narrow query, so a token blob is read only for a snapshot and a disconnect reads no row.
+//! Every decision is made here over [`AuthStore`], and [`sqlite::SqliteAuthStore`] implements it over the
+//! database file. Each method is one narrow query, so a token blob is read only for a snapshot and a disconnect
+//! reads no row.
 //!
 //! Best effort, as in TS: any failure is reported as nothing done, never a panic. It is a convenience repair,
 //! not a security gate.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use lucid_policy::account_policy::{ActiveRow, LUCID_INACTIVE_CAUSE, one_active_keep};
 
 pub use lucid_policy::account_policy::OauthRowLite;
+
+pub mod sqlite;
 
 /// The default profile vault, or an explicit path.
 pub fn vault_path(explicit: Option<&Path>, home: &Path) -> PathBuf {
@@ -124,13 +125,6 @@ pub enum OauthDelete<'a> {
     },
 }
 
-/// The hash an adapter puts in [`OauthRowPrint::data_hash`]; a NULL blob hashes as empty.
-pub fn data_hash(data: Option<&str>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    data.unwrap_or("").hash(&mut hasher);
-    hasher.finish()
-}
-
 /// Why the vault could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -166,8 +160,8 @@ pub trait AuthStore {
     /// # Errors
     /// [`StoreError`] when the vault cannot be read.
     fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError>;
-    /// Every OAuth row of `provider`, disabled or not. The blob is hashed with [`data_hash`] inside the
-    /// adapter and goes no further.
+    /// Every OAuth row of `provider`, disabled or not. The blob is hashed inside the adapter and goes no
+    /// further.
     ///
     /// # Errors
     /// [`StoreError`] when the vault cannot be read.

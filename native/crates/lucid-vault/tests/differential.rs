@@ -11,9 +11,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
-use lucid_vault::auth_vault::{
-    self, ActiveOauth, AuthRow, AuthStore, OauthDelete, OauthRowPrint, SetDisabledCause, StoreError,
-};
+use lucid_vault::auth_vault;
+use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
@@ -641,122 +640,90 @@ fn diff_creator_target_env_name() {
 
 // ---- auth_vault ----
 
-/// The case's rows as the TS side inserted them: ids from 1 in order, with the date and the blob.
-struct Rows(RefCell<Vec<(AuthRow, f64, String)>>);
-
-fn auth_row(id: usize, r: &Value) -> (AuthRow, f64, String) {
-    let row = AuthRow {
-        id: i64::try_from(id).expect("small") + 1,
-        provider: s(&r["provider"]).to_owned(),
-        credential_type: s(&r["type"]).to_owned(),
-        identity_key: r["identity"].as_str().map(str::to_owned),
-        disabled_cause: r["cause"].as_str().map(str::to_owned),
-    };
-    let updated_at = r["updatedAt"].as_f64().expect("updatedAt");
-    (row, updated_at, s(&r["data"]).to_owned())
+/// The case's rows in a real database file, seeded as the TS generator seeds it: ids from 1 in order.
+struct Rows {
+    dir: std::path::PathBuf,
+    store: SqliteAuthStore,
 }
 
 fn array(v: &Value) -> &[Value] {
     v.as_array().expect("array")
 }
 
+fn insert(db: &rusqlite::Connection, r: &Value) {
+    db.execute(
+        "insert into auth_credentials (provider, credential_type, data, disabled_cause, identity_key, updated_at)
+         values (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            s(&r["provider"]),
+            s(&r["type"]),
+            s(&r["data"]),
+            r["cause"].as_str(),
+            r["identity"].as_str(),
+            r["updatedAt"].as_i64().expect("updatedAt"),
+        ],
+    )
+    .expect("insert");
+}
+
 impl Rows {
     fn of(i: &Value) -> Rows {
-        let rows = array(&i["rows"]).iter().enumerate();
-        Rows(RefCell::new(rows.map(|(n, r)| auth_row(n, r)).collect()))
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lucid-auth-diff-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let rows = Rows {
+            store: SqliteAuthStore::new(dir.join("agent.db")),
+            dir,
+        };
+        let db = rows.db();
+        db.execute_batch(
+            "create table auth_credentials (id integer primary key autoincrement, provider text not null,
+             credential_type text not null, data text not null, disabled_cause text, identity_key text,
+             updated_at integer not null)",
+        )
+        .expect("schema");
+        for r in array(&i["rows"]) {
+            insert(&db, r);
+        }
+        rows
+    }
+    fn db(&self) -> rusqlite::Connection {
+        let db = rusqlite::Connection::open(self.dir.join("agent.db")).expect("open");
+        db.pragma_update(None, "synchronous", "off")
+            .expect("seed fast");
+        db
     }
     /// `{result, causes}` as the TS generator records them.
     fn outcome(&self, result: &Value) -> Value {
-        let causes: Vec<Value> = self
-            .0
-            .borrow()
-            .iter()
-            .map(|(r, _, _)| json!([r.id, r.disabled_cause]))
+        let db = self.db();
+        let mut statement = db
+            .prepare("select id, disabled_cause from auth_credentials order by id")
+            .expect("prepare");
+        let causes: Vec<Value> = statement
+            .query_map([], |r| {
+                Ok(json!([r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?]))
+            })
+            .expect("query")
+            .map(|r| r.expect("row"))
             .collect();
         json!({"result": result, "causes": causes})
     }
-    fn apply(&self, changes: Vec<SetDisabledCause>) {
-        let mut rows = self.0.borrow_mut();
-        for change in changes {
-            rows.iter_mut()
-                .filter(|(r, _, _)| r.id == change.id)
-                .for_each(|(r, _, _)| r.disabled_cause.clone_from(&change.cause));
-        }
-    }
 }
 
-impl AuthStore for Rows {
-    fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        Ok(self.0.borrow().iter().map(|(r, _, _)| r.clone()).collect())
-    }
-    fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
-        Ok(self
-            .0
-            .borrow()
-            .iter()
-            .filter(|(r, _, _)| r.credential_type == "oauth" && r.disabled_cause.is_none())
-            .map(|(r, updated_at, _)| ActiveOauth {
-                id: r.id,
-                provider: r.provider.clone(),
-                identity_key: r.identity_key.clone(),
-                updated_at: *updated_at,
-            })
-            .collect())
-    }
-    fn prints(&self, provider: &str) -> Result<Vec<OauthRowPrint>, StoreError> {
-        Ok(self
-            .0
-            .borrow()
-            .iter()
-            .filter(|(r, _, _)| r.provider == provider && r.credential_type == "oauth")
-            .map(|(r, updated_at, data)| OauthRowPrint {
-                id: r.id,
-                identity_key: r.identity_key.clone(),
-                updated_at: *updated_at,
-                data_hash: auth_vault::data_hash(Some(data)),
-                active: r.disabled_cause.is_none(),
-            })
-            .collect())
-    }
-    fn update(
-        &self,
-        plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
-    ) -> Result<(), StoreError> {
-        self.apply(plan(&self.rows()?));
-        Ok(())
-    }
-    fn update_active(
-        &self,
-        plan: &mut dyn FnMut(&[ActiveOauth]) -> Vec<SetDisabledCause>,
-    ) -> Result<(), StoreError> {
-        self.apply(plan(&self.active_oauth()?));
-        Ok(())
-    }
-    fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
-        let mut rows = self.0.borrow_mut();
-        let before = rows.len();
-        rows.retain(|(r, _, _)| {
-            let doomed = r.credential_type == "oauth"
-                && match which {
-                    OauthDelete::All => true,
-                    OauthDelete::Provider(p) => r.provider == p,
-                    OauthDelete::Identity {
-                        provider,
-                        identity_key,
-                    } => r.provider == provider && r.identity_key.as_deref() == identity_key,
-                };
-            !doomed
-        });
-        Ok(before - rows.len())
+impl Drop for Rows {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 /// Replays a write: build the store, run `f`, record the result and the final causes.
-fn check_auth(func: &str, f: impl Fn(&Value, &Rows) -> Value) {
+fn check_auth(func: &str, f: impl Fn(&Value, &SqliteAuthStore) -> Value) {
     check(func, |i| {
-        let store = Rows::of(i);
-        let result = f(i, &store);
-        store.outcome(&result)
+        let rows = Rows::of(i);
+        let result = f(i, &rows.store);
+        rows.outcome(&result)
     });
 }
 
@@ -865,23 +832,24 @@ fn diff_enforce_one_active_oauth() {
 #[test]
 fn diff_landed_identity() {
     check("landed_identity", |i| {
-        let store = Rows::of(i);
-        let before = auth_vault::credential_snapshot("p1", &store);
-        {
-            let mut rows = store.0.borrow_mut();
-            for e in array(&i["edits"]) {
-                let id = e["id"].as_i64().expect("id");
-                for (_, updated_at, data) in rows.iter_mut().filter(|(r, _, _)| r.id == id) {
-                    s(&e["data"]).clone_into(data);
-                    *updated_at = e["updatedAt"].as_f64().expect("updatedAt");
-                }
-            }
-            for added in array(&i["added"]) {
-                let n = rows.len();
-                rows.push(auth_row(n, added));
-            }
+        let rows = Rows::of(i);
+        let before = auth_vault::credential_snapshot("p1", &rows.store);
+        let db = rows.db();
+        for e in array(&i["edits"]) {
+            db.execute(
+                "update auth_credentials set data = ?1, updated_at = ?2 where id = ?3",
+                rusqlite::params![
+                    s(&e["data"]),
+                    e["updatedAt"].as_i64().expect("updatedAt"),
+                    e["id"].as_i64().expect("id"),
+                ],
+            )
+            .expect("edit");
         }
-        let after = auth_vault::credential_snapshot("p1", &store);
+        for r in array(&i["added"]) {
+            insert(&db, r);
+        }
+        let after = auth_vault::credential_snapshot("p1", &rows.store);
         let exit = if i["exitedOk"] == json!(true) {
             auth_vault::BrokerExit::Clean
         } else {

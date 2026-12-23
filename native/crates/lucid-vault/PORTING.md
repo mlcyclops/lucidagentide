@@ -1,12 +1,13 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `auth_vault` (decisions only, see below), `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
+| `rusqlite` (`bundled`) | `auth_vault::sqlite` (owner approved). SQLite 3.55.0 is compiled in: omp writes `agent.db` too, a system library can carry the WAL-reset bug (3.7.0 to 3.51.2), and Windows has no standard one. SQLite updates are ours to follow. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
 | `url` | `meetings_hub`: `new URL` for the operator's Hub URL, and `URLSearchParams` encoding. |
@@ -63,7 +64,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 17 `char_secret_fallback_*`, plus one unit test in `src/secret_fallback.rs` (the swap between the sweep's check and its open). No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
 | meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 16 `char_meetings_hub_*` |
 | (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 7 `char_cred_env_*` |
-| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` over an in-memory store (TS uses SQLite), 10 `char_auth_vault_*` |
+| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` and 18 `char_auth_vault_*` over real temporary database files; `tests/auth_vault_bun.rs` shares one WAL database with Bun (needs `bun` on PATH) |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
@@ -142,15 +143,27 @@ As in TS, `delete_credential` answers `true` when the blob exists but could not 
 
 ## auth_vault
 
-**Not finished: nothing here opens `agent.db`.** No workspace dependency reads SQLite, so the SQLite adapter is not written and adding a crate is an owner or lead decision. What is ported is every decision the TS makes, over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`.
+Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`. `auth_vault::sqlite::SqliteAuthStore` implements it over `agent.db`. Nothing calls it yet; the TS engine still owns these calls.
 
-- The SQL `WHERE` clauses are Rust predicates. `diff/cases_auth_vault.ts` runs the TS against real SQLite files and the port against the same rows, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
-- The adapter must: not create a missing file (`StoreError::NotFound`, message `vault not found`), set `busy_timeout = 2000`, read `order by id`, run `update` and `update_active` inside `BEGIN IMMEDIATE` with rollback on any failure, run `delete_oauth` as one `delete` statement, map a NULL `updated_at` to 0, and keep row content out of `StoreError::Failed`.
-- `rows` returns `id`, `provider`, `credential_type`, `identity_key`, `disabled_cause` for every provider (TS also filters by provider). Only `active_oauth` and `prints` name `updated_at`, and only `prints` reads `data`, which the adapter hashes with `data_hash`. A vault without `updated_at` still disconnects, lists and parks, as in TS.
+The adapter:
+
+- Opens one connection per call, `SQLITE_OPEN_READ_WRITE | SQLITE_OPEN_NO_MUTEX`: a missing file is never created and a path is never read as a `file:` URI. `busy_timeout` is 2000 ms on each.
+- `update` and `update_active` read, plan and write inside `BEGIN IMMEDIATE`; any failure rolls back. `delete_oauth` is one `delete` statement.
+- Errors are fixed texts: `vault not found`, `database is locked`, `file is not a database`, `vault could not be read or written`. SQLite's message can hold the path.
+- The token blob is read by `prints` only and hashed from SQLite's buffer. A NULL `updated_at` reads as 0.
+
+Differences from TS:
+
+- `vault not found` covers every failure to open (a permission refused, a folder at the path), not only a missing file: there is no check by name before the open.
+- `list_oauth_rows` and `credential_snapshot` open read-write (TS opens them read-only).
+- Error texts other than `vault not found` differ from TS, which passes SQLite's message through.
+- The SQL `WHERE` clauses that pick rows for an update are Rust predicates. `rows` returns `id`, `provider`, `credential_type`, `identity_key`, `disabled_cause` for every provider (TS also filters by provider). Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
 - `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
 - `exitedOk: boolean` is `BrokerExit`.
-- Quirk kept: `clear_disabled_credential` judges the provider's first row, then clears every disabled row of that provider, LUCID-parked ones included.
+- Quirk kept: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider, LUCID-parked ones included. TS takes the first row SQLite returns, without an `order by`.
 - `vault_path` takes the home directory from the caller.
+
+`diff/cases_auth_vault.ts` runs the TS against real SQLite files and `tests/differential.rs` runs the adapter against files seeded the same way, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
 
 ## Gitignore trap
 

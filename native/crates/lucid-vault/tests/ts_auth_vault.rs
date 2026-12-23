@@ -1,14 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Ports of `desktop/auth_vault.test.ts` over an in-memory `AuthStore` (the TS tests use a real SQLite file),
-//! plus the port's own edge cases (`char_*`). Fake tokens only.
+//! Ports of `desktop/auth_vault.test.ts` over real temporary SQLite files, plus the port's own edge cases
+//! (`char_*`). Fake tokens only.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
+use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::auth_vault::*;
+use rusqlite::{Connection, params};
 
 const INACTIVE: &str = "lucid:inactive-account";
 const P: &str = "openai-codex";
@@ -16,7 +21,25 @@ const A: &str = "email:a@example.com";
 const B: &str = "email:b@example.com";
 const C: &str = "email:c@example.com";
 
-/// How the stand-in vault file behaves.
+/// omp's table and indexes, as its auth storage creates them.
+const SCHEMA: &str = "
+    create table auth_credentials (
+        id integer primary key autoincrement,
+        provider text not null,
+        credential_type text not null,
+        data text not null,
+        salt text default null,
+        disabled_cause text default null,
+        identity_key text default null,
+        created_at integer not null default 0,
+        updated_at integer not null default 0
+    );
+    create index idx_auth_provider on auth_credentials(provider);
+    create index idx_auth_provider_identity on auth_credentials(provider, identity_key)
+        where identity_key is not null;
+";
+
+/// What is at the vault's path.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum File {
     #[default]
@@ -25,94 +48,90 @@ enum File {
     NotADatabase,
     /// The schema the TS tests seed: no `updated_at` column.
     NoUpdatedAt,
-    /// A row the adapter cannot decode.
+    /// An API-key row whose identity is not text, so reading every row fails.
     UnreadableRow,
 }
 
-/// One stored row, every column.
-#[derive(Clone, PartialEq)]
+/// A folder of this test's own, removed afterwards.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lucid-auth-test-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        Scratch(dir)
+    }
+    fn entries(&self) -> usize {
+        fs::read_dir(&self.0).expect("readable").count()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One stored row.
 struct Stored {
-    id: i64,
-    provider: String,
-    credential_type: String,
-    identity_key: Option<String>,
     disabled_cause: Option<String>,
-    updated_at: f64,
     data: String,
 }
 
-#[derive(Default)]
-struct MemStore {
+/// A vault file, the adapter over it, and the writes it was asked for.
+struct Vault {
     file: File,
-    rows: RefCell<Vec<Stored>>,
-    /// Write locks taken.
+    dir: Scratch,
+    store: SqliteAuthStore,
     writes: Cell<u32>,
 }
 
-impl MemStore {
-    fn with(file: File) -> MemStore {
-        MemStore {
+impl Default for Vault {
+    fn default() -> Self {
+        Vault::with(File::Present)
+    }
+}
+
+impl Vault {
+    fn with(file: File) -> Vault {
+        let dir = Scratch::new();
+        let path = dir.0.join("agent.db");
+        let vault = Vault {
             file,
-            ..MemStore::default()
+            dir,
+            store: SqliteAuthStore::new(&path),
+            writes: Cell::new(0),
+        };
+        match file {
+            File::Missing => {}
+            File::NotADatabase => fs::write(&path, "not a database ".repeat(20)).expect("garbage"),
+            File::Present | File::NoUpdatedAt | File::UnreadableRow => {
+                let db = Connection::open(&path).expect("create");
+                db.execute_batch(SCHEMA).expect("schema");
+                if file == File::NoUpdatedAt {
+                    db.execute_batch("alter table auth_credentials drop column updated_at")
+                        .expect("older schema");
+                }
+                if file == File::UnreadableRow {
+                    db.execute_batch(
+                        "insert into auth_credentials (provider, credential_type, data, identity_key)
+                         values ('other', 'api_key', 'sk-fake', x'00')",
+                    )
+                    .expect("unreadable row");
+                }
+            }
         }
+        vault
     }
-    fn open(&self) -> Result<(), StoreError> {
-        match self.file {
-            File::Present | File::NoUpdatedAt | File::UnreadableRow => Ok(()),
-            File::Missing => Err(StoreError::NotFound),
-            File::NotADatabase => Err(StoreError::Failed("file is not a database".into())),
-        }
+    fn path(&self) -> PathBuf {
+        self.dir.0.join("agent.db")
     }
-    /// A statement that reads rows.
-    fn read(&self) -> Result<(), StoreError> {
-        self.open()?;
-        if self.file == File::UnreadableRow {
-            return Err(StoreError::Failed("invalid column type".into()));
-        }
-        Ok(())
-    }
-    /// A statement that names `updated_at`.
-    fn read_dates(&self) -> Result<(), StoreError> {
-        self.read()?;
-        if self.file == File::NoUpdatedAt {
-            return Err(StoreError::Failed("no such column: updated_at".into()));
-        }
-        Ok(())
-    }
-    fn columns(&self) -> Vec<AuthRow> {
-        self.rows
-            .borrow()
-            .iter()
-            .map(|r| AuthRow {
-                id: r.id,
-                provider: r.provider.clone(),
-                credential_type: r.credential_type.clone(),
-                identity_key: r.identity_key.clone(),
-                disabled_cause: r.disabled_cause.clone(),
-            })
-            .collect()
-    }
-    fn active(&self) -> Vec<ActiveOauth> {
-        self.rows
-            .borrow()
-            .iter()
-            .filter(|r| r.credential_type == "oauth" && r.disabled_cause.is_none())
-            .map(|r| ActiveOauth {
-                id: r.id,
-                provider: r.provider.clone(),
-                identity_key: r.identity_key.clone(),
-                updated_at: r.updated_at,
-            })
-            .collect()
-    }
-    fn apply(&self, changes: Vec<SetDisabledCause>) {
-        self.writes.set(self.writes.get() + 1);
-        let mut rows = self.rows.borrow_mut();
-        for change in changes {
-            rows.iter_mut()
-                .filter(|r| r.id == change.id)
-                .for_each(|r| r.disabled_cause.clone_from(&change.cause));
-        }
+    /// Another program's connection to the same file.
+    fn db(&self) -> Connection {
+        Connection::open(self.path()).expect("open")
     }
     fn insert(
         &self,
@@ -123,124 +142,113 @@ impl MemStore {
         identity: Option<&str>,
         updated_at: f64,
     ) {
-        let mut rows = self.rows.borrow_mut();
-        let id = i64::try_from(rows.len()).expect("small") + 1;
-        rows.push(Stored {
-            id,
-            provider: provider.into(),
-            credential_type: kind.into(),
-            identity_key: identity.map(str::to_owned),
-            disabled_cause: cause.map(str::to_owned),
-            updated_at,
-            data: data.into(),
-        });
+        let db = self.db();
+        db.execute(
+            "insert into auth_credentials (provider, credential_type, data, disabled_cause, identity_key)
+             values (?1, ?2, ?3, ?4, ?5)",
+            params![provider, kind, data, cause, identity],
+        )
+        .expect("insert");
+        if self.file != File::NoUpdatedAt {
+            db.execute(
+                "update auth_credentials set updated_at = ?1 where id = ?2",
+                params![updated_at, db.last_insert_rowid()],
+            )
+            .expect("date");
+        }
     }
     /// What omp's `auth-broker login` does: an oauth row for one identity.
     fn login(&self, data: &str, updated_at: f64, cause: Option<&str>, identity: &str) {
         self.insert(P, "oauth", data, cause, Some(identity), updated_at);
     }
-    fn edit(&self, identity: &str, f: impl Fn(&mut Stored)) {
-        self.rows
-            .borrow_mut()
-            .iter_mut()
-            .filter(|r| r.identity_key.as_deref() == Some(identity))
-            .for_each(f);
-    }
     fn rewrite(&self, identity: &str, data: &str, updated_at: f64) {
-        self.edit(identity, |r| {
-            r.data = data.into();
-            r.updated_at = updated_at;
-        });
+        self.db()
+            .execute(
+                "update auth_credentials set data = ?1, updated_at = ?2 where identity_key = ?3",
+                params![data, updated_at, identity],
+            )
+            .expect("rewrite");
+    }
+    fn select<T>(
+        &self,
+        sql: &str,
+        row: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Vec<T> {
+        let db = self.db();
+        let mut statement = db.prepare(sql).expect("prepare");
+        let rows = statement.query_map([], row).expect("query");
+        rows.map(|r| r.expect("row")).collect()
     }
     fn row(&self, provider: &str) -> Option<Stored> {
-        self.rows
-            .borrow()
-            .iter()
-            .find(|r| r.provider == provider)
-            .cloned()
+        self.select(
+            "select provider, disabled_cause, data from auth_credentials order by id",
+            |r| {
+                let stored = Stored {
+                    disabled_cause: r.get(1)?,
+                    data: r.get(2)?,
+                };
+                Ok((r.get::<_, String>(0)?, stored))
+            },
+        )
+        .into_iter()
+        .find_map(|(p, stored)| (p == provider).then_some(stored))
     }
     fn count(&self, kind: &str) -> usize {
-        self.rows
-            .borrow()
-            .iter()
-            .filter(|r| r.credential_type == kind)
-            .count()
+        self.select("select credential_type from auth_credentials", |r| {
+            r.get::<_, String>(0)
+        })
+        .iter()
+        .filter(|k| *k == kind)
+        .count()
     }
     fn causes(&self) -> BTreeMap<String, Option<String>> {
-        self.rows
-            .borrow()
-            .iter()
-            .filter(|r| r.credential_type == "oauth")
-            .map(|r| {
-                let who = r.identity_key.clone().unwrap_or_else(|| "(none)".into());
-                (who, r.disabled_cause.clone())
-            })
-            .collect()
+        self.select(
+            "select identity_key, disabled_cause from auth_credentials
+             where credential_type = 'oauth' order by id",
+            |r| {
+                let who: Option<String> = r.get(0)?;
+                Ok((who.unwrap_or_else(|| "(none)".into()), r.get(1)?))
+            },
+        )
+        .into_iter()
+        .collect()
     }
     fn blobs(&self) -> Vec<String> {
-        self.rows.borrow().iter().map(|r| r.data.clone()).collect()
+        self.select("select data from auth_credentials order by id", |r| {
+            r.get(0)
+        })
+    }
+    fn wrote(&self) -> &SqliteAuthStore {
+        self.writes.set(self.writes.get() + 1);
+        &self.store
     }
 }
 
-impl AuthStore for MemStore {
+/// The adapter, counting the calls that write.
+impl AuthStore for Vault {
     fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        self.read()?;
-        Ok(self.columns())
+        self.store.rows()
     }
     fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
-        self.read_dates()?;
-        Ok(self.active())
+        self.store.active_oauth()
     }
     fn prints(&self, provider: &str) -> Result<Vec<OauthRowPrint>, StoreError> {
-        self.read_dates()?;
-        Ok(self
-            .rows
-            .borrow()
-            .iter()
-            .filter(|r| r.provider == provider && r.credential_type == "oauth")
-            .map(|r| OauthRowPrint {
-                id: r.id,
-                identity_key: r.identity_key.clone(),
-                updated_at: r.updated_at,
-                data_hash: data_hash(Some(&r.data)),
-                active: r.disabled_cause.is_none(),
-            })
-            .collect())
+        self.store.prints(provider)
     }
     fn update(
         &self,
         plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError> {
-        self.read()?;
-        self.apply(plan(&self.columns()));
-        Ok(())
+        self.wrote().update(plan)
     }
     fn update_active(
         &self,
         plan: &mut dyn FnMut(&[ActiveOauth]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError> {
-        self.read_dates()?;
-        self.apply(plan(&self.active()));
-        Ok(())
+        self.wrote().update_active(plan)
     }
     fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
-        self.open()?;
-        self.writes.set(self.writes.get() + 1);
-        let mut rows = self.rows.borrow_mut();
-        let before = rows.len();
-        rows.retain(|r| {
-            let doomed = r.credential_type == "oauth"
-                && match which {
-                    OauthDelete::All => true,
-                    OauthDelete::Provider(p) => r.provider == p,
-                    OauthDelete::Identity {
-                        provider,
-                        identity_key,
-                    } => r.provider == provider && r.identity_key.as_deref() == identity_key,
-                };
-            !doomed
-        });
-        Ok(before - rows.len())
+        self.wrote().delete_oauth(which)
     }
 }
 
@@ -254,8 +262,8 @@ fn causes(pairs: &[(&str, Option<&str>)]) -> BTreeMap<String, Option<String>> {
 const OPERATOR: &str = "email:operator@example.com";
 const BLOB: &str = r#"{"access":"TOKEN-DO-NOT-TOUCH","refresh":"RT"}"#;
 
-fn seed(cause: Option<&str>) -> MemStore {
-    let s = MemStore::default();
+fn seed(cause: Option<&str>) -> Vault {
+    let s = Vault::default();
     s.insert(P, "oauth", BLOB, cause, Some(OPERATOR), 1.0);
     s
 }
@@ -292,14 +300,14 @@ fn ts_auth_vault_clear_disabled_no_op_for_a_provider_with_no_row() {
 
 #[test]
 fn ts_auth_vault_clear_disabled_missing_vault_and_empty_provider_fail_closed() {
-    let missing = MemStore::with(File::Missing);
+    let missing = Vault::with(File::Missing);
     assert_eq!(clear_disabled_credential(P, &missing).cleared, 0);
     assert_eq!(clear_disabled_credential("", &seed(Some("x"))).cleared, 0);
 }
 
 /// Two logins, an orphan broker id with no Settings card, and an API key an OAuth sign-out must keep.
-fn seed_mixed() -> MemStore {
-    let s = MemStore::default();
+fn seed_mixed() -> Vault {
+    let s = Vault::default();
     s.insert(
         "anthropic",
         "oauth",
@@ -335,7 +343,7 @@ fn seed_mixed() -> MemStore {
     s
 }
 
-fn keeps_the_api_key(s: &MemStore) -> bool {
+fn keeps_the_api_key(s: &Vault) -> bool {
     s.row("openrouter")
         .is_some_and(|r| r.data.contains("KEEP-ME"))
 }
@@ -360,7 +368,7 @@ fn ts_auth_vault_disconnect_never_deletes_an_api_key_row() {
 fn ts_auth_vault_disconnect_missing_provider_or_vault_fail_closed() {
     assert_eq!(disconnect_credential("", &seed_mixed()).removed, 0);
     assert_eq!(
-        disconnect_credential("anthropic", &MemStore::with(File::Missing)).removed,
+        disconnect_credential("anthropic", &Vault::with(File::Missing)).removed,
         0
     );
 }
@@ -376,37 +384,34 @@ fn ts_auth_vault_clear_all_removes_every_oauth_login_but_keeps_api_keys() {
 #[test]
 fn ts_auth_vault_clear_all_missing_vault_fails_closed() {
     assert_eq!(
-        clear_all_oauth_credentials(&MemStore::with(File::Missing)).removed,
+        clear_all_oauth_credentials(&Vault::with(File::Missing)).removed,
         0
     );
 }
 
 #[test]
 fn ts_auth_vault_snapshot_an_absent_vault_file_is_an_empty_snapshot() {
-    assert_eq!(
-        credential_snapshot(P, &MemStore::with(File::Missing)).len(),
-        0
-    );
+    assert_eq!(credential_snapshot(P, &Vault::with(File::Missing)).len(), 0);
 }
 
 #[test]
 fn ts_auth_vault_snapshot_an_unreadable_vault_is_an_empty_snapshot() {
     assert_eq!(
-        credential_snapshot(P, &MemStore::with(File::NotADatabase)).len(),
+        credential_snapshot(P, &Vault::with(File::NotADatabase)).len(),
         0
     );
 }
 
 #[test]
 fn ts_auth_vault_snapshot_an_api_key_row_is_not_reported_as_an_oauth_login() {
-    let s = MemStore::default();
+    let s = Vault::default();
     s.insert(P, "api_key", "sk-fake", None, None, 1.0);
     assert_eq!(credential_snapshot(P, &s).len(), 0);
 }
 
 #[test]
 fn ts_auth_vault_snapshot_lists_every_oauth_identity_disabled_ones_included() {
-    let s = MemStore::default();
+    let s = Vault::default();
     s.login("tok-a", 1.0, None, A);
     s.login("tok-b", 2.0, Some(INACTIVE), B);
     let who: Vec<Option<String>> = credential_snapshot(P, &s)
@@ -418,29 +423,29 @@ fn ts_auth_vault_snapshot_lists_every_oauth_identity_disabled_ones_included() {
 
 #[test]
 fn ts_auth_vault_snapshot_never_carries_the_token_blob_only_a_hash() {
-    let s = MemStore::default();
+    let s = Vault::default();
     s.login("super-secret-refresh-token", 1.0, None, A);
     let shown = format!("{:?}", credential_snapshot(P, &s));
     assert!(!shown.contains("super-secret-refresh-token"), "{shown}");
 }
 
 /// The snapshot before `change`, and the landed identity after it.
-fn landed_after(s: &MemStore, exit: BrokerExit, change: impl FnOnce(&MemStore)) -> Option<String> {
+fn landed_after(s: &Vault, exit: BrokerExit, change: impl FnOnce(&Vault)) -> Option<String> {
     let before = credential_snapshot(P, s);
     change(s);
     landed_identity(&before, &credential_snapshot(P, s), exit)
         .map(|l| l.identity_key.expect("an identity"))
 }
 
-fn one_login(cause: Option<&str>) -> MemStore {
-    let s = MemStore::default();
+fn one_login(cause: Option<&str>) -> Vault {
+    let s = Vault::default();
     s.login("tok-1", 1_700_000_000.0, cause, A);
     s
 }
 
 #[test]
 fn ts_auth_vault_landed_a_first_ever_login_is_detected_with_its_identity() {
-    let got = landed_after(&MemStore::default(), BrokerExit::Clean, |s| {
+    let got = landed_after(&Vault::default(), BrokerExit::Clean, |s| {
         s.login("tok-1", 1.0, None, A);
     });
     assert_eq!(got.as_deref(), Some(A));
@@ -488,7 +493,7 @@ fn ts_auth_vault_landed_a_failed_login_that_changed_nothing_lands_nothing_logged
 #[test]
 fn ts_auth_vault_landed_no_row_or_an_unreadable_vault_after_it_lands_nothing() {
     assert_eq!(
-        landed_after(&MemStore::default(), BrokerExit::Clean, |_| {}),
+        landed_after(&Vault::default(), BrokerExit::Clean, |_| {}),
         None
     );
     let before = credential_snapshot(P, &one_login(None));
@@ -498,8 +503,8 @@ fn ts_auth_vault_landed_no_row_or_an_unreadable_vault_after_it_lands_nothing() {
     );
 }
 
-fn signed_in_and_parked(parked_cause: &str) -> MemStore {
-    let s = MemStore::default();
+fn signed_in_and_parked(parked_cause: &str) -> Vault {
+    let s = Vault::default();
     s.login("tok-a", 1_700_000_000.0, None, A);
     s.login("tok-b", 1_700_000_001.0, Some(parked_cause), B);
     s
@@ -546,8 +551,8 @@ fn ts_auth_vault_landed_an_older_updated_at_with_an_identical_blob_lands_nothing
     assert_eq!(got, None);
 }
 
-fn two_logins(cause_a: Option<&str>, cause_b: Option<&str>) -> MemStore {
-    let s = MemStore::default();
+fn two_logins(cause_a: Option<&str>, cause_b: Option<&str>) -> Vault {
+    let s = Vault::default();
     s.login("TOKEN-A", 1_700_000_000.0, cause_a, A);
     s.login("TOKEN-B", 1_700_000_005.0, cause_b, B);
     s
@@ -584,7 +589,7 @@ fn ts_auth_vault_activate_landed_token_blobs_are_never_touched_and_a_missing_vau
     let s = two_logins(None, None);
     activate_landed_identity(P, Some(B), &s);
     assert_eq!(s.blobs(), ["TOKEN-A", "TOKEN-B"]);
-    let r = activate_landed_identity(P, Some(B), &MemStore::with(File::Missing));
+    let r = activate_landed_identity(P, Some(B), &Vault::with(File::Missing));
     assert_eq!((r.parked, r.unparked), (0, 0));
 }
 
@@ -651,7 +656,7 @@ fn ts_auth_vault_enforce_each_provider_is_judged_on_its_own_and_a_missing_vault_
     assert_eq!(enforce_one_active_oauth(&none, &s), []);
     assert!(s.causes().values().all(Option::is_none));
     assert_eq!(
-        enforce_one_active_oauth(&none, &MemStore::with(File::Missing)),
+        enforce_one_active_oauth(&none, &Vault::with(File::Missing)),
         []
     );
 }
@@ -671,7 +676,7 @@ fn char_auth_vault_list_oauth_rows_gives_active_and_lucid_parked_rows_only() {
     assert_eq!(got, [(Some(A), None), (Some(B), Some(INACTIVE))]);
     assert_eq!(list_oauth_rows("", &s).len(), 0);
     assert_eq!(
-        list_oauth_rows(P, &MemStore::with(File::NotADatabase)).len(),
+        list_oauth_rows(P, &Vault::with(File::NotADatabase)).len(),
         0
     );
 }
@@ -719,8 +724,8 @@ fn char_auth_vault_park_all_oauth_parks_every_active_oauth_row_of_one_provider()
 
 #[test]
 fn char_auth_vault_every_write_reports_why_it_did_nothing() {
-    let missing = MemStore::with(File::Missing);
-    let broken = MemStore::with(File::NotADatabase);
+    let missing = Vault::with(File::Missing);
+    let broken = Vault::with(File::NotADatabase);
     for (store, reason) in [
         (&missing, "vault not found"),
         (&broken, "file is not a database"),
@@ -739,7 +744,7 @@ fn char_auth_vault_every_write_reports_why_it_did_nothing() {
             "{reasons:?}"
         );
     }
-    let s = MemStore::default();
+    let s = Vault::default();
     for reason in [
         clear_disabled_credential("", &s).reason,
         disconnect_credential("", &s).reason,
@@ -793,13 +798,11 @@ fn char_auth_vault_path_is_the_default_profile_unless_one_is_given() {
 }
 
 /// Two logins seeded into a vault that behaves as `file`.
-fn two_logins_in(file: File) -> MemStore {
-    let s = two_logins(None, None);
-    MemStore {
-        file,
-        rows: s.rows,
-        ..MemStore::default()
-    }
+fn two_logins_in(file: File) -> Vault {
+    let s = Vault::with(file);
+    s.login("TOKEN-A", 1_700_000_000.0, None, A);
+    s.login("TOKEN-B", 1_700_000_005.0, None, B);
+    s
 }
 
 #[test]
@@ -821,4 +824,173 @@ fn char_auth_vault_disconnecting_reads_no_row() {
     assert_eq!(disconnect_credential(P, &s).removed, 1);
     let s = two_logins_in(File::UnreadableRow);
     assert_eq!(clear_all_oauth_credentials(&s).removed, 2);
+}
+
+// ---- the SQLite adapter itself ----
+
+#[test]
+fn char_auth_vault_sqlite_a_missing_file_is_not_found_and_nothing_is_created() {
+    let s = Vault::with(File::Missing);
+    let nothing = |_: &[AuthRow]| Vec::new();
+    assert_eq!(s.rows(), Err(StoreError::NotFound));
+    assert_eq!(s.active_oauth(), Err(StoreError::NotFound));
+    assert_eq!(s.prints(P), Err(StoreError::NotFound));
+    assert_eq!(s.update(&mut { nothing }), Err(StoreError::NotFound));
+    assert_eq!(
+        s.update_active(&mut |_| Vec::new()),
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(s.delete_oauth(OauthDelete::All), Err(StoreError::NotFound));
+    assert_eq!(s.dir.entries(), 0);
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_file_that_is_not_a_database_is_refused_and_left_alone() {
+    let s = Vault::with(File::NotADatabase);
+    let before = fs::read(s.path()).expect("read");
+    let why = Some(StoreError::Failed("file is not a database".into()));
+    assert_eq!(s.rows().err(), why);
+    assert_eq!(s.prints(P).err(), why);
+    assert_eq!(s.update(&mut |_| Vec::new()).err(), why);
+    assert_eq!(s.delete_oauth(OauthDelete::All).err(), why);
+    assert_eq!(fs::read(s.path()).expect("read"), before);
+    assert_eq!(s.dir.entries(), 1);
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_null_date_reads_as_zero() {
+    let s = Vault::default();
+    s.db()
+        .execute_batch(
+            "drop table auth_credentials;
+             create table auth_credentials (id integer primary key, provider text, credential_type text,
+                 data text, disabled_cause text, identity_key text, updated_at integer);
+             insert into auth_credentials (provider, credential_type) values ('openai-codex', 'oauth');",
+        )
+        .expect("nullable schema");
+    assert_eq!(s.active_oauth().expect("active")[0].updated_at, 0.0);
+    assert_eq!(credential_snapshot(P, &s)[0].updated_at, 0.0);
+}
+
+#[test]
+fn char_auth_vault_sqlite_reads_and_writes_a_wal_vault_another_writer_holds_open() {
+    let s = Vault::default();
+    let other = s.db();
+    other
+        .execute_batch("pragma journal_mode = wal; pragma wal_autocheckpoint = 0;")
+        .expect("wal");
+    // Committed by a connection that stays open, so it is in the -wal file only.
+    other
+        .execute(
+            "insert into auth_credentials (provider, credential_type, data, identity_key)
+             values (?1, 'oauth', 'TOKEN-A', ?2)",
+            params![P, A],
+        )
+        .expect("insert");
+    assert_eq!(list_oauth_rows(P, &s).len(), 1);
+
+    other.execute_batch("begin immediate").expect("lock");
+    assert_eq!(list_oauth_rows(P, &s).len(), 1, "a reader is not blocked");
+    let r = park_all_oauth(P, &s);
+    assert_eq!(
+        (r.parked, r.reason.as_deref()),
+        (0, Some("database is locked"))
+    );
+    other.execute_batch("commit").expect("release");
+    assert_eq!(park_all_oauth(P, &s).parked, 1);
+    let seen: String = other
+        .query_row("select disabled_cause from auth_credentials", [], |r| {
+            r.get(0)
+        })
+        .expect("seen by the other connection");
+    assert_eq!(seen, INACTIVE);
+}
+
+#[test]
+fn char_auth_vault_sqlite_every_call_waits_two_seconds_for_a_lock() {
+    let s = two_logins(None, None);
+    let holder = s.db();
+    // A rollback journal, so the exclusive lock stops readers too.
+    holder.execute_batch("begin exclusive").expect("lock");
+    let store = &s.store;
+    let timed = |call: &(dyn Fn() -> Option<StoreError> + Sync)| {
+        let started = Instant::now();
+        (call(), started.elapsed())
+    };
+    let calls: [&(dyn Fn() -> Option<StoreError> + Sync); 6] = [
+        &|| store.rows().err(),
+        &|| store.active_oauth().err(),
+        &|| store.prints(P).err(),
+        &|| store.update(&mut |_| Vec::new()).err(),
+        &|| store.update_active(&mut |_| Vec::new()).err(),
+        &|| store.delete_oauth(OauthDelete::All).err(),
+    ];
+    let outcomes: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = calls.iter().map(|c| scope.spawn(|| timed(c))).collect();
+        running
+            .into_iter()
+            .map(|h| h.join().expect("call"))
+            .collect()
+    });
+    for (n, (error, waited)) in outcomes.into_iter().enumerate() {
+        assert_eq!(
+            error,
+            Some(StoreError::Failed("database is locked".into())),
+            "call {n}"
+        );
+        // rusqlite's own default is 5 s.
+        assert!(
+            waited >= Duration::from_millis(1900) && waited < Duration::from_millis(4900),
+            "call {n} waited {waited:?}"
+        );
+    }
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_write_holds_the_lock_before_it_reads() {
+    let s = two_logins(None, None);
+    let blocked = |path: PathBuf| {
+        let other = Connection::open(path).expect("open");
+        other.busy_timeout(Duration::ZERO).expect("no wait");
+        other.execute_batch("begin immediate").is_err()
+    };
+    let mut held = Vec::new();
+    s.update(&mut |_| {
+        held.push(blocked(s.path()));
+        Vec::new()
+    })
+    .expect("update");
+    s.update_active(&mut |_| {
+        held.push(blocked(s.path()));
+        Vec::new()
+    })
+    .expect("update_active");
+    assert_eq!(held, [true, true]);
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_failed_write_changes_nothing_and_its_error_is_fixed_text() {
+    let s = two_logins(None, None);
+    s.login("tok-c", 1.0, None, C);
+    s.db()
+        .execute_batch(
+            "create trigger refuse before update on auth_credentials when new.id = 3
+             begin select raise(abort, 'sk-fake-PRINTME'); end",
+        )
+        .expect("trigger");
+    let r = park_all_oauth(P, &s);
+    assert_eq!(
+        (r.parked, r.reason.as_deref()),
+        (0, Some("vault could not be read or written"))
+    );
+    assert_eq!(s.causes(), causes(&[(A, None), (B, None), (C, None)]));
+}
+
+#[test]
+fn char_auth_vault_sqlite_an_identity_is_bound_as_a_value_never_as_sql() {
+    let s = two_logins(None, None);
+    let hostile = "x' or '1'='1";
+    assert_eq!(disconnect_oauth_identity(P, Some(hostile), &s).removed, 0);
+    assert_eq!(disconnect_credential(hostile, &s).removed, 0);
+    assert_eq!(s.blobs().len(), 2);
 }
