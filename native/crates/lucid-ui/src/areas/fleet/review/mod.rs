@@ -7,6 +7,7 @@
 //! preference store (`review_notes_store.ts`, P-PERSIST.1) and go to the lane as one prompt
 //! (`POST /api/fleet/review/send`), which the engine composes, scans and stages.
 
+mod commit;
 mod model;
 mod store;
 mod view;
@@ -111,6 +112,8 @@ struct Open {
     scroll_to: Option<Anchor>,
     /// The gutter "+" the arrow keys moved to `(file, hunk, row)`.
     key_row: Option<(usize, usize, usize)>,
+    /// The commit panel over the dialog.
+    commit: Option<commit::Panel>,
 }
 
 /// Replies landed since the last frame.
