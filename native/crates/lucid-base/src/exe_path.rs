@@ -199,7 +199,7 @@ pub fn program_path<S: BuildHasher>(
     find_on_path(bin, &path_env_from(env, platform), is_exec)
 }
 
-/// An argv[0] a caller passes through: kept when already fully qualified, else resolved like
+/// An `argv[0]` a caller passes through: kept when already fully qualified, else resolved like
 /// [`require_program`].
 ///
 /// # Errors

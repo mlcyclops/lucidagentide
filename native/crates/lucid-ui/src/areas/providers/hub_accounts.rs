@@ -99,7 +99,7 @@ pub fn remove_confirm(a: &AccountView) -> String {
     }
 }
 
-/// The accordion pill "N account(s) · <active name>"; `None` with no accounts (SETTINGS-067).
+/// The accordion pill `N account(s) · <active name>`; `None` with no accounts (SETTINGS-067).
 pub fn account_pill(accts: &[AccountView]) -> Option<String> {
     if accts.is_empty() {
         return None;
