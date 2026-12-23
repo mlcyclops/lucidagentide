@@ -201,9 +201,9 @@ impl FolderHost for Fake {
         }
         Ok(self.busy.clone())
     }
-    fn lock(&self) -> io::Result<Option<fs::File>> {
+    fn lock(&self) -> io::Result<Option<FolderLock>> {
         // Nobody else is there: any open file will do.
-        fs::File::open(std::env::current_exe()?).map(Some)
+        fs::File::open(std::env::current_exe()?).map(|f| Some(f.into()))
     }
     fn hold_main(&self, work: &mut dyn FnMut()) -> io::Result<()> {
         self.seen().holds += 1;

@@ -8,9 +8,9 @@
 //! paths the Agent's own instruction files name are then repointed, and LUCID's state follows.
 //!
 //! Every walk, copy, check and delete blocks the calling thread; `FolderChanges` is shared so another
-//! thread can read the progress and ask for a stop. One change at a time for one user: a lock the
+//! thread can read the progress and ask for a stop. One change at a time for one data root: a lock the
 //! operating system holds covers the whole change and the whole recovery, in every engine that uses it
-//! (`lock_folder_changes`). Engines may keep their journals in different places.
+//! (`lock_folder_changes`).
 //!
 //! # Steps
 //!
@@ -2080,10 +2080,27 @@ pub fn old_journal_notice(home: &Path) -> Option<String> {
     ))
 }
 
-/// The file an engine of this user locks for a folder change ([`lock_folder_changes`]), wherever it
-/// keeps its journal.
-pub fn folder_lock_path(home: &Path) -> PathBuf {
-    home.join(".omp").join("lucid-folder-change.lock")
+/// The file an engine locks for a folder change ([`lock_folder_changes`]), beside the journal.
+pub fn folder_lock_path(data_root: &Path) -> PathBuf {
+    data_root.join("folder-change.lock")
+}
+
+/// A lock held until this is dropped.
+#[derive(Debug)]
+pub struct FolderLock(File);
+
+impl From<File> for FolderLock {
+    fn from(locked: File) -> Self {
+        Self(locked)
+    }
+}
+
+impl Drop for FolderLock {
+    /// Closing the file is not enough on unix: a program that another thread starts just then has a copy
+    /// of it for a moment, and the lock would last as long.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// Takes the lock on `file` for as long as the answer lives; the operating system frees it when the
@@ -2093,7 +2110,7 @@ pub fn folder_lock_path(home: &Path) -> PathBuf {
 /// # Errors
 ///
 /// The file cannot be made, or its drive knows no locks.
-pub fn lock_folder_changes(file: &Path) -> io::Result<Option<File>> {
+pub fn lock_folder_changes(file: &Path) -> io::Result<Option<FolderLock>> {
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -2108,7 +2125,7 @@ pub fn lock_folder_changes(file: &Path) -> io::Result<Option<File>> {
     }
     let lock = options.open(file)?;
     match lock.try_lock() {
-        Ok(()) => Ok(Some(lock)),
+        Ok(()) => Ok(Some(FolderLock(lock))),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e),
     }
@@ -2372,12 +2389,12 @@ pub trait FolderHost {
     /// # Errors
     /// It cannot be told.
     fn main_busy(&self) -> io::Result<Option<String>>;
-    /// Takes the one lock of this user's folder changes ([`lock_folder_changes`] on
+    /// Takes the one lock of this data root's folder changes ([`lock_folder_changes`] on
     /// [`folder_lock_path`]); it is held until the answer is dropped. `None`: it is taken.
     ///
     /// # Errors
     /// It cannot be told whether it is taken. Nothing is changed then.
-    fn lock(&self) -> io::Result<Option<File>>;
+    fn lock(&self) -> io::Result<Option<FolderLock>>;
     /// Stops Main's agents, confirms their exit, runs `work`, and lets Main start again only after.
     ///
     /// # Errors
@@ -3797,6 +3814,20 @@ fn lacks(to: &str, old: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As in a program that is being started, which has a copy of every open file for a moment.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_copy_of_its_file_is_open() {
+        let root = std::env::temp_dir().join(format!("lw-lock-{}", new_id()));
+        let file = folder_lock_path(&root);
+        let lock = lock_folder_changes(&file).expect("lockable").expect("free");
+        assert!(lock_folder_changes(&file).expect("lockable").is_none());
+        let copy = lock.0.try_clone().expect("copied");
+        drop(lock);
+        assert!(lock_folder_changes(&file).expect("lockable").is_some());
+        drop(copy);
+        fs::remove_dir_all(&root).expect("removed");
+    }
 
     /// The new folder loses a file after it was found whole.
     #[test]

@@ -203,10 +203,10 @@ impl FolderHost for Engine {
         places.temp = real(&std::env::temp_dir());
         Some(places)
     }
-    fn lock(&self) -> io::Result<Option<fs::File>> {
+    fn lock(&self) -> io::Result<Option<FolderLock>> {
         match &self.lock {
             Some(file) => lock_folder_changes(file),
-            None => fs::File::open("/dev/null").map(Some),
+            None => fs::File::open("/dev/null").map(|f| Some(f.into())),
         }
     }
     fn audit(&self, _: &FolderAudit) {}
