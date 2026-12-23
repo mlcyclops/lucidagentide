@@ -73,7 +73,7 @@ jobs:
         run: cargo test --workspace --all-features --locked
       - name: doc (-D warnings)
         env:
-          RUSTDOCFLAGS: -D warnings
+          RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
       - name: lucid-app --version smoke
         shell: bash

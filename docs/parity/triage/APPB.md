@@ -1,5 +1,7 @@
 # APPB triage (2026-12-23)
 
+**Rule for applying this table:** a `DUP` of a `parity` row is closed only after a named check; a target row that is narrower gets a "carry" note.
+
 Base `origin/staging/rust-integration` at d19c2619. Scope: the 518 APPB rows that are `missing` or `partial` (517 + 1; the 26 deferred rows are left alone). `inventory.md` is not edited and no status changes here.
 
 ## Counts
@@ -325,7 +327,7 @@ DUP targets by area: SETTINGS 206, CREATOR 111, KNOWLEDGE 49, COLLAB 23, WORKSPA
 | APPB-312 | DUP CREATOR-287 | CAD CadQuery model: script editor, Outputs checkboxes... (missing). APPB-312: `app.ts:8803-8824` loadCreatorCad ↔ CREATOR-287: `creator_cad.ts:201-212` #ccadRun. carry: approval dialog text and refusal paths, status strings |
 | APPB-313 | DUP CREATOR-286 | CAD inspect result: extents, layers, entity-type counts, sanitized... (missing). APPB-313: `app.ts:8833-8845` paintCadSvgs `[data-ccad-svg]` ↔ CREATOR-286: `creator_cad.ts:130-160`. model preview is CREATOR-288 |
 | APPB-314 | DUP CREATOR-285 | CAD Inspect: endpoint select + Import, "Open file"... (missing). APPB-314: `app.ts:8847-8856` inspectCadFile ↔ CREATOR-285: `creator_cad.ts:177-200` creatorCadHtml |
-| APPB-315 | DUP CREATOR-416 | DGX CAD inspect DXF/DWG/IFC/STEP (200 MB, bare filename) with layers,... (missing). APPB-315: `app.ts:8851` inspectCadFile ↔ CREATOR-416: `creator_dgx_cad.ts:80-89` `creator_dgx_cad.ts:135-190`; `dev.ts:5371` |
+| APPB-315 | DUP CREATOR-416 | DGX CAD inspect DXF/DWG/IFC/STEP (200 MB, bare filename) with layers,... (missing). APPB-315: `app.ts:8851` inspectCadFile ↔ CREATOR-416: `creator_dgx_cad.ts:80-89` `creator_dgx_cad.ts:135-190`; `dev.ts:5371`. carry: the client-side error "<name> is larger than the 200 MB inspect limit." |
 | APPB-316 | DUP CREATOR-285 | CAD Inspect: endpoint select + Import, "Open file"... (missing). APPB-316: `app.ts:8854` inspectCadFile ↔ CREATOR-285: `creator_cad.ts:177-200` creatorCadHtml |
 | APPB-317 | DUP CREATOR-287 | CAD CadQuery model: script editor, Outputs checkboxes... (missing). APPB-317: `app.ts:8860-8879` confirmCadRun ↔ CREATOR-287: `creator_cad.ts:201-212` #ccadRun. carry: approval dialog text and refusal paths, status strings |
 | APPB-318 | DUP CREATOR-287 | CAD CadQuery model: script editor, Outputs checkboxes... (missing). APPB-318: `app.ts:8867-8877` confirmCadRun ↔ CREATOR-287: `creator_cad.ts:201-212` #ccadRun. carry: approval dialog text and refusal paths, status strings |
@@ -480,7 +482,7 @@ DUP targets by area: SETTINGS 206, CREATOR 111, KNOWLEDGE 49, COLLAB 23, WORKSPA
 | APPB-467 | DUP COLLAB-239 | Meeting detail empty "Pick a meeting to see its notes..." (missing). APPB-467: `app.ts:10797-10800` renderMeetings; meetingDetailHtml ↔ COLLAB-239: `meetings_panel.ts:199` |
 | APPB-468 | DUP COLLAB-233 | Meeting list rows (title, date, app chips), click to open detail (missing). APPB-468: `app.ts:10803-10815` showMeetingDetail ↔ COLLAB-233: `meetings_panel.ts:176` (rowHtml), `app.ts:19221` (data-meet-open), `dev.ts:6143` (/api/meetings) |
 | APPB-469 | MISSING | APPB-S09. no meetings panel; string absent from Rust. `app.ts:10808` showMeetingDetail |
-| APPB-470 | DUP COLLAB-241 | Meeting detail error notice (missing). APPB-470: `app.ts:10809-10814` showMeetingDetail ↔ COLLAB-241: `meetings_panel.ts:193` |
+| APPB-470 | DUP COLLAB-240 + COLLAB-241 | Meeting detail locked (missing) and error notice (missing). APPB-470: `app.ts:10809-10814` showMeetingDetail ↔ COLLAB-240: `meetings_panel.ts:196`; COLLAB-241: `meetings_panel.ts:193`. carry: the fallback error "The engine did not answer." |
 | APPB-471 | DUP COLLAB-243 | Action item toggle "Mark done in the Meeting Hub" (missing). APPB-471: `app.ts:10819-10828` markMeetingTodo ↔ COLLAB-243: `meetings_panel.ts:237` (data-meet-todo), `app.ts:19229`, `dev.ts:6152` (/api/meetings/todo). carry: failure toast |
 | APPB-472 | DUP COLLAB-243 | Action item toggle "Mark done in the Meeting Hub" (missing). APPB-472: `app.ts:10821-10823` markMeetingTodo ↔ COLLAB-243: `meetings_panel.ts:237` (data-meet-todo), `app.ts:19229`, `dev.ts:6152` (/api/meetings/todo). carry: failure toast |
 | APPB-473 | DUP COLLAB-227 | Pairing code input (6 digits) + "Pair" button (Enter also submits) (missing). APPB-473: `app.ts:10830-10855` pairMeetingHub ↔ COLLAB-227: `meetings_panel.ts:152` (#meetPairCode, #meetPairGo), `app.ts:19220`, `dev.ts:6156` (/api/meetings/pair), `meetings_hub.ts:409` (claimPairing) |
