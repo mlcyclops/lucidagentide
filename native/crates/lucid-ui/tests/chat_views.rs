@@ -588,8 +588,7 @@ const REPORT: &str = "Generate engineering report";
 /// was observed, and offers the saved report.
 #[test]
 fn a_run_report_is_written_and_opens() {
-    let saved =
-        r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
+    let saved = r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
     let text = r##"{"ok":true,"data":{"kind":"brief","rel":"7-evals.md","markdown":"# Run"}}"##;
     let engine = RouteEngine::new(Some(TURN))
         .route("/api/subagents", RUNS)

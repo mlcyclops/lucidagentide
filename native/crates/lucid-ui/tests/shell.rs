@@ -193,6 +193,25 @@ fn text_zoom_steps_and_resets() {
     assert!((scale(&mut h) - 1.08).abs() < 0.001);
 }
 
+#[test]
+fn a_closed_dialog_gives_the_focus_back_to_what_opened_it() {
+    use egui::accesskit::Role;
+    let mut h = harness("lucid-dark", WIDE);
+    let button = |h: &Harness<'_, Shell>| {
+        h.get_by_role_and_label(Role::Button, "Settings")
+            .is_focused()
+    };
+    h.get_by_role_and_label(Role::Button, "Settings").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.state().nav().overlay(), None);
+    assert!(button(&h));
+}
+
 /// Pictures to look at, not evidence: `LUCID_LOOK=<dir> cargo test -p lucid-ui --test shell look`.
 #[test]
 fn look() {

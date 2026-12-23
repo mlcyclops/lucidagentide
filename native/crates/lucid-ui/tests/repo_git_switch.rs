@@ -500,7 +500,11 @@ fn stills(row: &str, fake: impl Fn() -> Fake, arrange: impl Fn(&mut Window)) {
         // audited among themselves, apart from it.
         let mut boxes = collect_boxes(&h);
         if h.state().prompt().is_some() {
-            let listed = |name: &str| name.contains("\"Session: ") || name.contains("\"Archived (");
+            let listed = |name: &str| {
+                ["\"Session: ", "\"Archived (", "\"Auto-archive\""]
+                    .iter()
+                    .any(|n| name.contains(n))
+            };
             for b in boxes.iter_mut().filter(|b| listed(&b.name)) {
                 b.rect = b.rect.translate(egui::vec2(10_000.0, 0.0));
             }

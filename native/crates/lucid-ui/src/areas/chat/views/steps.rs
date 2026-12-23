@@ -15,7 +15,6 @@ use lucid_ui_kit::parts::thread::{Fold, Lead, Open, Run};
 use lucid_ui_kit::type_scale::{CODE_SMALL, LABEL, SMALL};
 
 use super::super::answer::phase_icon;
-use super::super::jsnum::to_fixed;
 use super::super::steps::{
     FateInput, QUICK_MS, StepFate, ToolCall, describe_tool, fold_summary, step_fate, step_key,
 };
@@ -23,6 +22,7 @@ use super::super::subagent::human_ms;
 use super::super::transcript::ToolStep;
 use super::common::{FoldRow, HEAD, ROW, RowState, flip, is_open, padded, tool_code};
 use super::judgment::TurnPhase;
+use lucid_base::number::to_fixed;
 
 /// One row of the window.
 #[derive(Debug, Clone, PartialEq)]

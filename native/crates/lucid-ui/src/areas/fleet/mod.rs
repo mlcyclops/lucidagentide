@@ -198,6 +198,8 @@ impl Area for FleetArea {
     /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
     /// Agents in place of the metrics. It works with the Fleet panel closed too.
     fn metrics_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // An Activate can put its lane on a board before the panel was ever shown.
+        dock::restore(&mut self.fleet, ctx);
         let now = ui.input(|i| i.time);
         let panel_polls = self
             .fleet
@@ -213,12 +215,13 @@ impl Area for FleetArea {
         }
         self.agents.ui(ui, ctx, self.fleet.last.as_ref());
         if let Some(lane) = self.agents.take_reveal() {
-            dock::reveal(&mut self.fleet, &lane);
+            dock::reveal(&mut self.fleet, &lane, now);
             ctx.open(AreaId::Fleet);
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        dock::restore(&mut self.fleet, ctx);
         if self.fleet.current.is_empty() {
             EVERYTHING.clone_into(&mut self.fleet.current);
         }
@@ -272,6 +275,7 @@ impl Area for FleetArea {
         let mut acts = std::mem::take(&mut self.fleet.acts);
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);
         self.fleet.acts = acts;
+        dock::remember(&mut self.fleet, ctx);
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx.palette(), ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
