@@ -28,7 +28,7 @@ describe("currentEngineTargets", () => {
     const rows = [row(100, 50, "notepad.exe", T0 + 30_000), row(105, 100, "child.exe", T0 + 31_000)];
     const r = currentEngineTargets({ ...base, rows, stillRunning: false });
     expect(r.targets).toEqual([]);
-    expect(r.walked).toBe(true);
+    expect(r.walked).toBe(false);
   });
 
   test("an engine with an unknown start time: nothing selected and nothing verified", () => {
@@ -67,8 +67,9 @@ describe.skipIf(process.platform === "win32")("stopProcesses signals", () => {
     const child = Bun.spawn(["sleep", "30"]);
     try {
       const me = (await listProcesses(process.platform)).find((r) => r.pid === child.pid)!;
-      await stopProcesses([{ ...me, startedAt: me.startedAt! - 3_600_000 }], { graceMs: 300 });
+      const fate = await stopProcesses([{ ...me, startedAt: me.startedAt! - 3_600_000 }], { graceMs: 300 });
       expect(child.signalCode).toBeNull();
+      expect(fate.get(child.pid)).toBe("stop-failed");
     } finally {
       child.kill("SIGKILL");
     }

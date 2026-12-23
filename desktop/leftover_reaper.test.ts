@@ -242,7 +242,7 @@ describe("parseProcessList", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       pid: 4242, ppid: 1, command: "/opt/Lucid Agent/bin/lucid-engine --x",
-      startedAt: new Date(2026, 8, 3, 10, 4, 5).getTime(),
+      startedAt: Date.UTC(2026, 8, 3, 10, 4, 5),
     });
   });
 });

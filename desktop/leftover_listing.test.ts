@@ -84,3 +84,16 @@ describe("planLeftovers: a descendant that started after the listing", () => {
     expect((plan.unproven ?? []).map((u) => u.pid).sort()).toEqual([103, 104]);
   });
 });
+
+describe("checkProcessList: blank command and time zone", () => {
+  test("a process with a blank command keeps its row with an empty name", () => {
+    const out = [psLine(SELF, 1, "/usr/bin/bun main.ts"), `${String(81).padStart(6)} ${String(1).padStart(5)} Tue Dec  1 12:00:00 2026   `].join("\n");
+    const rows = checkProcessList("linux", out, SELF);
+    expect(rows.find((r) => r.pid === 81)).toMatchObject({ pid: 81, ppid: 1, name: "" });
+  });
+  test("ps start times are read as UTC, whatever the local zone", () => {
+    const rows = checkProcessList("linux", psLine(SELF, 1, "/usr/bin/bun"), SELF);
+    expect(rows[0]!.startedAt).toBe(Date.UTC(2026, 11, 1, 12, 0, 0));
+    expect(processListSpec("linux").env).toMatchObject({ TZ: "UTC0", LC_ALL: "C" });
+  });
+});
