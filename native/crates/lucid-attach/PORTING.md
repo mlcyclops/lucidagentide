@@ -33,7 +33,7 @@ All exported functions, classes and constants of the five modules, with the froz
 
 ## Kept quirks and deliberate differences
 
-- `format_bytes`: JS `toFixed` rounds exact ties up (1280 B is "1.3 KB", 10752 B is "11 KB"); Rust `{:.1}` is half-even. Reproduced by nudging an exact tie one ulp up (valid since the value is at least 1). Non-integer `n < 1024` prints like JS (`1.5 B`, exponent form below 1e-6, `-0` as `0`).
+- `format_bytes`: JS `toFixed` rounds exact ties up (1280 B is "1.3 KB", 10752 B is "11 KB"); Rust `{:.1}` is half-even. `lucid_base::number::to_fixed` rounds as JS does. Non-integer `n < 1024` prints like JS (`1.5 B`, exponent form below 1e-6, `-0` as `0`).
 - `attach_ext`: leading-dot files (".bashrc") and trailing dots have no extension; only the last `/` or `\` segment counts, on every host.
 - `fs_browse` `within`: tests `root + sep` as a prefix, so a drive or filesystem root (`C:\`, `/`) never contains its children (`C:\\` and `//` prefixes). Kept; managed roots at a drive root behave this way in TS too.
 - `fs_browse` sort: `localeCompare` (ICU) is not reproducible. Rust sorts case-insensitively (Unicode lowercase), then lowercase before uppercase. Differs from ICU for punctuation, digits vs letters, accents and some scripts. Fixtures use names where both agree.

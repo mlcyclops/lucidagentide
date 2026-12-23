@@ -1365,7 +1365,7 @@ impl Client {
             .map_err(ApiError::from_reqwest)?;
         let status = res.status().as_u16();
         let body = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let j: ImportBody = crate::json::from_slice(&body).map_err(ApiError::Decode)?;
+        let j: ImportBody = lucid_base::json::from_slice(&body).map_err(ApiError::from)?;
         if j.ok == Some(serde_json::Value::Bool(true))
             && let Some(world) = j.data.and_then(|d| d.world)
         {
