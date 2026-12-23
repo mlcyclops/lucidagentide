@@ -402,6 +402,7 @@ impl VaultArea {
                 ),
                 FileDialogResult::Cancelled => actx.toast(
                     ToastOpts::new("Backup not saved", "The save dialog was canceled.")
+                        .tone(ToastTone::Info)
                         .timeout(5200.0),
                 ),
                 FileDialogResult::Failed(e) => {

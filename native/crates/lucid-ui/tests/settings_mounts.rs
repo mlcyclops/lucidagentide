@@ -11,6 +11,7 @@ mod support;
 
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
+use egui::Vec2;
 use egui_kittest::{Harness, SnapshotResults};
 use lucid_ui::areas::{FileDialog, Method};
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
@@ -169,4 +170,57 @@ fn security_cards_start_collapsed_and_read_nothing() {
         assert!(h.state().engine.calls_to(path).is_empty(), "{path}");
     }
     audit(&h, "security collapsed");
+}
+
+/// The states of the Electron pictures (`*-before.png`, a 1440 by 900 window), for the pull
+/// request's side by side.
+#[test]
+fn same_state_as_the_electron_pictures() {
+    let size = Vec2::new(1440.0, 900.0);
+    let shot = |engine: FakeEngine, cat: &'static str, sec: &'static str| {
+        let mut h = harness(lucid_dark(), size, engine, |a| show_card(a, cat, sec));
+        h.run();
+        h.run();
+        h
+    };
+    let ok = |d: Value| json!({ "ok": true, "data": d }).to_string();
+    let f: Value = serde_json::from_str(LOCAL).expect("fixture");
+    let empty = FakeEngine::default()
+        .get(
+            "/api/local-providers",
+            &ok(json!({ "providers": [], "saved": true })),
+        )
+        .get("/api/vault/list", &ok(json!({ "entries": [] })))
+        .get("/api/result-window", &ok(f["windows"][0]["input"].clone()))
+        .get(
+            "/api/model-endpoints",
+            &ok(json!({ "endpoints": [], "rejects": [], "overflow": 0, "reviews": [] })),
+        );
+    let mut stills = SnapshotResults::new();
+    let mut h = shot(empty, "models", "localProviders");
+    evidence(&mut h, "SETTINGS-481-after-compare");
+    stills.extend(h.take_snapshot_results());
+
+    let rows: Vec<Value> = [
+        ("GITHUB_TOKEN", "git-host", Some("github.com"), "gh01"),
+        ("GITLAB_TOKEN", "git-host", Some("gitlab.com"), "gl02"),
+        ("AZURE_DEVOPS_EXT_PAT", "git-host", Some("dev.azure.com"), "az03"),
+        ("APP_DEBUG_FLAG", "workspace", None, "0004"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (name, slot, host, last4))| {
+        json!({ "name": name, "line": i + 1, "slot": slot, "ref": name, "envName": name,
+            "kind": "pat", "host": host, "last4": last4, "status": "new" })
+    })
+    .collect();
+    let scan = ok(json!({ "workspace": "/home/dev/synced-app", "file": ".env", "exists": true,
+        "isGit": true, "ignored": false, "committed": false, "tracked": false,
+        "problems": [], "rows": rows }));
+    let engine = FakeEngine::default().post("/api/vault/env/scan", &scan);
+    let mut h = shot(engine, "security", "vaultEnv");
+    press(&mut h, "Scan .env");
+    h.get_by_label("GITLAB_TOKEN");
+    evidence(&mut h, "SETTINGS-668-after-compare");
+    stills.extend(h.take_snapshot_results());
 }

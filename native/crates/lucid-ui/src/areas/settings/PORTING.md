@@ -410,7 +410,7 @@ Differences from the Electron app, all deliberate:
 | SETTINGS-099 | Status-bar "Gov <pct>%" chip (lock tag when lockdown on); click re-checks with toast "Gov usage refreshed"... | left: status-bar Gov chip needs the status bar and the AskSage usage route; not in the ported modules |
 | SETTINGS-109 | Store-from-file native dialog "Choose an auth file (token / PEM / API key / config)" with filters "Keys & t... | left: native file dialog and credStoreFile live in the Electron main process, no engine route |
 | SETTINGS-112 | Rotation badges "expired", "rotation due" (danger), "expires in Nd", "rotate in Nd" (warn), "rotated Nd ago... | left: rotation badges need credential metadata from main-process credList, no engine route |
-| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | left: card mounts belong to the Security & secrets category (vault cards owned by other subs) |
+| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | done: cards mounted (settings_mounts) |
 | SETTINGS-334 | Network Whitelist toggle "Allow web search" (pre-checked) with shield info tooltip; toast "Web search on/off" | done (web_search_toggle_posts_and_toasts) |
 | SETTINGS-335 | Network Whitelist toggle "Allow all websites + local LAN" (pre-checked); toast "Allow all on" / "Whitelist... | done (allow_all_toggle_posts_and_toasts) |
 | SETTINGS-336 | Managed lock: both posture toggles disabled, note "Managed by your organization - the curated whitelist is... | done (managed_policy_locks_toggles) |

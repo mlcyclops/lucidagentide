@@ -593,7 +593,7 @@ fn restore_checks_before_sending() {
         .expect("create")
         .set_len(16 * 1024 * 1024 + 1)
         .expect("sparse");
-    type_into(&mut h, "Backup file path", &big);
+    choose(&mut h, std::path::Path::new(&big));
     click_button(&mut h, "Restore", 0);
     assert_eq!(
         toast_pair(&h),
@@ -624,7 +624,7 @@ fn restore_failure_shows_line_and_toast() {
         "/api/vault/restore",
         r#"{"ok":false,"error":"wrong passphrase"}"#,
     );
-    type_into(&mut h, "Backup file path", &file);
+    choose(&mut h, std::path::Path::new(&file));
     type_into(&mut h, "Restore passphrase", RESTORE_PASS);
     click_button(&mut h, "Restore", 0);
     assert_eq!(
