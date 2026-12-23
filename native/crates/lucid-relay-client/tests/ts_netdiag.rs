@@ -7,7 +7,7 @@
 use std::net::TcpListener;
 
 use lucid_relay_client::netdiag::{
-    NetDiagWatcher, NetEventKind, NetProbe, NetSocket, ProbeState, Snapshot, WatchLog,
+    NetDiagView, NetDiagWatcher, NetEventKind, NetProbe, NetSocket, ProbeState, Snapshot, WatchLog,
     diff_sockets, is_loopback, parse_lsof_line, parse_netstat_line, parse_tasklist_csv, port_of,
     probe, relevant,
 };
@@ -181,6 +181,14 @@ fn ts_netdiag_a_closed_socket_emits_close_and_an_unwatched_public_listener_is_no
     );
 }
 
+/// The TS tests only use loopback sockets here; a callback server may bind every address.
+#[test]
+fn a_public_listener_on_a_watched_port_is_a_candidate() {
+    let s = public("0.0.0.0:1455", "LISTENING", 1455);
+    let ev = diff_sockets(&snap(&[]), &snap(&[&s]), 1000, &[1455]);
+    assert_eq!(ev[0].candidate, Some(true));
+}
+
 #[test]
 fn ts_netdiag_an_unchanged_snapshot_produces_no_events() {
     let s = sock("127.0.0.1:1455", "LISTENING", 1455);
@@ -352,4 +360,17 @@ fn the_view_serializes_like_the_engine_reply() {
         log.events()[0].to_json(),
         serde_json::json!({"at": 2, "kind": "probe", "text": "probe 127.0.0.1:1455 closed -> timeout", "port": 1455})
     );
+}
+
+/// Not in the TS file: the resolver cache is the list of hosts the person visited.
+#[test]
+fn debug_prints_no_dns_names() {
+    let mut log = WatchLog::default();
+    log.record(1, Vec::new(), None, vec!["s3cret.example".into()], &[]);
+    let view = NetDiagView {
+        dns: log.dns().to_vec(),
+        ..NetDiagWatcher::default().view()
+    };
+    let shown = format!("{log:?} {view:?}");
+    assert!(!shown.contains("s3cret"), "{shown}");
 }

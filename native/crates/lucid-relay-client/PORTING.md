@@ -509,15 +509,17 @@ Differential (diff/linediff.ts): lineDiff 155 (seeded random pairs over a 9-line
 `\r`, astral chars), patchLineType 23, patchStat 5.
 
 Duplicate: `lucid-ui-kit/src/widgets/linediff.rs` is an older port of the same file with the same algorithm,
-cell limit and patch rules (compared by reading both). This crate cannot depend on `lucid-ui-kit` (egui).
+cell limit and patch rules. This crate cannot depend on `lucid-ui-kit` (egui). See "Duplicate copies" below.
 
 # answer_chips mapping
 
 Source: desktop/renderer/answer_chips.test.ts (10 tests) -> tests/ts_answer_chips.rs (10 tests plus UTF-16
 counting and `Debug` redaction).
 
-- `ToolMark.offset` is a `usize` of UTF-16 units into the `\r\n`-collapsed answer. The TS also clamps negative and
-  NaN offsets; the type cannot express them.
+- `ToolMark.offset` is a `usize` of UTF-16 units. `interleave_chips` compares it with offsets into the answer after
+  `\r\n` became `\n`. The TS caller (`renderer/app.ts`) passes the raw buffer length, so in an answer with CRLF its
+  anchor lies one unit further on per earlier CRLF; a Rust caller chooses which of the two it sends. The TS also
+  clamps negative and NaN offsets; the type cannot express them.
 - `interleave_chips` takes the marks by value, so payloads move instead of being copied.
 - A detail cut inside a surrogate pair shows U+FFFD where JS keeps a lone surrogate.
 
@@ -554,6 +556,8 @@ prefixes separate" and the other `mintId` assertions are unchanged.
 - `images` is a `Vec` (empty for TS `undefined`); `settle_tool_row` takes `ToolOutcome` for "done" / "failed".
 - A diff body borrows its rows from the tool row; only the truncation marker is allocated.
 - A cap inside a surrogate pair shows U+FFFD.
+- `mint_id` writes every digit of a huge sequence number; JS switches to exponent form from 1e21 (`t1e+21`).
+- `Debug` redacts `LaneToolCode::path`, as `ToolCall` does.
 
 Differential (diff/lane_transcript.ts): mintId 6, row (chip, body, doing line, copy text) 80, transcript (all
 turns, each turn, each reply) 40, settle 6.
@@ -561,22 +565,48 @@ turns, each turn, each reply) 40, settle 6.
 Duplicate (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/fleet/lane/transcript.rs`, the lane
 card's model, is an older port of this file together with `answer_chips.ts` and `tool_describe.ts`.
 
+# Duplicate copies: the plan
+
+`linediff`, `answer_chips`, `tool_describe` and `lane_transcript` also exist in older copies in the UI crates.
+`lucid-ui` must not depend on this crate: ADR-R001 item 7 lists what it may depend on, its `Cargo.toml` keeps
+engine crates out of the app build, and this crate would bring `ring`, `argon2` and `aes-gcm` with it. The engine
+needs all four (`docs/parity/modules.md`: `fleet_lanes`, `turn_journal`, `pwa_view` import them), so none is
+dropped here. A pull request of its own moves this crate's versions to `lucid-base`, which `lucid-ui-kit` and
+`lucid-ui` already use, then deletes the older copies. `docs/parity/modules.md` already maps pure renderer files
+the engine imports to `lucid-base`. The alternative is an amendment to ADR-R001 item 7.
+
+| Module | Moving it also needs |
+| --- | --- |
+| `linediff` | Delete the `lucid-ui-kit` copy. This version's `Debug` is redacted; the logic is the same. |
+| `answer_chips` | `lucid-ui` switches its anchors from bytes to UTF-16 units (`chat/transcript.rs`, `step.offset = turn.text.len()`). Section splitting and `phase_icon` stay in `chat/answer.rs`. |
+| `tool_describe` | `lucid_policy::json` (std only) moves down to `lucid-base` too. |
+| `lane_transcript` | `lucid-ui` keeps its own parts (seeding, cached glance and body, `human_ms`) around `LaneToolRow`. |
+
+The older copies differ from the TS only off ordinary ASCII input: `trim` and `split_whitespace` keep U+FEFF and
+strip U+0085 (so `interleaveChips` can miss a fence and move a chip), lengths count chars instead of UTF-16 units,
+`serde_json` refuses a half emoji, `1e400` and nesting over 128 (the subject is lost), and the lane copy shows
+`tool` for a blank tool name where the TS shows an empty word.
+
 # netdiag mapping
 
-Source: desktop/netdiag.test.ts (13 tests) -> tests/ts_netdiag.rs (13 tests plus the tick, cap, view, probe and
-watcher start/stop branches) and three unit tests of the bounded tool run.
+Source: desktop/netdiag.test.ts (13 tests) -> tests/ts_netdiag.rs (13 tests plus the tick, cap, view, probe,
+public candidate, `Debug` redaction and watcher start/stop branches). Unit tests in `netdiag.rs` cover the bounded
+tool run, the `lsof` sampler against a stand-in (`tests/fixtures/netdiag_bin`), the view's event cap, and the
+sampling loop's record, stop and restart.
 
 The module state of the TS is `NetDiagWatcher` (start, stop, ensure, view) over `WatchLog`. Differences:
 
 - `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833); the TS passes the bare name.
-- Each tool run is bounded to 15 s and 4 MiB (the TS has no bound). A run that overruns keeps the last socket
-  snapshot instead of reading as "every socket closed".
+- Each tool run is bounded to 15 s and 4 MiB (the TS has no bound). A run that reaches either bound is no capture:
+  the last socket snapshot stays instead of reading as "every socket closed".
+- `Debug` of `WatchLog` and `NetDiagView` prints the number of DNS names, not the names.
 - Ticks run one after another, 2 s apart. The TS fires every 2 s and skips a tick while one runs.
 - A port-less socket (`NaN` in the TS, `null` in JSON) sorts last among listeners.
 - `parse_int` saturates at `i64` where JS keeps a float.
 
-Windows: the `netstat`, `tasklist` and `Get-DnsClientCache` sampler is behind `cfg(windows)`. It was type-checked
-once on Linux by swapping the gates; it has not been built for or run on Windows. Only its parsers are tested.
+Windows: the `netstat`, `tasklist` and `Get-DnsClientCache` sampler is behind `cfg(windows)`. Clippy passes for
+`x86_64-pc-windows-gnu` on Linux with a stand-in C compiler, so it is type-checked, not linked or run. Only its
+parsers are tested.
 The macOS path shares the Linux code and was not run on macOS.
 
 Differential (diff/netdiag.ts): addr 17, netstat 12, lsof 11, tasklist 9, socket 15, diff 4. The watcher is not replayed.
@@ -589,8 +619,10 @@ non-finite window and label order).
 - Lengths come in as `f64` (the TS treats a non-finite one as read in full); counts and positions are `u64`.
 - `auto_window_ms` has no default argument: pass `SYNC_AUTO_WINDOW_MS`.
 - Equal counts sort by an approximation of `localeCompare`: punctuation and space, digits, letters ignoring
-  case, lowercase first, then code points. No ICU: accented letters sort after `z`, and punctuation marks order among themselves by code
-  point (ICU puts `_` before `-`).
+  case, lowercase first, then code points. No ICU: accented letters sort after `z`, and punctuation and symbols
+  (emoji included) order among themselves by code point. So these pairs sort the other way round than in the TS:
+  `_` and `-`, `$x` and `+x`, `agent #2` and `agent (2)`, `a/b` and `a:b`, `a'b` and `a-b`, `$x` and an emoji
+  label. Only labels with equal counts are affected, and their order stays stable.
 
 Differential (diff/sync_state.ts): planSync 200 seeded cases (non-finite, negative and fractional lengths, every
 away and window edge, ties broken by plain ASCII labels).

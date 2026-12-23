@@ -52,7 +52,7 @@ impl LaneToolCode {
 impl std::fmt::Debug for LaneToolCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LaneToolCode")
-            .field("path", &self.path)
+            .field("path", &Redacted(&self.path))
             .field("content", &self.content.as_deref().map(Redacted))
             .field("old_text", &self.old_text.as_deref().map(Redacted))
             .field("new_text", &self.new_text.as_deref().map(Redacted))

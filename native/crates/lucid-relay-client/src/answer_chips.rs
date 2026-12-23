@@ -4,8 +4,8 @@
 //! Port of `desktop/renderer/answer_chips.ts` (P-CHAT.B): classify a tool call, size its chip, and thread
 //! the chips back into a settled answer at fence-aware block boundaries.
 //!
-//! Anchors ([`ToolMark::offset`]) are UTF-16 code units into the answer with `\r\n` collapsed to `\n`,
-//! as the TS measures them.
+//! Anchors ([`ToolMark::offset`]) are UTF-16 code units, compared with offsets into the answer with `\r\n`
+//! collapsed to `\n`. The TS caller passes the raw buffer length, which is larger by one per earlier CRLF.
 
 use std::borrow::Cow;
 

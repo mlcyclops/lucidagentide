@@ -31,6 +31,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(600);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
 const TOOL_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+/// One tick's capture: the sockets (`None` for no capture) and the raw resolver-cache lines.
+type Sample = (Option<Snapshot>, Vec<String>);
+
 /// One socket the OS tool reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "the fields of the TS interface")]
@@ -166,8 +169,8 @@ pub struct NetProbe {
     pub state: ProbeState,
 }
 
-/// The watcher as `/api/dev` reports it (`NetDiagView`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The watcher as `/api/dev` reports it (`NetDiagView`). `Debug` prints the number of DNS names only.
+#[derive(Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "the fields of the TS interface")]
 pub struct NetDiagView {
     /// The watcher runs.
@@ -190,6 +193,24 @@ pub struct NetDiagView {
     pub events: Vec<NetEvent>,
     /// Start time, epoch milliseconds.
     pub started_at: Option<i64>,
+}
+
+impl std::fmt::Debug for NetDiagView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The resolver cache is the list of hosts the person visited.
+        f.debug_struct("NetDiagView")
+            .field("watching", &self.watching)
+            .field("platform", &self.platform)
+            .field("supported", &self.supported)
+            .field("ports", &self.ports)
+            .field("probes", &self.probes)
+            .field("listeners", &self.listeners)
+            .field("connections", &self.connections)
+            .field("dns_len", &self.dns.len())
+            .field("events", &self.events)
+            .field("started_at", &self.started_at)
+            .finish()
+    }
 }
 
 impl NetDiagView {
@@ -415,8 +436,8 @@ fn drop_oldest<T>(list: &mut Vec<T>, keep: usize) {
     list.drain(..list.len().saturating_sub(keep));
 }
 
-/// What the ticks have recorded since the watch started.
-#[derive(Debug, Default)]
+/// What the ticks have recorded since the watch started. `Debug` prints no DNS names.
+#[derive(Default)]
 pub struct WatchLog {
     prev: Snapshot,
     events: Vec<NetEvent>,
@@ -426,9 +447,21 @@ pub struct WatchLog {
     ticked: bool,
 }
 
+impl std::fmt::Debug for WatchLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WatchLog")
+            .field("prev", &self.prev)
+            .field("events", &self.events)
+            .field("probes", &self.probes)
+            .field("dns_len", &self.dns.len())
+            .field("ticked", &self.ticked)
+            .finish_non_exhaustive()
+    }
+}
+
 impl WatchLog {
-    /// Fold one tick in (the body of the TS `runTick`). `sockets` is `None` when the capture ran out of
-    /// time: the last snapshot stays. `dns` holds raw resolver-cache lines.
+    /// Fold one tick in (the body of the TS `runTick`). `sockets` is `None` when the capture ran past a
+    /// bound of the tool run: the last snapshot stays. `dns` holds raw resolver-cache lines.
     pub fn record(
         &mut self,
         at: i64,
@@ -515,7 +548,7 @@ impl WatchLog {
 }
 
 /// Run a read-only OS tool with no window and no input. "" when it cannot start (as the TS), `None` when
-/// it ran past `timeout`. Output past `max` bytes is dropped, with its cut line.
+/// it ran past `timeout` or its output reached `max` bytes: a cut capture would read as closed sockets.
 fn tool_output(program: &str, args: &[&str], timeout: Duration, max: u64) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -546,9 +579,9 @@ fn tool_output(program: &str, args: &[&str], timeout: Duration, max: u64) -> Opt
     // Its exit status is not used, so end it now instead of waiting on it.
     let _ = child.kill();
     let _ = child.wait();
-    let mut out = out?;
+    let out = out?;
     if u64::try_from(out.len()).is_ok_and(|n| n >= max) {
-        out.truncate(out.iter().rposition(|b| *b == b'\n').unwrap_or(0));
+        return None;
     }
     Some(String::from_utf8_lossy(&out).into_owned())
 }
@@ -634,6 +667,26 @@ mod os {
 
     use super::{Snapshot, TOOL_MAX_BYTES, TOOL_TIMEOUT, parse_lsof_line, relevant, tool_output};
 
+    /// The sockets the `lsof` found on `env`'s PATH reports.
+    pub(super) fn lsof_sockets(env: &HashMap<String, String>) -> Option<Snapshot> {
+        let platform = if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        };
+        // PATH's absolute entries only (ADR-0833); no lsof reads as no sockets.
+        let out = match require_program("lsof", env, platform, is_executable) {
+            Ok(lsof) => tool_output(&lsof, &["-nP", "-iTCP"], TOOL_TIMEOUT, TOOL_MAX_BYTES),
+            Err(_) => Some(String::new()),
+        };
+        out.map(|out| {
+            out.lines()
+                .filter_map(parse_lsof_line)
+                .filter(relevant)
+                .collect()
+        })
+    }
+
     #[derive(Default)]
     pub(super) struct Os {}
 
@@ -649,23 +702,7 @@ mod os {
                 .map(|p| ("PATH".to_owned(), p))
                 .into_iter()
                 .collect();
-            let platform = if cfg!(target_os = "macos") {
-                "darwin"
-            } else {
-                "linux"
-            };
-            // PATH's absolute entries only (ADR-0833); no lsof reads as no sockets.
-            let out = match require_program("lsof", &env, platform, is_executable) {
-                Ok(lsof) => tool_output(&lsof, &["-nP", "-iTCP"], TOOL_TIMEOUT, TOOL_MAX_BYTES),
-                Err(_) => Some(String::new()),
-            };
-            let sockets = out.map(|out| {
-                out.lines()
-                    .filter_map(parse_lsof_line)
-                    .filter(relevant)
-                    .collect()
-            });
-            (sockets, Vec::new())
+            (lsof_sockets(&env), Vec::new())
         }
     }
 }
@@ -749,6 +786,17 @@ impl NetDiagWatcher {
     /// `startNetdiagWatch`: probe the defaults plus `ports` and start ticking. On a running watcher it only
     /// retargets the probes and keeps the history.
     pub fn start(&mut self, ports: Option<&[u16]>) {
+        let mut os = os::Os::default();
+        self.start_with(ports, INTERVAL, move || os.sample());
+    }
+
+    /// The sampling loop behind `start`, with the capture and the tick interval passed in.
+    fn start_with(
+        &mut self,
+        ports: Option<&[u16]>,
+        interval: Duration,
+        mut sample: impl FnMut() -> Sample + Send + 'static,
+    ) {
         if let Some(extra) = ports.filter(|p| !p.is_empty()) {
             let mut set = DEFAULT_CALLBACK_PORTS.to_vec();
             for p in extra {
@@ -770,7 +818,6 @@ impl NetDiagWatcher {
         let spawned = std::thread::Builder::new()
             .name("netdiag".into())
             .spawn(move || {
-                let mut os = os::Os::default();
                 loop {
                     let at = clock();
                     let ports = watched(&ports);
@@ -781,9 +828,9 @@ impl NetDiagWatcher {
                             state: probe(port),
                         })
                         .collect();
-                    let (sockets, dns) = os.sample();
+                    let (sockets, dns) = sample();
                     lock(&log).record(at, probes, sockets, dns, &ports);
-                    if stopped.recv_timeout(INTERVAL) != Err(RecvTimeoutError::Timeout) {
+                    if stopped.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
                         break;
                     }
                 }
@@ -848,14 +895,115 @@ mod tests {
     }
 
     #[test]
-    fn output_past_the_cap_loses_its_cut_line() {
+    fn output_that_reaches_the_cap_is_no_capture() {
         let out = tool_output(
             SH,
             &["-c", "printf 'one\\ntwo\\nthree\\n'"],
             Duration::from_secs(10),
             10,
         );
-        assert_eq!(out.as_deref(), Some("one\ntwo"));
+        assert_eq!(out, None);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn the_sampler_asks_lsof_for_tcp_and_keeps_the_relevant_rows() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/netdiag_bin");
+        let env = HashMap::from([("PATH".to_owned(), dir.to_owned())]);
+        let got = os::lsof_sockets(&env).expect("a capture");
+        let locals: Vec<&str> = got.sockets.iter().map(|s| s.local.as_str()).collect();
+        // The public established row is neither loopback nor a listener.
+        assert_eq!(locals, ["*:8080", "127.0.0.1:1455"]);
+    }
+
+    fn listeners_from(first: u16, count: u16) -> Snapshot {
+        (first..first + count)
+            .filter_map(|p| {
+                parse_lsof_line(&format!("x 1 u 1u IPv4 0 0t0 TCP 127.0.0.1:{p} (LISTEN)"))
+            })
+            .collect()
+    }
+
+    fn socket_events(view: &NetDiagView) -> Vec<(NetEventKind, Option<i64>)> {
+        view.events
+            .iter()
+            .filter(|e| e.kind != NetEventKind::Probe)
+            .map(|e| (e.kind, e.port))
+            .collect()
+    }
+
+    #[test]
+    fn a_view_past_its_event_cap_keeps_the_newest() {
+        let w = NetDiagWatcher::default();
+        lock(&w.log).record(1, Vec::new(), Some(Snapshot::default()), Vec::new(), &[]);
+        lock(&w.log).record(
+            2,
+            Vec::new(),
+            Some(listeners_from(1000, 250)),
+            Vec::new(),
+            &[],
+        );
+        let events = w.view().events;
+        assert_eq!(events.len(), VIEW_EVENTS);
+        assert_eq!(events.first().and_then(|e| e.port), Some(1050));
+        assert_eq!(events.last().and_then(|e| e.port), Some(1249));
+    }
+
+    /// A sampler the test drives one tick at a time: it reports on `asked`, then waits for the answer. The
+    /// next report proves the last answer was recorded, so nothing here sleeps.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn scripted() -> (
+        mpsc::Receiver<()>,
+        mpsc::Sender<Snapshot>,
+        impl FnMut() -> Sample + Send + 'static,
+    ) {
+        let (ask, asked) = mpsc::sync_channel(0);
+        let (answer, answers) = mpsc::channel();
+        let sample = move || {
+            let _ = ask.send(());
+            (answers.recv().ok(), Vec::new())
+        };
+        (asked, answer, sample)
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn the_sampling_loop_records_stops_and_restarts() {
+        let wait = Duration::from_secs(10);
+        let tick = Duration::from_millis(1);
+        let mut w = NetDiagWatcher::default();
+
+        let (asked, answer, sample) = scripted();
+        w.start_with(None, tick, sample);
+        asked.recv_timeout(wait).expect("tick 1");
+        answer.send(Snapshot::default()).expect("running");
+        asked.recv_timeout(wait).expect("tick 2");
+        answer.send(listeners_from(1455, 1)).expect("running");
+        asked.recv_timeout(wait).expect("tick 3");
+        let view = w.view();
+        assert_eq!(socket_events(&view), [(NetEventKind::Listener, Some(1455))]);
+        assert_eq!(view.listeners.len(), 1);
+        let probed: Vec<u16> = view.probes.iter().map(|p| p.port).collect();
+        assert_eq!(probed, view.ports);
+
+        // The tick in flight finishes, then the thread ends and drops the sampler.
+        w.stop();
+        answer.send(Snapshot::default()).expect("running");
+        assert_eq!(
+            asked.recv_timeout(wait),
+            Err(RecvTimeoutError::Disconnected)
+        );
+
+        let (asked, answer, sample) = scripted();
+        w.start_with(None, tick, sample);
+        let fresh = w.view();
+        assert_eq!((fresh.events, fresh.listeners), (Vec::new(), Vec::new()));
+        asked.recv_timeout(wait).expect("tick 1 again");
+        answer.send(listeners_from(7000, 1)).expect("running");
+        asked.recv_timeout(wait).expect("tick 2 again");
+        // The first capture after a restart is a silent baseline.
+        assert_eq!(socket_events(&w.view()), []);
+        assert_eq!(w.view().listeners.len(), 1);
     }
 
     #[test]

@@ -585,7 +585,7 @@ fn the_input_cap_counts_utf16_units() {
 fn debug_prints_no_content() {
     let tool = LaneToolRow {
         code: Some(LaneToolCode {
-            path: "a.ts".into(),
+            path: "s3cret-path.ts".into(),
             content: Some("s3cret-content".into()),
             old_text: Some("s3cret-old".into()),
             new_text: Some("s3cret-new".into()),
