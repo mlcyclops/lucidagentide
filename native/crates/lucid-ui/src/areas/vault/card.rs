@@ -152,6 +152,10 @@ pub struct VaultArea {
     env: EnvCard,
     dest: DestCard,
     requests: RequestDialog,
+    /// The egui context of the last frame drawn, for replies that land while hidden.
+    ectx: Option<Context>,
+    /// The pass the area last drew in; a gap means it was opened again.
+    drawn_pass: Option<u64>,
 }
 
 // Field contents never print: a typed value or passphrase must not reach a log.
@@ -204,6 +208,8 @@ impl VaultArea {
             env: EnvCard::new(),
             dest: DestCard::new(),
             requests: RequestDialog::new(),
+            ectx: None,
+            drawn_pass: None,
         }
     }
 
@@ -217,6 +223,14 @@ impl VaultArea {
     #[expect(clippy::fn_params_excessive_bools, reason = "a plain setter")]
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    /// A load that failed (the engine was not up yet) is tried again when the card is opened.
+    pub(crate) fn retry_failed_load(&mut self, ectx: &Context, engine: &dyn Engine) {
+        if matches!(self.load, Load::Error(_)) {
+            self.load = Load::Loading;
+            self.load_list(ectx, engine, Refresh::Force);
+        }
     }
 
     /// Re-read the list in the background. A background refresh never wipes a passphrase or a
@@ -392,18 +406,23 @@ impl VaultArea {
             self.bk_save = None;
             self.bk_busy = false;
             match r {
-                FileDialogResult::Picked(p) => actx.toast(
-                    ToastOpts::new(
-                        "Vault backed up",
-                        backup_desc(count, &p.display().to_string()),
-                    )
-                    .tone(ToastTone::Ok)
-                    .timeout(5200.0),
-                ),
+                // Cleared only once the file is written: after a failure the user presses again.
+                FileDialogResult::Picked(p) => {
+                    wipe(&mut self.bk_pass);
+                    wipe(&mut self.bk_pass2);
+                    actx.toast(
+                        ToastOpts::new(
+                            "Vault backed up",
+                            backup_desc(count, &p.display().to_string()),
+                        )
+                        .tone(ToastTone::Ok)
+                        .timeout(5200.0),
+                    );
+                }
                 FileDialogResult::Cancelled => actx.toast(
                     ToastOpts::new("Backup not saved", "The save dialog was canceled.")
                         .tone(ToastTone::Info)
-                        .timeout(5200.0),
+                        .timeout(3200.0),
                 ),
                 FileDialogResult::Failed(e) => {
                     actx.toast(danger("Backup not saved", e, 5200.0));
@@ -471,8 +490,6 @@ impl VaultArea {
         }
         self.bk_busy = true;
         let body = json!({ "passphrase": self.bk_pass }).to_string();
-        wipe(&mut self.bk_pass);
-        wipe(&mut self.bk_pass2);
         self.send(
             ectx,
             actx.engine(),
@@ -534,10 +551,8 @@ impl VaultArea {
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, "Credential vault"));
         if resp.clicked() {
             self.open = !self.open;
-            // A load that failed (the engine was not up yet) is tried again on the next open.
-            if self.open && matches!(self.load, Load::Error(_)) {
-                self.load = Load::Loading;
-                self.load_list(ui.ctx(), actx.engine(), Refresh::Force);
+            if self.open {
+                self.retry_failed_load(ui.ctx(), actx.engine());
             }
         }
         let txt = color(actx, "txt", ui.visuals().text_color());
@@ -779,6 +794,9 @@ impl VaultArea {
 impl VaultArea {
     /// Lands replies and dialog results, and loads the list on the first frame.
     fn pump(&mut self, ectx: &Context, ctx: &AreaCtx<'_>) {
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
         self.land(ectx, ctx);
         self.land_dialogs(ctx);
         if !self.started {
@@ -805,9 +823,9 @@ impl VaultArea {
         }
     }
 
-    /// A backup or restore is under way, so the card must outlive a Settings reopen.
+    /// A call or a file dialog is under way, so the card must outlive a Settings reopen.
     pub(crate) fn is_busy(&self) -> bool {
-        self.bk_busy || self.rs_busy
+        self.bk_save.is_some() || self.rs_pick.is_some() || super::in_flight(&self.inbox)
     }
 }
 
@@ -816,8 +834,24 @@ impl Area for VaultArea {
         AreaId::Vault
     }
 
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(ectx) = self.ectx.clone() {
+            self.land(&ectx, ctx);
+            self.land_dialogs(ctx);
+        }
+        self.dest.background(ctx);
+        self.env.background(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
+        // Settings draws its own vault card, so a secret may have changed while this was hidden.
+        let pass = ectx.cumulative_pass_nr();
+        if self.drawn_pass.is_some_and(|last| pass > last + 1) {
+            self.retry_failed_load(&ectx, ctx.engine());
+            self.refresh(&ectx, ctx.engine());
+        }
+        self.drawn_pass = Some(pass);
         self.pump(&ectx, ctx);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.header(ui, ctx);

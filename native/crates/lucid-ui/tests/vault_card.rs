@@ -108,6 +108,8 @@ struct World {
     engine: FakeEngine,
     palette: &'static Palette,
     toasts: Vec<ToastOpts>,
+    /// The area is not the one shown, so it is not drawn.
+    hidden: bool,
 }
 
 fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, World> {
@@ -117,6 +119,7 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
         engine: engine.clone(),
         palette: palette(theme).expect("theme"),
         toasts: Vec::new(),
+        hidden: false,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -126,7 +129,9 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
             |ui, w: &mut World| {
                 apply(ui.ctx(), w.palette);
                 let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
-                w.area.ui(ui, &actx);
+                if !w.hidden {
+                    w.area.ui(ui, &actx);
+                }
                 w.toasts.extend(w.req.take_toasts());
             },
             world,
@@ -391,6 +396,11 @@ fn restore_shows_summary_and_refreshes() {
     type_into(&mut h, "Restore passphrase", RESTORE_PASS);
     click_button(&mut h, "Restore", 0);
     std::fs::remove_file(&file).expect("cleanup");
+    h.get_by_label(
+        "Newer wins: an entry missing here is added, one the backup holds a newer copy of is \
+         updated, anything else is kept as is. A wrong passphrase or an altered file restores \
+         nothing.",
+    );
     let summary = "2 added \u{b7} 1 updated \u{b7} 3 kept (not newer)";
     let t = last_toast(&h);
     assert_eq!(
@@ -526,6 +536,7 @@ fn backup_asks_where_to_save_and_clears_fields() {
 
 #[test]
 fn backup_save_cancelled_or_failed() {
+    // Cancel stays up as long as the original's, and both keep the passphrases for a second try.
     for (result, desc, tone) in [
         (
             FileDialogResult::Cancelled,
@@ -542,13 +553,40 @@ fn backup_save_cancelled_or_failed() {
         engine.reply("/api/vault/backup", BACKUP_REPLY);
         back_up(&mut h);
         let (ticket, _) = asked(&h);
+        let ms = if result == FileDialogResult::Cancelled {
+            3200.0
+        } else {
+            5200.0
+        };
         answer(&mut h, ticket, result);
         let t = last_toast(&h);
         assert_eq!(
-            (t.title.as_str(), t.desc.as_str(), t.tone),
-            ("Backup not saved", desc, tone)
+            (t.title.as_str(), t.desc.as_str(), t.tone, t.timeout_ms),
+            ("Backup not saved", desc, tone, Some(ms))
         );
+        retry_sends_the_same_passphrase(&mut h, &engine);
     }
+}
+
+/// Presses "Back up now" again without retyping.
+fn retry_sends_the_same_passphrase(h: &mut Harness<'_, World>, engine: &FakeEngine) {
+    engine.reply("/api/vault/backup", BACKUP_REPLY);
+    click_button(h, "Back up now", 0);
+    let calls = engine.calls();
+    let body = calls.last().and_then(|c| c.body.as_deref()).expect("body");
+    assert!(body.contains(BACKUP_PASS), "{body}");
+}
+
+#[test]
+fn a_reopened_area_reads_the_list_again() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/list", EMPTY_LIST);
+    h.state_mut().hidden = true;
+    h.step();
+    h.step();
+    h.state_mut().hidden = false;
+    h.run();
+    h.get_by_label_contains("No secrets in the vault yet.");
 }
 
 #[test]
@@ -563,6 +601,7 @@ fn backup_not_made() {
         toast_pair(&h),
         ("Backup not made".into(), "the vault is locked".into())
     );
+    retry_sends_the_same_passphrase(&mut h, &engine);
     let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
     engine.reply("/api/vault/backup", r#"{"ok":true,"data":{"count":1}}"#);
     back_up(&mut h);

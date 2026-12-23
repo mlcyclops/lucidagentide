@@ -517,9 +517,14 @@ impl EnvCard {
         self.body(ui, ctx);
     }
 
+    /// Lands replies while the card is not drawn.
+    pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
     /// A call is under way, so the card must outlive a Settings reopen.
     pub(crate) fn is_busy(&self) -> bool {
-        !self.busy.is_empty()
+        super::in_flight(&self.inbox)
     }
 
     /// Draw the card and land replies (an offer's scan included).

@@ -202,6 +202,8 @@ pub struct DestCard {
     revision: u64,
     /// The vault is being re-read before a push is confirmed.
     counting: bool,
+    /// The egui context of the last frame drawn, for replies that land while hidden.
+    ectx: Option<Context>,
 }
 
 // Prints counts and flags only: names and form contents stay out of logs.
@@ -252,6 +254,7 @@ impl DestCard {
             saving: false,
             revision: 0,
             counting: false,
+            ectx: None,
         }
     }
 
@@ -265,6 +268,9 @@ impl DestCard {
     /// destinations" card).
     pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
         self.land(&ectx, ctx);
         if !self.started {
             self.started = true;
@@ -290,14 +296,24 @@ impl DestCard {
         }
     }
 
-    /// A save or a row action is under way, so the card must outlive a Settings reopen.
+    /// Lands replies while the card is not drawn.
+    pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(ectx) = self.ectx.clone() {
+            self.land(&ectx, ctx);
+        }
+    }
+
+    /// A call is under way, so the card must outlive a Settings reopen.
     pub(crate) fn is_busy(&self) -> bool {
-        self.saving || !self.busy.is_empty()
+        super::in_flight(&self.inbox)
     }
 
     /// Draws the card and runs its engine calls.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
         self.land(&ectx, ctx);
         if !self.started {
             self.started = true;

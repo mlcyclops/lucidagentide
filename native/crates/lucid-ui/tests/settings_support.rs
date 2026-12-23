@@ -32,6 +32,19 @@ pub(crate) struct FakeEngine {
     pub(crate) calls: RefCell<Vec<EngineCall>>,
     /// `(method, path)` that are recorded and never answered, as a call still under way.
     pub(crate) silent: Vec<(Method, String)>,
+    /// `(method, path)` answered only by [`FakeEngine::release`].
+    pub(crate) held: Vec<(Method, String)>,
+    parked: RefCell<Parked>,
+}
+
+/// Replies waiting for [`FakeEngine::release`].
+#[derive(Default)]
+struct Parked(Vec<(EngineReply, Result<String, EngineError>)>);
+
+impl std::fmt::Debug for Parked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Parked({})", self.0.len())
+    }
 }
 
 impl FakeEngine {
@@ -69,6 +82,20 @@ impl FakeEngine {
         self
     }
 
+    /// Keeps the answer to `method path` until [`FakeEngine::release`].
+    pub(crate) fn hold(&mut self, method: Method, path: &str) {
+        self.held.push((method, path.to_owned()));
+    }
+
+    /// Answers every held call, oldest first.
+    pub(crate) fn release(&self) {
+        let parked = std::mem::take(&mut self.parked.borrow_mut().0);
+        assert!(!parked.is_empty(), "nothing was held");
+        for (reply, r) in parked {
+            reply(r);
+        }
+    }
+
     /// The calls made to `path`, in order.
     pub(crate) fn calls_to(&self, path: &str) -> Vec<EngineCall> {
         self.calls
@@ -91,12 +118,15 @@ impl Engine for FakeEngine {
                 || Err(EngineError::Failed(format!("no route {}", call.path))),
                 |(_, _, r)| r.clone(),
             );
-        let silent = self
-            .silent
-            .iter()
-            .any(|(m, p)| *m == call.method && *p == call.path);
+        let listed = |list: &[(Method, String)]| {
+            list.iter()
+                .any(|(m, p)| *m == call.method && *p == call.path)
+        };
+        let (silent, held) = (listed(&self.silent), listed(&self.held));
         self.calls.borrow_mut().push(call);
-        if !silent {
+        if held {
+            self.parked.borrow_mut().0.push((reply, r));
+        } else if !silent {
             reply(r);
         }
     }

@@ -13,7 +13,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotResults};
-use lucid_ui::areas::{FileDialog, Method};
+use lucid_ui::areas::{FileDialog, FileDialogResult, Method};
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
 use serde_json::{Value, json};
 use support::{FakeEngine, NARROW, St, WIDE, audit, evidence, harness, panel, show_card};
@@ -170,6 +170,186 @@ fn security_cards_start_collapsed_and_read_nothing() {
         assert!(h.state().engine.calls_to(path).is_empty(), "{path}");
     }
     audit(&h, "security collapsed");
+}
+
+/// What happens to the card between a call and its reply.
+#[derive(Debug, Clone, Copy)]
+enum Away {
+    /// Its header is pressed shut.
+    Collapsed,
+    /// Settings is closed, and the reply lands while it is.
+    Closed,
+    /// Settings is closed and opened again before the reply lands.
+    Reopened,
+}
+
+const AWAY: [Away; 3] = [Away::Collapsed, Away::Closed, Away::Reopened];
+
+/// Puts the card away, answers the held calls and returns the toast titles raised. Settings is
+/// left closed, or the card collapsed.
+fn land_away(h: &mut Harness<'_, St>, away: Away, sec: &'static str) -> Vec<String> {
+    h.state().requests.take_toasts();
+    match away {
+        Away::Collapsed => h.state_mut().area.toggle(sec),
+        Away::Closed | Away::Reopened => h.state_mut().closed = true,
+    }
+    h.step();
+    h.step();
+    if matches!(away, Away::Reopened) {
+        h.state_mut().closed = false;
+        h.step();
+        h.step();
+    }
+    h.state().engine.release();
+    h.run();
+    h.state()
+        .requests
+        .take_toasts()
+        .into_iter()
+        .map(|t| t.title)
+        .collect()
+}
+
+fn type_into(h: &mut Harness<'_, St>, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run();
+    h.get_by_label(label).type_text(text);
+    h.run();
+}
+
+fn held(
+    engine: FakeEngine,
+    cat: &'static str,
+    sec: &'static str,
+    path: &str,
+) -> Harness<'static, St> {
+    let mut h = open(LOOKS[0], cat, sec, engine);
+    h.state_mut().engine.hold(Method::Post, path);
+    h
+}
+
+#[test]
+fn a_backup_reply_opens_the_save_dialog_while_the_card_is_away() {
+    for away in AWAY {
+        let engine = vault_engine().post(
+            "/api/vault/backup",
+            r#"{"ok":true,"data":{"file":"{}","filename":"x.lucidvault","count":2}}"#,
+        );
+        let mut h = held(engine, "security", "vault", "/api/vault/backup");
+        type_into(&mut h, "Backup passphrase", "fake pass phrase one");
+        type_into(&mut h, "Confirm backup passphrase", "fake pass phrase one");
+        press(&mut h, "Back up now");
+        assert!(land_away(&mut h, away, "vault").is_empty(), "{away:?}");
+        let asked = h.state().requests.take_dialogs();
+        assert!(
+            matches!(asked.as_slice(), [(_, FileDialog::SaveText { .. })]),
+            "{away:?}: {asked:?}"
+        );
+        let ticket = asked[0].0;
+        h.state()
+            .requests
+            .deliver_dialog(ticket, FileDialogResult::Cancelled);
+        h.run();
+        let toasts = h.state().requests.take_toasts();
+        assert_eq!(toasts[0].title, "Backup not saved", "{away:?}");
+    }
+}
+
+#[test]
+fn a_chosen_file_dialog_survives_a_reopen() {
+    let mut h = open(LOOKS[0], "security", "vault", vault_engine());
+    press(&mut h, "Choose file");
+    let ticket = h.state().requests.take_dialogs()[0].0;
+    h.state_mut().closed = true;
+    h.step();
+    h.step();
+    h.state_mut().closed = false;
+    h.step();
+    h.state().requests.deliver_dialog(
+        ticket,
+        FileDialogResult::Picked("/x/kept.lucidvault".into()),
+    );
+    h.run();
+    h.get_by_label("kept.lucidvault");
+}
+
+#[test]
+fn a_failed_rotation_is_told_while_the_card_is_away() {
+    for away in AWAY {
+        let engine = vault_engine().post("/api/vault/rotate", r#"{"ok":false,"error":"locked"}"#);
+        let mut h = held(engine, "security", "vault", "/api/vault/rotate");
+        h.get_all_by_role_and_label(Role::Button, "Rotate")
+            .next()
+            .expect("row button")
+            .click_accesskit();
+        h.run();
+        type_into(&mut h, "Paste the new value", "fake-value");
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(
+            land_away(&mut h, away, "vault"),
+            ["Rotation failed"],
+            "{away:?}"
+        );
+    }
+}
+
+#[test]
+fn a_destination_refusal_is_told_while_the_card_is_away() {
+    for away in AWAY {
+        let engine = vault_engine().post(
+            "/api/vault/destinations/remove",
+            r#"{"ok":false,"error":"no"}"#,
+        );
+        let mut h = held(
+            engine,
+            "security",
+            "vaultDest",
+            "/api/vault/destinations/remove",
+        );
+        press(&mut h, "Remove this destination");
+        press(&mut h, "Remove");
+        assert_eq!(
+            land_away(&mut h, away, "vaultDest"),
+            ["Not removed"],
+            "{away:?}"
+        );
+    }
+}
+
+#[test]
+fn an_import_refusal_is_told_while_the_card_is_away() {
+    for away in AWAY {
+        let engine = vault_engine().post(
+            "/api/vault/env/import",
+            r#"{"ok":false,"error":"the vault is locked"}"#,
+        );
+        let mut h = held(engine, "security", "vaultEnv", "/api/vault/env/import");
+        press(&mut h, "Scan .env");
+        press(&mut h, "Import selected");
+        assert_eq!(
+            land_away(&mut h, away, "vaultEnv"),
+            ["Import refused"],
+            "{away:?}"
+        );
+    }
+}
+
+#[test]
+fn expanding_the_vault_card_again_retries_a_failed_load() {
+    let engine = FakeEngine::default().fail(Method::Get, "/api/vault/list", "starting");
+    let mut h = open(LOOKS[0], "security", "vault", engine);
+    h.state_mut().engine.routes.push((
+        Method::Get,
+        "/api/vault/list".into(),
+        Ok(VAULT_LIST.into()),
+    ));
+    h.state_mut().area.toggle("vault");
+    h.run();
+    h.step();
+    h.state_mut().area.toggle("vault");
+    h.run();
+    h.get_by_label("OpenAI API key");
 }
 
 /// The states of the Electron pictures (`*-before.png`, a 1440 by 900 window), for the pull
