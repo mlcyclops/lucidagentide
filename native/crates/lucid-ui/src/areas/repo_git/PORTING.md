@@ -19,8 +19,7 @@ Differences from the Electron app:
 - The load error writes "launcher, then G": the UI fonts have no arrow glyph.
 - The highlighted row follows `/api/session/busy`'s `sessionId`, then the session a switch confirmed.
 - The empty line also shows when only ingest sessions exist, since their group is not ported.
-- `lucid.sessions.spokes` is read but has no toggle yet (WORKSPACE-531), so agent sessions stay hidden.
-- Not ported: search, ingest and archived groups, row actions (delete, archive, restore).
+- Not ported: ingest and archived groups, row actions (delete, archive, restore).
 - `ShellEvent::WorkspaceOpened` reloads the list; nothing raises it yet.
 
 ## Open a session and new session (WORKSPACE-568..586)
@@ -42,3 +41,19 @@ Differences from the Electron app:
 - A transcript that does not load says so and offers Retry; the original shows an empty thread.
 - Cached transcripts live in memory for the run (5 sessions), not in preferences.
 - Not ported: transcript prefetch on AC power (WORKSPACE-571, no performance tier here) and restored agent activity (`page.steps`).
+
+## Session search and the Agents toggle (WORKSPACE-517..532)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `onSessSearchInput`, `renderSessionSearch` | `search.rs`, `view.rs` |
+| `session_search.ts` `markTerms` | `search.rs` `mark_spans`, `view.rs` `marked` |
+| `app.ts` `paintSpokesToggle`, `#sessSpokes` | `view.rs` `agents_toggle`, `mod.rs` `toggle_spokes` |
+| `app.ts` `cachedSessionInfo` over `lastSearchHits` | `switch.rs` `Known` |
+| `sessions.ts` `searchSessions` | the engine, unchanged |
+
+Differences from the Electron app:
+
+- The magnifier and the share glyph are painted; the hidden count is also in the toggle's accessible name.
+- The 200 limit on a query counts characters; the engine counts UTF-16 units and cuts again.
+- A hit is marked archived as a row is, but has no Restore button (row actions are not ported); opening it restores it.

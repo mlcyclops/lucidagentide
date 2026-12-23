@@ -1,20 +1,24 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! How the session list draws (`sessRow`, `sessSkeleton`, `.sess` in `styles.css`).
+//! How the session list and its search draw (`sessRow`, `sessSkeleton`, `.sess`, `.sess-find`
+//! in `styles.css`).
 
 use std::collections::HashMap;
 
 use egui::text::LayoutJob;
 use egui::{
-    Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Role, Sense, Stroke,
-    TextFormat, TextStyle, Ui, Vec2, WidgetInfo, vec2,
+    Align, Color32, CornerRadius, FontId, Frame, Key, Label, Layout, Margin, Modifiers, Rect,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextFormat, TextStyle, Ui, Vec2,
+    WidgetInfo, vec2,
 };
+use lucid_api::sessions::Lanes;
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::button;
+use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
 
+use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
-use crate::session_switch::BadgeTone;
+use crate::session_switch::{BadgeTone, LiveBadge};
 
 /// `renderSessionList`'s empty line.
 const EMPTY: &str = "No sessions yet - send a prompt to start one. They persist here across runs.";
@@ -37,6 +41,23 @@ pub(super) enum State<'a> {
         names: &'a HashMap<String, String>,
         now_ms: f64,
     },
+    Found {
+        found: &'a Found,
+        query: &'a str,
+        names: &'a HashMap<String, String>,
+        now_ms: f64,
+    },
+    SearchFailed,
+}
+
+/// The search box and the Agents toggle above the list.
+#[derive(Debug)]
+pub(super) struct Bar<'a> {
+    pub(super) text: &'a mut String,
+    /// Whether agent sessions are shown.
+    pub(super) spokes: Lanes,
+    /// How many are not.
+    pub(super) hidden: u64,
 }
 
 /// What the user pressed.
@@ -44,9 +65,19 @@ pub(super) enum State<'a> {
 pub(super) enum Act {
     Open(String),
     New,
+    /// The search box's content changed.
+    Typed,
+    ToggleSpokes,
 }
 
-pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) -> Option<Act> {
+const SEARCH_NAME: &str = "Search sessions by title or by what was said";
+const SEARCH_ERROR: &str =
+    "Search did not answer. The engine may be restarting; try again in a moment.";
+/// Side of the search glyph and of the Agents button.
+const GLYPH: f32 = 14.0;
+const TOGGLE: f32 = 28.0;
+
+pub(super) fn draw(ui: &mut Ui, palette: &Palette, bar: Bar<'_>, state: State<'_>) -> Option<Act> {
     let mut act = None;
     ui.horizontal(|ui| {
         ui.heading("Sessions");
@@ -56,6 +87,10 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) -> Option<A
             }
         });
     });
+    ui.add_space(ROW_GAP);
+    if let Some(found) = find_bar(ui, palette, bar) {
+        act = Some(found);
+    }
     ui.add_space(ROW_GAP);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -75,15 +110,208 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) -> Option<A
                     names,
                     now_ms,
                 } => {
+                    let style = RowStyle {
+                        active,
+                        query: "",
+                        names,
+                        now_ms,
+                    };
                     for row in &list.rows {
-                        if session_row(ui, palette, row, active, names, now_ms) {
+                        if session_row(ui, palette, row, style) {
                             act = Some(Act::Open(row.id.clone()));
                         }
+                    }
+                }
+                State::SearchFailed => note(ui, SEARCH_ERROR),
+                State::Found {
+                    found,
+                    query,
+                    names,
+                    now_ms,
+                } => {
+                    let hidden = match found.listing.hidden_spokes {
+                        0 => String::new(),
+                        n => format!(" {n} more in agent sessions; turn on Agents to see them."),
+                    };
+                    let shown = u64::try_from(found.listing.rows.len()).unwrap_or(u64::MAX);
+                    if shown == 0 {
+                        note(ui, &format!("No sessions match \"{query}\".{hidden}"));
+                        return;
+                    }
+                    let total = found.total;
+                    let count = match total {
+                        1 if shown == 1 => "1 match".to_owned(),
+                        _ if total == shown => format!("{total} matches"),
+                        _ => format!("Newest {shown} of {total} matches"),
+                    };
+                    line(ui, RichText::new(count).small().weak());
+                    let style = RowStyle {
+                        active: None,
+                        query,
+                        names,
+                        now_ms,
+                    };
+                    for row in &found.listing.rows {
+                        if session_row(ui, palette, row, style) {
+                            act = Some(Act::Open(row.id.clone()));
+                        }
+                    }
+                    let narrow = if total > shown {
+                        "Add a word to narrow it."
+                    } else {
+                        ""
+                    };
+                    let tail = format!("{narrow}{hidden}");
+                    if !tail.is_empty() {
+                        note(ui, tail.trim_start());
                     }
                 }
             }
         });
     act
+}
+
+/// A wrapped quiet paragraph (`.side-empty`).
+fn note(ui: &mut Ui, text: &str) {
+    ui.add(Label::new(RichText::new(text).weak()).wrap());
+}
+
+/// The search box (Esc clears it) and the Agents toggle.
+fn find_bar(ui: &mut Ui, palette: &Palette, bar: Bar<'_>) -> Option<Act> {
+    let Bar {
+        text,
+        spokes,
+        hidden,
+    } = bar;
+    let mut act = None;
+    let dim = color(palette, "txt-3", ui);
+    ui.horizontal(|ui| {
+        let (glyph, _) = ui.allocate_exact_size(vec2(GLYPH, TOGGLE), Sense::hover());
+        let lens = glyph.center() - vec2(1.5, 1.5);
+        let stroke = Stroke::new(1.4, dim);
+        ui.painter().circle_stroke(lens, 4.5, stroke);
+        ui.painter()
+            .line_segment([lens + vec2(3.3, 3.3), lens + vec2(6.5, 6.5)], stroke);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if agents_toggle(ui, palette, spokes, hidden).clicked() {
+                act = Some(Act::ToggleSpokes);
+            }
+            ui.spacing_mut().text_edit_width = ui.available_width();
+            let field = text_field_hint(ui, text, SEARCH_NAME, "Search sessions");
+            // egui drops focus on Escape before this runs.
+            if (field.has_focus() || field.lost_focus())
+                && !text.is_empty()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            {
+                text.clear();
+                field.request_focus();
+                act = Some(Act::Typed);
+            } else if field.changed() {
+                act = Some(Act::Typed);
+            }
+        });
+    });
+    act
+}
+
+/// The share glyph, with the count of hidden agent sessions on its corner.
+fn agents_toggle(ui: &mut Ui, palette: &Palette, spokes: Lanes, hidden: u64) -> Response {
+    let on = spokes == Lanes::WithLanes;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOGGLE), Sense::click());
+    let badge = (!on && hidden > 0).then(|| hidden.to_string());
+    let tint = color(palette, if on { "green" } else { "txt-3" }, ui);
+    let line = color(palette, "line", ui);
+    let border = if response.has_focus() {
+        color(palette, "accent", ui)
+    } else if on {
+        tint.gamma_multiply(0.4)
+    } else {
+        line
+    };
+    let fill = if response.hovered() {
+        color(palette, "bg-2", ui)
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(7),
+        fill,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    let stroke = Stroke::new(1.4, tint);
+    let c = rect.center();
+    let [left, top, bottom] = [vec2(-4.5, 0.0), vec2(4.0, -5.0), vec2(4.0, 5.0)].map(|d| c + d);
+    for node in [left, top, bottom] {
+        painter.circle_stroke(node, 2.2, stroke);
+    }
+    for end in [top, bottom] {
+        let along = (end - left).normalized() * 2.2;
+        painter.line_segment([left + along, end - along], stroke);
+    }
+    if let Some(n) = &badge {
+        let text = painter.layout_no_wrap(
+            n.clone(),
+            FontId::proportional(9.5),
+            color(palette, "txt-2", ui),
+        );
+        let size = vec2((text.size().x + 8.0).max(15.0), 15.0);
+        let pill = Rect::from_center_size(rect.right_top() + vec2(-4.0, 3.0), size);
+        painter.rect(
+            pill,
+            CornerRadius::same(8),
+            color(palette, "bg-3", ui),
+            Stroke::new(1.0, line),
+            StrokeKind::Inside,
+        );
+        let at = pill.center() - text.size() / 2.0;
+        painter.galley(at, text, tint);
+    }
+    let action = if on {
+        "Hide agent sessions"
+    } else {
+        "Show agent sessions"
+    };
+    let name = badge.map_or_else(|| action.to_owned(), |n| format!("{action} ({n} hidden)"));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+    let tip = if on {
+        "Agents shown|Sessions your fleet agents ran are listed. Click to hide them.".to_owned()
+    } else {
+        let (s, are) = if hidden == 1 {
+            ("", "is")
+        } else {
+            ("s", "are")
+        };
+        format!(
+            "Agents hidden|{hidden} session{s} your fleet agents ran {are} hidden. Click to show them."
+        )
+    };
+    tooltip(response, &tip)
+}
+
+/// `text` with the query's terms marked, cut after `rows` lines.
+fn marked(
+    text: &str,
+    query: &str,
+    format: &TextFormat,
+    mark: &TextFormat,
+    rows: usize,
+    width: f32,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    job.wrap.max_rows = rows;
+    job.wrap.break_anywhere = rows == 1;
+    let mut last = 0;
+    for span in mark_spans(text, query) {
+        job.append(&text[last..span.start], 0.0, format.clone());
+        last = span.end;
+        job.append(&text[span], 0.0, mark.clone());
+    }
+    job.append(&text[last..], 0.0, format.clone());
+    job
 }
 
 fn color(palette: &Palette, token: &str, ui: &Ui) -> Color32 {
@@ -123,68 +351,125 @@ fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add(Label::new(text).truncate().selectable(false));
 }
 
-fn session_row(
-    ui: &mut Ui,
-    palette: &Palette,
-    row: &SessionRow,
-    highlighted: Option<&str>,
-    names: &HashMap<String, String>,
+/// What every row of one list shares.
+#[derive(Debug, Clone, Copy)]
+struct RowStyle<'a> {
+    /// The highlighted session.
+    active: Option<&'a str>,
+    /// The search whose terms the rows mark; empty marks nothing.
+    query: &'a str,
+    names: &'a HashMap<String, String>,
     now_ms: f64,
-) -> bool {
-    let active = highlighted == Some(&row.id);
+}
+
+/// What a row says, shared by its card and its tooltip.
+struct RowText<'a> {
+    active: bool,
+    badge: Option<LiveBadge>,
+    model: &'a str,
+    details: String,
+}
+
+/// The lines of a row's card.
+fn row_body(ui: &mut Ui, palette: &Palette, row: &SessionRow, query: &str, said: &RowText<'_>) {
+    let RowText {
+        active,
+        ref badge,
+        model,
+        ref details,
+    } = *said;
+    let dim = color(palette, "txt-3", ui);
+    ui.set_width(ui.available_width());
+    ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
+    let title_color = color(palette, if active { "txt" } else { "txt-2" }, ui);
+    let amber = color(palette, "amber", ui);
+    let marked_color = color(palette, "txt", ui);
+    let mark = |mut format: TextFormat| {
+        format.color = marked_color;
+        format.background = amber.gamma_multiply(0.28);
+        format
+    };
+    if query.is_empty() {
+        line(ui, RichText::new(&row.title).strong().color(title_color));
+    } else {
+        let font = TextStyle::Body.resolve(ui.style());
+        let title = TextFormat::simple(font, title_color);
+        let width = ui.available_width();
+        line(
+            ui,
+            marked(&row.title, query, &title, &mark(title.clone()), 1, width),
+        );
+    }
+    let font = TextStyle::Small.resolve(ui.style());
+    let mut meta = LayoutJob::default();
+    meta.append(
+        model,
+        0.0,
+        TextFormat::simple(font.clone(), color(palette, "cyan", ui)),
+    );
+    meta.append(
+        &format!(" \u{b7} {details}"),
+        0.0,
+        TextFormat::simple(font, dim),
+    );
+    line(ui, meta);
+    if let Some(badge) = badge {
+        let token = match badge.tone {
+            BadgeTone::Work => "cyan",
+            BadgeTone::Ask => "red",
+            BadgeTone::Ready => "amber",
+            BadgeTone::Done => "green",
+            BadgeTone::Dim => "txt-3",
+        };
+        let tone = color(palette, token, ui);
+        line(ui, RichText::new(&badge.text).small().strong().color(tone));
+    } else if let Some(agent) = row.agent_line() {
+        line(ui, RichText::new(agent).small().strong().color(dim));
+    }
+    if row.archived {
+        let text = "archived \u{b7} opening it restores it";
+        line(ui, RichText::new(text).small().color(dim));
+    }
+    if row.imported {
+        line(
+            ui,
+            RichText::new("imported \u{b7} untrusted")
+                .small()
+                .strong()
+                .color(amber),
+        );
+    }
+    if let Some(snippet) = &row.snippet {
+        let font = TextStyle::Small.resolve(ui.style());
+        let text = TextFormat::simple(font, dim);
+        let width = ui.available_width();
+        let job = marked(snippet, query, &text, &mark(text.clone()), 2, width);
+        ui.add(Label::new(job).selectable(false));
+    }
+}
+
+fn session_row(ui: &mut Ui, palette: &Palette, row: &SessionRow, style: RowStyle<'_>) -> bool {
+    let RowStyle {
+        active,
+        query,
+        names,
+        now_ms,
+    } = style;
+    let active = active == Some(&row.id);
     let accent = color(palette, "accent", ui);
     let (fill, stroke) = if active {
         (color(palette, "bg-2", ui), accent.gamma_multiply(0.6))
     } else {
         (Color32::TRANSPARENT, color(palette, "line-soft", ui))
     };
-    let dim = color(palette, "txt-3", ui);
-    let badge = row.badge();
-    let model = row.model_label(names);
-    let details = row.details(now_ms);
+    let said = RowText {
+        active,
+        badge: row.badge(),
+        model: row.model_label(names),
+        details: row.details(now_ms),
+    };
 
-    let frame = card(fill, stroke).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
-        let title_color = color(palette, if active { "txt" } else { "txt-2" }, ui);
-        line(ui, RichText::new(&row.title).strong().color(title_color));
-        let font = TextStyle::Small.resolve(ui.style());
-        let mut meta = LayoutJob::default();
-        meta.append(
-            model,
-            0.0,
-            TextFormat::simple(font.clone(), color(palette, "cyan", ui)),
-        );
-        meta.append(
-            &format!(" \u{b7} {details}"),
-            0.0,
-            TextFormat::simple(font, dim),
-        );
-        line(ui, meta);
-        if let Some(badge) = &badge {
-            let token = match badge.tone {
-                BadgeTone::Work => "cyan",
-                BadgeTone::Ask => "red",
-                BadgeTone::Ready => "amber",
-                BadgeTone::Done => "green",
-                BadgeTone::Dim => "txt-3",
-            };
-            let tone = color(palette, token, ui);
-            line(ui, RichText::new(&badge.text).small().strong().color(tone));
-        } else if let Some(agent) = row.agent_line() {
-            line(ui, RichText::new(agent).small().strong().color(dim));
-        }
-        if row.imported {
-            let amber = color(palette, "amber", ui);
-            line(
-                ui,
-                RichText::new("imported \u{b7} untrusted")
-                    .small()
-                    .strong()
-                    .color(amber),
-            );
-        }
-    });
+    let frame = card(fill, stroke).show(ui, |ui| row_body(ui, palette, row, query, &said));
 
     let rect = frame.response.rect;
     if active {
@@ -210,7 +495,7 @@ fn session_row(
             rect,
             CornerRadius::same(9),
             Stroke::new(1.0, accent),
-            egui::StrokeKind::Inside,
+            StrokeKind::Inside,
         );
     }
     let clicked = response.clicked();
@@ -219,10 +504,11 @@ fn session_row(
         .on_hover_ui(|ui| {
             ui.set_max_width(320.0);
             ui.label(RichText::new(&row.title).strong());
-            let live = badge
+            let live = said
+                .badge
                 .as_ref()
                 .map_or_else(String::new, |b| format!(" \u{b7} {}", b.text));
-            ui.label(format!("{model} \u{b7} {details}{live}"));
+            ui.label(format!("{} \u{b7} {}{live}", said.model, said.details));
         });
     clicked
 }

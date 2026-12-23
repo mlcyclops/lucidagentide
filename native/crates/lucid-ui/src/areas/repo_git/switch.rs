@@ -184,8 +184,14 @@ pub(super) struct Switcher {
     height: Option<f32>,
 }
 
-fn row<'a>(list: Option<&'a Listing>, id: &str) -> Option<&'a SessionRow> {
-    list?.rows.iter().find(|r| r.id == id)
+/// The sessions on screen: the list, then the search hits, which may be older than it holds.
+pub(super) type Known<'a> = [Option<&'a Listing>; 2];
+
+fn row<'a>(list: Known<'a>, id: &str) -> Option<&'a SessionRow> {
+    list.into_iter()
+        .flatten()
+        .flat_map(|l| &l.rows)
+        .find(|r| r.id == id)
 }
 
 impl Switcher {
@@ -232,7 +238,7 @@ impl Switcher {
     }
 
     /// A click on the row of session `id`.
-    pub(super) fn click(&mut self, id: &str, list: Option<&Listing>, ctx: &AreaCtx<'_>) {
+    pub(super) fn click(&mut self, id: &str, list: Known<'_>, ctx: &AreaCtx<'_>) {
         if row(list, id).is_some_and(|r| r.imported) {
             self.begin();
             self.dialog = Some(Dialog::Consent { id: id.to_owned() });
@@ -304,13 +310,7 @@ impl Switcher {
         });
     }
 
-    fn sheet(
-        &mut self,
-        target: Option<String>,
-        main: Option<&str>,
-        reason: &str,
-        list: Option<&Listing>,
-    ) {
+    fn sheet(&mut self, target: Option<String>, main: Option<&str>, reason: &str, list: Known<'_>) {
         let main_title = main.and_then(|id| row(list, id)).map(|r| r.title.as_str());
         let target_title = target
             .as_deref()
@@ -331,7 +331,7 @@ impl Switcher {
     }
 
     /// Applies what arrived since the last frame. True when the list should reload.
-    pub(super) fn land(&mut self, list: Option<&Listing>, ctx: &AreaCtx<'_>) -> bool {
+    pub(super) fn land(&mut self, list: Known<'_>, ctx: &AreaCtx<'_>) -> bool {
         let replies =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for (generation, reply) in replies {
@@ -342,7 +342,7 @@ impl Switcher {
         self.poll_switch(list, ctx)
     }
 
-    fn apply(&mut self, reply: Reply, list: Option<&Listing>, ctx: &AreaCtx<'_>) {
+    fn apply(&mut self, reply: Reply, list: Known<'_>, ctx: &AreaCtx<'_>) {
         match reply {
             Reply::Main(main) => match &mut self.flight {
                 Some(Flight::Preflight { main: slot, .. }) => {
@@ -380,7 +380,7 @@ impl Switcher {
     }
 
     /// Both preflight answers are in: do what `planSessionSwitch` says.
-    fn decide(&mut self, list: Option<&Listing>, ctx: &AreaCtx<'_>) {
+    fn decide(&mut self, list: Known<'_>, ctx: &AreaCtx<'_>) {
         if !matches!(
             self.flight,
             Some(Flight::Preflight {
@@ -437,7 +437,7 @@ impl Switcher {
 
     /// `confirmNewSession`: the sheet while Main works, a question over a conversation,
     /// otherwise just do it.
-    fn decide_new(&mut self, main: &MainState, list: Option<&Listing>, ctx: &AreaCtx<'_>) {
+    fn decide_new(&mut self, main: &MainState, list: Known<'_>, ctx: &AreaCtx<'_>) {
         self.flight = None;
         let kept = main.session_id.as_deref();
         if let Some(reason) = &main.busy {
@@ -451,7 +451,7 @@ impl Switcher {
         }
     }
 
-    fn poll_switch(&mut self, list: Option<&Listing>, ctx: &AreaCtx<'_>) -> bool {
+    fn poll_switch(&mut self, list: Known<'_>, ctx: &AreaCtx<'_>) -> bool {
         let Some(Flight::Switch { answer, body, .. }) = &mut self.flight else {
             return false;
         };
@@ -507,7 +507,7 @@ impl Switcher {
     }
 
     /// `openInSpoke`, once the workspace folder is known.
-    fn spawn(&mut self, cwd: &str, list: Option<&Listing>, ctx: &AreaCtx<'_>) {
+    fn spawn(&mut self, cwd: &str, list: Known<'_>, ctx: &AreaCtx<'_>) {
         let Some(Dialog::Sheet { target, .. }) = &self.dialog else {
             return;
         };

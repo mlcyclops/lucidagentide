@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The `repo_git` area (repository, git and sessions). Ported so far: the session list
-//! (`desktop/renderer/app.ts` `renderSessions`), opening a session and starting a new one.
+//! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session and starting a
+//! new one.
 //! See `PORTING.md`.
 
+mod search;
 mod sessions;
 mod switch;
 mod view;
@@ -14,8 +16,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Rect, Ui};
+use lucid_api::sessions::Lanes;
 use serde_json::Value;
 
+use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
 use self::switch::Switcher;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
@@ -54,6 +58,15 @@ fn lock(inbox: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
     inbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether agent sessions are listed.
+fn spokes(ctx: &AreaCtx<'_>) -> Lanes {
+    if ctx.prefs().get(SPOKES_KEY).as_deref() == Some("1") {
+        Lanes::WithLanes
+    } else {
+        Lanes::MainOnly
+    }
+}
+
 /// The repository and sessions area.
 #[derive(Debug)]
 pub struct RepoGitArea {
@@ -67,6 +80,7 @@ pub struct RepoGitArea {
     failed: bool,
     main_session: Option<String>,
     switcher: Switcher,
+    search: Search,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -84,6 +98,7 @@ impl Default for RepoGitArea {
             failed: false,
             main_session: None,
             switcher: Switcher::default(),
+            search: Search::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -123,8 +138,10 @@ impl RepoGitArea {
         if std::mem::replace(&mut lock(&self.inbox).listing, true) {
             return;
         }
-        let spokes = ctx.prefs().get(SPOKES_KEY).as_deref() == Some("1");
-        let path = if spokes {
+        let spokes = spokes(ctx);
+        // Each reload of the list also repeats a search that is on screen.
+        self.search.send(spokes, ctx);
+        let path = if spokes == Lanes::WithLanes {
             "/api/sessions?spokes=1"
         } else {
             "/api/sessions"
@@ -217,6 +234,25 @@ impl RepoGitArea {
             .request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
+    /// The Agents toggle: remembered, and both lists are asked again.
+    fn toggle_spokes(&mut self, ctx: &AreaCtx<'_>) {
+        let value = if spokes(ctx) == Lanes::WithLanes {
+            "0"
+        } else {
+            "1"
+        };
+        // Best effort, as the renderer: a store that refuses keeps the old choice.
+        let _ = ctx.prefs().set(SPOKES_KEY, value);
+        // The counts belong to the other choice.
+        if let Some(list) = &mut self.list {
+            list.hidden_spokes = 0;
+        }
+        if let Some(Some(found)) = &mut self.search.answer {
+            found.listing.hidden_spokes = 0;
+        }
+        self.refresh();
+    }
+
     /// The row to highlight: Main's session when listed, else the newest (the first).
     fn active<'a>(&'a self, list: &'a Listing) -> Option<&'a str> {
         let main = self.main_session.as_deref();
@@ -242,7 +278,25 @@ impl Area for RepoGitArea {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
         });
-        let state = match &self.list {
+        let show_spokes = spokes(ctx);
+        self.search.tick(ui, show_spokes, ctx);
+        // Lent to the view while `state` borrows the rest of the area.
+        let mut text = std::mem::take(&mut self.search.text);
+        let state = if self.search.query.is_empty() {
+            None
+        } else {
+            // Until the first answer, the list stays.
+            self.search.answer.as_ref().map(|answer| match answer {
+                Some(found) => view::State::Found {
+                    found,
+                    query: &self.search.query,
+                    names: &self.names,
+                    now_ms,
+                },
+                None => view::State::SearchFailed,
+            })
+        };
+        let state = state.unwrap_or_else(|| match &self.list {
             Some(list) => view::State::Ready {
                 list,
                 active: self.active(list),
@@ -251,17 +305,40 @@ impl Area for RepoGitArea {
             },
             None if self.failed => view::State::Failed,
             None => view::State::Loading,
+        });
+        let hidden = match &state {
+            view::State::Found { found, .. } => found.listing.hidden_spokes,
+            _ => self.list.as_ref().map_or(0, |l| l.hidden_spokes),
         };
-        match view::draw(ui, ctx.palette(), state) {
-            Some(view::Act::Open(id)) => self.switcher.click(&id, self.list.as_ref(), ctx),
+        let bar = view::Bar {
+            text: &mut text,
+            spokes: show_spokes,
+            hidden,
+        };
+        let act = view::draw(ui, ctx.palette(), bar, state);
+        self.search.text = text;
+        match act {
+            Some(view::Act::Open(id)) => {
+                let known = [self.list.as_ref(), self.search.hits()];
+                self.switcher.click(&id, known, ctx);
+            }
             Some(view::Act::New) => self.switcher.new_session(ctx),
+            Some(view::Act::Typed) => {
+                self.search.typed(ui.input(|i| i.time));
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ToggleSpokes) => {
+                self.toggle_spokes(ctx);
+                ui.ctx().request_repaint();
+            }
             None => {}
         }
     }
 
     /// A switch finishes even after the user moved to another screen.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
-        let reload = self.switcher.land(self.list.as_ref(), ctx);
+        let known = [self.list.as_ref(), self.search.hits()];
+        let reload = self.switcher.land(known, ctx);
         if let Some(switch::Landed(main)) = self.switcher.take_landed() {
             self.main_session = main;
         }
