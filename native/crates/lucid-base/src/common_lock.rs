@@ -1,0 +1,580 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! One lock protocol for the Electron app, the Bun engine and the Rust app (`docs/parity/common-lock.md`; the
+//! TypeScript side is `desktop/common_lock.ts`). Nothing calls this yet.
+//!
+//! The lock is an operating system lock on a file, so it ends with the process, however that ends: there is no stale
+//! lock to clean up, and so no moment in which two launches both clean up and both win. TypeScript takes it through
+//! `SQLite`, which locks fixed bytes of the file (`fcntl` on Linux and macOS, `LockFileEx` on Windows). This side uses the
+//! same call: on all bytes with `fcntl`, on those fixed bytes on Windows, where a lock also stops others from reading.
+//!
+//! - Never delete a lock file: a second file under the same name is a second lock.
+//! - Never open a held lock file elsewhere in the holding process.
+
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+/// The app lock's file in the data folder.
+pub const APP_LOCK: &str = "lucid-app.lock";
+/// Where the holder of the app lock listens: `{"v":1,"port":..,"hello":..,"key":..}`. Only means something while the
+/// lock is held.
+pub const APP_ENDPOINT: &str = "lucid-app.endpoint";
+/// How long the holder may take to greet, and a caller to send its arguments.
+const ANSWER: Duration = Duration::from_secs(1);
+/// Largest message with arguments.
+const MESSAGE_MAX: usize = 64 * 1024;
+/// Largest address file worth reading; ours has about 170 bytes.
+const ENDPOINT_MAX: u64 = 4096;
+/// Connections that may be open without having shown the key. One more closes the oldest of them. A launch that has shown
+/// the key does not count and is never closed for this: it would send its arguments again.
+const CALLERS_MAX: usize = 32;
+
+/// A held lock on a file; dropping it, or the end of the process, releases it.
+#[derive(Debug)]
+pub struct FileLock {
+    #[cfg_attr(windows, expect(dead_code, reason = "held for its lock only"))]
+    file: Option<File>,
+    #[cfg(unix)]
+    id: (u64, u64),
+}
+
+/// The files this process has locked. `fcntl` locks belong to the process: a second one on the same file would succeed,
+/// and closing that second file would drop the first.
+#[cfg(unix)]
+static HELD: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+impl FileLock {
+    /// One attempt. `None` when it is held, or when another process is just trying: callers retry, see [`group_lock`].
+    ///
+    /// # Errors
+    /// The file cannot be created, opened or locked.
+    ///
+    /// # Panics
+    /// Another thread panicked in here before.
+    #[cfg(unix)]
+    pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
+        use rustix::fs::{FlockOperation, fcntl_lock};
+        use rustix::io::Errno;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        let mut held = HELD.lock().expect("lock poisoned");
+        // Asked before opening: closing a second handle would drop the lock.
+        if std::fs::metadata(path).is_ok_and(|m| held.contains(&(m.dev(), m.ino()))) {
+            return Ok(None);
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path)?;
+        let m = file.metadata()?;
+        if !m.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the lock file is not a regular file",
+            ));
+        }
+        match fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::AGAIN | Errno::ACCESS) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
+        let id = (m.dev(), m.ino());
+        held.push(id);
+        Ok(Some(Self {
+            file: Some(file),
+            id,
+        }))
+    }
+
+    /// One attempt. `None` when it is held, or when another process is just trying: callers retry, see [`group_lock`].
+    ///
+    /// # Errors
+    /// The file cannot be created, opened or locked.
+    #[cfg(windows)]
+    pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        Ok(lock_sqlite_bytes(&file)?.then_some(Self { file: Some(file) }))
+    }
+}
+
+/// Locks the bytes `SQLite` uses for its own locks (`PENDING_BYTE` and the 511 after it); false when they are taken.
+/// Not the whole file: Windows would then refuse `SQLite` the read of the header with which it opens the file.
+#[cfg(windows)]
+fn lock_sqlite_bytes(file: &File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
+
+    let mut at = OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: 0x4000_0000,
+                OffsetHigh: 0,
+            },
+        },
+        ..OVERLAPPED::default()
+    };
+    let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+    // SAFETY: the handle is open for as long as `file` is borrowed, and was opened without FILE_FLAG_OVERLAPPED, so the
+    // call is over when it returns and nothing keeps the pointer to `at`.
+    let ok = unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 512, 0, &raw mut at) };
+    if ok != 0 {
+        return Ok(true);
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error().map(i32::cast_unsigned) {
+        Some(ERROR_LOCK_VIOLATION | ERROR_IO_PENDING) => Ok(false),
+        _ => Err(e),
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // Closed while the list is locked, so nobody locks the file again between the two steps.
+        if let Ok(mut held) = HELD.lock() {
+            drop(self.file.take());
+            held.retain(|id| *id != self.id);
+        }
+    }
+}
+
+/// A random pause, so that two processes trying at once do not keep refusing each other.
+fn pause() {
+    let mut b = [0_u8];
+    let _ = getrandom::fill(&mut b);
+    std::thread::sleep(Duration::from_millis(5 + u64::from(b[0] % 20)));
+}
+
+/// The writer lock of one group of files, or `None` when another process still holds it after `wait`: then do not
+/// write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
+///
+/// # Errors
+/// `group` is not 1 to 64 of `a-z`, `0-9` and `-`, or the lock file cannot be created, opened or locked.
+pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Option<FileLock>> {
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    if !(1..=64).contains(&group.len()) || !group.bytes().all(ok) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("bad lock group name {group:?}"),
+        ));
+    }
+    let dir = folder.join("locks");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{group}.lock"));
+    let deadline = Instant::now() + wait;
+    loop {
+        let lock = FileLock::try_acquire(&path)?;
+        if lock.is_some() || Instant::now() >= deadline {
+            return Ok(lock);
+        }
+        pause();
+    }
+}
+
+/// The outcome of asking for the app lock.
+#[derive(Debug)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a caller must decide about Held, not catch it with a wildcard"
+)]
+pub enum AppLock {
+    /// This process is the app; keep the guard for the run.
+    Primary(AppGuard),
+    /// Another app holds the lock and has taken our arguments: quit.
+    HandedOver,
+    /// Another app holds the lock and did not answer in time: do not start, tell the user.
+    Held,
+}
+
+/// The held app lock; dropping it stops listening and releases the lock. An `on_second` that is running at that moment
+/// is not waited for, and its caller gets no answer.
+#[derive(Debug)]
+pub struct AppGuard {
+    // Before the lock: until that goes, nobody else can publish an address in this folder.
+    serving: io::Result<Serving>,
+    _lock: FileLock,
+}
+
+impl AppGuard {
+    /// Why later launches cannot hand over: the address could not be published, on a full disk say. This process is the
+    /// app all the same, and a later launch gets [`AppLock::Held`].
+    #[must_use]
+    pub fn unreachable(&self) -> Option<&io::Error> {
+        self.serving.as_ref().err()
+    }
+}
+
+struct Caller {
+    id: u64,
+    stream: Arc<TcpStream>,
+    /// It has shown the key.
+    known: bool,
+}
+
+/// The open connections, and whether the holder has let go.
+#[derive(Default)]
+struct Callers {
+    stopped: bool,
+    next_id: u64,
+    open: Vec<Caller>,
+}
+
+struct Serving {
+    endpoint: PathBuf,
+    /// What we wrote there.
+    text: String,
+    addr: SocketAddr,
+    callers: Arc<Mutex<Callers>>,
+}
+
+/// Without the tokens: they must not get into a log.
+impl fmt::Debug for Serving {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Serving")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        // Only our own: in a folder that was replaced it belongs to the next holder.
+        if read_endpoint(&self.endpoint).is_ok_and(|t| t == self.text.as_bytes()) {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
+        let mut callers = lock(&self.callers);
+        callers.stopped = true;
+        for c in callers.open.drain(..) {
+            let _ = c.stream.shutdown(Shutdown::Both);
+        }
+        drop(callers);
+        // Wakes the listening thread, which then ends.
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(100));
+    }
+}
+
+/// No code panics while it holds one of our locks, so a poisoned one is still sound.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Become the one app of `data_dir`, or hand `argv` to the one that is running.
+///
+/// `on_second` gets the arguments of later launches, one at a time on a background thread, and returns whether it took
+/// them. It only puts them in a queue and returns at once: a launch whose time runs out while it waits gets
+/// [`AppLock::Held`] although its arguments are still used. On false (still starting, already quitting) or a panic the
+/// later launch gets no answer and tries again until its time is up, so it takes over if this process ends meanwhile.
+///
+/// # Errors
+/// The folder or the lock file cannot be used, or another app holds the lock and `argv` is too long to hand over.
+pub fn app_lock<F: Fn(Vec<String>) -> bool + Send + 'static>(
+    data_dir: &Path,
+    argv: &[String],
+    wait: Duration,
+    on_second: F,
+) -> io::Result<AppLock> {
+    let message = json!({ "argv": argv }).to_string();
+    std::fs::create_dir_all(data_dir)?;
+    let path = data_dir.join(APP_LOCK);
+    let endpoint = data_dir.join(APP_ENDPOINT);
+    let deadline = Instant::now() + wait;
+    loop {
+        if let Some(lock) = FileLock::try_acquire(&path)? {
+            return Ok(AppLock::Primary(AppGuard {
+                serving: serve(endpoint, on_second),
+                _lock: lock,
+            }));
+        }
+        let fits = message.len() <= MESSAGE_MAX;
+        // Any failure here means "no answer yet": the holder may be starting, ending or hanging.
+        if fits && hand_over(&endpoint, &message, deadline).is_ok() {
+            return Ok(AppLock::HandedOver);
+        }
+        if Instant::now() >= deadline {
+            return if fits {
+                Ok(AppLock::Held)
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "arguments too long to hand over",
+                ))
+            };
+        }
+        pause();
+    }
+}
+
+fn token() -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut raw = [0_u8; 32];
+    getrandom::fill(&mut raw).map_err(io::Error::other)?;
+    Ok(raw.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
+}
+
+/// Compares without stopping at the first difference.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Listens for later launches and publishes the address.
+fn serve<F: Fn(Vec<String>) -> bool + Send + 'static>(
+    endpoint: PathBuf,
+    on_second: F,
+) -> io::Result<Serving> {
+    // What a crashed holder left. If it cannot go, publishing fails too or replaces it.
+    let _ = std::fs::remove_file(&endpoint);
+    remove_old_temp_files(&endpoint);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let addr = listener.local_addr()?;
+    let (hello, key) = (token()?, token()?);
+    let text = json!({ "v": 1, "port": addr.port(), "hello": &hello, "key": &key }).to_string();
+    let callers = Arc::new(Mutex::new(Callers::default()));
+    let to = Arc::new(Holder {
+        hello,
+        key,
+        callers: Arc::clone(&callers),
+        on_second: Mutex::new(on_second),
+    });
+    std::thread::Builder::new().spawn(move || listen(&listener, &to))?;
+    // Dropped on failure, which ends the thread.
+    let serving = Serving {
+        endpoint,
+        text,
+        addr,
+        callers,
+    };
+    crate::atomic_file::write_atomic(&serving.endpoint, serving.text.as_bytes())?;
+    Ok(serving)
+}
+
+/// Deletes what holders that were killed while they wrote their address left behind. Only the holder of the lock writes
+/// such files, so none of them is in use.
+fn remove_old_temp_files(endpoint: &Path) {
+    let Some(files) = endpoint.parent().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let name = name.as_encoded_bytes();
+        if name
+            .strip_prefix(APP_ENDPOINT.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b".") && rest.ends_with(b".tmp"))
+        {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// What the threads that answer share.
+struct Holder<F> {
+    hello: String,
+    key: String,
+    callers: Arc<Mutex<Callers>>,
+    on_second: Mutex<F>,
+}
+
+/// Answers each connection on its own thread until the holder lets go.
+fn listen<F: Fn(Vec<String>) -> bool + Send + 'static>(
+    listener: &TcpListener,
+    holder: &Arc<Holder<F>>,
+) {
+    for stream in listener.incoming() {
+        let mut callers = lock(&holder.callers);
+        if callers.stopped {
+            return;
+        }
+        let Ok(s) = stream.map(Arc::new) else {
+            drop(callers);
+            // Out of file handles, say: do not spin.
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        if callers.open.iter().filter(|c| !c.known).count() >= CALLERS_MAX
+            && let Some(oldest) = callers.open.iter().position(|c| !c.known)
+        {
+            let _ = callers.open.remove(oldest).stream.shutdown(Shutdown::Both);
+        }
+        let id = callers.next_id;
+        callers.next_id += 1;
+        callers.open.push(Caller {
+            id,
+            stream: Arc::clone(&s),
+            known: false,
+        });
+        drop(callers);
+        let on_thread = Arc::clone(holder);
+        let started = std::thread::Builder::new().spawn(move || {
+            answer(&s, id, &on_thread);
+            lock(&on_thread.callers).open.retain(|c| c.id != id);
+        });
+        if started.is_err() {
+            lock(&holder.callers).open.retain(|c| c.id != id);
+        }
+    }
+}
+
+/// Takes one launch's arguments and says `ok`, unless they were refused or the holder has let go.
+fn answer<F: Fn(Vec<String>) -> bool>(mut s: &TcpStream, id: u64, holder: &Holder<F>) {
+    // False once the limit or the release has closed it: then nothing it sent counts, and it tries again.
+    let admit = || {
+        let mut callers = lock(&holder.callers);
+        let caller = callers.open.iter_mut().find(|c| c.id == id);
+        caller.map(|c| c.known = true).is_some()
+    };
+    let Ok(argv) = receive(s, &holder.hello, &holder.key, admit) else {
+        return;
+    };
+    let on_second = lock(&holder.on_second);
+    // Not held during the call, which may drop the guard.
+    if lock(&holder.callers).stopped {
+        return;
+    }
+    let taken = catch_unwind(AssertUnwindSafe(|| on_second(argv))).unwrap_or(false);
+    drop(on_second);
+    let callers = lock(&holder.callers);
+    if taken && !callers.stopped {
+        let _ = s.write_all(b"ok\n");
+    }
+}
+
+/// The holder's half of a handover. `admit` is asked once the caller has shown the key.
+fn receive(
+    mut s: &TcpStream,
+    hello: &str,
+    key: &str,
+    admit: impl FnOnce() -> bool,
+) -> io::Result<Vec<String>> {
+    let deadline = Instant::now() + ANSWER;
+    s.set_write_timeout(Some(ANSWER))?;
+    s.write_all(format!("{hello}\n").as_bytes())?;
+    let mut buf = Vec::new();
+    let sent_key = read_line(s, &mut buf, key.len(), deadline)?;
+    if !same(&sent_key, key.as_bytes()) || !admit() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let message = read_line(s, &mut buf, MESSAGE_MAX, deadline)?;
+    let message: Value = serde_json::from_slice(&message)?;
+    message["argv"]
+        .as_array()
+        .and_then(|a| a.iter().map(|v| v.as_str().map(str::to_owned)).collect())
+        .ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+/// The next line without its end, at most `max` bytes long; `buf` keeps what came after it.
+fn read_line(
+    mut s: &TcpStream,
+    buf: &mut Vec<u8>,
+    max: usize,
+    deadline: Instant,
+) -> io::Result<Vec<u8>> {
+    let mut chunk = [0_u8; 4096];
+    let mut seen = 0;
+    loop {
+        if let Some(n) = buf[seen..].iter().position(|&b| b == b'\n') {
+            let rest = buf.split_off(seen + n + 1);
+            let mut line = std::mem::replace(buf, rest);
+            line.pop();
+            return if line.len() > max {
+                Err(io::ErrorKind::InvalidData.into())
+            } else {
+                Ok(line)
+            };
+        }
+        seen = buf.len();
+        if seen > max {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        // macOS refuses to set a timeout once the peer has closed; reads then return at once, so carry on.
+        let _ = s.set_read_timeout(Some(left));
+        match s.read(&mut chunk) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The address file: a small regular file, or an error. Never waits, whatever lies there.
+fn read_endpoint(path: &Path) -> io::Result<Vec<u8>> {
+    let mut open = OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut open,
+        // A pipe without a writer would block the open.
+        rustix::fs::OFlags::NONBLOCK.bits().cast_signed(),
+    );
+    let file = open.open(path)?;
+    let mut text = Vec::new();
+    if file.metadata()?.is_file() {
+        file.take(ENDPOINT_MAX + 1).read_to_end(&mut text)?;
+    }
+    if text.is_empty() || u64::try_from(text.len()).is_ok_and(|n| n > ENDPOINT_MAX) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(text)
+}
+
+/// The caller's half: `Ok` once the holder has confirmed it took `message`.
+fn hand_over(endpoint: &Path, message: &str, deadline: Instant) -> io::Result<()> {
+    let to: Value = serde_json::from_slice(&read_endpoint(endpoint)?)?;
+    let port = to["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    let (Some(1), Some(port), Some(hello), Some(key)) = (
+        to["v"].as_u64(),
+        port,
+        to["hello"].as_str(),
+        to["key"].as_str(),
+    ) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    let greet_by = deadline.min(Instant::now() + ANSWER);
+    let left = greet_by.saturating_duration_since(Instant::now());
+    // connect_timeout refuses zero.
+    let left = left.max(Duration::from_millis(1));
+    let mut s = &TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), left)?;
+    s.set_write_timeout(Some(ANSWER))?;
+    let mut buf = Vec::new();
+    // The port may belong to a stranger by now: it learns nothing unless it shows the greeting from the file.
+    if !same(
+        &read_line(s, &mut buf, hello.len(), greet_by)?,
+        hello.as_bytes(),
+    ) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    s.write_all(format!("{key}\n{message}\n").as_bytes())?;
+    // Sent once, so wait for the answer to the end: a second try could deliver the arguments twice.
+    if read_line(s, &mut buf, 2, deadline)? == b"ok" {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}

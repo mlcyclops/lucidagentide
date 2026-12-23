@@ -11,7 +11,9 @@ regex = "1"
 idna = "1.1"
 lucid-attach.workspace = true
 lucid-base.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
