@@ -324,6 +324,9 @@ fn live_block(
     ui.spacing_mut().item_spacing = vec2(0.0, GAP);
     ui.vertical(|ui| {
         ui.set_width(ui.available_width());
+        if let Some(p) = &b.prompt {
+            line(ui, SMALL_LINE, p, l.accent_2, p);
+        }
         let words = b.thinking.trim();
         if !words.is_empty() {
             thinking(ui, words);

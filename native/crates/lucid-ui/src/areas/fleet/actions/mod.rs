@@ -534,6 +534,7 @@ impl Actions {
         let (draft, images, _) = f.lanes.composer(id);
         draft.clear();
         images.clear();
+        f.lanes.sent(id, Some(&text));
         let chip_text = text;
         self.post(ctx, "/api/fleet/prompt", &body, move |r| {
             Some(Landed::Stream(key, Some((chip_text, n_pics)), r))
@@ -594,6 +595,7 @@ impl Actions {
             rules::drained_text(&next.text, next.images, next.files)
         ));
         set_status(lane, "working");
+        f.lanes.sent(id, Some(&next.text));
         let k = id.to_owned();
         self.post(
             ctx,
@@ -654,6 +656,7 @@ impl Actions {
                         {
                             match ev.get("type").and_then(Json::as_str) {
                                 Some("staged") => {
+                                    f.lanes.sent(&id, None);
                                     run.stage_key = None;
                                     run.note = Some("This agent was still busy, so your prompt was staged. It runs when the current turn ends.".into());
                                     if let (Some(lane), Some((text, pics))) =

@@ -221,6 +221,12 @@ impl Lanes {
         self.cards.entry(id.to_owned()).or_default().note(now, text);
     }
 
+    /// The card sent `prompt` to the lane, or took it back: it was staged behind a running turn.
+    pub(crate) fn sent(&mut self, id: &str, prompt: Option<&str>) {
+        let c = self.cards.entry(id.to_owned()).or_default();
+        c.live.now.prompt = prompt.map(str::to_owned);
+    }
+
     /// A status poll answered. `asked` is when it was asked: a card whose queue a control changed after that
     /// keeps its own view and its hold, since this answer may still list the item it acted on.
     pub(super) fn status_landed(&mut self, asked: Option<f64>) {

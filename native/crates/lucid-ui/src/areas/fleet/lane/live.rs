@@ -16,6 +16,8 @@ const RETRY_S: f64 = 2.5;
 /// What streamed of one turn.
 #[derive(Debug, Default)]
 pub(super) struct Block {
+    /// The prompt this card sent; the record holds it only once the turn ended.
+    pub(super) prompt: Option<String>,
     pub(super) text: String,
     pub(super) thinking: String,
     pub(super) tools: Vec<ToolRow>,
@@ -26,7 +28,10 @@ pub(super) struct Block {
 impl Block {
     /// `hasLive`.
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.thinking.is_empty() && self.tools.is_empty()
+        self.prompt.is_none()
+            && self.text.is_empty()
+            && self.thinking.is_empty()
+            && self.tools.is_empty()
     }
 }
 
