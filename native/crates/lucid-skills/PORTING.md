@@ -1,6 +1,6 @@
 # Porting notes: lucid-skills
 
-Rust port of four modules from `desktop/`. Library only, no async runtime, no UI types.
+Rust port of five modules from `desktop/`. Library only, no async runtime, no UI types.
 
 ## Dependencies
 
@@ -97,9 +97,23 @@ TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
 
 Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize and linked files. The link-root test runs on Unix only. The Windows branches are type-checked, not run.
 
+## desktop/skill_publish.ts
+
+TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
+
+- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, keyId, resources, publishedAt`), written in that order, each by temp file and rename with the permissions a plain write gives a new file.
+- `publish` is a blocking call. A panic stands for the TS throw ("publisher threw: ..").
+- `publishers_for` takes the managed `skillRegistry` settings (`managed_config.ts` is not ported), and the registered remotes are a `RemotePublishers` value in place of the module global. With no home folder and no `localRoot` there is no local publisher.
+- A relative `localRoot` resolves once against the working directory (TS joins it to itself).
+- Stricter than the original: a resource is written and read only under `res`; a file read back must be a regular file inside the registry; reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and past a bound nothing is returned.
+- `RegistrySkillArtifact` of `skills_registry.ts` (not ported) is declared here.
+- `Debug` leaves bodies, signatures and endpoints out.
+
+Tests: all 11 of `skill_publish.test.ts` (`tests/ts_skill_publish.rs`), plus the manifest bytes, a write error and a hand-edited registry.
+
 ## Differential check
 
-`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes). All equal. Regeneration leaves `git diff` clean.
+`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total); `diff/cases_kgw_assets.ts` 500 headers, 32 names and 200 index files with a store and a remove each (compared as bytes); `diff/cases_skill_publish.ts` 25 publishes and load-backs. All equal. Regeneration leaves `git diff` clean.
 
 Not differentially checkable: wall-clock deadline behavior (timing), covered by the ported unit test instead.
 

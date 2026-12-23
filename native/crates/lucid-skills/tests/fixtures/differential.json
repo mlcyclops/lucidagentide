@@ -11988,5 +11988,703 @@
     }
    }
   ]
- }
+ },
+ "publish": [
+  {
+   "in": {
+    "name": "a",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "a",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"a\",\n  \"version\": \"1\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "a",
+     "version": "1",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:a:1",
+     "resources": []
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "incident-triage",
+    "version": "1.2.0",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": true
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "incident-triage",
+     "version": "1.2.0",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": true
+    },
+    "manifest": "{\n  \"name\": \"incident-triage\",\n  \"version\": \"1.2.0\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"sig-9\",\n  \"keyId\": \"k1\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "incident-triage",
+     "version": "1.2.0",
+     "content": "# s\n\nbody",
+     "signature": "sig-9",
+     "keyId": "k1",
+     "registryRef": "local:incident-triage:1.2.0",
+     "resources": []
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "a1-b2",
+    "version": "v_2.0-rc.1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "a1-b2",
+     "version": "v_2.0-rc.1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"a1-b2\",\n  \"version\": \"v_2.0-rc.1\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "a1-b2",
+     "version": "v_2.0-rc.1",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:a1-b2:v_2.0-rc.1",
+     "resources": []
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "t",
+    "version": "1",
+    "content": "",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "t",
+     "version": "1",
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"t\",\n  \"version\": \"1\",\n  \"digest\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "t",
+     "version": "1",
+     "content": "",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:t:1",
+     "resources": []
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "t",
+    "version": "1",
+    "content": "q\"\\\n\u0001\u007f\u2028\u00e9\ud83e\udd80",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "c298885598fb0628de1f92adf550b345625535c65f10cdc64cee7f0242a7db14",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "t",
+     "version": "1",
+     "digest": "c298885598fb0628de1f92adf550b345625535c65f10cdc64cee7f0242a7db14",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"t\",\n  \"version\": \"1\",\n  \"digest\": \"c298885598fb0628de1f92adf550b345625535c65f10cdc64cee7f0242a7db14\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "t",
+     "version": "1",
+     "content": "q\"\\\n\u0001\u007f\u2028\u00e9\ud83e\udd80",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:t:1",
+     "resources": []
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "t",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [
+     {
+      "path": "scripts/run.sh",
+      "content": "echo hi"
+     },
+     {
+      "path": "refs/\u00e9\ud83e\udd80.md",
+      "content": "n"
+     },
+     {
+      "path": "a//b/./c",
+      "content": "d"
+     }
+    ],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "t",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"t\",\n  \"version\": \"1\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [\n    \"scripts/run.sh\",\n    \"refs/\u00e9\ud83e\udd80.md\",\n    \"a//b/./c\"\n  ],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "t",
+     "version": "1",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:t:1",
+     "resources": [
+      {
+       "path": "scripts/run.sh",
+       "content": "echo hi"
+      },
+      {
+       "path": "refs/\u00e9\ud83e\udd80.md",
+       "content": "n"
+      },
+      {
+       "path": "a//b/./c",
+       "content": "d"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "t",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [
+     {
+      "path": "",
+      "content": "x"
+     },
+     {
+      "path": "x/../y",
+      "content": "z"
+     }
+    ],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "t",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"t\",\n  \"version\": \"1\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [\n    \"x/../y\"\n  ],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "t",
+     "version": "1",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:t:1",
+     "resources": [
+      {
+       "path": "x/../y",
+       "content": "z"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "t",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [
+     {
+      "path": "/abs",
+      "content": "x"
+     },
+     {
+      "path": "q\"uote",
+      "content": "\ttab"
+     }
+    ],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "t",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"t\",\n  \"version\": \"1\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [\n    \"/abs\",\n    \"q\\\"uote\"\n  ],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "t",
+     "version": "1",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:t:1",
+     "resources": [
+      {
+       "path": "/abs",
+       "content": "x"
+      },
+      {
+       "path": "q\"uote",
+       "content": "\ttab"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "in": {
+    "name": "Not A Slug",
+    "version": "1.0.0",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "Not A Slug",
+     "version": "1.0.0",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "a--b",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "a--b",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "-a",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "-a",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "a-",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "a-",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "A",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "A",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "a_b",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "a_b",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "\u00e9",
+    "version": "1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "\u00e9",
+     "version": "1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "..",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "..",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": ".1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": ".1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "-1",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "-1",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "1/2",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "1/2",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "1\u00e9",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "1\u00e9",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "1 ",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "1 ",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "1\n",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": false,
+     "publisher": "local",
+     "name": "ok",
+     "version": "1\n",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false,
+     "reason": "invalid skill name or version"
+    },
+    "manifest": null,
+    "loaded": null
+   }
+  },
+  {
+   "in": {
+    "name": "ok",
+    "version": "1..2",
+    "content": "# s\n\nbody",
+    "resources": [],
+    "signed": false
+   },
+   "out": {
+    "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+    "receipt": {
+     "ok": true,
+     "publisher": "local",
+     "name": "ok",
+     "version": "1..2",
+     "digest": "d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05",
+     "signed": false
+    },
+    "manifest": "{\n  \"name\": \"ok\",\n  \"version\": \"1..2\",\n  \"digest\": \"d1e6aed8c6721bc235a43357353af32ef1dae8a10645650096eace42c5c5ae05\",\n  \"signature\": \"\",\n  \"keyId\": \"\",\n  \"resources\": [],\n  \"publishedAt\": \"T\"\n}",
+    "loaded": {
+     "name": "ok",
+     "version": "1..2",
+     "content": "# s\n\nbody",
+     "signature": "",
+     "keyId": "",
+     "registryRef": "local:ok:1..2",
+     "resources": []
+    }
+   }
+  }
+ ]
 }

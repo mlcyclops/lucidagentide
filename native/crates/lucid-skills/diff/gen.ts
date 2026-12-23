@@ -8,6 +8,7 @@ import { blockedAddress, htmlToText, safeFetchText } from "../../../../desktop/k
 import { pluginMcpServers, removePluginMcp, setPluginMcp, type PluginMcpServer } from "../../../../desktop/plugins/mcp.ts";
 import { pluginOrigin } from "../../../../desktop/plugins/ports.ts";
 import { kgwCases } from "./cases_kgw_assets.ts";
+import { skillPublishCases } from "./cases_skill_publish.ts";
 
 // ---- guides_manifest ----
 const guideIds = [
@@ -203,8 +204,9 @@ for (const s of scenarios) {
 }
 
 const kgw = kgwCases();
+const publish = await skillPublishCases();
 
-const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases, kgw }, null, 1)
+const json = JSON.stringify({ guides, ports, mcp, blocked, html: htmlCases, fetch: fetchCases, kgw, publish }, null, 1)
   .replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), json + "\n");
-console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}, kgw ${kgw.sniff.length + kgw.index.length + kgw.names.length}`);
+console.log(`guides ${guides.cases.length}, ports ${ports.cases.length}, mcp ${mcp.length}, blocked ${blocked.length}, html ${htmlCases.length}, fetch ${fetchCases.length}, kgw ${kgw.sniff.length + kgw.index.length + kgw.names.length}, publish ${publish.length}`);
