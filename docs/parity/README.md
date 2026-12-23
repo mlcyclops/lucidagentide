@@ -21,6 +21,7 @@ merge (ADR-R004 item 8).
 | `docs/parity/README.md` | this gate | integration lead |
 | `docs/parity/inventory.md` | one row per user-visible function of the Electron app | parity lead |
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
+| `docs/parity/creator-design.md` | how Creator Studio and the Design editor map onto egui, and their slices in order | the Creator and Design port units |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
 
