@@ -210,10 +210,7 @@ fn a_rescan_without_a_scanner_or_a_readable_file_quarantines() {
         (r["trust"].as_str(), r["blocked"].as_bool()),
         (Some("quarantined"), Some(true))
     );
-    assert!(
-        locked(&e.host.scanned).is_empty(),
-        "no scan ran"
-    );
+    assert!(locked(&e.host.scanned).is_empty(), "no scan ran");
 }
 
 #[test]
