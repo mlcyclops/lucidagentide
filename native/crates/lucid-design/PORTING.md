@@ -15,6 +15,7 @@ no async, no I/O. `docs/parity/creator-design.md` sets the crate boundary.
 | `sniff` | `sniff.ts` |
 | `svg_check` | `svg_check.ts` |
 | `anim` | `anim.ts` |
+| `agent_view` | `agent_view.ts` |
 
 ## Naming
 
@@ -51,6 +52,8 @@ no async, no I/O. `docs/parity/creator-design.md` sets the crate boundary.
   reason that quotes a name never ends in half a surrogate pair.
 - `anim`: `isEase` is `Ease::from_json`; `easeFn` takes a typed `Ease`. `layer_matrix` takes the whole
   `Layer`. `Math.cos`/`sin` and libm can differ in the last bit; the differential allows 1e-9.
+- `agent_view`: `buildAgentManifest` is `build_agent_manifest`, types `Manifest*`. It takes
+  `geom::path::path_bbox` from the geometry unit (`src/geom`, see its notes).
 
 Kept quirk: a tile with the wrong channel count under a key stops `write_raster` after the tiles before it
 were written.
@@ -66,6 +69,7 @@ were written.
 | `sniff.test.ts` (10) | `tests/ts_sniff.rs` (10, plus the largest frame count) |
 | `svg_check.test.ts` (3) | `tests/ts_svg_check.rs` (3) |
 | `anim.test.ts` (10) | `tests/ts_anim.rs` (10) |
+| `agent_view.test.ts` (3) | `tests/ts_agent_view.rs` (3, plus truncation notes) |
 | none for `util.ts` | `tests/util.rs`, one per branch |
 
 `tests/differential.rs` compares against `tests/fixtures/differential.json`, written from the TypeScript by

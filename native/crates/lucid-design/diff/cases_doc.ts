@@ -9,7 +9,7 @@ const base = { visible: true, locked: false, opacity: 1, blend: "normal", x: 0, 
 const paint = { fill: "#FF0000", stroke: null, strokeWidth: 0, opacity: 1 };
 
 /** One of everything, every optional field present somewhere. */
-const rich = {
+export const rich = {
   version: 1, id: "doc_rich", name: "Poster \u202Eé😀", width: 800, height: 600, background: "#FFffff80",
   layers: {
     a_raster: { ...base, id: "a_raster", name: "Back", kind: "raster", width: 800, height: 600, maskId: "m1", opacity: 0.5, blend: "color-dodge", x: -1.25, y: 1e-3,
