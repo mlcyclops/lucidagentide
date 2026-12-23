@@ -44,13 +44,11 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::io;
 use std::num::NonZeroU32;
-#[cfg(not(windows))]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-#[cfg(not(windows))]
 use crate::child::run_bounded;
 use crate::exe_path::powershell_exe;
 use crate::jsnode::{is_js_space, js_trim};
@@ -689,9 +687,7 @@ pub fn read_process_list(
         .filter(|rows| platform == "win32" || rows.iter().all(|r| r.started_at.is_some()))
         .ok_or_else(|| io::Error::other("an entry of the process list could not be read"))?;
     if pid.is_none() && !rows.iter().any(|r| r.pid == self_pid) {
-        return Err(io::Error::other(
-            "the process list is incomplete: this process is missing",
-        ));
+        return Err(incomplete());
     }
     Ok(rows)
 }
@@ -728,7 +724,6 @@ pub trait ProcessOps {
 /// Longest one process query may take, however much time its caller has left.
 pub const QUERY_LIMIT: Duration = Duration::from_secs(5);
 /// The most a query may print.
-#[cfg(not(windows))]
 const QUERY_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Lists the whole table, or one pid, in the time left until `end` ([`QUERY_LIMIT`] at most).
@@ -748,28 +743,24 @@ pub fn list_until(
     ops.list(pid, limit)
 }
 
-/// The real process table: `ps` and signals, or on Windows its own table and `TerminateProcess`.
+/// The real process table: `ps` and signals, or the system's own table and `TerminateProcess`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
-    #[cfg(not(windows))]
     platform: String,
+    env: HashMap<String, String>,
     started: Instant,
 }
 
 impl SystemProcesses {
     /// This machine's table, for a `process.platform` string.
-    #[cfg_attr(
-        windows,
-        expect(
-            unused_variables,
-            clippy::needless_pass_by_value,
-            reason = "Windows has one way to list"
-        )
-    )]
     pub fn new(platform: impl Into<String>) -> Self {
+        let env = std::env::var_os("SystemRoot")
+            .into_iter()
+            .map(|root| ("SystemRoot".to_owned(), root.to_string_lossy().into_owned()))
+            .collect();
         Self {
-            #[cfg(not(windows))]
             platform: platform.into(),
+            env,
             started: Instant::now(),
         }
     }
@@ -942,35 +933,40 @@ fn end_exactly(row: &ProcRow, signal: Signal) {
     }
 }
 
-impl ProcessOps for SystemProcesses {
-    /// From the system's own table. It answers at once, so `limit` has nothing to end.
-    #[cfg(windows)]
-    fn list(&mut self, pid: Option<NonZeroU32>, _limit: Duration) -> io::Result<Vec<ProcRow>> {
-        let rows = crate::windows_processes::list(pid.map(NonZeroU32::get))?;
-        let row = |p: crate::windows_processes::Process| ProcRow {
-            pid: p.pid,
-            ppid: p.parent,
-            holder: p.exe.as_deref().is_some_and(is_holder),
-            name: p.name,
-            exe: p.exe,
-            command: None,
-            started_at: p.started_at,
-            start_ticks: None,
-            cpu_ms: p.cpu_ms,
-            io_bytes: p.io_bytes,
-        };
-        let rows: Vec<ProcRow> = rows.into_iter().map(row).collect();
-        if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
-            return Err(io::Error::other(
-                "the process list is incomplete: this process is missing",
-            ));
-        }
-        Ok(rows)
+/// The answer to the win32 query of [`process_list_spec`] without starting PowerShell for it. It takes milliseconds, so
+/// it needs no limit.
+#[cfg(windows)]
+fn windows_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+    let rows = crate::windows_processes::list(pid.map(NonZeroU32::get))?;
+    if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
+        return Err(incomplete());
     }
+    let row = |p: crate::windows_processes::Process| ProcRow {
+        pid: p.pid,
+        ppid: p.parent,
+        name: p.name,
+        holder: p.exe.as_deref().is_some_and(is_holder),
+        exe: p.exe,
+        command: None,
+        started_at: p.started_at,
+        start_ticks: None,
+        cpu_ms: p.cpu_ms,
+        io_bytes: p.io_bytes,
+    };
+    Ok(rows.into_iter().map(row).collect())
+}
 
-    #[cfg(not(windows))]
+fn incomplete() -> io::Error {
+    io::Error::other("the process list is incomplete: this process is missing")
+}
+
+impl ProcessOps for SystemProcesses {
     fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
-        let spec = process_list_spec(&self.platform, pid, &HashMap::new());
+        #[cfg(windows)]
+        if self.platform == "win32" {
+            return windows_list(pid);
+        }
+        let spec = process_list_spec(&self.platform, pid, &self.env);
         let mut command = Command::new(&spec.cmd);
         command.args(&spec.args).envs(spec.env.iter().copied());
         let out = run_bounded(command, limit, QUERY_MAX_BYTES)?;
@@ -1154,9 +1150,13 @@ mod tests {
 
     #[test]
     fn the_program_in_front_of_the_engine_is_an_engine_too() {
-        assert_eq!(role_of("lucid-engine-rs"), "engine");
-        assert_eq!(role_of("lucid-engine-rs.exe"), "engine");
-        assert_eq!(role_of("lucid-engine-rs2"), "helper");
+        for (name, role) in [
+            ("lucid-engine-rs", "engine"),
+            ("Lucid-Engine-RS.exe", "engine"),
+            ("lucid-engine-rs2", "helper"),
+        ] {
+            assert_eq!(role_of(name), role, "{name}");
+        }
     }
 
     #[test]
