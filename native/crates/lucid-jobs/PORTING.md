@@ -115,10 +115,9 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 ## Not ported / known gaps
 
 - `parseCron("constructor")` (any `Object.prototype` key) throws TypeError in JS (macro table lookup); Rust returns `None`.
-- JSON differences (serde_json vs JSON.parse) in goal_verdict: serde_json rejects lone-surrogate `\uD800` escapes, numbers overflowing f64 (`1e999`) and nesting deeper than 128 where JS accepts them; these fall to the keyword heuristic. Exact JS `Number` text for integers above 2^53 follows the f64 value.
-- The lone-surrogate cut is untested (not expressible as a Rust `&str` or serde_json fixture).
+- goal_verdict reads the reply with `lucid_base::json::parse`: a lone surrogate escape reads as U+FFFD, like `JSON.parse`. A number past a double (`1e999`) or nesting past 127 cannot be held, and the reply is "not done" without the keyword guess (JS would read it, and could say done). Exact JS `Number` text for integers above 2^53 follows the f64 value.
 - `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.
-- `to_fixed`/`number_to_string` use exponent form from 1e21 like JS; Rust `{:e}` shortest digits are assumed to match V8's shortest round-trip digits.
+- `number_to_string` uses exponent form from 1e21 like JS; Rust `{:e}` shortest digits are assumed to match V8's shortest round-trip digits. `to_fixed` is `lucid_base::number::to_fixed`.
 - JS `toLowerCase` vs Rust `to_lowercase` are assumed equal for the keyword scan (both apply final-sigma rules).
 - `Number("0x...")` above 2^53 in `normalize_budget_str` rounds once per digit step, which may differ from JS rounding.
 - JS `new Date(y,...)` maps years 0..99 to 1900+y; not ported.

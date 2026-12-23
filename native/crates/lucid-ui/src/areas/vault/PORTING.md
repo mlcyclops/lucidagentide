@@ -22,8 +22,8 @@ Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inven
 
 - Settings search keywords (SETTINGS-565, 621, 662) and the Overview tile (SETTINGS-615 to 619): the
   `settings` area owns the search index and the Overview.
-- Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): the engine
-  stays TypeScript; the Rust UI shows what it reports.
+- Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): open engine
+  work (ADR-R001 amendment 3). Until then the Rust UI shows what the TypeScript engine reports.
 - Vault rows wired from other screens (provider keys, whitelist credentials, git tokens, Meeting Hub,
   Figma): those screens' areas (`providers`, `settings`, `repo_git`, `remote`, `design`).
 
@@ -60,7 +60,7 @@ Filled in per PR below as each screen lands.
   something this build cannot read"; the original names the HTTP status, which an `Engine` reply
   does not carry. `EngineError::Failed(why)` shows `why`; `NotStarted` shows the original's "the
   engine could not be reached".
-- Replies are parsed with `lucid_api::from_json_slice`, which reads a lone surrogate escape (a
+- Replies are parsed with `lucid_base::json::from_slice`, which reads a lone surrogate escape (a
   `last4` that splits an emoji) as U+FFFD. `last4` is shown without it (the UI fonts have no
   glyph for it), where the original shows a replacement mark. A number beyond f64 such as `1e400`
   is still refused: such a list reads as unreadable (fail-closed).
