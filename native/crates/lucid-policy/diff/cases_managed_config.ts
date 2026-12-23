@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Differential cases for desktop/managed_config.ts (and the catalog of desktop/renderer/mcp_catalog.ts, which the
-// Rust side takes from lucid-base). Policies travel as TEXT so both sides parse them themselves. A TS throw is
-// recorded as {"throws": true}; the Rust test expects a refusal there.
+// Rust side takes from lucid-base). Policies travel as TEXT and are loaded as a policy file or Group Policy text, so
+// both sides parse and check them themselves.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,9 +13,18 @@ import { MCP_COMMUNITY_CATALOG } from "../../../../desktop/renderer/mcp_catalog.
 
 type Case = { input: unknown; output: unknown };
 
-const attempt = (f: () => unknown): unknown => {
-  try { return f(); } catch { return { throws: true }; }
-};
+/** Loads policy texts from files in a fresh folder; a null file is absent. */
+function load(machine: string | null, variable: string | null, registry: string | null) {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-diff-policy-"));
+  try {
+    const [machinePath, variablePath] = [join(dir, "machine.json"), join(dir, "variable.json")];
+    if (machine !== null) writeFileSync(machinePath, machine, { mode: 0o600 });
+    if (variable !== null) writeFileSync(variablePath, variable, { mode: 0o600 });
+    const r = m.loadPolicy({ machinePath, variablePath, registry: registry === null ? null : { text: registry } });
+    const named = (p: string | null) => p?.replace(machinePath, "machine").replace(variablePath, "variable") ?? null;
+    return { config: r.config, path: named(r.path), unusable: named(r.damaged), reason: r.reason ?? null, ignored: named(r.ignoredVariablePath) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
 
 const POLICIES: string[] = [
   "{}", "[]", '[{"collab":1}]', '{"orgName":"Acme"}', '{"orgName":7}', '{"orgName":null,"collab":{}}',
@@ -77,21 +86,21 @@ const view = (mc: m.ManagedConfig | null) => ({
   locks: m.managedLocks(mc),
   attachments: m.managedAttachmentPolicy(mc),
   catalog: m.managedMcpCatalog(mc),
-  binds: BINDS.map(([h, p]) => attempt(() => m.authorizeRelayBind(h, p, mc))),
-  connects: ENDPOINTS.map((e) => attempt(() => m.authorizeRelayConnect(e, mc))),
-  models: MODEL_IDS.map((id) => attempt(() => m.modelAllowed(id, (mc as m.ManagedConfig | null)?.models))),
+  binds: BINDS.map(([h, p]) => m.authorizeRelayBind(h, p, mc)),
+  connects: ENDPOINTS.map((e) => m.authorizeRelayConnect(e, mc)),
+  models: MODEL_IDS.map((id) => m.modelAllowed(id, (mc as m.ManagedConfig | null)?.models)),
 });
 
-/** emailDomainAllowed and skipAllowed read the live config only: point it at a temp file. */
-function live(policy: string) {
+/** These read the live config only: point it at a temp file. */
+function live(policy: string | null) {
   const dir = mkdtempSync(join(tmpdir(), "lucid-diff-policy-"));
   const saved = process.env.LUCID_MANAGED_CONFIG;
   try {
     const path = join(dir, "managed-config.json");
-    writeFileSync(path, policy, { mode: 0o600 });
+    if (policy !== null) writeFileSync(path, policy, { mode: 0o600 });
     process.env.LUCID_MANAGED_CONFIG = path;
     m.__resetManagedCache();
-    return { emails: EMAILS.map((e) => attempt(() => m.emailDomainAllowed(e))), skip: m.skipAllowed() };
+    return { emails: EMAILS.map((e) => m.emailDomainAllowed(e)), skip: m.skipAllowed(), fipsBy: m.managedRequireFipsBy() };
   } finally {
     if (saved === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved;
     m.__resetManagedCache();
@@ -119,21 +128,25 @@ const REGISTRY: string[] = [
   "k\n    OrgName    REG_SZ    lf only\n", "OrgName    REG_SZ    no indent", "k\r\n   OrgName   REG_SZ   three spaces",
 ];
 
-const MERGES: [string | null, string | null][] = [
-  [null, null], [null, '{"a":1}'], ['{"a":1}', null],
-  ['{"security":{"exec":{"maxAutoTier":"T3","lock":true},"sandbox":{"readFolders":["a"]}},"models":{"lock":true},"x":1}', '{"security":{"exec":{"maxAutoTier":"T1"},"egress":{"lock":false}},"models":{"denied":["d"]},"x":2}'],
-  ['{"security":{"exec":{"lock":true}}}', '{"security":null}'], ['{"security":null}', '{"security":false}'], ['{"a":1}', '{"security":false}'],
-  ['{"collab":{"allowServe":true}}', '{"collab":null}'], ['{"logging":{"enabled":true}}', '{"logging":{"sink":"file"}}'], ['{"features":{"a":1}}', '{"features":{"b":2}}'],
-  ['{"a":1}', '["z"]'], ['["z"]', '{"a":1}'], ['{"security":"ab"}', '{"security":{"crypto":{"requireFips":true}}}'],
+/** Group Policy `Json`, machine file, variable file. */
+const SOURCES: [string | null, string | null, string | null][] = [
+  [null, null, null], [null, '{"a":1}', null], ['{"a":1}', null, '{"b":1}'], [null, null, '{"b":1}'], [null, '{"a":1}', "{"], ["{", '{"a":1}', null], ['{"a":1}', "{", '{"b":1}'],
+  ['{"security":{"exec":{"maxAutoTier":"T3","lock":true},"sandbox":{"readFolders":["a"]}},"models":{"lock":true},"x":1}', '{"security":{"exec":{"maxAutoTier":"T1"},"egress":{"lock":false}},"models":{"denied":["d"]},"x":2}', null],
+  ['{"security":{"exec":{"lock":true}}}', '{"security":null}', null], ['{"security":null}', '{"security":false}', null], ['{"a":1}', '{"security":false}', null],
+  ['{"collab":{"allowServe":true}}', '{"collab":null}', null], ['{"logging":{"enabled":true}}', '{"logging":{"sink":"file"}}', null], ['{"features":{"a":1}}', '{"features":{"b":2}}', null],
+  ['{"attribution":{"requireEmail":true},"jobs":{"maxArmed":1},"skillRegistry":{"enabled":true},"fleet":{"maxLanes":2}}', '{"attribution":{"allowSkip":true},"jobs":{"lock":false},"skillRegistry":{"localRoot":"/x"},"fleet":{}}', null],
+  ['{"security":{"egress":{"deniedHosts":7}}}', '{"security":{"egress":{"allowedHosts":["a.example"]}}}', null], ['{"models":{"allowed":["m"]}}', '{"models":{"denied":{}}}', null],
+  ['{"future":{"a":1,"b":2}}', '{"future":{"b":3}}', null], ['{"security":{"future":{"a":1}}}', '{"security":{"future":{"b":3}}}', null],
 ];
 
 export default function cases(): Record<string, Case[]> {
-  const parse = (t: string | null): m.ManagedConfig | null => (t === null ? null : (JSON.parse(t) as m.ManagedConfig));
   return {
-    helpers: [null, ...POLICIES].map((policy) => ({ input: { policy }, output: view(parse(policy)) })),
-    live: POLICIES.map((policy) => ({ input: { policy }, output: live(policy) })),
-    parseRegistryPolicy: REGISTRY.map((out) => ({ input: { out }, output: { config: m.parseRegistryPolicy(out), damaged: m.registryJsonDamaged(out) } })),
-    mergeManaged: MERGES.map(([base, over]) => ({ input: { base, over }, output: m.mergeManaged(parse(base), parse(over)) })),
+    policies: [null, ...POLICIES].map((policy) => {
+      const loaded = load(policy, null, null);
+      return { input: { policy }, output: { ...loaded, view: view(loaded.config), ...live(policy) } };
+    }),
+    registry: REGISTRY.map((text) => ({ input: { text }, output: load(null, null, text) })),
+    sources: SOURCES.map(([json, machine, variable]) => ({ input: { json, machine, variable }, output: load(machine, variable, json === null ? null : reg(row("Json", "REG_SZ", json))) })),
     communityCatalog: [{ input: {}, output: MCP_COMMUNITY_CATALOG }],
   };
 }

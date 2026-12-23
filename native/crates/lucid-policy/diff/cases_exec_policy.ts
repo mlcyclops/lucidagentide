@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Differential cases for desktop/exec_policy.ts: the classifier over a fixed list plus seeded random commands, and
-// the verdict, floor, clamp and elicitation functions. EXEC_FUZZ=<n> raises the random count for a local run
+// the verdict, floor, clamp and elicitation functions. Where the port is stricter on purpose (PORTING.md) there is no
+// case here; tests/command_cases.rs holds them. EXEC_FUZZ=<n> raises the random count for a local run
 // (do not commit that fixture).
 
 import * as x from "../../../../desktop/exec_policy.ts";
@@ -69,6 +70,8 @@ function fuzzed(n: number): string[] {
   });
 }
 
+const CODES = ["", "1 + 1", "sh('rm -rf build')", 'run(["rm", "--recursive", "--force", p])', "# don't\nsh('ls | sh')", "a = b | python3", '"""ls\nsudo x"""', "await $`git push -f`"];
+
 const STORES: x.ExecStore[] = [
   {}, { dangerMode: true }, { allowPrograms: ["npm", "rm", "Git", " ls "] },
   { dangerMode: true, allowPrograms: ["npm"], denyPrograms: ["npm", "sudo", "eval"] },
@@ -85,8 +88,9 @@ const OPTIONS: string[] = ['[]', '["Deny","Approve"]', '["Disallow","ALLOW it"]'
 export default function cases(): Record<string, Case[]> {
   const out: Record<string, Case[]> = {};
   const commands = [...FIXED, ...DECODE, ...fuzzed(Number(process.env.EXEC_FUZZ ?? 900))];
-  out.classify = commands.map((cmd) => ({ input: { cmd }, output: x.classifyCommand(cmd) }));
-  const classes = ["ls", "npm i x", "rm -rf x", "a | b", "sudo x", "git commit", "/"].map((c) => [c, x.classifyCommand(c)] as const).concat([["", x.classifyEval()] as const]);
+  out.classify = commands.map((cmd) => ({ input: { cmd }, output: { posix: x.classifyCommand(cmd, "posix"), windows: x.classifyCommand(cmd, "windows") } }));
+  const classes = ["ls", "npm i x", "rm -rf x", "a | b", "sudo x", "git commit", "/"].map((c) => [c, x.classifyCommand(c, "posix")] as const).concat([["", x.classifyEval()] as const]);
+  out.evals = CODES.map((code) => ({ input: { code }, output: x.classifyEval(code) }));
   out.verdicts = STORES.flatMap((store) => classes.map(([cmd, cls]) => ({
     input: { store, cmd },
     output: {

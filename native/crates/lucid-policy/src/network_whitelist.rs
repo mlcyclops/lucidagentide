@@ -830,7 +830,7 @@ pub(crate) enum StoreFile {
 /// Reads a store file with `read`, which sets the size cap. A link to nowhere is present.
 pub(crate) fn read_store_file(path: &Path, read: fn(&Path) -> FileRead) -> StoreFile {
     match read(path) {
-        FileRead::Text { text, .. } => match Value::parse(&text) {
+        FileRead::Text(text) => match Value::parse(&text) {
             Ok(v) if v.is_object() => StoreFile::Object(v),
             _ => StoreFile::Unreadable,
         },

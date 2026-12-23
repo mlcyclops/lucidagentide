@@ -210,96 +210,119 @@ fn view(mc: Option<&ManagedConfig>) -> Value {
     ])
 }
 
-/// Where the TS threw, the port must have refused: false, or `ok: false`.
-fn expect_refusals(want: &Value, got: &Value) -> Value {
-    let throws = matches!(get(want, "throws"), Value::Bool(true));
-    if throws {
-        let refused =
-            matches!(got, Value::Bool(false)) || matches!(get(got, "ok"), Value::Bool(false));
-        assert!(refused, "the TS threw and the port allowed");
-        return got.clone();
-    }
-    match want {
-        Value::Array(a) => varr(
-            a.iter()
-                .zip(arr(got))
-                .map(|(w, g)| expect_refusals(w, g))
-                .collect(),
-        ),
-        Value::Object(m) => Value::Object(
-            m.iter()
-                .map(|(k, w)| (k.clone(), expect_refusals(w, get(got, k))))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
+/// Writes the texts of a case into a fresh folder and loads them.
+struct Case {
+    dir: std::path::PathBuf,
+    loaded: LoadedPolicy,
 }
 
-fn parse(v: &Value) -> Option<ManagedConfig> {
-    s(v).map(|t| ManagedConfig::parse(t).expect("case policy parses"))
-}
+impl Case {
+    fn load(machine: Option<&str>, variable: Option<&str>, registry: Option<&str>) -> Self {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lucid-policy-diff-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let place = |name: &str, text: Option<&str>| {
+            let path = dir.join(name);
+            if let Some(text) = text {
+                std::fs::write(&path, text).expect("write");
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = std::fs::Permissions::from_mode(0o600);
+                    std::fs::set_permissions(&path, mode).expect("chmod");
+                }
+            }
+            path
+        };
+        let loaded = load_policy(&PolicySources {
+            machine: place("machine.json", machine),
+            variable: Some(place("variable.json", variable)),
+            registry: registry.map_or(GroupPolicy::Absent, |t| GroupPolicy::Text(t.to_owned())),
+        });
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        Self { dir, loaded }
+    }
 
-fn whole(c: Option<ManagedConfig>) -> Value {
-    c.and_then(|c| c.get(&[]).cloned()).unwrap_or(Value::Null)
+    fn value(&self) -> Vec<(&str, Value)> {
+        let named = |p: &std::path::Path| match p.strip_prefix(&self.dir) {
+            Ok(name) => vs(name.with_extension("").to_str().expect("utf-8")),
+            Err(_) => vs(p.to_str().expect("utf-8")),
+        };
+        let (source, reason) = match &self.loaded.policy {
+            Policy::Unusable { source, reason } => (named(source), vs(reason)),
+            _ => (Value::Null, Value::Null),
+        };
+        let path = |p: &Option<std::path::PathBuf>| p.as_deref().map_or(Value::Null, named);
+        vec![
+            (
+                "config",
+                self.loaded
+                    .policy
+                    .config()
+                    .cloned()
+                    .map_or(Value::Null, Value::from),
+            ),
+            ("path", path(&self.loaded.path)),
+            ("unusable", source),
+            ("reason", reason),
+            ("ignored", path(&self.loaded.ignored_variable)),
+        ]
+    }
 }
 
 pub(crate) fn run(m: &Value) {
-    for (i, c) in arr(get(m, "helpers")).iter().enumerate() {
+    let texts = |input: &Value, keys: [&str; 3]| keys.map(|k| s(get(input, k)).map(str::to_owned));
+    for (i, c) in arr(get(m, "policies")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let got = view(parse(get(input, "policy")).as_ref());
-        let want = expect_refusals(want, &got);
-        check("managed_config", "helpers", i, input, &got, &want);
-    }
-    for (i, c) in arr(get(m, "live")).iter().enumerate() {
-        let (input, want) = (get(c, "input"), get(c, "output"));
-        let policy = parse(get(input, "policy"));
-        let got = vobj(vec![
-            (
-                "emails",
-                varr(
-                    EMAILS
-                        .iter()
-                        .map(|e| vb(email_domain_allowed(e, policy.as_ref())))
-                        .collect(),
-                ),
-            ),
-            ("skip", vb(skip_allowed(policy.as_ref()))),
+        let case = Case::load(None, s(get(input, "policy")), None);
+        let mc = case.loaded.policy.config();
+        let mut got = case.value();
+        // The generator loads the text once as the machine file and once as the variable's.
+        for (key, v) in &mut got {
+            if *v == vs("variable") && matches!(*key, "path" | "unusable") {
+                *v = vs("machine");
+            }
+        }
+        let emails = EMAILS.iter().map(|e| vb(email_domain_allowed(e, mc)));
+        got.extend([
+            ("view", view(mc)),
+            ("emails", varr(emails.collect())),
+            ("skip", vb(skip_allowed(mc))),
+            ("fipsBy", list(&case.loaded.fips_by)),
         ]);
-        let want = expect_refusals(want, &got);
-        check("managed_config", "live", i, input, &got, &want);
+        check("managed_config", "policies", i, input, &vobj(got), want);
     }
-    for (i, c) in arr(get(m, "parseRegistryPolicy")).iter().enumerate() {
+    for (i, c) in arr(get(m, "registry")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let out = s(get(input, "out")).expect("registry output");
-        // An array `Json` blob is an array with named members in JS; here it is an object with index keys, and
-        // the fixture's JSON.stringify of that array drops the names, so only its damage flag is compared.
-        let array_blob = out.contains("REG_SZ    [");
-        let parsed = whole(parse_registry_policy(out));
-        let got = vobj(vec![
-            ("config", if array_blob { Value::Null } else { parsed }),
-            ("damaged", vb(registry_json_damaged(out))),
-        ]);
-        let want = if array_blob {
-            vobj(vec![("damaged", get(want, "damaged").clone())])
-        } else {
-            want.clone()
-        };
+        let case = Case::load(None, None, s(get(input, "text")));
         check(
             "managed_config",
-            "parseRegistryPolicy",
+            "registry",
             i,
             input,
-            &got,
-            &want,
+            &vobj(case.value()),
+            want,
         );
     }
-    for (i, c) in arr(get(m, "mergeManaged")).iter().enumerate() {
+    for (i, c) in arr(get(m, "sources")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let got = whole(merge_managed(
-            parse(get(input, "base")),
-            parse(get(input, "over")),
-        ));
-        check("managed_config", "mergeManaged", i, input, &got, want);
+        let [json, machine, variable] = texts(input, ["json", "machine", "variable"]);
+        let registry = json.map(|j| {
+            format!(
+                "HKEY_LOCAL_MACHINE\\Software\\Policies\\LucidAgentIDE\r\n    Json    REG_SZ    {j}"
+            )
+        });
+        let case = Case::load(machine.as_deref(), variable.as_deref(), registry.as_deref());
+        check(
+            "managed_config",
+            "sources",
+            i,
+            input,
+            &vobj(case.value()),
+            want,
+        );
     }
     let want = get(&arr(get(m, "communityCatalog"))[0], "output").clone();
     let got = varr(community_catalog().iter().map(entry).collect());

@@ -1,0 +1,425 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+//! The command ratings of ADR-0841, written as data in the case files the TypeScript tests read
+//! (`native/fixtures/policy_cases/README.md`). Port of `desktop/policy_cases.test.ts`,
+//! `desktop/policy_cases_more.test.ts` and `desktop/quoted_line_breaks.test.ts`.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use lucid_policy::exec_policy::*;
+use lucid_policy::json::Value;
+use lucid_policy::managed_config::RiskTier;
+
+const FILES: [(&str, &str); 5] = [
+    (
+        "commands",
+        include_str!("../../../fixtures/policy_cases/commands.json"),
+    ),
+    (
+        "commands_more",
+        include_str!("../../../fixtures/policy_cases/commands_more.json"),
+    ),
+    (
+        "quoted_line_breaks",
+        include_str!("../../../fixtures/policy_cases/quoted_line_breaks.json"),
+    ),
+    (
+        "always_prompt_forms",
+        include_str!("../../../fixtures/policy_cases/always_prompt_forms.json"),
+    ),
+    (
+        "ordinary_commands",
+        include_str!("../../../fixtures/policy_cases/ordinary_commands.json"),
+    ),
+];
+
+fn file(name: &str) -> Value {
+    let (_, text) = FILES.iter().find(|(n, _)| *n == name).expect("a file");
+    Value::parse(text).expect("the case file parses")
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn at<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).map_or(&[], list)
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn strings(v: &Value, key: &str) -> Vec<String> {
+    at(v, key)
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn none_failed(failed: &[String], of: usize) {
+    assert!(of > 0, "no cases");
+    assert!(
+        failed.is_empty(),
+        "{} of {of} failed\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+fn classify(case: &Value) -> ExecClass {
+    let command = text(case, "command");
+    match text(case, "shell") {
+        "posix" => classify_command_in(command, Shell::Posix),
+        "windows" => classify_command_in(command, Shell::Windows),
+        _ => classify_command(command),
+    }
+}
+
+fn check_commands(cases: &[Value]) {
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|c| {
+            let r = classify(c);
+            let same = r.risk.as_str() == text(c, "risk")
+                && r.tier.as_str() == text(c, "tier")
+                && Some(r.always_prompt) == c.get("alwaysPrompt").and_then(Value::as_bool)
+                && c.get("key").is_none_or(|k| k.as_str() == r.key.as_deref());
+            (!same).then(|| {
+                format!(
+                    "{}: {c:?}\n  got {r:?} {:?} {}",
+                    text(c, "id"),
+                    r.key,
+                    r.reason
+                )
+            })
+        })
+        .collect();
+    none_failed(&failed, cases.len());
+}
+
+fn check_asks(cases: &[Value]) {
+    let eval_only = ExecStore {
+        deny_programs: vec!["eval".into()],
+        ..ExecStore::default()
+    };
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|a| {
+            let call = a.get("toolCall").expect("a tool call");
+            let tools: Vec<&Value> = at(a, "requestTools").iter().collect();
+            let saved = a.get("store").expect("a store");
+            let store = ExecStore {
+                danger_mode: saved.get("dangerMode").and_then(Value::as_bool) == Some(true),
+                allow_programs: strings(saved, "allowPrograms"),
+                deny_programs: strings(saved, "denyPrograms"),
+            };
+            // The eval class is the only one whose program is "eval", so a policy that denies it names the class.
+            let is_eval = exec_managed_deny(call, &eval_only, &tools).is_some();
+            let floor = exec_floor(call, &store, &tools).is_some();
+            let want = a.get("floor").and_then(Value::as_bool);
+            (Some(floor) != want || is_eval != (text(a, "class") == "eval"))
+                .then(|| format!("{}: floor {floor}, eval {is_eval}", text(a, "id")))
+        })
+        .collect();
+    none_failed(&failed, cases.len());
+}
+
+#[test]
+fn the_copies_equal_the_shared_case_files_where_both_exist() {
+    let shared =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/fixtures/policy_cases");
+    for (name, copy) in FILES {
+        match std::fs::read_to_string(shared.join(format!("{name}.json"))) {
+            Ok(text) => assert!(text == copy, "the copy of {name}.json differs"),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}"),
+        }
+    }
+}
+
+#[test]
+fn every_command_case() {
+    check_commands(at(&file("commands"), "commands"));
+}
+
+#[test]
+fn every_further_command_case() {
+    check_commands(at(&file("commands_more"), "commands"));
+}
+
+#[test]
+fn every_quoted_line_break_case() {
+    check_commands(list(&file("quoted_line_breaks")));
+}
+
+#[test]
+fn every_ask_case() {
+    check_asks(at(&file("commands"), "asks"));
+    check_asks(at(&file("commands_more"), "asks"));
+}
+
+#[test]
+fn a_case_that_names_no_shell_is_rated_the_same_for_both_kinds() {
+    let (a, b) = (file("commands"), file("commands_more"));
+    let all: Vec<&Value> = at(&a, "commands")
+        .iter()
+        .chain(at(&b, "commands"))
+        .collect();
+    let failed: Vec<String> = all
+        .iter()
+        .filter(|c| c.get("shell").is_none())
+        .filter(|c| {
+            let command = text(c, "command");
+            classify_command_in(command, Shell::Posix).tier
+                != classify_command_in(command, Shell::Windows).tier
+        })
+        .map(|c| text(c, "id").to_owned())
+        .collect();
+    none_failed(&failed, all.len());
+}
+
+#[test]
+fn commands_that_always_ask_do_so_wherever_they_stand() {
+    let forms = file("always_prompt_forms");
+    let (frames, commands) = (strings(&forms, "frames"), strings(&forms, "commands"));
+    let failed: Vec<String> = frames
+        .iter()
+        .flat_map(|f| commands.iter().map(move |c| f.replacen("{}", c, 1)))
+        .filter(|line| {
+            let r = classify_command(line);
+            r.tier != RiskTier::T4 || !r.always_prompt
+        })
+        .collect();
+    none_failed(&failed, frames.len() * commands.len());
+}
+
+#[test]
+fn everyday_commands_run_without_asking_unless_the_entry_gives_a_reason() {
+    let all = file("ordinary_commands");
+    let all = list(&all);
+    let distinct: HashSet<&str> = all.iter().map(|o| text(o, "command")).collect();
+    assert!(distinct.len() >= 200, "{}", distinct.len());
+    let failed: Vec<String> = all
+        .iter()
+        .filter(|o| {
+            let safe = classify_command(text(o, "command")).risk == ExecRisk::Safe;
+            let was = o.get("before").is_some_and(|b| text(b, "risk") == "safe");
+            if o.get("reason").is_some() {
+                safe
+            } else {
+                was && !safe
+            }
+        })
+        .map(|o| text(o, "command").to_owned())
+        .collect();
+    none_failed(&failed, all.len());
+}
+
+#[test]
+fn an_allow_on_the_bare_name_covers_only_that_and_the_system_folders() {
+    let key = |c| classify_command_in(c, Shell::Posix).key;
+    assert_eq!(key("/usr/bin/npm install x"), key("npm install x"));
+    for path in ["./npm install x", "/tmp/make build", "./sort -o out a"] {
+        assert_eq!(key(path), None, "{path}");
+    }
+}
+
+/// Stricter than the original: an option of a reading program that starts another program is T3 in these forms too.
+#[test]
+fn a_reading_program_that_starts_another_one_asks() {
+    for command in [
+        "rg -z x a.gz",
+        "rg -iz x a.gz",
+        "rg --search-zip x a.gz",
+        "git log --show-signature",
+        "git show -s --format=%GS",
+        "git log --pretty=format:%+GK",
+        "git branch '--format=%(signature)'",
+    ] {
+        assert_eq!(classify_command(command).tier, RiskTier::T3, "{command}");
+    }
+    for command in [
+        "rg -e z x",
+        "rg -tzig x",
+        "git log --format=%H",
+        "git log --stat",
+    ] {
+        assert_eq!(classify_command(command).tier, RiskTier::T0, "{command}");
+    }
+}
+
+const INTERACTIVE: ExecOpts = ExecOpts {
+    unattended: false,
+    turn_allowed: false,
+};
+
+fn command_ask(command: &str) -> Value {
+    let quoted = serde_json::Value::from(command);
+    Value::parse(&format!(
+        r#"{{"kind":"execute","rawInput":{{"command":{quoted}}}}}"#
+    ))
+    .expect("JSON")
+}
+
+#[test]
+fn the_managed_denylist_sees_the_program_when_no_allow_can_be_stored() {
+    let denied = ExecStore {
+        danger_mode: true,
+        deny_programs: vec!["npm".into()],
+        ..ExecStore::default()
+    };
+    let long = format!("npm install {}", "a".repeat(70_000));
+    for command in [
+        "npm install x",
+        "./npm install x",
+        "FOO=1 npm install x",
+        "env -i npm install x",
+        "npm install $X",
+        &long,
+    ] {
+        let cls = classify_command(command);
+        assert_eq!(
+            exec_verdict(&denied, &cls, INTERACTIVE),
+            ExecVerdict::Prompt
+        );
+        let alone = ExecOpts {
+            unattended: true,
+            ..INTERACTIVE
+        };
+        assert_eq!(exec_verdict(&denied, &cls, alone), ExecVerdict::Block);
+        let why = exec_managed_deny(&command_ask(command), &denied, &[]);
+        assert!(why.is_some_and(|w| w.contains("npm is denied")));
+    }
+}
+
+#[test]
+fn code_is_covered_by_an_allow_on_eval_only_and_by_every_denylist() {
+    let ask = |code: &str| {
+        let call = Value::parse(&format!(r#"{{"rawInput":{{"code":{code}}}}}"#)).expect("JSON");
+        classify_exec_ask(&call, "eval").expect("an exec ask")
+    };
+    let allow = |programs: &[&str]| ExecStore {
+        allow_programs: programs.iter().map(|p| (*p).to_owned()).collect(),
+        ..ExecStore::default()
+    };
+    let plain = ask(r#""1 + 1""#);
+    assert_eq!(plain.shown, "1 + 1");
+    let verdict = |store: &ExecStore, ask: &ExecAsk| exec_verdict(store, &ask.cls, INTERACTIVE);
+    assert_eq!(
+        verdict(&allow(&["npm", "bash"]), &plain),
+        ExecVerdict::Prompt
+    );
+    assert_eq!(verdict(&allow(&["eval"]), &plain), ExecVerdict::Allow);
+    let fatal = ask(r#""sh(\"rm -rf build\")""#);
+    assert_eq!(verdict(&allow(&["eval"]), &fatal), ExecVerdict::Prompt);
+    // Code may start any program, so it is also under a denylist that names another one.
+    let denied = ExecStore {
+        danger_mode: true,
+        deny_programs: vec!["npm".into()],
+        ..allow(&["eval"])
+    };
+    assert_eq!(verdict(&denied, &plain), ExecVerdict::Prompt);
+    assert_eq!(denied_program(&denied, &plain.cls), Some("eval"));
+}
+
+#[test]
+fn the_size_is_counted_in_bytes_and_a_longer_command_always_asks() {
+    let limit = 64 * 1024;
+    let fits = format!("echo {}", "a".repeat(limit - 5));
+    let r = classify_command(&fits);
+    assert_eq!((r.risk, r.key.as_deref()), (ExecRisk::Safe, Some("echo")));
+    for over in [
+        format!("{fits}a"),
+        format!("echo '{}'", "é".repeat(limit / 2)),
+    ] {
+        let r = classify_command(&over);
+        assert_eq!((r.tier, r.key, r.always_prompt), (RiskTier::T4, None, true));
+    }
+}
+
+/// Texts that would be slow for a reader that goes back. The limit is far above the time a debug build needs.
+#[test]
+fn long_texts_are_rated_in_bounded_time() {
+    let commands = [
+        "|sh",
+        "x|env ",
+        "|& ",
+        "rm x ",
+        "rm -",
+        "a -r ",
+        "git ",
+        "git clean ",
+        "sed s/a/b/ ",
+        "\"",
+        "'",
+        "\\",
+        "\\\"",
+        "$(",
+        "`",
+        "(",
+        "{ ",
+        "<(",
+        "bash -c ",
+        "eval ",
+        "env -u ",
+        "X=1 ",
+        "| bash -c '",
+        "powershell /enc ",
+        "rd/s",
+        "\n",
+        "\nls",
+        ";",
+        "> /dev/",
+        "-",
+        "a",
+        "env -i bash -c '$(x)' ",
+        "ssh bash -c a ",
+        "|sh <<< xargs rm ",
+        "$(curl  |sh sed  rm x ",
+        "timeout 5 sh -c x ",
+        "timeout 5 env -i git ",
+        "timeout 5 rm --r ",
+        "perl -e 'rm' ",
+        "sed w/ ",
+        "\\( ",
+        "rg //a ",
+        "git log -S ",
+        "sed -e p ",
+        "|bun -r ",
+        "deno eval -c ",
+        "python3 - <<E ",
+        "python3 - <<E\n",
+        "python3 - <<E\nE\n",
+        "node --x v -e 'a' ",
+    ];
+    let codes = [
+        "'",
+        "\"",
+        "\\'",
+        "\"rm\" ",
+        "'a' ",
+        "`;",
+        "\n'ls'",
+        "'a',",
+        "'env','-i',",
+        "'rm','x',",
+    ];
+    let slow = |what: &str, start: Instant| {
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(20), "{what:?}: {took:?}");
+    };
+    for unit in commands {
+        let command = format!("x {}x", unit.repeat(65_000 / unit.len()));
+        let start = Instant::now();
+        classify_command(&command);
+        slow(unit, start);
+    }
+    for unit in codes {
+        let code = unit.repeat(65_000 / unit.len());
+        let start = Instant::now();
+        classify_eval(&code);
+        slow(unit, start);
+    }
+}
