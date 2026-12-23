@@ -93,7 +93,7 @@ pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<
 ///
 /// # Errors
 ///
-/// The spawn or wait failure, `InvalidInput` for a timeout past the clock (nothing is started),
+/// The spawn, read or wait failure, `InvalidInput` for a timeout past the clock (nothing is started),
 /// `FileTooLarge` past `max` bytes on a stream, `TimedOut` past the timeout of a `group` run. The
 /// child is killed on any error after the spawn.
 pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finished> {
@@ -117,7 +117,8 @@ pub(crate) fn run(mut command: Command, limits: Limits<'_>) -> io::Result<Finish
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
     }
     let mut child = command.spawn()?;
-    let result = watch(&mut child, deadline, limits);
+    let pipes = (child.stdout.take(), child.stderr.take());
+    let result = watch(&mut child, pipes, deadline, limits);
     if result.is_err() {
         kill(&mut child, limits);
         // Fails only when the child is already gone.
@@ -151,7 +152,16 @@ pub(crate) fn text(bytes: Vec<u8>) -> String {
     }
 }
 
-fn watch(child: &mut Child, deadline: Instant, limits: Limits<'_>) -> io::Result<Finished> {
+/// Reads `pipes` (stdout, stderr) and waits for `child`.
+fn watch(
+    child: &mut Child,
+    (out, err): (
+        Option<impl Read + Send + 'static>,
+        Option<impl Read + Send + 'static>,
+    ),
+    deadline: Instant,
+    limits: Limits<'_>,
+) -> io::Result<Finished> {
     if let (Some(mut stdin), Some(text)) = (child.stdin.take(), limits.stdin) {
         let text = text.to_owned();
         // A thread, so a child that never reads cannot block the deadline; killing it ends the write.
@@ -162,8 +172,8 @@ fn watch(child: &mut Child, deadline: Instant, limits: Limits<'_>) -> io::Result
     }
     // Bounded, so a fast writer waits for this loop instead of filling memory.
     let (tx, rx) = mpsc::sync_channel(16);
-    pump(child.stdout.take(), Stream::Out, tx.clone())?;
-    pump(child.stderr.take(), Stream::Err, tx)?;
+    pump(out, Stream::Out, tx.clone())?;
+    pump(err, Stream::Err, tx)?;
 
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut timed_out = false;
@@ -198,7 +208,9 @@ fn watch(child: &mut Child, deadline: Instant, limits: Limits<'_>) -> io::Result
         let until = ended.map_or(deadline, |(_, end)| end);
         let wait = until.saturating_duration_since(now).min(POLL);
         match rx.recv_timeout(wait) {
-            Ok((stream, chunk)) => {
+            Ok(read) => {
+                // A read error fails the run: what came before it is not the whole output.
+                let (stream, chunk) = read?;
                 let bytes = match stream {
                     Stream::Out => &mut stdout,
                     Stream::Err => &mut stderr,
@@ -230,13 +242,13 @@ fn watch(child: &mut Child, deadline: Instant, limits: Limits<'_>) -> io::Result
 }
 
 /// Reads a pipe on its own thread, so the caller can stop waiting for it. The thread ends at end
-/// of file, or at the first chunk after the caller has gone.
+/// of file, at a read error, which it passes on, or at the first chunk after the caller has gone.
 // ponytail: a thread blocked on a silent pipe that a grandchild holds ends only when it closes;
 // std has no portable read timeout on a pipe.
 fn pump(
     pipe: Option<impl Read + Send + 'static>,
     stream: Stream,
-    tx: SyncSender<(Stream, Vec<u8>)>,
+    tx: SyncSender<io::Result<(Stream, Vec<u8>)>>,
 ) -> io::Result<()> {
     let Some(mut pipe) = pipe else { return Ok(()) };
     std::thread::Builder::new().spawn(move || {
@@ -246,12 +258,16 @@ fn pump(
                 Ok(0) => break,
                 Ok(n) => {
                     let read = chunk.get(..n).unwrap_or_default().to_vec();
-                    if tx.send((stream, read)).is_err() {
+                    if tx.send(Ok((stream, read))).is_err() {
                         break;
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
+                Err(e) => {
+                    // Nobody listens any more: the run is over.
+                    let _ = tx.send(Err(e));
+                    break;
+                }
             }
         }
     })?;
@@ -281,6 +297,50 @@ mod tests {
             .expect_err("times out");
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Gives `left` once, then fails.
+    struct Failing {
+        left: &'static [u8],
+    }
+
+    impl Read for Failing {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.left.is_empty() {
+                return Err(io::Error::other("pipe broke"));
+            }
+            self.left.read(buf)
+        }
+    }
+
+    #[test]
+    fn a_read_error_after_some_bytes_fails_the_run() {
+        for (group, on_stderr) in [(true, false), (false, false), (false, true)] {
+            let mut child = sh("exec sleep 0.2").spawn().expect("spawn");
+            let broken = Some(Failing { left: b"half" });
+            let pipes = if on_stderr {
+                (None, broken)
+            } else {
+                (broken, None)
+            };
+            let limits = Limits {
+                stdin: None,
+                timeout: Duration::from_secs(10),
+                max: 1024,
+                grace: Duration::from_secs(1),
+                hold: false,
+                stderr: true,
+                group,
+            };
+            let result = watch(&mut child, pipes, Instant::now() + limits.timeout, limits);
+            child.wait().expect("wait");
+            let err = result.err().expect("a shorter answer was returned");
+            assert_eq!(
+                err.to_string(),
+                "pipe broke",
+                "group {group}, stderr {on_stderr}"
+            );
+        }
     }
 
     #[test]
