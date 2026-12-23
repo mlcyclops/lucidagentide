@@ -474,3 +474,156 @@ fn char_goal_memory_a_fifo_never_blocks_a_read_or_an_append() {
     assert!(s.store.read_report(".omp/loops/x.report.md").is_err());
     assert!(s.store.resume(".omp/loops/y.md").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn char_goal_memory_refuses_linked_folders() {
+    use std::os::unix::fs::symlink;
+    let kept = ".omp/loops/archived/sub/3-g.report.md";
+    for linked in [
+        ".omp",
+        ".omp/loops",
+        ".omp/loops/archived",
+        ".omp/loops/archived/sub",
+    ] {
+        let other = Scratch::new();
+        let sub = other.loops().join("archived").join("sub");
+        fs::create_dir_all(&sub).expect("sub");
+        fs::write(sub.join("3-g.report.md"), "# kept").expect("report");
+
+        let s = Scratch::new();
+        let link = s.ws.join(linked);
+        fs::create_dir_all(link.parent().expect("parent")).expect("parents");
+        symlink(other.ws.join(linked), &link).expect("link");
+
+        assert!(s.store.read_report(kept).is_err(), "{linked}");
+        assert!(s.store.restore_report(kept).is_err(), "{linked}");
+        assert!(s.store.delete_report(kept).is_err(), "{linked}");
+        assert!(s.store.resume(kept).is_err(), "{linked}");
+        assert_eq!(read(&sub.join("3-g.report.md")), "# kept", "{linked}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn char_goal_memory_writes_and_lists_nothing_through_a_linked_folder() {
+    use std::os::unix::fs::symlink;
+    for linked in [".omp", ".omp/loops"] {
+        let other = Scratch::new();
+        other
+            .store
+            .start_memory("1", "g", "c", None)
+            .expect("memory");
+        other.store.save_report("1", "g", "# old").expect("report");
+        other
+            .store
+            .append_run_log(&record("a", 1.0))
+            .expect("run log");
+        let memory = read(&other.loops().join("1-g.md"));
+        let log = read(&other.loops().join("run-log.jsonl"));
+
+        let s = Scratch::new();
+        let link = s.ws.join(linked);
+        fs::create_dir_all(link.parent().expect("parent")).expect("parents");
+        symlink(other.ws.join(linked), &link).expect("link");
+
+        assert!(s.store.start_memory("2", "g", "c", None).is_err());
+        assert!(s.store.save_report("2", "g", "x").is_err());
+        assert!(s.store.save_preflight_report("2", "g", "x").is_err());
+        assert!(s.store.append_run_log(&record("b", 2.0)).is_err());
+        assert!(s.store.archive_report(".omp/loops/1-g.report.md").is_err());
+        assert_eq!(s.store.read_run_log(), []);
+        assert_eq!(s.store.list_reports(50, Shelf::Active), []);
+        assert_eq!(s.store.list_resumable(), []);
+        assert_eq!(
+            fs::read_dir(other.loops()).expect("loops").count(),
+            3,
+            "{linked}"
+        );
+        assert_eq!(read(&other.loops().join("1-g.md")), memory);
+        assert_eq!(read(&other.loops().join("run-log.jsonl")), log);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn char_goal_memory_refuses_linked_files_and_follows_a_linked_workspace() {
+    use lucid_jobs::goal_memory::GoalMemory;
+    use std::os::unix::fs::symlink;
+    let s = Scratch::new();
+    fs::create_dir_all(s.loops()).expect("loops");
+    let outside = s.ws.join("outside");
+    let text = "# Goal loop: g\n\n- condition: c\n";
+    fs::write(&outside, text).expect("outside");
+    for name in ["1-g.md", "1-g.report.md", "run-log.jsonl"] {
+        symlink(&outside, s.loops().join(name)).expect("link");
+    }
+    assert!(s.store.read_report(".omp/loops/1-g.report.md").is_err());
+    assert!(s.store.resume(".omp/loops/1-g.md").is_err());
+    assert!(s.store.append_run_log(&record("a", 1.0)).is_err());
+    assert_eq!(s.store.read_run_log(), []);
+    assert_eq!(s.store.list_reports(50, Shelf::Active), []);
+    assert_eq!(s.store.list_resumable(), []);
+    let memory = GoalMemory {
+        path: s.loops().join("1-g.md"),
+        rel: ".omp/loops/1-g.md".to_owned(),
+    };
+    finish_goal_memory(Some(&memory), "goal met");
+    assert_eq!(read(&outside), text);
+
+    // The workspace is the user's choice: it may itself be a link.
+    let chosen = Scratch::new();
+    let via = s.ws.join("via");
+    symlink(&chosen.ws, &via).expect("link");
+    let store = GoalStore::new(&via);
+    let rel = store.save_report("1", "g", "# T").expect("saved");
+    assert_eq!(store.read_report(&rel).expect("read"), "# T");
+}
+
+#[test]
+fn char_goal_memory_archive_and_restore_never_replace_a_report() {
+    let s = Scratch::new();
+    let rel = s.store.save_report("1", "g", "old").expect("saved");
+    s.store.archive_report(&rel).expect("archived");
+    let archived = ".omp/loops/archived/1-g.report.md";
+    s.store.save_report("1", "g", "new").expect("saved again");
+    for refused in [
+        s.store.archive_report(&rel),
+        s.store.restore_report(archived),
+    ] {
+        let kind = refused.expect_err("the name is taken").kind();
+        assert_eq!(kind, std::io::ErrorKind::AlreadyExists);
+    }
+    assert_eq!(s.store.read_report(&rel).expect("active"), "new");
+    assert_eq!(s.store.read_report(archived).expect("archived"), "old");
+}
+
+#[test]
+fn char_goal_memory_move_and_delete_take_only_reports() {
+    let s = Scratch::new();
+    s.store.append_run_log(&record("a", 1.0)).expect("run log");
+    let memory = s.store.start_memory("1", "g", "c", None).expect("memory");
+    assert!(s.store.archive_report(".omp/loops/run-log.jsonl").is_err());
+    assert!(s.store.archive_report(&memory.rel).is_err());
+    assert_eq!(s.store.read_run_log().len(), 1);
+    assert!(memory.path.exists());
+
+    let archive = s.loops().join("archived");
+    fs::create_dir_all(&archive).expect("archive");
+    fs::write(archive.join("run-log.jsonl"), "x").expect("file");
+    let rel = ".omp/loops/archived/run-log.jsonl";
+    assert!(s.store.restore_report(rel).is_err());
+    assert!(s.store.delete_report(rel).is_err());
+    assert_eq!(read(&archive.join("run-log.jsonl")), "x");
+}
+
+#[test]
+fn char_goal_memory_debug_leaves_out_the_goal() {
+    let s = Scratch::new();
+    let memory = s
+        .store
+        .start_memory("9", "rotate secret", "c", None)
+        .expect("memory");
+    let shown = format!("{memory:?}");
+    assert!(!shown.contains("secret"), "{shown}");
+}

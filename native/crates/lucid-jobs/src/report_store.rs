@@ -4,11 +4,14 @@
 //! Port of `desktop/report_store.ts` (P-REPORT.1, P-REPORT.2): the store of generated Engineering
 //! Update briefs, `~/.omp/lucid-briefs/<id>-<role>.md`, with a two-stage lifecycle: archive, then
 //! delete from the archive only.
+//!
+//! Also the file rules both stores share: they refuse links, and a move never replaces a file.
 
 use crate::js;
 use lucid_base::atomic_file::write_atomic;
 use lucid_base::path_guard::path_within;
-use std::fs::{self, OpenOptions};
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,8 +32,8 @@ pub enum Shelf {
     Archived,
 }
 
-/// One listed brief.
-#[derive(Clone, Debug, PartialEq)]
+/// One listed brief. `Debug` leaves out the title.
+#[derive(Clone, PartialEq)]
 pub struct BriefRecord {
     /// The mint id from the file name, or the whole name when it has no `<id>-<role>` shape.
     pub id: String,
@@ -42,6 +45,17 @@ pub struct BriefRecord {
     pub updated_at_ms: f64,
     /// File name inside the shelf, the handle for the other calls.
     pub rel: String,
+}
+
+impl fmt::Debug for BriefRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BriefRecord")
+            .field("id", &self.id)
+            .field("role", &self.role)
+            .field("updated_at_ms", &self.updated_at_ms)
+            .field("rel", &self.rel)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The brief store rooted at one folder.
@@ -65,19 +79,25 @@ impl BriefStore {
         }
     }
 
-    /// `rel` inside `which`, refused when it escapes the folder.
+    /// `rel` inside `which`, refused when it escapes the folder or a folder on the way is a link.
     fn confined(&self, rel: &str, which: Shelf) -> io::Result<PathBuf> {
         let base = self.dir(which);
         // A string join, as Node's `join`: an absolute `rel` stays inside the folder.
-        base.to_str()
-            .and_then(|base| path_within(base, &format!("{base}/{rel}")))
+        let escapes = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path escapes the briefs folder",
+            )
+        };
+        let base = base.to_str().ok_or_else(escapes)?;
+        let target = path_within(base, &format!("{base}/{rel}"))
             .map(PathBuf::from)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "path escapes the briefs folder",
-                )
-            })
+            .ok_or_else(escapes)?;
+        // Resolved as `target` is, so the walk below starts from the same spelling.
+        let root = self.root.to_str().ok_or_else(escapes)?;
+        let root = PathBuf::from(path_within(root, root).ok_or_else(escapes)?);
+        refuse_links(&root, target.parent().ok_or_else(escapes)?)?;
+        Ok(target)
     }
 
     /// Save a generated brief and return its file name. The caller mints `id`.
@@ -142,14 +162,14 @@ impl BriefStore {
         let src = self.confined(rel, from)?;
         let dst = self.confined(rel, to)?;
         create_parent(&dst)?;
-        fs::rename(src, dst)
+        rename_new(&src, &dst)
     }
 
     /// Soft delete: move an active brief to the archive.
     ///
     /// # Errors
     ///
-    /// `rel` escapes the folder or is not an active brief.
+    /// `rel` escapes the folder or is not an active brief, or the archive has that name.
     pub fn archive(&self, rel: &str) -> io::Result<()> {
         self.move_between(rel, Shelf::Active, Shelf::Archived)
     }
@@ -158,7 +178,7 @@ impl BriefStore {
     ///
     /// # Errors
     ///
-    /// `rel` escapes the folder or is not an archived brief.
+    /// `rel` escapes the folder or is not an archived brief, or an active brief has that name.
     pub fn restore(&self, rel: &str) -> io::Result<()> {
         self.move_between(rel, Shelf::Archived, Shelf::Active)
     }
@@ -177,23 +197,96 @@ pub(crate) fn create_parent(path: &Path) -> io::Result<()> {
     path.parent().map_or(Ok(()), fs::create_dir_all)
 }
 
-/// Opening a FIFO with no peer blocks; `O_NONBLOCK` returns at once, and the caller's type check
-/// refuses it. No effect on a regular file.
-pub(crate) fn no_block(options: &mut OpenOptions) {
-    #[cfg(target_os = "linux")]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(options, 0o4000);
-    #[cfg(target_os = "macos")]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(options, 0x4);
+fn link_refused() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "links are refused")
+}
+
+/// Stores refuse links: every folder from `.omp` (the parent of the store folder `root`) down to
+/// `dir` must not be one. A missing folder ends the walk.
+pub(crate) fn refuse_links(root: &Path, dir: &Path) -> io::Result<()> {
+    let mut path = root
+        .ancestors()
+        .nth(2)
+        .ok_or_else(link_refused)?
+        .to_path_buf();
+    for part in dir
+        .strip_prefix(&path)
+        .map_err(|_| link_refused())?
+        .components()
+    {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_symlink() => return Err(link_refused()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// `O_NONBLOCK | O_NOFOLLOW`.
+#[cfg(target_os = "linux")]
+const OPEN_FLAGS: i32 = 0o4000
+    | if cfg!(any(
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "powerpc64"
+    )) {
+        0o100_000
+    } else {
+        0o400_000
+    };
+#[cfg(target_os = "macos")]
+const OPEN_FLAGS: i32 = 0x4 | 0x100;
+
+/// Open `path` unless it is a link. Opening a FIFO with no peer blocks; `O_NONBLOCK` returns at
+/// once, and the caller's type check refuses it. No effect on a regular file.
+pub(crate) fn open_no_link(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(options, OPEN_FLAGS);
+    // No such flag in std here: look first.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = options;
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()) {
+        return Err(link_refused());
+    }
+    options.open(path)
+}
+
+/// Move the file `src` to `dst`, refused with `AlreadyExists` when another file has that name. A
+/// file moved onto its own name stays, as in the TS.
+pub(crate) fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
+    if src == dst {
+        return fs::symlink_metadata(src).map(drop);
+    }
+    rename_new_with(src, dst, |from, to| fs::hard_link(from, to))
+}
+
+/// [`rename_new`] with an injectable `link`, so a test can stand in a filesystem without links.
+fn rename_new_with(
+    src: &Path,
+    dst: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    // A new name for the file cannot replace one; then the old name goes.
+    match link(src, dst) {
+        Ok(()) => fs::remove_file(src).inspect_err(|_| {
+            let _ = fs::remove_file(dst); // back to where it was
+        }),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        // No hard links (FAT, exFAT, some shares): claim the name, then rename over the claim.
+        Err(_) => {
+            OpenOptions::new().write(true).create_new(true).open(dst)?;
+            fs::rename(src, dst).inspect_err(|_| {
+                let _ = fs::remove_file(dst); // the empty claim
+            })
+        }
+    }
 }
 
 /// The text (lossy UTF-8, as Node) and modification time of a regular file of bounded size.
 pub(crate) fn read_bounded(path: &Path) -> io::Result<(String, SystemTime)> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    no_block(&mut options);
-    let file = options.open(path)?;
+    let file = open_no_link(OpenOptions::new().read(true), path)?;
     let meta = file.metadata()?;
     let refuse = |why| Err(io::Error::new(io::ErrorKind::InvalidData, why));
     if !meta.is_file() {
@@ -266,4 +359,31 @@ fn id_and_role(name: &str) -> (&str, &str) {
                 && !role.contains(js::is_line_end)
         })
         .unwrap_or((name, ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rename_new_with;
+    use std::fs;
+    use std::io::{self, ErrorKind};
+
+    #[test]
+    fn a_move_without_hard_links_still_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("lucid-jobs-claim-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let (src, dst) = (dir.join("a"), dir.join("b"));
+        let unsupported = |_: &_, _: &_| Err(io::Error::from(ErrorKind::Unsupported));
+        fs::write(&src, "new").expect("src");
+        fs::write(&dst, "old").expect("dst");
+        let taken = rename_new_with(&src, &dst, unsupported).expect_err("taken");
+        assert_eq!(taken.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&dst).expect("dst"), "old");
+        fs::remove_file(&dst).expect("free the name");
+        rename_new_with(&src, &dst, unsupported).expect("moved");
+        assert_eq!(fs::read_to_string(&dst).expect("dst"), "new");
+        assert!(!src.exists());
+        assert!(rename_new_with(&src, &dir.join("c"), unsupported).is_err());
+        assert!(!dir.join("c").exists(), "a failed move leaves no claim");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

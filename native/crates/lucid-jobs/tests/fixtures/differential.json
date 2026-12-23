@@ -1991,7 +1991,7 @@
   {"ops":[["delete",".omp/loops/archived/../a-g.md.bak"]],"expected":[false],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]},
   {"ops":[["delete","archived/a"]],"expected":[false],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]},
   {"ops":[["read",".omp/loops/a-g.report.md"]],"expected":["report"],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]},
-  {"ops":[["archive",".omp/loops/a-g.md"],["list","archived"]],"expected":[true,[]],"tree":[["a-g.report.md","report"],["archived/a-g.md","# Goal loop: g\n"]]},
+  {"ops":[["archive",".omp/loops/a-g.report.md"],["list","archived"]],"expected":[true,[[".omp/loops/archived/a-g.report.md","a"]]],"tree":[["a-g.md","# Goal loop: g\n"],["archived/a-g.report.md","report"]]},
   {"ops":[["restore",".omp/loops/a-g.report.md"]],"expected":[true],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]},
   {"ops":[["read","../../outside.txt"]],"expected":[null],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]},
   {"ops":[["archive",".omp/loops/a-g.report.md///"],["restore",".omp/loops/archived/a-g.report.md"],["delete",".omp/loops/archived"],["delete",".omp/loops/archived/"],["archive",".omp/loops/missing.report.md"]],"expected":[true,true,false,false,false],"tree":[["a-g.md","# Goal loop: g\n"],["a-g.report.md","report"]]}

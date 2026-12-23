@@ -356,8 +356,13 @@ fn char_loop_report_debug_leaves_out_free_text() {
     }];
     m.websites = vec!["https://x.test/?token=SECRET-url".to_owned()];
     m.per_iteration = vec![iter_stat(1, 1, 0, "SECRET-iter")];
-    m.blocks = vec![block(1, "bash", RiskTier::T2, BlockReason::RiskDial)];
-    let shown = format!("{m:?} {:?} {:?}", m.errors.first(), m.per_iteration.first());
+    m.blocks = vec![block(1, "SECRET-tool", RiskTier::T2, BlockReason::RiskDial)];
+    let shown = format!(
+        "{m:?} {:?} {:?} {:?}",
+        m.errors.first(),
+        m.per_iteration.first(),
+        m.blocks.first()
+    );
     assert!(!shown.contains("SECRET"), "{shown}");
 }
 

@@ -29,7 +29,7 @@ const OPS: Ops[] = [
   [["list", ""], ["delete", ".omp/loops/a-g.report.md"], ["archive", ".omp/loops/a-g.report.md"], ["list", ""], ["list", "archived"], ["read", ".omp/loops/archived/a-g.report.md"], ["restore", ".omp/loops/archived/a-g.report.md"], ["archive", ".omp/loops/a-g.report.md"], ["delete", ".omp/loops/archived/a-g.report.md"], ["delete", ".omp/loops/archived/a-g.report.md"]],
   [["read", "outside.txt"], ["read", "../outside"], ["read", ""], ["read", ".omp/loops"], ["read", ".omp/loops/nope.md"], ["read", "/.omp/loops/a-g.report.md"], ["archive", "outside.txt"], ["archive", ""], ["restore", "outside.txt"], ["delete", "x/archived/y"], ["resume", "outside.txt"]],
   [["resume", ".omp/loops/a-g.md"], ["resume", ".omp/loops/a-g.md"], ["resume", ".omp/loops/missing.md"]],
-  [["delete", ".omp/loops/archived/../a-g.md.bak"]], [["delete", "archived/a"]], [["read", ".omp/loops/a-g.report.md"]], [["archive", ".omp/loops/a-g.md"], ["list", "archived"]], [["restore", ".omp/loops/a-g.report.md"]], [["read", "../../outside.txt"]],
+  [["delete", ".omp/loops/archived/../a-g.md.bak"]], [["delete", "archived/a"]], [["read", ".omp/loops/a-g.report.md"]], [["archive", ".omp/loops/a-g.report.md"], ["list", "archived"]], [["restore", ".omp/loops/a-g.report.md"]], [["read", "../../outside.txt"]],
   [["archive", ".omp/loops/a-g.report.md///"], ["restore", ".omp/loops/archived/a-g.report.md"], ["delete", ".omp/loops/archived"], ["delete", ".omp/loops/archived/"], ["archive", ".omp/loops/missing.report.md"]],
 ];
 

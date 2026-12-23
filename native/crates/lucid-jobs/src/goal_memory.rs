@@ -5,13 +5,15 @@
 //! files under `<workspace>/.omp/loops/`: its memory, After-Action and Pre-Flight reports, the run
 //! log, and resume.
 //!
-//! Every path is confined to that folder. Every read is of a regular file of bounded size; writes
-//! replace a file through a temp file and a rename, or append to it.
+//! Every path is confined to that folder, and links are refused. Every read is of a regular file of
+//! bounded size; writes replace a file through a temp file and a rename, or append to it.
 
 use crate::goal_verdict::GoalVerdict;
 use crate::js;
 use crate::loop_runlog::{LoopRunRecord, parse_run_log, run_record_line};
-use crate::report_store::{Shelf, create_parent, epoch_ms, no_block, read_bounded, slug};
+use crate::report_store::{
+    Shelf, create_parent, epoch_ms, open_no_link, read_bounded, refuse_links, rename_new, slug,
+};
 use lucid_base::atomic_file::write_atomic;
 use lucid_base::path_guard::path_within;
 use std::fmt;
@@ -24,17 +26,24 @@ use std::time::SystemTime;
 pub const MAX_RUN_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
 const RUN_LOG: &str = "run-log.jsonl";
+const REPORT: &str = ".report.md";
 const SLUG_BYTES: usize = 40;
 const SUMMARY_UNITS: usize = 1200;
 const TITLE_UNITS: usize = 120;
 
-/// A started loop memory file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A started loop memory file. `Debug` leaves out both paths: the file name holds the goal.
+#[derive(Clone, PartialEq, Eq)]
 pub struct GoalMemory {
     /// The file.
     pub path: PathBuf,
     /// The same file relative to the workspace.
     pub rel: String,
+}
+
+impl fmt::Debug for GoalMemory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoalMemory").finish_non_exhaustive()
+    }
 }
 
 /// The goal and outcome badge of a report. `Debug` leaves out the goal.
@@ -170,13 +179,26 @@ impl GoalStore {
         })
     }
 
-    /// `rel`, relative to the workspace, refused unless it stays in the loops folder. A string
-    /// join, as Node's `join`: an absolute `rel` stays inside the workspace.
+    /// `rel`, relative to the workspace, refused unless it stays in the loops folder through
+    /// folders that are not links. A string join, as Node's `join`: an absolute `rel` stays inside
+    /// the workspace.
     fn confined(&self, rel: &str) -> io::Result<PathBuf> {
         let (workspace, root) = self.roots()?;
-        path_within(&root, &format!("{workspace}/{rel}"))
+        let target = path_within(&root, &format!("{workspace}/{rel}"))
             .map(PathBuf::from)
-            .ok_or_else(refused)
+            .ok_or_else(refused)?;
+        refuse_links(Path::new(&root), target.parent().ok_or_else(refused)?)?;
+        Ok(target)
+    }
+
+    /// [`Self::confined`], and a report: the archive calls touch nothing else.
+    fn report(&self, rel: &str) -> io::Result<PathBuf> {
+        let target = self.confined(rel)?;
+        if target.to_str().is_some_and(|p| p.ends_with(REPORT)) {
+            Ok(target)
+        } else {
+            Err(refused())
+        }
     }
 
     /// A file named under `dir`, with its path relative to the workspace.
@@ -187,6 +209,7 @@ impl GoalStore {
             .and_then(|dir| path_within(&root, &format!("{dir}/{file}")))
             .map(PathBuf::from)
             .ok_or_else(refused)?;
+        refuse_links(Path::new(&root), target.parent().ok_or_else(refused)?)?;
         let under = target.strip_prefix(&root).map_err(|_| refused())?;
         let rel = Path::new(".omp").join("loops").join(under);
         let rel = rel.to_str().ok_or_else(refused)?.to_owned();
@@ -237,7 +260,7 @@ impl GoalStore {
     ///
     /// `id` escapes the folder, or the file cannot be written.
     pub fn save_report(&self, id: &str, goal: &str, markdown: &str) -> io::Result<String> {
-        self.write_named(id, goal, ".report.md", markdown)
+        self.write_named(id, goal, REPORT, markdown)
             .map(|(_, rel)| rel)
     }
 
@@ -256,9 +279,15 @@ impl GoalStore {
             .map(|(_, rel)| rel)
     }
 
-    /// The files of `which` ending in `suffix`, by name, with text and modification time. A missing
-    /// folder or an unreadable file is left out.
-    fn read_all(&self, which: Shelf, suffix: &str) -> Vec<(String, String, String, SystemTime)> {
+    /// What `parse` makes of each file of `which` ending in `suffix`, by name, from its name,
+    /// relative path, text and modification time. One text is held at a time. A missing folder or
+    /// an unreadable file is left out.
+    fn read_each<T>(
+        &self,
+        which: Shelf,
+        suffix: &str,
+        parse: impl Fn(&str, String, &str, SystemTime) -> Option<T>,
+    ) -> Vec<T> {
         let Ok(dir) = self.dir(which) else {
             return Vec::new();
         };
@@ -275,27 +304,23 @@ impl GoalStore {
             .filter_map(|name| {
                 let (target, rel) = self.named(&dir, &name).ok()?;
                 let (text, modified) = read_bounded(&target).ok()?;
-                Some((name, rel, text, modified))
+                parse(&name, rel, &text, modified)
             })
             .collect()
     }
 
     /// Up to `limit` After-Action Reports of `which`, newest first (the TS default is 50).
     pub fn list_reports(&self, limit: usize, which: Shelf) -> Vec<PastReport> {
-        let mut out: Vec<PastReport> = self
-            .read_all(which, ".report.md")
-            .into_iter()
-            .map(|(name, rel, markdown, modified)| {
-                let ReportSummary { goal, outcome } = summarize_report(&markdown);
-                PastReport {
-                    rel,
-                    id: name.split_once('-').map_or(&*name, |(id, _)| id).to_owned(),
-                    goal,
-                    outcome,
-                    updated_at_ms: epoch_ms(modified),
-                }
+        let mut out = self.read_each(which, REPORT, |name, rel, markdown, modified| {
+            let ReportSummary { goal, outcome } = summarize_report(markdown);
+            Some(PastReport {
+                rel,
+                id: name.split_once('-').map_or(name, |(id, _)| id).to_owned(),
+                goal,
+                outcome,
+                updated_at_ms: epoch_ms(modified),
             })
-            .collect();
+        });
         out.sort_by(|a, b| b.updated_at_ms.total_cmp(&a.updated_at_ms));
         out.truncate(limit);
         out
@@ -311,7 +336,7 @@ impl GoalStore {
     }
 
     fn move_report(&self, rel: &str, to: Shelf) -> io::Result<()> {
-        let src = self.confined(rel)?;
+        let src = self.report(rel)?;
         let name = rel
             .trim_end_matches(['\\', '/'])
             .rsplit(['\\', '/'])
@@ -320,14 +345,14 @@ impl GoalStore {
         let dir = self.dir(to)?;
         let (dst, _) = self.named(&dir, name)?;
         fs::create_dir_all(&dir)?;
-        fs::rename(src, dst)
+        rename_new(&src, &dst)
     }
 
     /// Soft delete: move a report to the archive.
     ///
     /// # Errors
     ///
-    /// `rel` escapes the loops folder, or the move fails.
+    /// `rel` is no report in the loops folder, the archive has that name, or the move fails.
     pub fn archive_report(&self, rel: &str) -> io::Result<()> {
         self.move_report(rel, Shelf::Archived)
     }
@@ -336,7 +361,7 @@ impl GoalStore {
     ///
     /// # Errors
     ///
-    /// `rel` escapes the loops folder, or the move fails.
+    /// `rel` is no report in the loops folder, an active report has that name, or the move fails.
     pub fn restore_report(&self, rel: &str) -> io::Result<()> {
         self.move_report(rel, Shelf::Active)
     }
@@ -345,13 +370,13 @@ impl GoalStore {
     ///
     /// # Errors
     ///
-    /// `rel` does not name a file inside the archive, or the removal fails.
+    /// `rel` does not name a report inside the archive, or the removal fails.
     pub fn delete_report(&self, rel: &str) -> io::Result<()> {
         let parts: Vec<&str> = rel.split(['\\', '/']).collect();
         let spelled = parts
             .get(1..parts.len().saturating_sub(1))
             .is_some_and(|inner| inner.contains(&"archived"));
-        let target = self.confined(rel)?;
+        let target = self.report(rel)?;
         // The spelled segment is the TS guard; `archived/../x` passes it, so the resolved path
         // must be inside the archive too.
         if !spelled || !target.starts_with(self.dir(Shelf::Archived)?) {
@@ -383,21 +408,17 @@ impl GoalStore {
 
     /// The loops that did not meet their condition, most recent first.
     pub fn list_resumable(&self) -> Vec<ResumableLoop> {
-        let mut out: Vec<ResumableLoop> = self
-            .read_all(Shelf::Active, ".md")
-            .into_iter()
-            .filter_map(|(_, rel, text, modified)| {
-                let parsed = parse_goal_memory(&text).filter(|p| !p.succeeded)?;
-                Some(ResumableLoop {
-                    rel,
-                    goal: parsed.goal,
-                    condition: parsed.condition,
-                    command: parsed.command,
-                    iterations: parsed.iterations,
-                    updated_at_ms: epoch_ms(modified),
-                })
+        let mut out = self.read_each(Shelf::Active, ".md", |_, rel, text, modified| {
+            let parsed = parse_goal_memory(text).filter(|p| !p.succeeded)?;
+            Some(ResumableLoop {
+                rel,
+                goal: parsed.goal,
+                condition: parsed.condition,
+                command: parsed.command,
+                iterations: parsed.iterations,
+                updated_at_ms: epoch_ms(modified),
             })
-            .collect();
+        });
         out.sort_by(|a, b| b.updated_at_ms.total_cmp(&a.updated_at_ms));
         out
     }
@@ -439,18 +460,14 @@ fn append(path: &Path, text: &str) -> io::Result<()> {
     options.append(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    no_block(&mut options);
-    let mut file = options.open(path)?;
+    let mut file = open_no_link(&mut options, path)?;
     regular(&file)?;
     file.write_all(text.as_bytes())
 }
 
 /// The last [`MAX_RUN_LOG_BYTES`] of a regular file as lossy UTF-8, without a cut first line.
 fn read_tail(path: &Path) -> io::Result<String> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    no_block(&mut options);
-    let mut file = options.open(path)?;
+    let mut file = open_no_link(OpenOptions::new().read(true), path)?;
     let len = regular(&file)?;
     // One byte before the window says whether the window starts on a line.
     let start = len.checked_sub(MAX_RUN_LOG_BYTES + 1);

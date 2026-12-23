@@ -283,3 +283,68 @@ fn char_moves_and_delete_reject_traversal_and_folders() {
         "keep"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn char_the_brief_store_refuses_linked_folders() {
+    use std::os::unix::fs::symlink;
+    for linked in [".omp", ".omp/lucid-briefs", ".omp/lucid-briefs/archived"] {
+        let other = Scratch::new();
+        let rel = other.store.save("1", "dev", "# kept").expect("saved");
+        other.store.archive(&rel).expect("archived");
+        let kept = other.root().join("archived").join(&rel);
+
+        let s = Scratch::new();
+        let link = s.home.join(linked);
+        fs::create_dir_all(link.parent().expect("parent")).expect("parents");
+        symlink(other.home.join(linked), &link).expect("link");
+
+        assert!(s.store.read(&rel, Shelf::Archived).is_err(), "{linked}");
+        assert!(s.store.restore(&rel).is_err(), "{linked}");
+        assert!(s.store.delete(&rel).is_err(), "{linked}");
+        assert_eq!(s.store.list(50, Shelf::Archived), [], "{linked}");
+        if linked != ".omp/lucid-briefs/archived" {
+            assert!(s.store.save("2", "dev", "x").is_err(), "{linked}");
+        }
+        assert_eq!(fs::read_to_string(&kept).expect("kept"), "# kept");
+        assert_eq!(other.store.list(50, Shelf::Active), [], "{linked}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn char_the_brief_store_refuses_linked_files() {
+    use std::os::unix::fs::symlink;
+    let s = Scratch::new();
+    fs::create_dir_all(s.root()).expect("root");
+    let outside = s.home.join("outside.md");
+    fs::write(&outside, "# outside").expect("outside");
+    symlink(&outside, s.root().join("1-a.md")).expect("link");
+    assert!(s.store.read("1-a.md", Shelf::Active).is_err());
+    assert_eq!(s.store.list(50, Shelf::Active), []);
+}
+
+#[test]
+fn char_brief_archive_and_restore_never_replace_a_brief() {
+    let s = Scratch::new();
+    let rel = s.store.save("1", "dev", "old").expect("saved");
+    s.store.archive(&rel).expect("archived");
+    s.store.save("1", "dev", "new").expect("saved again");
+    for refused in [s.store.archive(&rel), s.store.restore(&rel)] {
+        let kind = refused.expect_err("the name is taken").kind();
+        assert_eq!(kind, std::io::ErrorKind::AlreadyExists);
+    }
+    assert_eq!(s.store.read(&rel, Shelf::Active).expect("active"), "new");
+    assert_eq!(
+        s.store.read(&rel, Shelf::Archived).expect("archived"),
+        "old"
+    );
+}
+
+#[test]
+fn char_brief_record_debug_leaves_out_the_title() {
+    let s = Scratch::new();
+    s.store.save("1", "dev", "# rotate secret").expect("saved");
+    let shown = format!("{:?}", s.store.list(50, Shelf::Active));
+    assert!(!shown.contains("secret"), "{shown}");
+}
