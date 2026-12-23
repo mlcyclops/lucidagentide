@@ -2458,11 +2458,15 @@ name = "lucid-media"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "icu_normalizer",
  "lucid-base",
+ "lucid-design",
+ "lucid-policy",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 
@@ -2485,6 +2489,9 @@ dependencies = [
  "idna",
  "lucid-base",
  "regex",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
