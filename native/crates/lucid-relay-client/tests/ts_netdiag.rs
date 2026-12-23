@@ -294,7 +294,12 @@ fn the_probe_tells_an_open_port_from_a_closed_one() {
     let port = listener.local_addr().expect("bound").port();
     assert_eq!(probe(port), ProbeState::Open);
     drop(listener);
-    assert_eq!(probe(port), ProbeState::Closed);
+    let closed = probe(port);
+    // Windows tries a refused local connection again before it reports it, so the probe's own time
+    // limit can come first.
+    let as_expected =
+        closed == ProbeState::Closed || (cfg!(windows) && closed == ProbeState::Timeout);
+    assert!(as_expected, "{closed:?}");
 }
 
 #[test]
