@@ -1,6 +1,6 @@
 # Porting notes: lucid-workspace
 
-Port of seven `desktop/*.ts` modules. All seven are implemented; this file records the Rust API, the test mapping, preserved quirks and deliberate deviations.
+Ports of `desktop/*.ts` modules: a first batch of seven, then six more under "Second batch". This file records the Rust API, the test mapping, preserved quirks and deliberate deviations.
 
 Layout is location independent: `diff/gen.ts` finds the repo root by walking up to `desktop/git_broker.ts` and writes next to
 itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
@@ -171,7 +171,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### leftover_reaper (desktop/leftover_reaper.ts)
 
-- 13 of 13 TS tests. `char_` tests: 6, two of which stop real children of the test process.
+- 13 of 13 TS tests. `char_` tests: 7, two of which stop real children of the test process.
 - **Second port**: `lucid-shell/src/engine/reaper.rs` already ports this module for the native shell. This crate may not depend on the shell crate, so it has its own. The two should become one (in `lucid-base`, or the shell depending on this crate).
 - API: `plan_leftovers`, `strict_descendants`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `taskkill_args`, `stop_processes` over the `ProcessOps` trait (`SystemProcesses` is the real one). The engine record is `lucid_base::run_ledger::EngineRecord`. All calls block.
 - Every TS guard is kept. Added at the OS boundary: `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`; `kill(2)` directly instead of Node's `process.kill`.
