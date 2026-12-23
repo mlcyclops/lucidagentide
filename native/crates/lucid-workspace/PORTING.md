@@ -185,3 +185,11 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 13 of 13 TS tests; differential cases for `push_sample` + `lane_admission` and `mem_pct_of`.
 - API: `mem_pct_of`, `pressure_of`, `push_sample(&mut Vec, sample)`, `hot_ms(history, metric)`, `lane_admission(history)`. Snapshots are `lucid_base::system_profile::SystemSnapshot`.
 - Differences: the optional window, line and sustain parameters are not exposed (every TS caller passes the constants). `push_sample` trims the caller's buffer instead of returning a copy. Times are `i64` ms.
+
+### fleet_boards (desktop/fleet_boards.ts)
+
+- 19 of 19 TS tests. `char_` tests: 4. Differential cases: 150 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
+- API: pure `create_board`, `rename_board`, `remove_board`, `move_board`, `add_agents`, `drop_agents`, `set_layout`, `prune_boards` returning `Result<Boards, BoardsError>` (`Display` is the TS refusal text); `parse_agents_body`, `parse_prune_body`, `parse_boards`, `is_agent_key`; `BoardsStore::{open, read, update}`. `BoardLayout::from_name` stands in for `isBoardLayout`, `Boards::default()` for `emptyBoards()`.
+- Writes use `lucid_base::atomic_file` (temp file, fsync, rename, 0600).
+- The wire types of the same data for clients are in `lucid-api/src/fleet.rs`; the renderer rules in `lucid-ui/src/areas/fleet/model/boards.rs`. Neither is the engine store.
+- Differences: `update` holds a mutex (TS relies on its single thread). Read and write failures are `BoardsError::Io` where TS throws. The file is read non-blocking, regular files only, at most 16 MiB. A lone surrogate in the file becomes U+FFFD (TS keeps it).
