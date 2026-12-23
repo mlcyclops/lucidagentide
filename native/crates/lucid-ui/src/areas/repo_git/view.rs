@@ -155,8 +155,9 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
             painter.galley(pos2(x, y - push.size().y / 2.0), push, dim);
         }
     } else {
-        let spin = square(inner.left(), top, 12.0);
-        egui::Spinner::new().color(dim).paint_at(ui, spin);
+        // No spinner: the sidebar is always on screen, and it would repaint the whole window for
+        // as long as the engine takes to start.
+        glyph::paint(painter, square(inner.left(), top, 14.0), Glyph::Folder, dim);
         let galley = glyph::one_line(ui, &label, font, dim, inner.right() - text_x);
         painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, dim);
     }

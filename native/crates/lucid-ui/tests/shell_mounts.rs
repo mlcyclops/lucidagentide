@@ -211,7 +211,7 @@ fn bell_shows_in_the_title_bar_and_opens_the_agent() {
     click(&mut h, "Needs you: 1 open");
     h.get_by_label_contains("Triage").click();
     h.run_steps(3);
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(engine.count("/api/fleet/promote"), 1);
 }
 

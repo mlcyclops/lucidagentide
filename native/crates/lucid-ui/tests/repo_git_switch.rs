@@ -179,7 +179,7 @@ type Window = Harness<'static, Shell>;
 fn window_at(fake: &Fake, theme: &str, size: Vec2) -> Window {
     let mut shell = Shell::new(Box::new(fake.clone()));
     shell.set_theme(theme);
-    shell.set_nav(Nav::Main(AreaId::RepoGit));
+    shell.set_nav(Nav::default().open(AreaId::RepoGit));
     let mut h = Harness::builder()
         .with_size(size)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
@@ -222,7 +222,7 @@ fn clicking_a_row_loads_it_in_main_and_shows_its_transcript() {
     let mut h = window(&fake);
     open(&mut h, "Review the release notes");
     assert_eq!(loads(&fake), [r#"{"id":"b","force":false}"#]);
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Chat));
+    assert_eq!(h.state().nav(), Nav::default());
     assert!(has(&h, "Question of b") && has(&h, "Answer of b"));
     assert_eq!(
         fake.calls("/api/session?id=")[0].0,
@@ -309,7 +309,7 @@ fn enter_starts_an_agent_on_the_session() {
         body,
         r#"{"cwd":"/work","name":"Review the release notes","sessionId":"b","model":"anthropic/claude-opus-5-5"}"#
     );
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(loads(&fake), Vec::<String>::new());
 }
 
@@ -338,9 +338,9 @@ fn a_session_an_agent_holds_goes_to_fleet_or_says_why_not() {
     open(&mut h, "Port the sidebar");
     assert!(has(&h, "This session is running in an agent"));
     assert!(has(&h, "still starting"));
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::RepoGit));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::RepoGit));
     open(&mut h, "Review the release notes");
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(loads(&fake), Vec::<String>::new());
 }
 
@@ -363,7 +363,7 @@ fn a_held_answer_never_counts_as_a_switch() {
     });
     let mut h = window(&fake);
     open(&mut h, "Review the release notes");
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav(), Nav::default().open(AreaId::Fleet));
     assert_eq!(fake.calls("/api/session?id=").len(), 0);
 }
 
@@ -450,8 +450,6 @@ fn new_session_asks_over_a_conversation_then_empties_it() {
     let fake = Fake::default();
     let mut h = window(&fake);
     open(&mut h, "Fix the flaky login test");
-    h.get_by_label("Repository and sessions").click();
-    settle(&mut h);
     click(&mut h, "New session");
     assert!(has(&h, "Start a new session?"));
     assert_eq!(fake.calls("/api/newSession").len(), 0);

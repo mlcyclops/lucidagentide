@@ -7,7 +7,7 @@
 use egui::Vec2;
 use egui_kittest::Harness;
 use egui_kittest::SnapshotOptions;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::{AreaId, NoEngine};
 use lucid_ui::shell::{MIN_SIZE, Nav, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -23,6 +23,12 @@ fn harness(theme: &str, size: Vec2) -> Harness<'static, Shell> {
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h
+}
+
+/// Presses the button `name`; a panel's heading may carry the same words.
+fn press(h: &mut Harness<'_, Shell>, name: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, name)
+        .click();
 }
 
 fn evidence(name: &str, theme: &str, size: Vec2) {
@@ -75,13 +81,156 @@ fn settings_overlay_covers_main_and_esc_closes() {
     );
     h.key_press(egui::Key::Escape);
     h.run();
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Chat));
+    assert_eq!(h.state().nav(), Nav::default());
 }
 
+/// A rail entry opens its side panel beside the chat, and the same press closes it. The chat
+/// stays, the inspector and the sessions make room, and only the inspector comes back.
 #[test]
-fn rail_switches_main_area() {
+fn rail_opens_a_panel_beside_the_chat_and_closes_it() {
     let mut h = harness("lucid-dark", WIDE);
-    h.get_by_label("Fleet").click();
+    h.get_by_label("Expand panel");
+    press(&mut h, "Preview");
     h.run();
-    assert_eq!(h.state().nav(), Nav::Main(AreaId::Fleet));
+    assert_eq!(h.state().nav().main(), AreaId::Preview);
+    h.get_by_label("Ask the agent anything");
+    assert!(h.query_by_label("Expand panel").is_none(), "inspector");
+    assert!(h.query_by_label("New session").is_none(), "sessions");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "preview: {report:?}");
+    press(&mut h, "Preview");
+    h.run();
+    assert_eq!(h.state().nav(), Nav::default());
+    h.get_by_label("Expand panel");
+    assert!(h.query_by_label("New session").is_none());
+    press(&mut h, "Sessions panel");
+    h.run();
+    h.get_by_label("New session");
+}
+
+/// Fleet floats over the chat and stays there while a side panel opens and closes.
+#[test]
+fn fleet_floats_over_the_chat_and_outlives_a_side_panel() {
+    let mut h = harness("lucid-dark", WIDE);
+    let nav = h.state().nav().open(AreaId::Fleet);
+    h.state_mut().set_nav(nav);
+    h.run_steps(4);
+    h.get_by_label("LUCID Fleet");
+    h.get_by_label("Ask the agent anything");
+    for want in [AreaId::Preview, AreaId::Chat] {
+        press(&mut h, "Preview");
+        h.run_steps(4);
+        assert_eq!(h.state().nav().main(), want);
+        h.get_by_label("LUCID Fleet");
+    }
+}
+
+/// Security and Memory open the inspector on their tab; the rail entry folds it again.
+#[test]
+fn the_inspector_opens_on_the_tab_of_its_rail_entry() {
+    let mut h = harness("lucid-dark", WIDE);
+    press(&mut h, "Security");
+    h.run();
+    let on = |h: &Harness<'_, Shell>, tab: &str| {
+        h.get_by_label(tab).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(on(&h, "Security tab") && !on(&h, "Memory tab"));
+    press(&mut h, "Memory & context");
+    h.run();
+    assert!(on(&h, "Memory tab"));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "inspector: {report:?}");
+    press(&mut h, "Memory & context");
+    h.run();
+    h.get_by_label("Expand panel");
+}
+
+/// Ctrl+K finds an area the rail does not list and opens it.
+#[test]
+fn search_opens_what_the_rail_does_not_list() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    h.get_by_label("Command palette search").type_text("vault");
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::Vault));
+}
+
+/// The window buttons and the bar itself speak to the window manager.
+#[test]
+fn the_title_bar_runs_the_window() {
+    use egui::ViewportCommand as Cmd;
+    let mut h = harness("lucid-dark", WIDE);
+    let mut press = |label: &str| {
+        h.get_by_label(label).click();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            h.step();
+            for v in h.output().viewport_output.values() {
+                seen.extend(v.commands.iter().cloned());
+            }
+        }
+        seen
+    };
+    assert!(press("Minimize window").contains(&Cmd::Minimized(true)));
+    assert!(press("Maximize window").contains(&Cmd::Maximized(true)));
+    assert!(press("Close window").contains(&Cmd::Close));
+}
+
+/// The zoom keys move the text zoom and it is kept; 100% is the app's own 1.08.
+#[test]
+fn text_zoom_steps_and_resets() {
+    let mut h = harness("lucid-dark", WIDE);
+    let scale = |h: &mut Harness<'_, Shell>| h.state_mut().scale();
+    assert!((scale(&mut h) - 1.08).abs() < 0.001);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Plus);
+    h.run_steps(2);
+    assert!((scale(&mut h) - 1.188).abs() < 0.001);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num0);
+    h.run_steps(2);
+    assert!((scale(&mut h) - 1.08).abs() < 0.001);
+}
+
+/// Pictures to look at, not evidence: `LUCID_LOOK=<dir> cargo test -p lucid-ui --test shell look`.
+#[test]
+fn look() {
+    let Ok(dir) = std::env::var("LUCID_LOOK") else {
+        return;
+    };
+    for theme in ["lucid-dark", "lucid-light"] {
+        for (w, h) in [(1440.0, 900.0), (940.0, 600.0)] {
+            for (name, open) in [
+                ("rest", None),
+                ("fleet", Some(AreaId::Fleet)),
+                ("settings", Some(AreaId::Settings)),
+                ("hub", Some(AreaId::Providers)),
+                ("preview", Some(AreaId::Preview)),
+                ("skills", Some(AreaId::SkillsPlugins)),
+                ("kg", Some(AreaId::KnowledgeFlat)),
+                ("jobs", Some(AreaId::Jobs)),
+                ("vault", Some(AreaId::Vault)),
+                ("orbit", Some(AreaId::Orbit)),
+                ("ask", Some(AreaId::AskLucid)),
+            ] {
+                let mut shell = Shell::new(Box::new(NoEngine));
+                shell.set_theme(theme);
+                if let Some(id) = open {
+                    shell.set_nav(shell.nav().open(id));
+                }
+                let scale = shell.scale();
+                let mut hn = Harness::builder()
+                    .with_size(egui::vec2(w, h) / scale)
+                    .with_pixels_per_point(scale)
+                    .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+                hn.ctx
+                    .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                hn.run_steps(6);
+                let image = hn.render().expect("render");
+                let file = format!("{dir}/{name}-{theme}-{w}.png");
+                image.save(file).expect("save");
+            }
+        }
+    }
 }

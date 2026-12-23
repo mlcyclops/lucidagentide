@@ -1,0 +1,320 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The activity rail (`.rail`, app.ts:538): the old icons in the old order, with badges and
+//! tooltips.
+
+use egui::{CursorIcon, FontId, Rect, Response, Role, ScrollArea, Sense, Ui, WidgetInfo};
+use egui::{pos2, vec2};
+use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+
+use super::Shell;
+use super::frame::{Awaiting, Inspector, Tab};
+use super::paint::{self, color};
+use crate::areas::{AreaCtx, AreaId};
+
+/// `.rail`: 54 wide, `padding: 10px 0; gap: 4px`.
+pub(super) const WIDTH: f32 = 54.0;
+const PAD: f32 = 10.0;
+const GAP: f32 = 4.0;
+/// `.rail-btn`.
+const BUTTON: f32 = 40.0;
+const GLYPH: f32 = 20.0;
+
+/// What a rail button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Sidebar,
+    Open(AreaId),
+    Inspect(Tab),
+    /// Its surface is not in the Rust app yet; the press says so.
+    Later,
+}
+
+#[derive(Debug)]
+struct Item {
+    icon: &'static str,
+    /// `Title|Description`; the title is the button's name.
+    tip: &'static str,
+    press: Press,
+}
+
+const fn item(icon: &'static str, tip: &'static str, press: Press) -> Item {
+    Item { icon, tip, press }
+}
+
+/// Top to bottom. Remote agents, Creator Studio and Logs are hidden in the old app too, until a
+/// plugin, a Creator build or developer mode brings them.
+const ITEMS: &[Item] = &[
+    item("sidebar", "Sessions panel|Show / hide", Press::Sidebar),
+    item("chat", "Conversation", Press::Open(AreaId::Chat)),
+    item(
+        "shield",
+        "Security|Findings, quarantine & approvals",
+        Press::Inspect(Tab::Security),
+    ),
+    item(
+        "layers",
+        "Memory & context|Context window, prompt-cache savings, semantic memory",
+        Press::Inspect(Tab::Memory),
+    ),
+    item(
+        "graph",
+        "Knowledge graph|Your private, encrypted personalization graph - nodes, edges, drill-down",
+        Press::Open(AreaId::KnowledgeFlat),
+    ),
+    item(
+        "calendar",
+        "Meetings|What was decided, and what you owe - read live from your Lucid Meeting Hub. Nothing is stored here",
+        Press::Later,
+    ),
+    item(
+        "eye",
+        "Preview|Open a local app/page the agent built in a sandboxed in-app browser, and send a screenshot to chat",
+        Press::Open(AreaId::Preview),
+    ),
+    item(
+        "brain",
+        "Trainer|Extract expert know-how into the coverage map, then drill it with lesson-based mini-games",
+        Press::Later,
+    ),
+    // ponytail: opens Fleet, whose head has the builder; its own side panel needs a deep link
+    // into the fleet area.
+    item(
+        "spark",
+        "Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you",
+        Press::Open(AreaId::Fleet),
+    ),
+    item(
+        "bulb",
+        "Skills|Every agent skill - built-in, project, curated - in one directory: source, trust label, enable/disable, inspect & re-scan through the gate",
+        Press::Open(AreaId::SkillsPlugins),
+    ),
+    item(
+        "plugins",
+        "Plugins|Premium LUCID apps and Lucid Agent Worlds. Free integrations (Excalidraw, Git, Obsidian, Whisper and more) are one tab over.",
+        Press::Open(AreaId::SkillsPlugins),
+    ),
+    item(
+        "report",
+        "Engineering Reports|Generate a role-tailored engineering brief (with podcast audio), and browse every past loop After-Action Report + brief",
+        Press::Later,
+    ),
+    item(
+        "shareLive",
+        "Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only",
+        Press::Later,
+    ),
+];
+
+/// Height of the entries, and of the three at the foot.
+const FOOT_H: f32 = 3.0 * BUTTON + 2.0 * GAP;
+
+/// The title of a tip.
+fn name_of(tip: &str) -> &str {
+    tip.split('|').next().unwrap_or(tip)
+}
+
+/// `.rail-btn` in the slot `rect`.
+fn button(ui: &Ui, p: &Palette, rect: Rect, icon: &str, tip: &str, on: bool) -> Response {
+    let name = name_of(tip);
+    // The slots sit 4 px apart; a press counts from 1 px inside, so no press is ambiguous.
+    let hit = rect.shrink2(vec2(0.0, 1.0));
+    let r = ui.interact(hit, ui.scope_id().with(("rail", name)), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+    let hot = r.hovered();
+    let painter = ui.painter();
+    if on {
+        // `.rail-btn.active` and its bar at the window's edge.
+        let accent = color(p, "accent");
+        let (hi, lo) = if hot { (0.22, 0.11) } else { (0.16, 0.08) };
+        paint::shadow(painter, rect, 11, (1, 8, 2.0), accent.gamma_multiply(0.14));
+        paint::gradient(
+            painter,
+            rect,
+            11.0,
+            paint::mix(accent, hi, color(p, "bg-2")),
+            paint::mix(accent, lo, color(p, "bg-1")),
+        );
+        let bar = Rect::from_min_max(
+            pos2(rect.left() - 7.0, rect.top() + 8.0),
+            pos2(rect.left() - 4.0, rect.bottom() - 8.0),
+        );
+        paint::shadow(painter, bar, 2, (0, 10, 0.0), accent.gamma_multiply(0.7));
+        paint::gradient(painter, bar, 1.5, color(p, "accent-2"), accent);
+    } else if hot {
+        paint::shadow(
+            painter,
+            rect,
+            11,
+            (2, 6, 1.0),
+            paint::alpha(p, "sh-rgb", 0.32),
+        );
+        paint::gradient(painter, rect, 11.0, color(p, "bg-3"), color(p, "bg-2"));
+    }
+    let ink = match (on, hot) {
+        (true, _) => "accent-2",
+        (false, true) => "txt",
+        (false, false) => "txt-3",
+    };
+    // `transform: translateY(-1px) scale(1.06)`, without the motion between.
+    let (lift, size) = if hot {
+        (1.0, GLYPH * 1.06)
+    } else {
+        (0.0, GLYPH)
+    };
+    let at = rect.center() - vec2(0.0, lift);
+    paint::icon(painter, at, size, icon, color(p, ink));
+    if r.has_focus() {
+        paint::focus_ring(painter, p, rect, 11);
+    }
+    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip)
+}
+
+/// `.rail-btn .badge`.
+fn badge(ui: &Ui, p: &Palette, rect: Rect, text: &str, urgent: bool) {
+    let (ground, ink) = if urgent {
+        ("red", "on-fill")
+    } else {
+        ("amber", "on-amber")
+    };
+    let text = paint::line(ui, text, FontId::monospace(10.0), color(p, ink), 0.0, 40.0);
+    let w = (text.size().x + 8.0).max(16.0);
+    let pill = Rect::from_min_size(rect.right_top() + vec2(-3.0 - w, 3.0), vec2(w, 16.0));
+    let painter = ui.painter();
+    painter.rect_filled(pill, 8, color(p, "bg-1"));
+    painter.rect_filled(pill.shrink(1.5), 7, color(p, ground));
+    let x = pill.center().x - text.size().x / 2.0;
+    paint::put(painter, x, pill.center().y, text);
+}
+
+impl Shell {
+    pub(super) fn rail(&mut self, ui: &mut Ui, p: &'static Palette) {
+        let rail = ui.max_rect();
+        let painter = ui.painter();
+        painter.rect_filled(rail, 0, color(p, "bg-1"));
+        painter.vline(
+            rail.right() - 0.5,
+            rail.y_range(),
+            egui::Stroke::new(1.0, color(p, "line-soft")),
+        );
+        // It steps back while the sessions are hidden, and comes forward under the pointer.
+        let hovered = ui.rect_contains_pointer(rail);
+        if !self.frame.sidebar.open && !hovered {
+            ui.multiply_opacity(0.55);
+        }
+        let mut pressed = None;
+        ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
+                let n = f32::from(u8::try_from(ITEMS.len()).unwrap_or(u8::MAX));
+                let need = 2.0 * PAD + n * (BUTTON + GAP) + FOOT_H;
+                let size = vec2(WIDTH, need.max(rail.height()));
+                let (all, _) = ui.allocate_exact_size(size, Sense::hover());
+                let slot = |top: f32| {
+                    Rect::from_min_size(
+                        pos2(all.left() + (WIDTH - 1.0 - BUTTON) / 2.0, top),
+                        vec2(BUTTON, BUTTON),
+                    )
+                };
+                let mut top = all.top() + PAD;
+                for i in ITEMS {
+                    // Two entries open Skills and plugins; the first one is the one that lights.
+                    let on = Some(i.press) == self.lit() && i.icon != "plugins";
+                    let at = slot(top);
+                    if button(ui, p, at, i.icon, i.tip, on).clicked() {
+                        pressed = Some(i);
+                    }
+                    if i.press == Press::Inspect(Tab::Security) {
+                        match self.frame.awaiting() {
+                            Awaiting::Nothing => {}
+                            Awaiting::Unknown => badge(ui, p, at, "?", false),
+                            Awaiting::Items { n, blocked } => {
+                                let n = if n > 99 { "99+".into() } else { n.to_string() };
+                                badge(ui, p, at, &n, blocked);
+                            }
+                        }
+                    }
+                    top += BUTTON + GAP;
+                }
+                let mut top = all.bottom() - PAD - FOOT_H;
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                let about = egui::UiBuilder::new().max_rect(slot(top).shrink(2.0));
+                ui.scope_builder(about, |ui| self.mounts.about_button(ui, &ctx));
+                top += BUTTON + GAP;
+                if button(ui, p, slot(top), "command", "Search|/ or Ctrl+K", false).clicked() {
+                    self.frame.search.open();
+                }
+                top += BUTTON + GAP;
+                let on = self.nav.overlay() == Some(AreaId::Settings);
+                if button(ui, p, slot(top), "sliders", "Settings", on).clicked() {
+                    self.open_area(AreaId::Settings);
+                }
+            });
+        let Some(i) = pressed else { return };
+        match i.press {
+            Press::Sidebar => self.toggle_sidebar(),
+            Press::Open(AreaId::Chat) => {
+                self.nav = super::Nav::default();
+                self.frame.inspector = Inspector::Rail(self.frame.inspector.tab());
+            }
+            Press::Open(id) => self.open_area(id),
+            Press::Inspect(tab) => self.inspect(tab),
+            Press::Later => {
+                let name = name_of(i.tip);
+                self.toasts.push(ToastOpts::new(
+                    format!("{name} is not in this version yet"),
+                    "The Rust app does not have it so far. Use the Electron app for it.",
+                ));
+            }
+        }
+    }
+
+    /// What is lit: the open drawer or side panel, else the open inspector tab, else the chat.
+    /// Settings has its own button at the foot.
+    fn lit(&self) -> Option<Press> {
+        match (self.nav.overlay(), self.nav.main(), self.frame.inspector) {
+            (Some(AreaId::Settings), ..) => None,
+            (Some(id), ..) => Some(Press::Open(id)),
+            (None, AreaId::Chat, Inspector::Open(tab)) => Some(Press::Inspect(tab)),
+            (None, id, _) => Some(Press::Open(id)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rail_keeps_the_old_order_and_every_name_is_unique() {
+        let names: Vec<&str> = ITEMS.iter().map(|i| name_of(i.tip)).collect();
+        assert_eq!(
+            names,
+            [
+                "Sessions panel",
+                "Conversation",
+                "Security",
+                "Memory & context",
+                "Knowledge graph",
+                "Meetings",
+                "Preview",
+                "Trainer",
+                "Agent Builder",
+                "Skills",
+                "Plugins",
+                "Engineering Reports",
+                "Share session (live)",
+            ]
+        );
+        let info = lucid_ui_kit::widgets::icons::icon_body("info");
+        for i in ITEMS {
+            let body = lucid_ui_kit::widgets::icons::icon_body(i.icon);
+            assert_ne!(body, info, "{} has no glyph", i.icon);
+        }
+    }
+}
