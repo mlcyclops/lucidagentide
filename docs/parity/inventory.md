@@ -4,7 +4,7 @@ One row per thing a user can do or see in the Electron desktop app, written from
 `master` 83896e85. The row format, the status words and the gate are in [`README.md`](README.md). Check the file
 with `bun tools/parity_inventory_check.ts`.
 
-Rows: 10188. Parity: 0. Partial: 168. Missing: 6678. Retired: 0. Deferred: 3342.
+Rows: 10188. Parity: 0. Partial: 180. Missing: 6666. Retired: 0. Deferred: 3342.
 
 How to read it:
 
