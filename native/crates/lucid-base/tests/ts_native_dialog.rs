@@ -185,6 +185,17 @@ fn char_native_dialog_linux_takes_the_first_dialog_that_answers() {
 }
 
 #[test]
+fn char_native_dialog_a_path_printed_by_a_failed_dialog_is_not_a_pick() {
+    let opts = NativePickOpts::default();
+    let failed = out(5, "/x\n", "");
+    let (result, calls) = pick("linux", DISPLAY, &opts, &[failed, out(0, "/k\n", "")]);
+    assert_eq!(result, answered(Some("/k")));
+    assert_eq!(calls.len(), 2);
+    let failed = out(1, "/x\n", "boom");
+    assert_eq!(pick("darwin", &[], &opts, &[failed]).0, unsupported(None));
+}
+
+#[test]
 fn char_native_dialog_mac_reads_cancel_from_the_error_number() {
     let opts = NativePickOpts {
         title: Some("T".into()),
@@ -391,6 +402,55 @@ mod run_to_text {
         };
         let out = run_to_text(&["true".to_owned()], options);
         assert_eq!(out.exit_code, 0);
+    }
+
+    #[test]
+    fn char_native_dialog_run_to_text_never_resolves_a_bare_name_through_a_relative_path_entry() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("lucid-relpath-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let tool = dir.join("lucid-rel-tool");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").expect("script");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // The same folder, spelled from the working folder.
+        let cwd = std::env::current_dir().expect("cwd");
+        let mut relative = "../".repeat(cwd.components().count() - 1);
+        relative.push_str(dir.to_str().expect("utf-8").trim_start_matches('/'));
+        assert!(std::path::Path::new(&relative).join("lucid-rel-tool").is_file());
+
+        let run = |path: &str| {
+            let env = [("PATH", Some(path))];
+            let options = RunOptions {
+                env: &env,
+                ..RunOptions::default()
+            };
+            run_to_text(&["lucid-rel-tool".to_owned()], options).exit_code
+        };
+        let (absolute, through_relative) = (run(dir.to_str().expect("utf-8")), run(&relative));
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!((absolute, through_relative), (0, -1));
+    }
+
+    #[test]
+    fn char_native_dialog_run_to_text_a_timeout_past_the_clock_starts_nothing() {
+        let marker = std::env::temp_dir().join(format!("lucid-nostart-{}", std::process::id()));
+        let options = RunOptions {
+            timeout: Duration::MAX,
+            ..RunOptions::default()
+        };
+        let (code, ..) = sh(&format!(": > '{}'", marker.display()), options);
+        assert_eq!(code, -1);
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn char_native_dialog_run_to_text_kills_a_child_as_soon_as_it_prints_past_the_cap() {
+        let started = Instant::now();
+        let script = format!("head -c {} /dev/zero; exec sleep 30", MAX_OUTPUT_BYTES + 1);
+        let (code, stdout, _) = sh(&script, RunOptions::default());
+        assert_eq!((code, stdout.len()), (-1, 0));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
