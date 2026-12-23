@@ -1,0 +1,91 @@
+# lucid-features porting notes
+
+Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript module is `src/<name>.rs`, its ported tests are `tests/ts_<name>.rs`, and `tests/differential.rs` replays outputs recorded from the real TypeScript. Regenerate the fixtures from the repo root with `bun native/crates/lucid-features/diff/gen.ts`.
+
+`ask_lucid_screen` and `ask_lucid_briefing` were ported first and keep their tests inside the source file.
+
+## Shared
+
+- `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api` exports the same fix-up (`parse_json`, `from_json_slice`), which this crate does not depend on, and `lucid-jobs/src/goal_verdict.rs` holds a private copy; a public one in `lucid-base` would replace all three.
+- `to_fixed` also has copies in `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (two); one in `lucid-base` would replace them.
+- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 128: the whole document fails here.
+- Lengths count UTF-16 units as in TS.
+
+## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
+
+- An `AskAction` is an enum of parameters plus `id`, `label`, `why` and `risk`. It serializes to the TS shape and has no `Deserialize`, so `validate_action` is the only way the engine builds one.
+- The `lucid-actions` fence regex needs a back-reference, so `split_fenced` scans lines. `ask_lucid_followups` shares it. It is linear where the regex is quadratic on many unclosed openers.
+- `KnownIds::images` is a count (TS `images?: number`, absent is 0).
+- A lone surrogate inside a proposed text becomes U+FFFD (TS keeps it).
+- `Debug` of actions and replies prints ids and lengths, not the texts.
+- `lucid-ui/src/areas/ask_lucid/cards.rs` already carries the card side of the same labels (`Kind::label`, `Risk::label`, `setting_label`, detail rows). The UI crate does not depend on this one, so both exist.
+
+Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported. Two of them check less: the brief test reads `ASK_ACTIONS_BRIEF` (`ASK_LUCID_SYSTEM` stays in TypeScript) and the label test leaves out the renderer's `droppedLine`. The 12 not ported test code that stays in TypeScript: 8 `answerAskLucid` service tests (`ask_lucid_service.ts` is a gate decision) and 4 that read the sources of `dev.ts`, the renderer and the validator.
+
+## ask_lucid_followups (`desktop/ask_lucid_followups.ts`)
+
+- The module has no test file. The 6 "follow-up questions" tests of `desktop/renderer/lucid_recs.test.ts` are ported (the brief test against `ASK_FOLLOWUPS_BRIEF` alone; `followupRecs` is the UI's).
+- Duplicate questions are compared with Rust `to_lowercase`, as TS `toLowerCase`.
+
+## ask_lucid_features (`desktop/ask_lucid_features.ts`)
+
+- TS `view?` and `setting?` are one `FeatureOffer`, so every entry has exactly one way in by type; the TS "explain it" row, which no entry reaches, is gone.
+- `FeatureSignals.lanes` is a count.
+
+Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "the brief names the new kind" without `ASK_LUCID_SYSTEM`, and the question text of one `rank` test (`renderer/lucid_recs.ts` is the UI's). Not ported: 1 catalog test that reads `renderer/app.ts`, the other `rank` test, 2 `answerAskLucid` service tests and the 4 "confirm handler" source tests.
+
+## aos (`desktop/aos.ts`)
+
+- Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
+- `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
+- Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
+- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types (TS coerces `"5" > 0` and `String(["active"])`), unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- A task depending on a task that is not there (hand edit) is cancelled; TS throws inside the tick and counts a heartbeat error forever.
+- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check: the TS scan is quadratic on unmatched braces. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it. TS reads it, and takes its `checks` or goes on.
+- A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
+- `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
+- `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
+
+Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of up to 36 operations each, compared step by step including the goal file text.
+
+## fleet_goal (`desktop/fleet_goal.ts`)
+
+- No timer and no promises: the engine that owns a `FleetGoal` calls `beat()` at start and every `AOS_INTERVAL_S`, `dispatch` starts a turn and returns at once with a `DispatchTicket`, and the engine reports the end with `turn_ended` (as `chat_stream` leaves `tick` to its caller). `turn_ended` takes the ticket, which is not `Clone`, so a turn is reported once.
+- `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
+- The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
+- The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
+- Dismissing reports a failed delete other than "not found"; TS ignores it and the goal returns at the next start.
+- On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
+- New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
+
+Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
+
+## browser_snapshot (`desktop/browser_snapshot.ts`)
+
+- The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
+- `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
+- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- `BrowserFreshness::from_value` reads an `act` body's `fresh`; it keeps `guard: null` apart from a missing guard and drops fields the type does not name.
+- Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
+- `Debug` of actions, pages and freshness prints no label, value, address or text.
+
+Tests: all 12 of `browser_snapshot.test.ts`. The 2 "parses as a JS expression" tests are covered by holding the scripts to the TS bytes, which the TS tests parse; no JavaScript engine runs here. Untested: behaviour inside a live page (the TS leaves it to its smoke run).
+
+## browser_control (`desktop/browser_control.ts`)
+
+- The module globals are one `BrowserControl` to share behind an `Arc`; `resetBrowserControl` (a test seam) is a new instance.
+- `waitBrowserResult`'s promise is `wait_result`, which registers at once, then `BrowserWaiter::wait`, which blocks the calling thread for at most the timeout (as `chat_gate::when_idle`). Dropping the waiter unregisters it.
+- `BrowserCommandResult` is built by the caller; parsing the window's POST body stays with the route (`BrowserPage::from_value` for the page).
+- `Debug` prints no typed text, key combination, address, title, picture or error message.
+- `lucid-api::remote::BrowserStatusView` is the client's view of the status route.
+
+Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Debug`.
+
+## console_host (`desktop/console_host.ts`)
+
+- `bun:ffi` becomes `extern "system"` declarations of the same kernel32 and user32 calls under `cfg(windows)` (no new dependency); the reasons "FFI unavailable" and "probe threw" cannot happen.
+- The Windows sequence runs against a `Console` trait, so its branches are tested on any platform. `ConsoleEvidence` carries `windows` for TS `platform`, and the terminal flag of `shouldAllocateConsole`.
+- On Windows, Rust `is_terminal` is also true for an MSYS or Cygwin pseudo-terminal (judged by pipe name). TS `isTTY` is likely false there (not checked), so a windowless engine started from Git Bash would report a terminal here and allocate no console. Development runs only.
+- Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
+
+Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.

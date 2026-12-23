@@ -236,6 +236,11 @@ impl ToastStack {
         self.toasts.is_empty()
     }
 
+    /// The layer ids of the toasts in the stack (screen readers of the window leave them out).
+    pub fn layer_ids(&self) -> impl Iterator<Item = Id> + '_ {
+        self.toasts.iter().map(|t| toast_id(t.id))
+    }
+
     /// Advance the clock and draw the stack in the window's top-right corner, colored from `palette`.
     pub fn show(&mut self, ctx: &Context, palette: &Palette) {
         let now = ctx.input(|i| i.time) * 1000.0;

@@ -69,7 +69,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: test
         run: cargo test --workspace --all-features --locked
-      - name: doc
+      - name: doc (-D warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
       - name: lucid-app --version smoke
         shell: bash
