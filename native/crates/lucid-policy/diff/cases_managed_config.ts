@@ -40,7 +40,7 @@ const POLICIES: string[] = [
   '{"security":{"attachments":{"enabled":0,"maxFiles":1e999,"maxBytes":"9","retentionDays":-0.5}}}',
   '{"security":{"attachments":{"enabled":false,"maxFiles":3.9,"maxBytes":1e300,"retentionDays":1e-9}}}',
   '{"workspaceRoots":[]}', '{"workspaceRoots":"/a"}', '{"workspaceRoots":["/a","",null,7,true,["x",null,"y"],{}]}', '{"workspaceRoots":[""]}',
-  '{"browserRelay":" Off "}', '{"browserRelay":"","browserRelayExtensionDir":" /opt/x "}', '{"browserRelay":"on"}', '{"browserRelayExtensionDir":"C:\\\\x"}',
+  '{"browserRelay":" Off "}', '{"browserRelay":"","browserRelayExtensionDir":" /opt/x "}', '{"browserRelay":"on"}',
   '{"jobs":{"enabled":null,"allowExternalWake":true,"maxAutoTier":"T9","maxArmed":-1,"lock":0}}',
   '{"jobs":{"enabled":true,"allowExternalWake":"yes","maxAutoTier":"T4","maxArmed":2.7,"lock":false},"fleet":{"maxLanes":"3"}}',
   '{"jobs":{"allowExternalWake":null,"maxArmed":1e999},"fleet":{"maxLanes":0}}', '{"jobs":[],"fleet":[]}', '{"jobs":"x","fleet":{"maxLanes":4}}',

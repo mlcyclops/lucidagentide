@@ -30409,6 +30409,23 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 6. A scan's record says which scanner answered it.
 7. The speed of one call, through the client, is measured on all three systems.
 8. Invariant 2 is amended.
+## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
+
+**Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
+
+**Context.** The machine policy file is an administrator's source: it wins over Group Policy for each setting, and over the file `LUCID_MANAGED_CONFIG` names. The engine has to know that an administrator wrote it.
+
+**Decision.**
+1. **Linux and macOS.** The file counts when root owns it and every folder on the way to it, and neither group nor others can write to any of them. A folder that others can write is fine when it has the sticky bit and the entry below it belongs to root. The way goes through every link, so the folders of the link and those of the real path both count.
+2. **Windows.** The file counts when Administrators, SYSTEM or TrustedInstaller own the file and its folder, and the access lists of both let nobody else write, delete or change rights. When a link leads to the file, the folder of the real file is checked too. An entry of a kind the engine does not know counts as one for somebody else, and so does a missing access list.
+3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
+4. The order of the sources stays as in ADR-0068. The file `LUCID_MANAGED_CONFIG` names belongs to the user and is not checked this way.
+5. A source in which a setting is written twice cannot be used, at every level, compared after the escapes are decoded. In Group Policy only the values of the policy key itself count, and a line under it that cannot be read makes it unusable.
+
+**Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, the access list rules, and on Windows a file of the system and one in the user's temp folder.
+
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a folder in which only Administrators and SYSTEM have write access.
+
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 
 **Status:** Proposed, with ADR-R001. Adds one crate to item 7; ADR-R001's text is unchanged.

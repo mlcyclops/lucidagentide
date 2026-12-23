@@ -236,11 +236,14 @@ impl Case {
             }
             path
         };
-        let loaded = load_policy(&PolicySources {
-            machine: place("machine.json", machine),
-            variable: Some(place("variable.json", variable)),
-            registry: registry.map_or(GroupPolicy::Absent, |t| GroupPolicy::Text(t.to_owned())),
-        });
+        let loaded = load_policy_with(
+            &PolicySources {
+                machine: place("machine.json", machine),
+                variable: Some(place("variable.json", variable)),
+                registry: registry.map_or(GroupPolicy::Absent, |t| GroupPolicy::Text(t.to_owned())),
+            },
+            &|_| None,
+        );
         std::fs::remove_dir_all(&dir).expect("cleanup");
         Self { dir, loaded }
     }

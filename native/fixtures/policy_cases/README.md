@@ -1,6 +1,7 @@
 # Shared policy cases
 
-Byte-identical copies of files under `desktop/fixtures/policy_cases/`, kept until those files are on this branch.
+Byte-identical copies of files under `desktop/fixtures/policy_cases/`, kept until those files are on this branch, and
+files written here.
 `cargo test -p lucid-policy` fails when a copy and its original both exist and differ; remove the copy once the shared
 file is here and point the test at it.
 
@@ -13,6 +14,9 @@ file is here and point the test at it.
 | `quoted_line_breaks.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | bec32d68e7335d134f952dd3d6e962f7dc6c4b0e | `command_cases.rs` |
 | `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
 | `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
+| `git_folder_changes.json` | written here | | `command_rules.rs` |
+| `machine_file_owner.json` | written here | | `policy_file.rs` |
+| `repeated_keys.json` | written here | | `policy_file_cases.rs` |
 | `env_names.json` | 9325143b93ed702bd07c9339c4e32e7d42ad21ba | e40a9b29684ce0f755643ab9d38672c6da6e185d | `env_name_cases.rs` |
 
 ## env_names.json
@@ -46,3 +50,19 @@ One entry per set of policy sources. `machine`, `variable` and `registry` are nu
 `{state}`; registry text is `reg query <key> /s` output. `expect` is null (unmanaged), `"strictest"`, or the settings
 the case is about, where null means the setting is absent. `path` is the source the policy is reported from, and
 `ignoredVariable` is true when an administrator's source replaces the file the variable names.
+
+## repeated_keys.json
+
+The fields of `policy_file.json`. A key written twice in one object, at any level and compared after its escapes are
+decoded, makes the source unusable.
+
+## git_folder_changes.json
+
+The fields of `commands.json`, for changes at or below `.git`, a folder or a file. `os`: only on this system. Windows
+and macOS do not tell letters of different case apart in a path.
+
+## machine_file_owner.json
+
+One entry per machine policy file: `path`, and `entries`, which says for each path on the way its `owner` (a user id, 0
+is root), its `mode` (octal) and its `link` target. A path that is not in `entries` cannot be looked at. `expect` is
+`used` or `unusable`.

@@ -21,7 +21,7 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 
 `network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843), not the copies under `desktop/` on this branch. Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
 
-`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841), with the denylist entry `*` of ADR-0844 on top.
+`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841), with the rules under exec_policy below on top.
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -33,6 +33,7 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 - `regex`: the 12 redaction rules and a few JS regexes; keeps the rules as patterns instead of hand-written scanners.
 - `lucid-attach` (`ATTACH_LIMITS`), `lucid-base` (`mcp_catalog`, `exe_path`, `atomic_file`): the TS imports of the same modules.
+- `windows-sys` (Windows only, already in the lock file): owner and access list of the machine policy file.
 - `serde_json` (already a workspace dependency): `lucid_base::mcp_catalog::normalize_org_catalog` takes its `Value`; managed_config converts the `mcpCatalog` subtree.
 - JSON, URL host parsing, IPv4/IPv6 and ISO dates are std-only code.
 
@@ -65,8 +66,11 @@ A `ManagedConfig` is only made by loading or parsing, which gives every known se
 
 The rules as data are in `native/fixtures/policy_cases/policy_file.json`; `policy_file.rs` holds the other TS tests and `query.rs` those of `policy_registry.test.ts`. `__resetManagedCache` and `__setWindowsFoldersForTest` have no port: tests pass the sources.
 
-Differences:
+What the Rust code does (ADR-R009):
 
+- The machine file counts only when nobody but an administrator can write or replace it: `owner_problem` on POSIX (`every_machine_file_owner_case`), owner and access list of the file and its folder on Windows. `load_policy_with` takes another check, for tests whose files are the user's.
+- A setting written twice, at any level, makes its source unusable (`every_repeated_key_case`).
+- Group Policy: only values of the policy key itself count, and a line under it that cannot be read makes it unusable (`values_below_a_subkey_are_not_the_policy`, `a_line_under_the_key_that_cannot_be_read_makes_group_policy_unusable`).
 - A policy file that cannot be opened for another reason than a missing one or a missing permission is reported with the system's text instead of node's error code.
 
 On Windows only: `machine_policy_path`, `query::read`, `is_absolute` for drive paths. CI compares the PowerShell query with `reg.exe` on a real key there (`the_powershell_query_prints_a_key_as_reg_exe_does`).
@@ -77,7 +81,7 @@ With no home folder and no explicit path, the live functions read both stores as
 
 `managed` is the typed `ManagedEgressPolicy`; `egressDecide` is `decide_egress` and the live `egressDecisionDetailed` is `egress_decision_detailed`. The load and save functions take the path, `writeStoreFile` is private behind `save_whitelist` and `record_egress` (`record_egress_at` for explicit paths), and `extract_host` is `normalize_host`. A store's `unreadable` mark is a `bool`. `managedHostProblem` returns `Option<ManagedHostProblem>`.
 
-Stricter than the original:
+What the Rust code does:
 
 - A store file is read only if it is a regular file within size and depth limits (`store_files_over_the_size_or_depth_limit_are_marked_and_a_group_must_be_hex`, `a_fifo_is_marked_without_waiting_for_a_writer`), and an egress list holds only strings (`char_egress_policy_the_store_file_round_trips_and_an_unusable_one_prompts`).
 - `ipv6_groups` puts a group that is not wholly hex in no address range (first test above).
@@ -86,7 +90,7 @@ Stricter than the original:
 
 ## env_names
 
-Follows commit 9325143b93ed702bd07c9339c4e32e7d42ad21ba (the names of ADR-0849); the rules as data are in `native/fixtures/policy_cases/env_names.json`. Pure: the vault keeps the user's `NameAnswer` in the entry's metadata, only the user's own actions set it, and a renamed entry loses it. `answer_applies` is the check of `vaultAnswerEnvNames` for one entry. `globalEnvStates` and `mayUseGlobalEnv` read the vault and are not here. A text that is no variable name is `Out` in every state (`a_name_that_is_not_shaped_like_a_credential_is_asked_once`).
+Follows commit 9325143b93ed702bd07c9339c4e32e7d42ad21ba (the names of ADR-0849); the rules as data are in `native/fixtures/policy_cases/env_names.json`. Pure: the vault keeps the user's `NameAnswer` in the entry's metadata, only the user's own actions set it, and a renamed entry loses it. `answer_applies` is the check of `vaultAnswerEnvNames` for one entry, given its state in its slot. In the slot for every workspace a provider field that is a reserved name, and `GOOGLE_APPLICATION_CREDENTIALS`, goes in with the user's yes only: Settings stores `sessions` when the user saves the field, and a restore, a pull or another value clears it (`a_provider_field_that_is_a_reserved_name_is_asked_once_in_the_global_slot`). `globalEnvStates` and `mayUseGlobalEnv` read the vault and are not here. A text that is no variable name is `Out` in every state (`a_name_that_is_not_shaped_like_a_credential_is_asked_once`).
 
 ## Where the files are
 
@@ -94,14 +98,18 @@ Follows commit 9325143b93ed702bd07c9339c4e32e7d42ad21ba (the names of ADR-0849);
 
 ## exec_policy
 
-`classify_command_in` takes the kind of shell; `classify_command` uses this system's. `classify.rs` rates a command, `git.rs` a git call, `fatal.rs` finds what always asks, and `command_words.rs` (private) reads the words. `classify_exec_ask` is `classifyExecAsk`, `denied_program` is `deniedProgram`: a caller of `loop_verdict` checks it first. `Debug` of `ExecClass` and `ExecAsk` leaves out what quotes the command. The rules as data are in `native/fixtures/policy_cases/`; `command_cases.rs` runs them.
+`classify_command_in` takes the kind of shell; `classify_command` uses this system's. `classify.rs` rates a command, `git.rs` a git call, `fatal.rs` finds what always asks, `programs.rs` lists the programs a line names, and `command_words.rs` (private) reads the words. `classify_exec_ask` is `classifyExecAsk`. `Debug` of `ExecClass` and `ExecAsk` leaves out what quotes the command. The rules as data are in `native/fixtures/policy_cases/`; `command_cases.rs` and `command_rules.rs` run them.
 
-Stricter than the original:
+What the Rust code does:
 
-- A search in compressed files (`rg -z`) and the git options and formats that check a signature are T3, like every option that starts another program (`a_reading_program_that_starts_another_one_asks`).
-- Code of the eval tool may start any program, so any denylist entry covers it (`code_is_covered_by_an_allow_on_eval_only_and_by_every_denylist`).
-- Only a literal `true` in the store file turns danger mode on. A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store (`char_exec_policy_the_store_file_round_trips_and_an_unusable_one_prompts`).
-- The store file is written by temp file and rename, mode 0600.
+- **One answer for the organization.** `managed_denied(store, cls)` says why the policy wants a person: a listed program, a line whose programs cannot all be known while there is a list, or a tier above `maxAutoTier`. `exec_verdict` (before a read-only command runs), `exec_floor`, `exec_managed_deny` and `loop_exec_verdict` all ask it. A command in a loop goes through `loop_exec_verdict`; `loop_verdict` is for the rows without a command. `job_auto_allowed` counts `security.exec.maxAutoTier` too.
+- **`ExecClass::programs`** holds the programs of every command in the line, behind wrappers and launchers, by path, inside `-c`, `/c`, `eval`, `$(...)`, `<(...)`, `find -exec` and `xargs`, and in options that name a command. `unknown` is among them for code of another language, a name made when the line runs, a program that reads its commands from its input, a setting of git outside a short plain list, a git alias, and a word that cannot be read (`a_listed_program_is_found_wherever_it_stands`, `a_line_whose_programs_cannot_be_known_counts_as_listed`).
+- **Denylist entries** are compared as a base name in lower case without `.exe`, `.cmd`, `.bat`, `.com` or `.ps1`. An entry with `* ? " ' , ;`, one that ends in a slash, an empty one, one that is not text and a list that is not a list stand for every program (`an_entry_is_a_name_in_any_spelling_or_stands_for_every_program`).
+- **`ExecClass::starts_program`** is set when an option, a script or a setting can start another program. The rating keeps its `key`, but a standing allow on it does not answer the ask, and none is stored (`an_allow_on_a_program_does_not_cover_a_program_that_it_starts`).
+- **T3:** options that start a program, `rg -z`, `file -z` and git's signature checks among them; `git config` that writes a setting which can name a program, and `--template`; a git subcommand in capitals; a change at or below `.git` (a folder or a file) or in git's own settings files; `git checkout` and `git restore` of the whole folder, `--force` and `--discard-changes`, and a push with an empty source; a program that reaches out with an option that starts a local one. A package manager is T2 by its subcommand only.
+- **T2:** a program that writes to an address, `git send-email`, `imap-send`, `svn` and `p4`.
+- **Shells of Windows:** a word with a `^` or `%NAME%` that cmd takes out, a `{...}` that holds more than digits, or curved quotes is T3 without a key. A `^` at the end of a word that is no option (`HEAD^`) stays as it is.
+- **The store file** turns danger mode on with a literal `true` only. A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store (`char_exec_policy_the_store_file_round_trips_and_an_unusable_one_prompts`). It is written by temp file and rename, mode 0600.
 
 ## Not ported
 
@@ -111,7 +119,7 @@ Stricter than the original:
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), env_name_cases 5 (the shared case file), policy_file 19, policy_file_cases 2 (the shared case file), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 20, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 

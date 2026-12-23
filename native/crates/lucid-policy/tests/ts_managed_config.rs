@@ -393,7 +393,7 @@ fn ts_managed_config_locks_collab_reflects_lock_or_a_forced_allowserve_false() {
 #[test]
 fn ts_managed_config_gpo_registry_channel_parses_the_collab_knobs() {
     let cfg = registry(&[
-        r"HKEY_LOCAL_MACHINESoftwarePoliciesLucidAgentIDE",
+        r"HKEY_LOCAL_MACHINE\Software\Policies\LucidAgentIDE",
         "    OrgName    REG_SZ    Acme",
         "    CollabAllowServe    REG_DWORD    0x1",
         "    CollabAllowedBinds    REG_SZ    10.0.0.5:8790,relay.corp.internal",
@@ -474,11 +474,14 @@ fn private(p: &Path) {
 }
 
 fn load(machine: &Path, variable: Option<&Path>) -> LoadedPolicy {
-    load_policy(&PolicySources {
-        machine: machine.to_path_buf(),
-        variable: variable.map(Path::to_path_buf),
-        registry: GroupPolicy::Absent,
-    })
+    load_policy_with(
+        &PolicySources {
+            machine: machine.to_path_buf(),
+            variable: variable.map(Path::to_path_buf),
+            registry: GroupPolicy::Absent,
+        },
+        &|_| None,
+    )
 }
 
 #[test]
@@ -489,15 +492,18 @@ fn ts_managed_config_any_one_source_requiring_fips_is_enough() {
             Some(body) => tmp.file(name, body),
             None => tmp.0.join("absent.json"),
         };
-        load_policy(&PolicySources {
-            machine: file("machine.json", machine),
-            variable: Some(file("variable.json", variable)),
-            registry: registry.map_or(GroupPolicy::Absent, |on| {
-                GroupPolicy::Text(format!(
-                    "k\r\n    CryptoRequireFips    REG_DWORD    {on}\r\n"
-                ))
-            }),
-        })
+        load_policy_with(
+            &PolicySources {
+                machine: file("machine.json", machine),
+                variable: Some(file("variable.json", variable)),
+                registry: registry.map_or(GroupPolicy::Absent, |on| {
+                    GroupPolicy::Text(format!(
+                        "k\r\n    CryptoRequireFips    REG_DWORD    {on}\r\n"
+                    ))
+                }),
+            },
+            &|_| None,
+        )
         .fips_by
     };
     let (on, off) = (Some(FIPS_ON), Some(FIPS_OFF));
@@ -773,6 +779,9 @@ fn ts_managed_config_relay_the_extension_folder_must_be_absolute() {
     };
     assert_eq!(dir(ABS), policy(BrowserRelayMode::User, Some(ABS), true));
     assert_eq!(dir(r"relay\extension").extension_dir, None);
+    // A path with a drive letter is absolute on Windows only.
+    let drive = cfg!(windows).then(|| r"C:\x".to_owned());
+    assert_eq!(dir(r"C:\x").extension_dir, drive);
     assert!(!dir("  ").managed);
 }
 

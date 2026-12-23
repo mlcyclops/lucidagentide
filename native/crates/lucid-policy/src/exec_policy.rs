@@ -32,6 +32,7 @@ macro_rules! re {
 mod classify;
 mod fatal;
 mod git;
+mod programs;
 
 pub use classify::{
     UNKNOWN_PROGRAM, classify_command, classify_command_in, classify_eval, is_destructive_program,
@@ -141,6 +142,8 @@ pub struct ExecStore {
     pub allow_programs: Vec<String>,
     /// Programs that may never be auto-allowed (the managed denylist).
     pub deny_programs: Vec<String>,
+    /// The highest tier that runs without a person (the managed `maxAutoTier`); `None` is no ceiling.
+    pub max_tier: Option<RiskTier>,
 }
 
 /// The classification of one command. `Debug` leaves out the names and the reason, which quote the command.
@@ -157,9 +160,12 @@ pub struct ExecClass {
     pub always_prompt: bool,
     /// Why, for the dialog and the audit log.
     pub reason: String,
-    /// The programs the managed denylist is checked against, whether or not a key can be stored: the one the first
-    /// command starts, or each word that may be it.
+    /// The programs the call names, wherever they stand in it, for the managed denylist. [`UNKNOWN_PROGRAM`] is among
+    /// them when they cannot all be known.
     pub programs: Vec<String>,
+    /// It starts a program that an option, a script or a setting names. A standing allow on `key` does not cover that
+    /// one, and none is stored for this call.
+    pub starts_program: bool,
 }
 
 impl fmt::Debug for ExecClass {
@@ -290,12 +296,24 @@ pub enum LoopVerdict {
 
 /// Auto when `tier` is within the dial; an absent dial is T0, and T4 runs only under a T4 dial (ADR-0639).
 ///
-/// This reads the tier only: a caller checks [`denied_program`] first and blocks on it.
+/// This reads the tier only and is for the rows without a command; a command goes through [`loop_exec_verdict`].
 pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     if tier <= dial_max.unwrap_or(RiskTier::T0) {
         LoopVerdict::Auto
     } else {
         LoopVerdict::Block
+    }
+}
+
+/// [`loop_verdict`] for a command: what the organization's policy denies does not run in a loop, whatever the dial says.
+pub fn loop_exec_verdict(
+    store: &ExecStore,
+    cls: &ExecClass,
+    dial_max: Option<RiskTier>,
+) -> LoopVerdict {
+    match managed_denied(store, cls) {
+        Some(_) => LoopVerdict::Block,
+        None => loop_verdict(dial_max, cls.tier),
     }
 }
 
@@ -321,24 +339,53 @@ fn pinned_in(key: Option<&str>, list: &[String]) -> bool {
     key.is_some_and(|k| !k.is_empty() && list.iter().any(|p| p == k))
 }
 
-/// The program of `cls` that the managed denylist names (`deniedProgram`), or what stands for it. A caller of
-/// [`loop_verdict`] blocks on one. Code that may start any program ([`UNKNOWN_PROGRAM`]) is denied by every entry.
-pub fn denied_program<'a>(store: &ExecStore, cls: &'a ExecClass) -> Option<&'a str> {
-    let key = cls.key.as_deref().unwrap_or("this command");
-    if denies(store, None) {
-        return Some(key);
+/// A denylist entry as it is compared with [`ExecClass::programs`]: base name, lower case, without a Windows suffix.
+/// What cannot name one program (a pattern, a quote, several names in one entry, a folder, nothing) stands for every
+/// program.
+fn listed_program(entry: &str) -> String {
+    let entry = js_trim(entry);
+    let name = programs::program_name(entry);
+    if name.is_empty()
+        || entry.contains(['*', '?', '"', '\'', ',', ';'])
+        || entry.ends_with(['/', '\\'])
+    {
+        EVERY_PROGRAM.to_owned()
+    } else {
+        name
     }
-    let named = cls.programs.iter().find(|p| denies(store, Some(p)));
-    let any = !store.deny_programs.is_empty() && cls.programs.iter().any(|p| p == UNKNOWN_PROGRAM);
-    named.map(String::as_str).or_else(|| any.then_some(key))
 }
 
-/// Whether the denylist names this program (`denies`). The entry `*` stands for every program, also one without a name.
+/// Whether the denylist names this program. The entry `*` stands for every program, also one without a name.
 pub fn denies(store: &ExecStore, key: Option<&str>) -> bool {
-    store
-        .deny_programs
-        .iter()
-        .any(|p| p == EVERY_PROGRAM || Some(p.as_str()) == key)
+    store.deny_programs.iter().any(|entry| {
+        let entry = listed_program(entry);
+        entry == EVERY_PROGRAM || Some(entry.as_str()) == key
+    })
+}
+
+/// Why the organization's policy wants a person to decide on `cls`, or `None`: a program it can start is on the
+/// denylist, or there is a list and the programs cannot all be known, or its tier is above the highest one that runs by
+/// itself. Every gate asks here, and no setting of the user answers for it.
+pub fn managed_denied(store: &ExecStore, cls: &ExecClass) -> Option<String> {
+    if let Some(listed) = cls.programs.iter().find(|p| denies(store, Some(p)))
+        && listed != UNKNOWN_PROGRAM
+    {
+        return Some(format!("{listed} is denied by your organization's policy"));
+    }
+    if denies(store, None) {
+        return Some("this command is denied by your organization's policy".to_owned());
+    }
+    if !store.deny_programs.is_empty() && cls.programs.iter().any(|p| p == UNKNOWN_PROGRAM) {
+        let why = "your organization denies some programs, and not every program this command starts can be read";
+        return Some(why.to_owned());
+    }
+    store.max_tier.filter(|max| cls.tier > *max).map(|max| {
+        format!(
+            "your organization lets commands up to {} run without a person; this one is {}",
+            max.as_str(),
+            cls.tier.as_str()
+        )
+    })
 }
 
 /// The verdict for a classified call.
@@ -348,15 +395,12 @@ pub fn exec_verdict(store: &ExecStore, cls: &ExecClass, opts: ExecOpts) -> ExecV
     } else {
         ExecVerdict::Prompt
     };
-    if denies(store, None) {
-        return gate; // every program is denied, read-only ones too
+    // What the organization denies beats danger mode and pins, read-only or not.
+    if managed_denied(store, cls).is_some() {
+        return gate;
     }
     if cls.risk == ExecRisk::Safe {
         return ExecVerdict::Allow;
-    }
-    // A managed denylisted program beats danger mode and pins.
-    if denied_program(store, cls).is_some() {
-        return gate;
     }
     // Danger mode is full auto, catastrophic commands included (ADR-0639).
     if store.danger_mode {
@@ -365,7 +409,8 @@ pub fn exec_verdict(store: &ExecStore, cls: &ExecClass, opts: ExecOpts) -> ExecV
     if cls.always_prompt {
         return gate;
     }
-    if opts.turn_allowed || pinned_in(cls.key.as_deref(), &store.allow_programs) {
+    let pinned = !cls.starts_program && pinned_in(cls.key.as_deref(), &store.allow_programs);
+    if opts.turn_allowed || pinned {
         return ExecVerdict::Allow;
     }
     gate
@@ -486,10 +531,17 @@ pub fn classify_exec_ask(tool_call: &Value, tool_name: &str) -> Option<ExecAsk> 
     let shown = command
         .or_else(|| exec_command(tool_call, tool_name))
         .or_else(|| is_exec_tool(tool_name).then(|| tool_name.to_owned()))?;
-    Some(ExecAsk {
-        cls: classify_command(&shown),
-        shown,
-    })
+    let mut cls = classify_command(&shown);
+    // The agent writes the title, and a command that is not text (a list of words) was not read.
+    let not_text = ["command", "cmd", "script"].iter().any(|k| {
+        input
+            .and_then(|i| i.get(k))
+            .is_some_and(|v| !matches!(v, Value::Null | Value::String(_)))
+    });
+    if (shown == tool_name || not_text) && !cls.programs.iter().any(|p| p == UNKNOWN_PROGRAM) {
+        cls.programs.push(UNKNOWN_PROGRAM.to_owned());
+    }
+    Some(ExecAsk { cls, shown })
 }
 
 fn classify_ask(tool_call: &Value, request_tools: &[&Value]) -> Option<ExecClass> {
@@ -515,15 +567,13 @@ pub fn exec_floor(
     (exec_verdict(&strict, &cls, turn) != ExecVerdict::Allow).then_some(cls.reason)
 }
 
-/// The part of the floor Fleet full auto mode keeps: a program the organization denies (ADR-0611).
+/// The part of the floor Fleet full auto mode keeps: what the organization's policy denies (ADR-0611).
 pub fn exec_managed_deny(
     tool_call: &Value,
     store: &ExecStore,
     request_tools: &[&Value],
 ) -> Option<String> {
-    let cls = classify_ask(tool_call, request_tools)?;
-    denied_program(store, &cls)
-        .map(|program| format!("{program} is denied by your organization's policy"))
+    managed_denied(store, &classify_ask(tool_call, request_tools)?)
 }
 
 /// The affirmative option of omp's approval form, or `None` for a form that is not an approval.
@@ -590,14 +640,15 @@ fn unique<T: Clone + Eq + std::hash::Hash>(list: impl IntoIterator<Item = T>) ->
         .collect()
 }
 
-/// A new store with the user's choice folded in; a catastrophic or compound command is never pinned.
+/// A new store with the user's choice folded in; a catastrophic or compound command is never pinned, nor is one that
+/// starts a program it names.
 pub fn apply_exec_choice(store: &ExecStore, cls: &ExecClass, choice: ExecChoice) -> ExecStore {
     let mut next = ExecStore {
         allow_programs: unique(store.allow_programs.iter().cloned()),
         ..store.clone()
     };
     match choice {
-        ExecChoice::AllowProgram if !cls.always_prompt => {
+        ExecChoice::AllowProgram if !cls.always_prompt && !cls.starts_program => {
             if let Some(key) = cls.key.as_ref().filter(|k| !k.is_empty())
                 && !next.allow_programs.contains(key)
             {
@@ -611,15 +662,15 @@ pub fn apply_exec_choice(store: &ExecStore, cls: &ExecClass, choice: ExecChoice)
 }
 
 /// The user's store tightened by the managed ceiling: denylisted programs leave the allow list and are pinned to
-/// prompt, and `disableDangerMode` ends allow-all. A denylist that cannot be read denies every program.
+/// prompt, `disableDangerMode` ends allow-all, and `maxAutoTier` is the highest tier that runs without a person. A
+/// denylist that cannot be read denies every program.
 pub fn clamp_exec(store: &ExecStore, managed: Option<&ManagedExecPolicy>) -> ExecStore {
     let Some(managed) = managed else {
         return store.clone();
     };
-    let norm = |p: &String| js_trim(p).to_lowercase();
     let denied: Vec<String> = match &managed.denylist {
         PolicyList::Unset => Vec::new(),
-        PolicyList::Strings(list) => list.iter().map(norm).filter(|p| !p.is_empty()).collect(),
+        PolicyList::Strings(list) => list.iter().map(|p| listed_program(p)).collect(),
         PolicyList::Malformed => vec![EVERY_PROGRAM.to_owned()],
     };
     ExecStore {
@@ -628,16 +679,21 @@ pub fn clamp_exec(store: &ExecStore, managed: Option<&ManagedExecPolicy>) -> Exe
             store
                 .allow_programs
                 .iter()
-                .map(norm)
-                .filter(|p| !denied.contains(p)),
+                .map(|p| js_trim(p).to_lowercase())
+                .filter(|p| !denied.contains(&programs::program_name(p))),
         ),
         deny_programs: unique(
             store
                 .deny_programs
                 .iter()
-                .map(norm)
+                .map(|p| listed_program(p))
                 .chain(denied.iter().cloned()),
         ),
+        max_tier: store
+            .max_tier
+            .into_iter()
+            .chain(managed.max_auto_tier)
+            .min(),
     }
 }
 
@@ -670,6 +726,7 @@ fn store_from(v: &Value) -> Option<ExecStore> {
         danger_mode: v.get("dangerMode") == Some(&Value::Bool(true)),
         allow_programs: list("allowPrograms")?,
         deny_programs: list("denyPrograms")?,
+        max_tier: None,
     })
 }
 

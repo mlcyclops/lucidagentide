@@ -11,7 +11,8 @@
 
 use std::collections::HashSet;
 
-use super::fatal::{Reading, SIZE, argv0, token_spans};
+use super::fatal::{Reading, SIZE, argv0, token_spans, write_targets};
+use super::programs::{every_program, option_command, program_name};
 use super::{ExecClass, ExecRisk, Shell, git, is_long, is_reach_out, opens_address};
 use crate::command_words::{Line, Program, Resolved, Word, base_name, read_line, resolve_program};
 use crate::jsutil::js_trim;
@@ -171,10 +172,16 @@ fn option_tier(prog: &str, args: &[&str], windows: bool) -> Option<RiskTier> {
             any(&|a| re!("^-[^-]*[oR]").is_match(a) || is_long(a, "output", 1)),
             RiskTier::T1,
         ),
+        // -z reads a compressed file through the program for its format.
         "file" => tier(
-            any(&|a| re!("^-[bcdEhiklLNnprsSvzZ0]*C").is_match(a) || is_long(a, "compile", 2)),
-            RiskTier::T1,
-        ),
+            any(&|a| re!("^-[^-FefmP]*[zZ]").is_match(a) || is_long(a, "uncompress-noreport", 1)),
+            RiskTier::T3,
+        )
+        .or_else(|| {
+            let writes =
+                |a: &str| re!("^-[bcdEhiklLNnprsSvzZ0]*C").is_match(a) || is_long(a, "compile", 2);
+            tier(any(&writes), RiskTier::T1)
+        }),
         "date" => date_tier(args),
         "hostname" => {
             let reads = re!(
@@ -189,6 +196,11 @@ fn option_tier(prog: &str, args: &[&str], windows: bool) -> Option<RiskTier> {
         ),
         _ => None,
     }
+}
+
+/// Whether `rg` or `file` is told to unpack what it reads, or names a program.
+pub(super) fn has_unpacking_option(prog: &str, args: &[&str]) -> bool {
+    option_tier(prog, args, false) == Some(RiskTier::T3)
 }
 
 /// Whether [`option_tier`] has a rule for this program.
@@ -336,7 +348,7 @@ fn sed_addresses(script: &str) -> usize {
 }
 
 /// One plain `s` command with no flag that runs or writes, or p, d or q; either may have an address.
-fn is_plain_sed(text: &str) -> bool {
+pub(super) fn is_plain_sed(text: &str) -> bool {
     if text.contains('\n') {
         return false;
     }
@@ -373,8 +385,26 @@ fn is_plain_sed(text: &str) -> bool {
     chars.all(|c| c.is_ascii_digit() || "gpiIM".contains(c))
 }
 
+/// The scripts of a sed call; `None` when an option is not known.
+pub(super) fn sed_scripts<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
+    read_sed(args).map(|(scripts, _)| scripts)
+}
+
 /// T1 when every script of a sed call is plain, else T3, and the words that are not a script.
 fn sed_tier<'a>(args: &[&'a str]) -> (RiskTier, Vec<&'a str>) {
+    match read_sed(args) {
+        Some((scripts, files))
+            if !scripts.is_empty() && scripts.iter().all(|s| is_plain_sed(s)) =>
+        {
+            (RiskTier::T1, files)
+        }
+        Some((_, files)) => (RiskTier::T3, files),
+        None => (RiskTier::T3, Vec::new()),
+    }
+}
+
+/// The scripts of a sed call and its other words; `None` when an option is not known.
+fn read_sed<'a>(args: &[&'a str]) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
     let mut scripts: Vec<&str> = Vec::new();
     let mut operands: Vec<&str> = Vec::new();
     let mut copies: Vec<&str> = Vec::new(); // where -i keeps the old text
@@ -406,9 +436,7 @@ fn sed_tier<'a>(args: &[&'a str]) -> (RiskTier, Vec<&'a str>) {
             });
             continue;
         }
-        let Some(c) = re!("(?s)^-[nErsuz]*(?:(i)(.*)|e(.*))?$").captures(a) else {
-            return (RiskTier::T3, Vec::new());
-        };
+        let c = re!("(?s)^-[nErsuz]*(?:(i)(.*)|e(.*))?$").captures(a)?;
         let group = |n| c.get(n).map(|m| m.as_str());
         if let Some(suffix) = group(2) {
             bare_in_place |= suffix.is_empty();
@@ -426,24 +454,57 @@ fn sed_tier<'a>(args: &[&'a str]) -> (RiskTier, Vec<&'a str>) {
         scripts.push(files[0]);
         files = &files[1..];
     }
-    let plain = !scripts.is_empty() && scripts.iter().all(|s| is_plain_sed(s));
-    let tier = if plain { RiskTier::T1 } else { RiskTier::T3 };
-    (tier, [files, &copies].concat())
+    let files = [files, &copies].concat();
+    Some((scripts, files))
 }
 
 // ---- one command --------------------------------------------------------------------------------
 
+fn is_package_manager(prog: &str) -> bool {
+    matches!(
+        prog,
+        "npm"
+            | "pnpm"
+            | "yarn"
+            | "pip"
+            | "pip3"
+            | "pipx"
+            | "apt"
+            | "apt-get"
+            | "yum"
+            | "dnf"
+            | "brew"
+            | "gem"
+            | "cargo"
+            | "go"
+            | "bundle"
+            | "composer"
+    )
+}
+
+/// Does the subcommand of a package manager fetch or remove packages?
+fn changes_packages(args: &[&str]) -> bool {
+    let sub = args.iter().find(|a| !a.starts_with('-'));
+    sub.is_some_and(|sub| {
+        matches!(
+            *sub,
+            "install" | "add" | "upgrade" | "update" | "i" | "get" | "remove" | "uninstall"
+        )
+    })
+}
+
+/// The programs whose words are files or text, never another program.
+pub(super) fn is_reader(prog: &str) -> bool {
+    SAFE_PROGRAMS.contains(&prog)
+        || LOCAL_MUTATE.contains(&prog)
+        || DESTRUCTIVE.contains(&prog)
+        || (is_package_manager(prog) && prog != "go")
+}
+
 /// The tier of a risky single program; an unknown one is T3.
-fn risky_tier(prog: &str, raw: &str) -> RiskTier {
-    let package_manager = re!(
-        "^(?:npm|pnpm|yarn|pip|pip3|pipx|apt|apt-get|yum|dnf|brew|gem|cargo|go|bundle|composer)$"
-    );
-    let package_change =
-        re!("(?-u:\\b)(?:install|add|upgrade|update|i|get|remove|uninstall)(?-u:\\b)");
-    if is_reach_out(prog) || (package_manager.is_match(prog) && package_change.is_match(raw)) {
+fn risky_tier(prog: &str, args: &[&str]) -> RiskTier {
+    if is_reach_out(prog) || (is_package_manager(prog) && changes_packages(args)) {
         RiskTier::T2
-    } else if DESTRUCTIVE.contains(&prog) {
-        RiskTier::T3
     } else if LOCAL_MUTATE.contains(&prog) {
         RiskTier::T1
     } else {
@@ -451,8 +512,74 @@ fn risky_tier(prog: &str, raw: &str) -> RiskTier {
     }
 }
 
+/// Does a program that reaches out start a local program that an option or a batch file names? `rsync -e ssh` only says
+/// what rsync does anyway.
+fn starts_local_program(prog: &str, args: &[&str]) -> bool {
+    let named = option_command(prog).is_some_and(|option| {
+        args.iter().enumerate().any(|(i, a)| {
+            option.captures(a).is_some_and(|c| {
+                let value = c.get(1).map_or("", |m| m.as_str());
+                let value = if value.is_empty() {
+                    args.get(i + 1).copied().unwrap_or_default()
+                } else {
+                    value
+                };
+                !(prog == "rsync" && re!("^ssh(?: -p ?[0-9]+)?$").is_match(value))
+            })
+        })
+    });
+    let any = |re: &regex::Regex| args.iter().any(|a| re.is_match(a));
+    named
+        || match prog {
+            // A setting or a file of settings can name a program to connect with.
+            "scp" | "sftp" => {
+                any(re!("(?i-u:command)[{s}]*[={s}]|^-[a-zA-Z0-9]*F"))
+                    || (prog == "sftp" && any(re!("^-[1346AaCfNpqrv]*b")))
+            }
+            "wget" => any(re!(
+                "^(?:-[a-zA-Z]*e|--exe[a-z]*(?:=|$)|--conf[a-z]*(?:=|$))"
+            )),
+            _ => false,
+        }
+}
+
+/// Is `word` a path at or below a `.git` folder or file, or one of git's own settings files? Windows and macOS do not
+/// tell letters of different case apart.
+fn is_git_path(word: &str, windows: bool) -> bool {
+    let lower;
+    let word = if windows || cfg!(target_os = "macos") {
+        lower = word.to_ascii_lowercase();
+        &lower
+    } else {
+        word
+    };
+    // An option may hold its value (`-o.git/x`, `--output=.git/x`). Windows drops dots and blanks at the end of a name
+    // and reads `git~1` as the short name.
+    re!(
+        "(?s)^(?:-[A-Za-z]+|.*[/\\\\=])?(?:(?:\\.git|git~[0-9]+)[. ]*(?::[^/\\\\]*)?(?:[/\\\\]|$)|\\.?gitconfig$|\\.config[/\\\\]+git(?:[/\\\\]|$))"
+    )
+    .is_match(word)
+}
+
+/// Does this call change something at or below `.git`? What stands there can make a later git command start a program.
+fn changes_git_files(prog: &str, args: &[&str], windows: bool) -> bool {
+    let git = |a: &&str| is_git_path(a, windows) && !a.contains("://");
+    // cp only reads its sources, unless it makes links to them.
+    let links = |a: &&str| re!("^-[a-zA-Z]*[ls]|^--(?:l|sy)").is_match(a);
+    let every = match prog {
+        "cp" => args.iter().any(links),
+        "git" => false,
+        _ => LOCAL_MUTATE.contains(&prog),
+    };
+    if every {
+        args.iter().any(git)
+    } else {
+        write_targets(prog, args).iter().any(git)
+    }
+}
+
 /// Can `word` be the name of a program? Not a number (the 10 of `nice -n 10`), nor one with an operator in it.
-fn is_name(word: &str) -> bool {
+pub(super) fn is_name(word: &str) -> bool {
     !word.bytes().all(|b| b.is_ascii_digit()) && !word.contains([';', '|', '&', '<', '>', '(', ')'])
 }
 
@@ -513,7 +640,53 @@ fn risky(tier: RiskTier, key: Option<String>, reason: &str, programs: Vec<String
         always_prompt: tier == RiskTier::T4,
         reason: reason.to_owned(),
         programs,
+        starts_program: false,
     }
+}
+
+/// Do the shells of Windows pass a word on in another way than it is written? cmd takes `^` out and replaces `%NAME%`,
+/// `PowerShell` runs what stands in `{...}` and reads curved quotes as quotes. A `^` at the end of a word that is no
+/// option (`HEAD^`) changes nothing here.
+fn changes_on_windows(raw: &str, line: &Line<'_>) -> bool {
+    let (mut quoted, mut option, mut start) = (false, false, true);
+    let mut rest = raw.chars().peekable();
+    while let Some(c) = rest.next() {
+        if start {
+            option = matches!(c, '-' | '/' | '^');
+        }
+        start = crate::jsutil::is_js_ws(c);
+        match c {
+            '"' => quoted = !quoted,
+            '^' if !quoted => {
+                let last = rest
+                    .peek()
+                    .is_none_or(|n| *n == '^' || crate::jsutil::is_js_ws(*n));
+                if option || !last {
+                    return true;
+                }
+            }
+            '\u{2018}'..='\u{201e}' if !quoted => return true,
+            _ => {}
+        }
+    }
+    line.block || holds_cmd_variable(raw)
+}
+
+/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `raw`? It leaves a name that is not set as it is written, so a name of
+/// one or two letters (`date +%Y%m%d`) is not one, except the two that are always there.
+fn holds_cmd_variable(raw: &str) -> bool {
+    // Between the first `%` and the last one.
+    let inside = raw
+        .split_once('%')
+        .and_then(|(_, rest)| rest.rsplit_once('%'))
+        .map(|(inside, _)| inside);
+    inside.into_iter().flat_map(|t| t.split('%')).any(|part| {
+        let name = part.split(':').next().unwrap_or_default();
+        let set = name.len() > 2
+            || name.starts_with('=')
+            || ["cd", "os"].iter().any(|n| name.eq_ignore_ascii_case(n));
+        set && !name.contains(crate::jsutil::is_js_ws)
+    })
 }
 
 /// Classifies a shell command, read by the kind of shell this system has.
@@ -528,30 +701,26 @@ pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
     let raw = js_trim(cmd);
     if raw.is_empty() {
         let why = "empty/unparseable command";
-        return risky(RiskTier::T3, None, why, Vec::new());
+        return risky(RiskTier::T3, None, why, vec![UNKNOWN_PROGRAM.to_owned()]);
     }
     let windows = shell == Shell::Windows;
     let tokens: Vec<&str> = token_spans(raw).map(|s| s.0).collect();
-    let mut programs: Vec<String> = argv0(&tokens)
+    let written = argv0(&tokens)
         .map(|(prog, _)| prog)
-        .filter(|prog| is_name(prog))
-        .into_iter()
-        .collect();
+        .filter(|prog| is_name(prog));
     drop(tokens);
 
     // 0. A command too long to read always asks.
     if raw.len() > MAX_COMMAND {
+        let known = written.iter().map(|p| program_name(p));
+        let programs = known.chain([UNKNOWN_PROGRAM.to_owned()]).collect();
         return risky(RiskTier::T4, None, SIZE, programs);
     }
 
     let line = read_line(raw, false);
     let words = line.cmds.first().map_or(&[][..], |c| &c.words);
     let program = resolve_program(words, windows);
-    for name in programs_of(words, program.at) {
-        if !programs.contains(&name) {
-            programs.push(name);
-        }
-    }
+    let mut programs = every_program(raw, &line);
 
     // 1. Commands that always ask come first: they win over everything, even inside a compound command. Dashes
     //    PowerShell accepts for "-" and cmd's escape character are read as cmd and PowerShell read them, in a second
@@ -563,7 +732,8 @@ pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
         reading.line(&windows_text, false, 0, None)
     });
     if let Some(why) = fatal {
-        return risky(RiskTier::T4, programs.first().cloned(), why, programs);
+        let key = written.or_else(|| programs_of(words, program.at).into_iter().next());
+        return risky(RiskTier::T4, key, why, programs);
     }
 
     // 2. More than one command, or a redirect: the reader says so, or an operator stands outside the quoted text.
@@ -581,11 +751,18 @@ pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
         let why = "a comment or an escape that this shell reads differently";
         return risky(RiskTier::T3, None, why, programs);
     }
+    if windows && changes_on_windows(raw, &line) {
+        let why = "a word that the shells of Windows change before they pass it on";
+        if !programs.iter().any(|p| p == UNKNOWN_PROGRAM) {
+            programs.push(UNKNOWN_PROGRAM.to_owned());
+        }
+        return risky(RiskTier::T3, None, why, programs);
+    }
     classify_simple(raw, &line, program, programs, windows)
 }
 
 /// Rates a line that is one simple command.
-#[expect(clippy::too_many_lines, reason = "the numbered steps of the TS")]
+#[expect(clippy::too_many_lines, reason = "the numbered steps")]
 fn classify_simple(
     raw: &str,
     line: &Line<'_>,
@@ -606,6 +783,7 @@ fn classify_simple(
             always_prompt: false,
             reason: "looks up a program".to_owned(),
             programs,
+            starts_program: false,
         };
     }
     let at = match program.at {
@@ -623,12 +801,16 @@ fn classify_simple(
     let rest = &words[at + 1..];
     let (input, here) = first.map_or((&[][..], &[][..]), |c| (&c.from, &c.here));
     let prog = base_name(&word.text);
+    let args: Vec<&str> = rest.iter().map(|w| w.text.as_str()).collect();
     // A POSIX shell tells `Git` from `git`, so a rating for the one says nothing about the other. In a system folder
     // both are installed programs.
     if !windows
         && !word.text.contains('/')
         && word.text.bytes().any(|b| b.is_ascii_uppercase())
-        && (is_rated_program(&prog) || risky_tier(&prog, raw) != RiskTier::T3)
+        && (is_rated_program(&prog)
+            || prog == "officecli"
+            || is_reach_out(&prog)
+            || is_package_manager(&prog))
     {
         return unread("a program name in capitals", programs);
     }
@@ -657,7 +839,6 @@ fn classify_simple(
         let why = "a word this policy cannot read (an expansion, an escape or a glob)";
         return unread(why, programs);
     }
-    let args: Vec<&str> = rest.iter().map(|w| w.text.as_str()).collect();
     let rated = |tier: RiskTier, reason: String| ExecClass {
         risk: if tier == RiskTier::T0 {
             ExecRisk::Safe
@@ -669,7 +850,14 @@ fn classify_simple(
         always_prompt: false,
         reason,
         programs,
+        starts_program: false,
     };
+    let starting = |class: ExecClass| ExecClass {
+        starts_program: true,
+        ..class
+    };
+    let changes_git = changes_git_files(&prog, &args, windows);
+    let git_files = || "changes git's own files, which can name programs".to_owned();
 
     // In double quotes a POSIX shell passes `\\` on as one backslash; the shells of Windows pass both.
     let quoted_share = windows && re!("\"\\\\\\\\[^{s}\"]").is_match(raw);
@@ -677,8 +865,12 @@ fn classify_simple(
 
     // 4. git: only the read-only forms are safe; push, pull, fetch, clone and an address reach out.
     if prog == "git" {
-        let (tier, why) = git::rate(&args, address, windows);
-        return rated(tier, why);
+        let r = git::rate(&args, address, windows);
+        if changes_git && r.tier < RiskTier::T3 {
+            return starting(rated(RiskTier::T3, git_files()));
+        }
+        let class = rated(r.tier, r.why);
+        return if r.starts { starting(class) } else { class };
     }
 
     // 5. officecli (ADR-0306): the tier belongs to the subcommand.
@@ -697,7 +889,10 @@ fn classify_simple(
         let tier = option_tier(&prog, &args, windows);
         let writes = format!("{prog} with a writing/executing flag");
         if tier == Some(RiskTier::T3) {
-            return rated(RiskTier::T3, writes);
+            return starting(rated(RiskTier::T3, writes));
+        }
+        if changes_git {
+            return starting(rated(RiskTier::T3, git_files()));
         }
         if !takes_text(&prog) {
             let pattern = pattern_words(&prog, &args);
@@ -728,7 +923,10 @@ fn classify_simple(
         let (tier, files) = sed_tier(&args);
         if tier == RiskTier::T3 {
             let why = "sed with a script that can write files or start programs";
-            return rated(tier, why.to_owned());
+            return starting(rated(tier, why.to_owned()));
+        }
+        if changes_git {
+            return starting(rated(RiskTier::T3, git_files()));
         }
         if address || files.iter().any(|a| opens_address(a, windows)) {
             let why = "sed opens an address on another machine";
@@ -738,10 +936,19 @@ fn classify_simple(
     }
 
     // 7. Everything else is risky but pinnable by program.
-    rated(
-        risky_tier(&prog, raw),
-        format!("{prog} is not a known read-only command"),
-    )
+    let tier = risky_tier(&prog, &args);
+    if tier == RiskTier::T2 && starts_local_program(&prog, &args) {
+        let why = format!("{prog} with an option that can start a program");
+        return starting(rated(RiskTier::T3, why));
+    }
+    if tier < RiskTier::T3 && changes_git {
+        return starting(rated(RiskTier::T3, git_files()));
+    }
+    if tier == RiskTier::T1 && (address || args.iter().any(|a| opens_address(a, windows))) {
+        let why = format!("{prog} opens an address on another machine");
+        return rated(RiskTier::T2, why);
+    }
+    rated(tier, format!("{prog} is not a known read-only command"))
 }
 
 /// The program name of code that may start any program. For the managed denylist it stands for every program.

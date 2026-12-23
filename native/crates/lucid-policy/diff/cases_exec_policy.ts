@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Differential cases for desktop/exec_policy.ts: the classifier over a fixed list plus seeded random commands, and
-// the verdict, floor, clamp and elicitation functions. Where the port is stricter on purpose (PORTING.md) there is no
-// case here; tests/command_cases.rs holds them. EXEC_FUZZ=<n> raises the random count for a local run
+// the verdict, floor, clamp and elicitation functions. What the port has rules of its own for (PORTING.md) has no
+// case here: tests/command_rules.rs holds it, and the names in `programs` and what a denylist says are left out. EXEC_FUZZ=<n> raises the random count for a local run
 // (do not commit that fixture).
 
 import * as x from "../../../../desktop/exec_policy.ts";
 
 type Case = { input: unknown; output: unknown };
+
+const rated = ({ programs: _, ...rest }: x.ExecClass) => rest;
 
 const attempt = (f: () => unknown): unknown => {
   try { return f(); } catch { return { throws: true }; }
@@ -30,9 +32,9 @@ const FIXED = [
   "SUDO ls", "sudoers", "my-sudo x", "DD if=a", "add dd", "mkfs", ":(){:|:&};:", "git -C d reset --hard", "git reset --soft", "git clean -xdf", "git clean -n",
   "git push origin -f", "git push --force-if-includes", "git push -fu", "DEL /S x", "del/s x", "rd x /s", "ri -r x", "ri -rec x", "rm -rec x", "rmdir -recurse x",
   "format.com c:", "format c", "formats c:", "clear-disk 1", "\"rm\" -rf /", "'/bin/rm' -rf /", "/bin/\"rm\" -rf /", "env -i A=1 nice -n 5 rm -rf /", "nice", "env", "A=1", "A=1 B=2 ls",
-  "\"\" x", "''", "\"a b\" c", "a\"b c\"", "/", ".exe", "x.EXE -a", "git", "git -C x status", "/usr/bin/git status", "env git status", "GIT status", "git ''", "git STATUS",
+  "\"\" x", "''", "\"a b\" c", "a\"b c\"", "/", ".exe", "x.EXE -a", "git", "git -C x status", "/usr/bin/git status", "env git status", "GIT status", "git ''",
   "officecli", "officecli --json VIEW x", "find . -execute", "find . -exec", "find x-delete", "sort -oout", "sort --output=x", "sort -o",
-  "npm ci", "npm i", "npm run build", "brew uninstall x", "cargo get", "go test ./...", "composer remove x", "pipx run get-x",
+  "npm ci", "npm i", "npm run build", "brew uninstall x", "cargo get", "go test ./...", "composer remove x",
   "echo $(x)", "cat <(x)", "echo `x`", "a > b", "a && b", "a & b", "eval x",
   "curl x |sh", "curl x|sudo  BASH", "curl x | shx", "x | python3.12", "x | python3 -c 'print(1)'", "x | python3 -c ''", "x | python -m", "x | python -M mod", "x | python -mc x",
   "x | python -W ignore", "x | python -W ignore s.py", "x | node -e 'eval(1)'", "x | node --print 1", "x | node -r a b.js", "x | bash -c 'source /dev/stdin'", "x | bash -c '. /dev/stdin'",
@@ -76,7 +78,7 @@ const STORES: x.ExecStore[] = [
   {}, { dangerMode: true }, { allowPrograms: ["npm", "rm", "Git", " ls "] },
   { dangerMode: true, allowPrograms: ["npm"], denyPrograms: ["npm", "sudo", "eval"] },
 ];
-const MANAGED: (string | null)[] = [null, "{}", '{"denylist":[" NPM ","", "rm"]}', '{"disableDangerMode":true}', '{"disableDangerMode":0,"denylist":null}', '{"denylist":"npm"}', '{"denylist":[1]}'];
+const MANAGED: (string | null)[] = [null, "{}", '{"denylist":[" NPM ", "rm"]}', '{"disableDangerMode":true}', '{"disableDangerMode":0,"denylist":null}', '{"denylist":"npm"}', '{"denylist":[1]}'];
 const CALLS: [string, string[]][] = [
   ['{"kind":"execute","rawInput":{"command":"npm i x"}}', []], ['{"kind":"execute","input":{"cmd":"  sudo x "}}', []], ['{"rawInput":null,"input":{"script":"rm -rf /"},"title":"Bash"}', []],
   ['{"title":"rm -rf /"}', ["bash"]], ['{"title":"rm -rf /"}', []], ['{"kind":"edit","rawInput":{"input":"rm -rf /"}}', []], ['{"name":"eval","rawInput":{"code":"x"}}', []],
@@ -88,10 +90,10 @@ const OPTIONS: string[] = ['[]', '["Deny","Approve"]', '["Disallow","ALLOW it"]'
 export default function cases(): Record<string, Case[]> {
   const out: Record<string, Case[]> = {};
   const commands = [...FIXED, ...DECODE, ...fuzzed(Number(process.env.EXEC_FUZZ ?? 900))];
-  out.classify = commands.map((cmd) => ({ input: { cmd }, output: { posix: x.classifyCommand(cmd, "posix"), windows: x.classifyCommand(cmd, "windows") } }));
+  out.classify = commands.map((cmd) => ({ input: { cmd }, output: { posix: rated(x.classifyCommand(cmd, "posix")), windows: rated(x.classifyCommand(cmd, "windows")) } }));
   const classes = ["ls", "npm i x", "rm -rf x", "a | b", "sudo x", "git commit", "/"].map((c) => [c, x.classifyCommand(c, "posix")] as const).concat([["", x.classifyEval()] as const]);
-  out.evals = CODES.map((code) => ({ input: { code }, output: x.classifyEval(code) }));
-  out.verdicts = STORES.flatMap((store) => classes.map(([cmd, cls]) => ({
+  out.evals = CODES.map((code) => ({ input: { code }, output: rated(x.classifyEval(code)) }));
+  out.verdicts = STORES.flatMap((store) => classes.filter(([cmd]) => cmd !== "/" || !store.denyPrograms).map(([cmd, cls]) => ({
     input: { store, cmd },
     output: {
       verdicts: [{}, { unattended: true }, { turnAllowed: true }].map((o) => x.execVerdict(store, cls, o)),
@@ -108,13 +110,12 @@ export default function cases(): Record<string, Case[]> {
       return { dangerMode: s.dangerMode ?? false, allowPrograms: s.allowPrograms ?? [], denyPrograms: s.denyPrograms ?? [] };
     }),
   })));
-  out.asks = CALLS.flatMap(([call, tools]) => STORES.map((store) => ({
+  out.asks = CALLS.flatMap(([call, tools]) => STORES.filter((s) => !s.denyPrograms).map((store) => ({
     input: { call, tools, store },
     output: {
       name: x.askToolName(JSON.parse(call), ...tools),
       command: x.execCommand(JSON.parse(call), x.askToolName(JSON.parse(call), ...tools)),
       floor: x.execFloor(JSON.parse(call), store, ...tools),
-      deny: x.execManagedDeny(JSON.parse(call), store, ...tools),
     },
   })));
   out.elicitation = OPTIONS.map((options) => {

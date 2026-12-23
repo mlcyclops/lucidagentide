@@ -15,6 +15,8 @@ use lucid_policy::json::Value;
 use lucid_policy::managed_config::*;
 
 const CAP: u64 = 64 << 20;
+#[cfg(unix)]
+const OWNERS: &str = include_str!("../../../fixtures/policy_cases/machine_file_owner.json");
 
 /// A temp folder removed on drop.
 struct Temp(PathBuf);
@@ -37,11 +39,14 @@ impl Temp {
         p
     }
     fn policy(&self, machine: &str, registry: Option<&[&str]>) -> Policy {
-        load_policy(&PolicySources {
-            machine: self.file("machine.json", machine),
-            variable: None,
-            registry: registry.map_or(GroupPolicy::Absent, |r| GroupPolicy::Text(reg(r))),
-        })
+        load_policy_with(
+            &PolicySources {
+                machine: self.file("machine.json", machine),
+                variable: None,
+                registry: registry.map_or(GroupPolicy::Absent, |r| GroupPolicy::Text(reg(r))),
+            },
+            &|_| None,
+        )
         .policy
     }
 }
@@ -83,19 +88,25 @@ fn managed(policy: Policy) -> ManagedConfig {
 
 /// The policy of Group Policy text alone.
 fn group(text: &str) -> LoadedPolicy {
-    load_policy(&PolicySources {
-        machine: "/lucid-no-such-folder/none.json".into(),
-        variable: None,
-        registry: GroupPolicy::Text(text.to_owned()),
-    })
+    load_policy_with(
+        &PolicySources {
+            machine: "/lucid-no-such-folder/none.json".into(),
+            variable: None,
+            registry: GroupPolicy::Text(text.to_owned()),
+        },
+        &|_| None,
+    )
 }
 
 fn machine_alone(path: &Path) -> LoadedPolicy {
-    load_policy(&PolicySources {
-        machine: path.to_path_buf(),
-        variable: None,
-        registry: GroupPolicy::Absent,
-    })
+    load_policy_with(
+        &PolicySources {
+            machine: path.to_path_buf(),
+            variable: None,
+            registry: GroupPolicy::Absent,
+        },
+        &|_| None,
+    )
 }
 
 fn reason(policy: Policy) -> String {
@@ -399,11 +410,14 @@ fn a_json_value_that_is_there_and_empty_cannot_be_used_and_an_empty_object_is_a_
     }
     let t = Temp::new();
     let variable = t.file("variable.json", r#"{"orgName":"User File"}"#);
-    let loaded = load_policy(&PolicySources {
-        machine: t.0.join("none.json"),
-        variable: Some(variable.clone()),
-        registry: GroupPolicy::Text(reg(&["Json    REG_SZ    {}"])),
-    });
+    let loaded = load_policy_with(
+        &PolicySources {
+            machine: t.0.join("none.json"),
+            variable: Some(variable.clone()),
+            registry: GroupPolicy::Text(reg(&["Json    REG_SZ    {}"])),
+        },
+        &|_| None,
+    );
     assert_eq!(loaded.policy, Policy::Managed(mc("{}")));
     assert_eq!(loaded.ignored_variable, Some(variable));
 }
@@ -434,11 +448,14 @@ fn the_reason_a_policy_cannot_be_used_is_named() {
     ] {
         assert_eq!(reason(t.policy(body, None)), want);
     }
-    let none = load_policy(&PolicySources {
-        machine: t.0.join("none.json"),
-        variable: None,
-        registry: GroupPolicy::Unusable,
-    });
+    let none = load_policy_with(
+        &PolicySources {
+            machine: t.0.join("none.json"),
+            variable: None,
+            registry: GroupPolicy::Unusable,
+        },
+        &|_| None,
+    );
     assert!(reason(none.policy).contains("Group Policy"));
 }
 
@@ -461,11 +478,14 @@ fn a_policy_file_of_exactly_the_cap_is_read() {
 fn a_variable_that_names_no_file_or_the_machine_file_is_not_reported() {
     let t = Temp::new();
     let load = |machine: &Path, variable: PathBuf| {
-        load_policy(&PolicySources {
-            machine: machine.to_path_buf(),
-            variable: Some(variable),
-            registry: GroupPolicy::Absent,
-        })
+        load_policy_with(
+            &PolicySources {
+                machine: machine.to_path_buf(),
+                variable: Some(variable),
+                registry: GroupPolicy::Absent,
+            },
+            &|_| None,
+        )
     };
     let none = t.0.join("none.json");
     let plain = t.file("file", "x");
@@ -518,11 +538,14 @@ fn a_path_that_is_no_plain_trusted_file_is_present_and_cannot_be_used() {
         why(&folder.join("p.json")),
         "it is a link to a missing file"
     );
-    let variable = load_policy(&PolicySources {
-        machine: t.0.join("none.json"),
-        variable: Some(link),
-        registry: GroupPolicy::Absent,
-    });
+    let variable = load_policy_with(
+        &PolicySources {
+            machine: t.0.join("none.json"),
+            variable: Some(link),
+            registry: GroupPolicy::Absent,
+        },
+        &|_| None,
+    );
     assert_eq!(variable.policy, Policy::Unmanaged);
 
     // Root may open and search everything.
@@ -536,6 +559,138 @@ fn a_path_that_is_no_plain_trusted_file_is_present_and_cannot_be_used() {
         let got = why(&inside);
         chmod(&closed, 0o755);
         assert_eq!(got, "LUCID has no permission to read it");
+    }
+}
+
+/// Who owns the machine file and the folders on the way to it, as data: each path is what the file system says there.
+#[cfg(unix)]
+#[test]
+fn every_machine_file_owner_case() {
+    let cases = Value::parse(OWNERS).expect("the case file parses");
+    let cases = cases.as_array().expect("a list");
+    assert!(cases.len() > 20, "{}", cases.len());
+    let mut failed = Vec::new();
+    for case in cases {
+        let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        let entries = case.get("entries").expect("entries");
+        let look = |path: &Path| {
+            let entry = entries.get(path.to_str().expect("UTF-8"));
+            let entry = entry.ok_or(std::io::ErrorKind::PermissionDenied)?;
+            let owner = entry
+                .get("owner")
+                .and_then(Value::as_f64)
+                .expect("an owner");
+            let mode = text(entry, "mode").expect("a mode");
+            Ok(FileFacts {
+                owner: owner.to_string().parse().expect("a user id"),
+                mode: u32::from_str_radix(&mode, 8).expect("octal"),
+                link: text(entry, "link").map(PathBuf::from),
+            })
+        };
+        let path = text(case, "path").expect("a path");
+        let problem = owner_problem(Path::new(&path), &look);
+        let used = text(case, "expect").as_deref() == Some("used");
+        if problem.is_none() != used {
+            failed.push(format!("{:?}: {problem:?}", text(case, "id")));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The check runs on real files: one of this user is no administrator's file, and the variable's file needs no check.
+#[cfg(unix)]
+#[test]
+fn a_machine_file_of_an_ordinary_user_cannot_be_used() {
+    use std::os::unix::fs::MetadataExt;
+
+    let t = Temp::new();
+    let file = t.file("p.json", r#"{"orgName":"Example Corp"}"#);
+    if std::fs::metadata(&file).expect("metadata").uid() == 0 {
+        return; // root is the administrator
+    }
+    let load = |machine: &Path, variable: Option<PathBuf>| {
+        load_policy(&PolicySources {
+            machine: machine.to_path_buf(),
+            variable,
+            registry: GroupPolicy::Absent,
+        })
+    };
+    let loaded = load(&file, None);
+    assert_eq!(loaded.path.as_ref(), Some(&file));
+    assert_eq!(loaded.policy.config(), Some(strictest_policy()));
+    assert_ne!(reason(loaded.policy), "");
+    let loaded = load(&t.0.join("none.json"), Some(file));
+    assert_eq!(managed(loaded.policy).org_name(), Some("Example Corp"));
+}
+
+#[test]
+fn a_machine_file_that_does_not_pass_the_check_leaves_the_strictest_settings() {
+    let t = Temp::new();
+    let sources = PolicySources {
+        machine: t.file("machine.json", r#"{"asksageOnly":false}"#),
+        variable: None,
+        registry: GroupPolicy::Text(reg(&["ExecDenylist    REG_SZ    npm"])),
+    };
+    let loaded = load_policy_with(&sources, &|_| Some("others can write to it".to_owned()));
+    assert_eq!(loaded.policy.config(), Some(strictest_policy()));
+    assert_eq!(reason(loaded.policy), "others can write to it");
+    let passed = managed(load_policy_with(&sources, &|_| None).policy);
+    assert!(!managed_asksage_only(Some(&passed)));
+    assert!(passed.exec_policy().is_some());
+}
+
+#[test]
+fn values_below_a_subkey_are_not_the_policy() {
+    const KEY: &str = r"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\LucidAgentIDE";
+    let own = "    ExecDenylist    REG_SZ    npm,curl\r\n    ExecDisableDangerMode    REG_DWORD    0x1\r\n";
+    let below = "    ExecDenylist    REG_SZ    \r\n    ExecDisableDangerMode    REG_DWORD    0x0\r\n    Json    REG_SZ    { bad\r\n";
+    let want = managed(group(&format!("\r\n{KEY}\r\n{own}")).policy);
+    assert!(want.exec_policy().is_some_and(|e| e.disable_danger_mode));
+    for text in [
+        format!("\r\n{KEY}\r\n{own}\r\n{KEY}\\Old\r\n{below}"),
+        format!("\r\n{KEY}\\Old\r\n{below}\r\n{KEY}\r\n{own}"),
+    ] {
+        assert_eq!(managed(group(&text).policy), want, "{text}");
+    }
+    let only_below = format!("\r\n{KEY}\r\n\r\n{KEY}\\Old\r\n{below}");
+    assert_eq!(group(&only_below).policy, Policy::Unmanaged);
+}
+
+#[test]
+fn a_line_under_the_key_that_cannot_be_read_makes_group_policy_unusable() {
+    const KEY: &str = r"HKEY_LOCAL_MACHINE\Software\Policies\LucidAgentIDE";
+    let good = "    ExecDenylist    REG_SZ    npm";
+    for bad in [
+        "\tExecLock\tREG_DWORD\t0x1",
+        "  ExecLock  REG_DWORD  0x1",
+        "ExecLock REG_DWORD 0x1",
+    ] {
+        for lines in [vec![bad], vec![good, bad], vec![bad, good]] {
+            let text = format!("\r\n{KEY}\r\n{}\r\n", lines.join("\r\n"));
+            let loaded = group(&text);
+            assert_eq!(loaded.path, Some(PathBuf::from(GPO_KEY)), "{lines:?}");
+            assert_eq!(reason(loaded.policy), "a line under its key cannot be read");
+        }
+    }
+    let text = format!("\r\n{KEY}\r\nrefused\r\n");
+    assert!(matches!(group(&text).policy, Policy::Unusable { .. }));
+    let below = format!("\r\n{KEY}\r\n{good}\r\n\r\n{KEY}\\Sub\r\n  x  REG_SZ  y\r\n");
+    assert!(matches!(group(&below).policy, Policy::Managed(_)));
+}
+
+#[test]
+fn a_job_answers_its_own_asks_only_without_a_ceiling_below_the_highest_tier() {
+    for (json, allowed) in [
+        ("{}", true),
+        (r#"{"security":{"exec":{"maxAutoTier":"T4"}}}"#, true),
+        (r#"{"security":{"exec":{"maxAutoTier":"T3"}}}"#, false),
+        (r#"{"security":{"exec":{"maxAutoTier":7}}}"#, false),
+        (
+            r#"{"jobs":{"maxAutoTier":"T4"},"security":{"exec":{"maxAutoTier":"T0"}}}"#,
+            false,
+        ),
+    ] {
+        assert_eq!(job_auto_allowed(Some(&mc(json))), allowed, "{json}");
     }
 }
 
@@ -561,11 +716,14 @@ fn a_source_in_force_that_cannot_be_read_requires_fips_and_one_that_is_not_says_
     let bad = t.file("bad.json", "{ no");
     let good = t.file("good.json", "{}");
     let by = |machine: &Path, variable: &Path| {
-        load_policy(&PolicySources {
-            machine: machine.to_path_buf(),
-            variable: Some(variable.to_path_buf()),
-            registry: GroupPolicy::Absent,
-        })
+        load_policy_with(
+            &PolicySources {
+                machine: machine.to_path_buf(),
+                variable: Some(variable.to_path_buf()),
+                registry: GroupPolicy::Absent,
+            },
+            &|_| None,
+        )
         .fips_by
     };
     assert_eq!(

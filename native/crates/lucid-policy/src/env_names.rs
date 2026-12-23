@@ -448,13 +448,23 @@ pub fn workspace_name_state(name: &str, answer: Option<NameAnswer>) -> EnvNameSt
     }
 }
 
+/// The provider fields that need the user's yes: the reserved names, and the file Google credentials are read from.
+fn needs_yes(name: &str) -> bool {
+    is_reserved_env_name(name) || name == "GOOGLE_APPLICATION_CREDENTIALS"
+}
+
 /// The same for a secret saved for every workspace (`key:<name>`). A name Settings > Providers configures needs no
-/// answer: the user typed it there.
+/// answer, except one that steers where the provider's traffic goes or which file is trusted (a reserved name, or the file Google credentials are read
+/// from): that one
+/// goes in with the user's yes, which Settings gives when the user saves the field, and a value from a restore, a pull
+/// or an agent's request is asked once.
 pub fn global_name_state(name: &str, answer: Option<NameAnswer>) -> EnvNameState {
-    if is_provider_config_env(name) {
-        EnvNameState::In
-    } else {
-        workspace_name_state(name, answer)
+    match (is_provider_config_env(name), answer) {
+        (false, _) => workspace_name_state(name, answer),
+        (true, Some(NameAnswer::Sessions)) => EnvNameState::In,
+        (true, _) if !needs_yes(name) => EnvNameState::In,
+        (true, Some(NameAnswer::NotSessions)) => EnvNameState::Out,
+        (true, None) => EnvNameState::Ask,
     }
 }
 
@@ -469,7 +479,8 @@ pub fn may_hold_global_env(name: &str) -> bool {
 }
 
 /// Does the user's click on a question answer this entry? Only when the entry still holds the name the question showed
-/// and still waits: a question covers exactly what it listed, and a name is asked once.
-pub fn answer_applies(shown: &str, held: &str, answer: Option<NameAnswer>) -> bool {
-    shown == held && workspace_name_state(held, answer) == EnvNameState::Ask
+/// and still waits: a question covers exactly what it listed, and a name is asked once. `state` is the entry's state in
+/// its slot now.
+pub fn answer_applies(shown: &str, held: &str, state: EnvNameState) -> bool {
+    shown == held && state == EnvNameState::Ask
 }
