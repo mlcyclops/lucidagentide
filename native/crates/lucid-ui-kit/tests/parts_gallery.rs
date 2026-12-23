@@ -407,6 +407,12 @@ fn floating_sheet() {
             );
         // Toasts count down, so the clock never settles.
         h.run_steps(4);
+        for text in ["Key saved", "The key is sealed in the vault"] {
+            assert!(
+                h.query_all_by_label_contains(text).next().is_some(),
+                "{theme}: a screen reader cannot read {text:?}"
+            );
+        }
         // The pointer on the front toast opens the stack into a column.
         h.hover_at(pos2(700.0, 80.0));
         h.run_steps(8);

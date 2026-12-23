@@ -99,6 +99,15 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
     paint_svg_glow(&painter, art_box, art, 3.0, alpha(tone.tone, 0.6));
     paint_svg(&painter, art_box, art, tone.tone);
 
+    // Painted text is invisible to screen readers without a node of its own.
+    let label = |ui: &Ui, at: egui::Pos2, size: Vec2, name: &'static str, text: &str| {
+        ui.interact(
+            Rect::from_min_size(at, size),
+            ui.id().with(name),
+            egui::Sense::hover(),
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    };
     let x = art_box.right() + part.gap;
     let mut y = art_box.top();
     let mut pressed = Pressed::default();
@@ -120,12 +129,20 @@ pub(crate) fn draw(ui: &mut Ui, opts: &ToastOpts, left: Option<f32>) -> (Rect, P
     if let Some(g) = desc {
         y += 3.0;
         let dy = g.size().y;
+        label(ui, pos2(x, y), g.size(), "desc", &opts.desc);
         painter.galley(pos2(x, y), g, l.txt_2);
         y += dy;
     }
     if let Some(g) = meta {
         y += 6.0;
         let dy = g.size().y;
+        label(
+            ui,
+            pos2(x, y),
+            g.size(),
+            "meta",
+            opts.meta.as_deref().unwrap_or_default(),
+        );
         painter.galley(pos2(x, y), g, l.txt_3);
         y += dy;
     }
