@@ -12,6 +12,7 @@ use crate::managed_config::{ManagedEgressPolicy, PolicyList};
 use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// On-disk schema version written by `save_whitelist`.
@@ -1002,8 +1003,38 @@ fn store_json(store: &WhitelistStore) -> Json {
     ])
 }
 
-/// [`save_whitelist`] that reports the failure.
-pub(crate) fn try_save_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
+/// Held across every write, and by [`update_whitelist`] from its load on, or two updates at once each drop the other's
+/// entries. Another process is not kept out, as in TS.
+static ONE_WRITER: Mutex<()> = Mutex::new(());
+
+/// Loads the store at `path`, changes it and saves it as one step within this process, and says whether it did. For
+/// work the user did not ask for: a file that cannot be read stays as it is. `change` must not write a whitelist
+/// itself: that would wait for this call for ever.
+pub fn update_whitelist(
+    path: &Path,
+    change: impl FnOnce(WhitelistStore) -> WhitelistStore,
+) -> bool {
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    let store = load_whitelist(path);
+    !store.unreadable && write_whitelist(path, &change(store)).is_ok()
+}
+
+/// Turns allow-all off in the store at `path`, when it is on, in one step as [`update_whitelist`].
+pub(crate) fn turn_allow_all_off(path: &Path) -> io::Result<()> {
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    let store = load_whitelist(path);
+    if !store.posture.allow_all {
+        return Ok(());
+    }
+    let off = PartialEgressPosture {
+        allow_all: Some(false),
+        allow_web_search: None,
+    };
+    write_whitelist(path, &set_posture(&store, &off))
+}
+
+/// Writes the store. The caller holds [`ONE_WRITER`].
+fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result<()> {
     let clean = WhitelistStore {
         entries: store
             .entries
@@ -1035,8 +1066,9 @@ pub(crate) fn try_save_whitelist(path: &Path, store: &WhitelistStore) -> io::Res
 
 /// Saves a change the user made (JSON, 2-space indent, atomic, 0600); errors are swallowed. Work nobody asked for
 /// must not save a store marked `unreadable`. Over a file that cannot be read, a store that was not loaded from it is
-/// written with both toggles off.
+/// written with both toggles off. To change what is there, use [`update_whitelist`].
 pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
     // Best effort: a failed write never breaks a turn.
-    let _ = try_save_whitelist(path, store);
+    let _ = write_whitelist(path, store);
 }

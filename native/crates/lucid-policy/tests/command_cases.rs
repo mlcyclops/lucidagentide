@@ -78,13 +78,22 @@ fn classify(case: &Value) -> ExecClass {
     }
 }
 
+/// Cases about writing a setting that can name a program. This engine rates every such call T3
+/// (`a_git_setting_that_can_name_a_program_asks` in `command_rules.rs`).
+const NAMES_A_PROGRAM: [&str; 3] = ["git-read-64", "git-value-01", "git-value-03"];
+
 fn check_commands(cases: &[Value]) {
     let failed: Vec<String> = cases
         .iter()
         .filter_map(|c| {
             let r = classify(c);
+            let tier = if NAMES_A_PROGRAM.contains(&text(c, "id")) {
+                "T3"
+            } else {
+                text(c, "tier")
+            };
             let same = r.risk.as_str() == text(c, "risk")
-                && r.tier.as_str() == text(c, "tier")
+                && r.tier.as_str() == tier
                 && Some(r.always_prompt) == c.get("alwaysPrompt").and_then(Value::as_bool)
                 && c.get("key").is_none_or(|k| k.as_str() == r.key.as_deref());
             (!same).then(|| {
@@ -115,6 +124,7 @@ fn check_asks(cases: &[Value]) {
                 danger_mode: saved.get("dangerMode").and_then(Value::as_bool) == Some(true),
                 allow_programs: strings(saved, "allowPrograms"),
                 deny_programs: strings(saved, "denyPrograms"),
+                ..ExecStore::default()
             };
             // The eval class is the only one whose program is "eval", so a policy that denies it names the class.
             let is_eval = exec_managed_deny(call, &eval_only, &tools).is_some();
@@ -203,8 +213,14 @@ fn everyday_commands_run_without_asking_unless_the_entry_gives_a_reason() {
     assert!(distinct.len() >= 200, "{}", distinct.len());
     let failed: Vec<String> = all
         .iter()
-        .filter(|o| {
-            let safe = classify_command(text(o, "command")).risk == ExecRisk::Safe;
+        .flat_map(|o| [(o, Shell::Posix), (o, Shell::Windows)])
+        .filter(|(o, shell)| {
+            let command = text(o, "command");
+            // cmd takes this caret out.
+            if *shell == Shell::Windows && command.contains("^:") {
+                return false;
+            }
+            let safe = classify_command_in(command, *shell).risk == ExecRisk::Safe;
             let was = o.get("before").is_some_and(|b| text(b, "risk") == "safe");
             if o.get("reason").is_some() {
                 safe
@@ -212,7 +228,7 @@ fn everyday_commands_run_without_asking_unless_the_entry_gives_a_reason() {
                 was && !safe
             }
         })
-        .map(|o| text(o, "command").to_owned())
+        .map(|(o, shell)| format!("{shell:?} {}", text(o, "command")))
         .collect();
     none_failed(&failed, all.len());
 }
@@ -226,7 +242,7 @@ fn an_allow_on_the_bare_name_covers_only_that_and_the_system_folders() {
     }
 }
 
-/// Stricter than the original: an option of a reading program that starts another program is T3 in these forms too.
+/// An option of a reading program that starts another program is T3.
 #[test]
 fn a_reading_program_that_starts_another_one_asks() {
     for command in [
@@ -321,7 +337,7 @@ fn code_is_covered_by_an_allow_on_eval_only_and_by_every_denylist() {
         ..allow(&["eval"])
     };
     assert_eq!(verdict(&denied, &plain), ExecVerdict::Prompt);
-    assert_eq!(denied_program(&denied, &plain.cls), Some("eval"));
+    assert!(managed_denied(&denied, &plain.cls).is_some());
 }
 
 #[test]

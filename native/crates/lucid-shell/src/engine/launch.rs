@@ -200,9 +200,8 @@ pub fn user_data_dir(base: &Path, identity_port: f64, default_port: u16) -> Path
 }
 
 /// `desktop/main.ts:64`: started inside another LUCID's tree (`LUCID_MAIN_PID` non-empty) → drop every
-/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped. On `win32` the trigger lookup
-/// ignores ASCII case (Node's `process.env.X` does) while the key filter stays case-sensitive (TS
-/// `Object.keys(...).startsWith`), a quirk kept.
+/// inherited `LUCID_*` except `LUCID_PORT`. Returns how many were dropped. Case handling on `win32` is kept as in
+/// the original.
 pub fn scrub_inherited_env(env: &mut Vec<(String, String)>, platform: &str) -> usize {
     let keys = EnvKeys::for_platform(platform);
     if !env
@@ -708,7 +707,7 @@ mod tests {
             ("LUCID_Y".to_owned(), "z".to_owned()),
         ];
         assert_eq!(scrub_inherited_env(&mut env.clone(), "linux"), 0);
-        // Trigger ignores case on win32, the key filter does not (TS `startsWith("LUCID_")`).
+        // `win32`: case handling as in the original.
         assert_eq!(scrub_inherited_env(&mut env, "win32"), 1);
         assert_eq!(
             env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),

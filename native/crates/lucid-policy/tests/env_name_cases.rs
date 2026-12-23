@@ -63,34 +63,62 @@ fn a_name_that_is_not_shaped_like_a_credential_is_asked_once() {
     for bad in ["", "1A", "A-B", "A=B", "A B", "É", &"A".repeat(129)] {
         assert_eq!(states(bad), [Out, Out, Out], "{bad:?}");
     }
-    assert!(answer_applies("DATABASE_URL", "DATABASE_URL", None));
+    let applies =
+        |shown, held, answer| answer_applies(shown, held, workspace_name_state(held, answer));
+    assert!(applies("DATABASE_URL", "DATABASE_URL", None));
+    assert!(!applies("DATABASE_URL", "OTHER_URL", None), "renamed since");
     assert!(
-        !answer_applies("DATABASE_URL", "OTHER_URL", None),
-        "renamed since"
-    );
-    assert!(
-        !answer_applies("DATABASE_URL", "DATABASE_URL", not),
+        !applies("DATABASE_URL", "DATABASE_URL", not),
         "answered before"
     );
-    assert!(!answer_applies("NODE_OPTIONS", "NODE_OPTIONS", None));
+    assert!(!applies("NODE_OPTIONS", "NODE_OPTIONS", None));
     assert_eq!(NameAnswer::parse("sessions"), sessions);
     assert_eq!(NameAnswer::parse("Sessions"), None);
 }
 
 #[test]
 fn a_name_settings_configures_keeps_its_global_slot_and_no_workspace_gets_a_reserved_one() {
+    let sessions = Some(NameAnswer::Sessions);
     for name in provider_config_envs() {
-        assert_eq!(global_name_state(name, None), EnvNameState::In, "{name}");
+        assert_eq!(global_name_state(name, sessions), In, "{name}");
+        assert!(may_hold_global_env(name), "{name}");
     }
-    assert_eq!(
-        workspace_name_state("NODE_EXTRA_CA_CERTS", None),
-        EnvNameState::Out
-    );
-    assert_eq!(global_name_state("DATABASE_URL", None), EnvNameState::Ask);
-    assert_eq!(
-        global_name_state("node_extra_ca_certs", None),
-        EnvNameState::Out
-    );
+    assert_eq!(workspace_name_state("NODE_EXTRA_CA_CERTS", sessions), Out);
+    assert_eq!(global_name_state("DATABASE_URL", None), Ask);
+    assert_eq!(global_name_state("node_extra_ca_certs", sessions), Out);
+}
+
+/// An address or a certificate file goes in with the user's yes only: Settings gives it on a save, and a restore, a pull
+/// or an agent's request brings none.
+#[test]
+fn a_provider_field_that_is_a_reserved_name_is_asked_once_in_the_global_slot() {
+    let mut asked = 0;
+    for name in provider_config_envs() {
+        let reserved = is_reserved_env_name(name) || name == "GOOGLE_APPLICATION_CREDENTIALS";
+        asked += usize::from(reserved);
+        let want = if reserved {
+            [Ask, In, Out]
+        } else {
+            [In, In, In]
+        };
+        let answers = [
+            None,
+            Some(NameAnswer::Sessions),
+            Some(NameAnswer::NotSessions),
+        ];
+        assert_eq!(answers.map(|a| global_name_state(name, a)), want, "{name}");
+        let waits = answer_applies(name, name, global_name_state(name, None));
+        assert_eq!(waits, reserved, "{name}");
+    }
+    assert!(asked >= 4, "{asked}");
+    for name in [
+        "AZURE_OPENAI_BASE_URL",
+        "AZURE_OPENAI_RESOURCE_NAME",
+        "NODE_EXTRA_CA_CERTS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ] {
+        assert_eq!(global_name_state(name, None), Ask, "{name}");
+    }
 }
 
 #[test]

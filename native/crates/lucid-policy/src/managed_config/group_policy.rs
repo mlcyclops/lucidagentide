@@ -52,6 +52,8 @@ pub(super) struct RegistryValue<'a> {
     pub(super) text: &'a str,
     /// False when it holds a line break.
     whole: bool,
+    /// Stands in the policy key itself, not in a key below it.
+    own: bool,
 }
 
 impl RegistryValue<'_> {
@@ -71,6 +73,7 @@ pub(super) fn registry_values(output: &str) -> Vec<RegistryValue<'_>> {
     });
     let mut out: Vec<RegistryValue<'_>> = Vec::new();
     let mut open = false;
+    let mut own = true;
     for line in lines(output) {
         if let Some(c) = LINE.captures(line) {
             let group = |i| c.get(i).map_or("", |m| m.as_str());
@@ -79,10 +82,12 @@ pub(super) fn registry_values(output: &str) -> Vec<RegistryValue<'_>> {
                 kind: group(2),
                 text: js_trim(group(3)),
                 whole: true,
+                own,
             });
             open = true;
         } else if starts_with_ignore_case(line, "HKEY_") {
             open = false;
+            own = is_policy_key(line);
         } else if open
             && !js_trim(line).is_empty()
             && line != PS_PRESENT
@@ -94,11 +99,45 @@ pub(super) fn registry_values(output: &str) -> Vec<RegistryValue<'_>> {
     out
 }
 
+fn is_policy_key(line: &str) -> bool {
+    let key = r"HKEY_LOCAL_MACHINE\Software\Policies\LucidAgentIDE";
+    js_trim(line).eq_ignore_ascii_case(key)
+}
+
+/// Is there a line under the policy key that is neither empty, a key name nor a value? Text after a value belongs to
+/// that value, unless it looks like another one.
+fn has_unread_line(output: &str) -> bool {
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!("[{WS_CLASS}]REG_[A-Z_]+(?:[{WS_CLASS}]|$)")).expect("constant pattern")
+    });
+    // `None`: not under the policy key. Else whether a value came before.
+    let mut under: Option<bool> = None;
+    for line in lines(output) {
+        if starts_with_ignore_case(line, "HKEY_") {
+            under = is_policy_key(line).then_some(false);
+        } else if js_trim(line).is_empty() || line == PS_PRESENT {
+        } else if !registry_values(line).is_empty() {
+            under = under.map(|_| true);
+        } else if under == Some(false) || (under == Some(true) && VALUE.is_match(line)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why `reg query` output cannot be used, with what follows the name of the key there, or `None`.
+pub(super) fn problem(output: &str) -> Option<(&'static str, String)> {
+    if has_unread_line(output) {
+        return Some(("", "a line under its key cannot be read".to_owned()));
+    }
+    json_problem(output).map(|reason| (r"\Json", reason))
+}
+
 /// Why a `Json` value in `reg query` output cannot be used, or `None`. One that is there and empty cannot.
-pub(super) fn json_problem(output: &str) -> Option<String> {
+fn json_problem(output: &str) -> Option<String> {
     registry_values(output)
         .iter()
-        .filter(|v| v.name == "json")
+        .filter(|v| v.own && v.name == "json")
         .find_map(|v| {
             if v.whole {
                 parse_policy(v.text).err()
@@ -238,12 +277,13 @@ fn hex_digits(text: &str) -> Option<&str> {
 }
 
 /// Parses `reg query <key> /s` output into a policy: a `Json` value is the base and the known flat values overlay it.
-/// Unknown values are ignored; output without a policy value is `None`. A `Json` value that cannot be used is
+/// Unknown values and the values of keys below the policy key are ignored; output without a policy value is `None`. A `Json` value that cannot be used is
 /// [`registry_json_damaged`]'s to report.
 pub fn parse_registry_policy(output: &str) -> Option<ManagedConfig> {
     let v = Values(
         registry_values(output)
             .into_iter()
+            .filter(|v| v.own)
             .map(|v| (v.name.clone(), v))
             .collect(),
     );

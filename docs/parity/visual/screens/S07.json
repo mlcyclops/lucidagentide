@@ -1,0 +1,54 @@
+{
+ "id": "S07",
+ "title": "Command palette",
+ "old": {
+  "manifest": "SHELL",
+  "entry": "SHELL-PALETTE-OPEN",
+  "upto": 2
+ },
+ "new": {
+  "steps": [
+   {
+    "key": "Ctrl+K"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "palette",
+   "old": {
+    "css": ".palette.show"
+   },
+   "new": {
+    "contains": "Search views"
+   }
+  },
+  {
+   "name": "palette.input",
+   "old": {
+    "css": ".palette.show input"
+   },
+   "new": {
+    "contains": "Search views"
+   }
+  },
+  {
+   "name": "palette.first",
+   "old": {
+    "css": ".pal-item"
+   },
+   "new": {
+    "contains": "Ask Lucid"
+   }
+  },
+  {
+   "name": "palette.foot",
+   "old": {
+    "css": ".pal-foot"
+   },
+   "new": {
+    "contains": "close"
+   }
+  }
+ ]
+}

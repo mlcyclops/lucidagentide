@@ -14,6 +14,7 @@ use lucid_policy::json::Value;
 use lucid_policy::managed_config::*;
 
 const CASES: &str = include_str!("../../../fixtures/policy_cases/policy_file.json");
+const REPEATED: &str = include_str!("../../../fixtures/policy_cases/repeated_keys.json");
 const CAP: usize = 64 << 20;
 const PLAIN: &str = r#"{"orgName":"Example Corp"}"#;
 
@@ -228,11 +229,14 @@ fn problem(case: &Value, dir: &Path) -> Option<String> {
             return None;
         }
     }
-    let loaded = load_policy(&PolicySources {
-        machine: machine.clone(),
-        variable: at("variable").map(|_| variable.clone()),
-        registry: at("registry").map_or(GroupPolicy::Absent, registry),
-    });
+    let loaded = load_policy_with(
+        &PolicySources {
+            machine: machine.clone(),
+            variable: at("variable").map(|_| variable.clone()),
+            registry: at("registry").map_or(GroupPolicy::Absent, registry),
+        },
+        &|_, _| None,
+    );
     let key = PathBuf::from(GPO_KEY);
     let path = match at("path").and_then(Value::as_str) {
         Some("machine") => Some(machine),
@@ -280,10 +284,20 @@ fn the_copy_equals_the_shared_case_file_where_both_exist() {
 
 #[test]
 fn every_policy_file_case() {
-    let cases = Value::parse(CASES).expect("the case file parses");
+    run(CASES, "policy-file");
+}
+
+/// A setting written twice makes its source unusable, at every level and in every source.
+#[test]
+fn every_repeated_key_case() {
+    run(REPEATED, "repeated-keys");
+}
+
+fn run(cases: &str, name: &str) {
+    let cases = Value::parse(cases).expect("the case file parses");
     let cases = cases.as_array().expect("a list");
     assert!(!cases.is_empty(), "no cases");
-    let root = std::env::temp_dir().join(format!("lucid-policy-cases-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("lucid-{name}-{}", std::process::id()));
     let failed: Vec<String> = cases
         .iter()
         .filter_map(|case| {

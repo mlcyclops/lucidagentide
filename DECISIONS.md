@@ -30382,6 +30382,54 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
 
+## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
+
+**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+
+**Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
+
+**Decision.**
+1. `native/lucid-scanner` speaks the ADR-0002 contract as `scanner-sidecar/server.py` does: the same requests, replies, finding types, severities and names, and `index` counted in code points. It has no dependencies and its own lock file. Its JSON reader accepts what Python's accepts, half a surrogate pair included.
+2. Its Unicode tables are written from Python by `scanner-sidecar/gen_rust.py`, for Unicode 15.0.0, the version of the CPython the app bundles. A change to the scanner's rules is made in `scanner.py`, then in `scan.rs`, then the files are written again.
+3. `scanner-sidecar/tests/test_rust_parity.py` compares the two byte for byte: the fixtures, the clean texts, every code point from U+0000 to U+10FFFF and a million random texts with a printed seed.
+4. Python decides. With `LUCID_SCANNER_BESIDE=1` (off by default), `ScannerClient` sends each request also to the program built in `native/lucid-scanner`, compares the two replies and records a difference. The answer is always Python's, at Python's time. A dead Python scanner blocks as before.
+5. What the Rust program prints is untrusted. A reply has a size limit, its types and severities come from the closed lists of `harness/contracts.ts`, and it answers a request that is waiting. Anything else ends the program (SIGKILL), and a request after 30 seconds starts it again. It runs in its own folder, and Python's version question runs isolated (`-I`) in the scanner's folder.
+6. A record holds fixed words, numbers and a hash: finding types and counts, the first field that differs with both indexes, the text's length, and an HMAC-SHA-256 of the text whose key is made for each run and never written. One process writes 200 records and then only how many it dropped.
+7. A request may have 64 objects and arrays open at once, itself included, on both sides (`MAX_DEPTH` in `server.py`).
+8. `.github/workflows/scanner.yml` runs the comparison for changes to either scanner, on every base branch. Under CI the client's tests need the built program.
+
+**Differences that are meant.** The words after `invalid-json: ` are each parser's own.
+
+**The Rust scanner decides** after a decision of its own, which shows all of these:
+1. The parity test passes on Linux, macOS and Windows.
+2. Both sides use one named Unicode version on every install, a source checkout included.
+3. Two weeks of daily use with the comparison on, on all three systems, with every `difference` and `unavailable` record explained.
+4. Every installer builds, signs and ships the program, and the packaged tree check requires it.
+5. A Rust scanner that is dead, slow or malformed blocks, proven by the same kill test the Python one has.
+6. A scan's record says which scanner answered it.
+7. The speed of one call, through the client, is measured on all three systems.
+8. Invariant 2 is amended.
+## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
+
+**Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
+
+**Context.** The machine policy file is an administrator's source: it wins over Group Policy for each setting, and over the file `LUCID_MANAGED_CONFIG` names. The engine has to know that an administrator wrote it.
+
+**Decision.**
+1. **Linux and macOS.** The file counts when root owns it and every folder on the way to it, and neither group nor others can write to any of them. A folder that others can write is fine when it has the sticky bit and the entry below it belongs to root. The way goes through every link, so the folders of the link and those of the real path both count.
+2. **Windows.** The file counts when nobody but an administrator can change or replace it. Administrators, SYSTEM or TrustedInstaller own the file and every folder up to the drive. No other account has one of these rights, where Domain Admins and Enterprise Admins may have them too:
+   - on the file: write data, append data, write attributes, write extended attributes, delete, change permissions or take ownership;
+   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder that an administrator makes under `C:\ProgramData` passes with the rights it inherits.
+
+   The generic rights count as the rights they stand for. An entry that is only there to be inherited gives nothing on the folder itself; what the file got from it stands in the file's own list. An entry of a kind the engine does not know counts as one for somebody else, and a missing access list as one that lets everybody in. The file and its folders may not be links, junctions or other reparse points, and the file system has to keep access rights. Owner and rights of the file are read from the handle its text is read from. The reason names the file or folder, its owner, the account and what an administrator has to do.
+3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
+4. The order of the sources stays as in ADR-0068. The file `LUCID_MANAGED_CONFIG` names belongs to the user and is not checked this way.
+5. A source in which a setting is written twice cannot be used, at every level, compared after the escapes are decoded. In Group Policy only the values of the policy key itself count, and a line under it that cannot be read makes it unusable.
+
+**Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
+
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file that an administrator creates in a folder an administrator created.
+
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 
 **Status:** Proposed, with ADR-R001. Adds one crate to item 7; ADR-R001's text is unchanged.

@@ -173,7 +173,6 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 
 ## Not ported / known gaps
 
-- `parseCron("constructor")` (any `Object.prototype` key) throws TypeError in JS (macro table lookup); Rust returns `None`.
 - goal_verdict reads the reply with `lucid_base::json::parse`: a lone surrogate escape reads as U+FFFD, like `JSON.parse`. A number past a double (`1e999`) or nesting past 127 cannot be held, and the reply is "not done" without the keyword guess (JS would read it, and could say done). Exact JS `Number` text for integers above 2^53 follows the f64 value.
 - `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.
 - `number_to_string` uses exponent form from 1e21 like JS; Rust `{:e}` shortest digits are assumed to match V8's shortest round-trip digits. `to_fixed` is `lucid_base::number::to_fixed`.

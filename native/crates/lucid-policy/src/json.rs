@@ -9,6 +9,9 @@ use std::collections::hash_map::Entry;
 /// The error of a document nested past the parser's limit: valid JSON may get it, unlike every other error.
 pub(crate) const TOO_DEEP: &str = "too deep";
 
+/// The error of [`Value::parse_unique`] for an object that holds a key twice.
+pub(crate) const REPEATED: &str = "a key is written twice";
+
 /// A parsed JSON value.
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::exhaustive_enums, reason = "closed set: the JSON value kinds")]
@@ -33,9 +36,20 @@ impl Value {
     /// # Errors
     /// Returns a message when `s` is not valid JSON.
     pub fn parse(s: &str) -> Result<Value, String> {
+        Self::read(s, false)
+    }
+
+    /// [`Value::parse`] that also refuses an object with a repeated key, compared after its escapes are decoded.
+    pub(crate) fn parse_unique(s: &str) -> Result<Value, String> {
+        Self::read(s, true)
+    }
+
+    #[expect(clippy::fn_params_excessive_bools, reason = "one switch of the reader")]
+    fn read(s: &str, unique: bool) -> Result<Value, String> {
         let mut p = P {
             c: s.chars().collect(),
             i: 0,
+            unique,
         };
         p.ws();
         let v = p.value(0)?;
@@ -93,6 +107,8 @@ impl Value {
 struct P {
     c: Vec<char>,
     i: usize,
+    /// A repeated key is an error.
+    unique: bool,
 }
 
 impl P {
@@ -166,6 +182,7 @@ impl P {
                     let v = self.value(depth + 1)?;
                     // JS: a repeated key keeps its first position with the last value.
                     match at.entry(k) {
+                        Entry::Occupied(_) if self.unique => return Err(REPEATED.into()),
                         Entry::Occupied(e) => m[*e.get()].1 = v,
                         Entry::Vacant(e) => {
                             m.push((e.key().clone(), v));

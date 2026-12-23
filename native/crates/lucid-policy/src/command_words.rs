@@ -16,12 +16,18 @@ use crate::jsutil::is_js_ws;
 
 /// One word, quotes removed.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the word, as in the TS"
+)]
 pub(crate) struct Word {
     pub(crate) text: String,
     /// How well it is known. 0: plain text, quotes and globs. 1: also one of the forms a shell passes on as text or
     /// as a path (`~/x`, `stash@{0}`, an escape inside double quotes, `\(`). 2: holds a `"$NAME"`, so it is ONE word
     /// of unknown text. 3: anything else a shell would interpret.
     pub(crate) level: u8,
+    /// The same for the part outside double quotes: 3 when the word can become several.
+    pub(crate) bare: u8,
     /// Offset of the first `$NAME`.
     pub(crate) var_at: Option<usize>,
     /// Offset of the first quoted character.
@@ -34,6 +40,8 @@ pub(crate) struct Word {
     pub(crate) to: usize,
     /// Holds a file made from a command (`<(...)`).
     pub(crate) proc: bool,
+    /// Holds quoted text with a `$(` or a backtick. A builtin that evaluates its words runs it.
+    pub(crate) code: bool,
 }
 
 /// One simple command.
@@ -73,6 +81,8 @@ pub(crate) struct Line<'a> {
     pub(crate) deep: bool,
     /// Has a comment or an escaped character, which only a POSIX shell reads this way.
     pub(crate) posix: bool,
+    /// Has a `{` or `}` outside quotes that is not around digits only: `PowerShell` reads code there.
+    pub(crate) block: bool,
     /// Start and end of each closed quoted text and each escaped character. In order when `compound` is false.
     pub(crate) quoted: Vec<(usize, usize)>,
 }
@@ -92,6 +102,11 @@ fn expands(next: Option<char>) -> bool {
 
 fn is_name_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Does this quoted text hold what a builtin that evaluates its words would run?
+fn holds_code(body: &str) -> bool {
+    body.contains("$(") || body.contains('`') || body.ends_with('$')
 }
 
 /// The length of the `$NAME` or `${NAME}` that `s` starts with.
@@ -153,6 +168,14 @@ impl List<'_> {
     }
 
     fn add(&mut self, text: &str, level: u8) {
+        let w = self.open();
+        w.text.push_str(text);
+        w.level = w.level.max(level);
+        w.bare = w.bare.max(level);
+    }
+
+    /// [`List::add`] for text inside double quotes, which stays one word.
+    fn add_quoted(&mut self, text: &str, level: u8) {
         let w = self.open();
         w.text.push_str(text);
         w.level = w.level.max(level);
@@ -238,6 +261,21 @@ impl<'a> Reader<'a> {
         {
             self.out.cmds.push(cmd);
         }
+    }
+
+    /// [`Reader::nested`] inside double quotes: its output stays in one word.
+    fn nested_quoted<'l>(
+        &mut self,
+        l: &'l mut List<'a>,
+        skip: usize,
+        close: char,
+        gets: bool,
+        depth: u32,
+    ) -> &'l mut Word {
+        let bare = l.open().bare;
+        let w = self.nested(l, skip, close, gets, depth);
+        w.bare = bare;
+        w
     }
 
     /// Reads the commands of a substitution whose body starts `skip` bytes from here, up to `close`. Returns its word.
@@ -353,7 +391,9 @@ impl<'a> Reader<'a> {
                     self.src[start..].find('\'').map(|at| start + at)
                 };
                 if let Some(close) = close {
-                    l.add(&self.src[start..close], 0);
+                    let body = &self.src[start..close];
+                    l.open().code |= holds_code(body);
+                    l.add(body, 0);
                     self.out.quoted.push((self.i, close + 1));
                     self.i = close + 1;
                 } else {
@@ -380,15 +420,17 @@ impl<'a> Reader<'a> {
                     self.out.quoted.push((self.i, self.i + 2));
                     l.quote();
                 }
+                l.open().code |= matches!(next, Some('$' | '`'));
                 l.add(&rest[1..=len], if plain { 1 } else { 3 });
                 self.out.compound |= next == Some('\r');
                 self.i += 1 + len;
             }
             '`' => self.nested(l, 1, '`', false, depth).sub = true,
             '$' if next == Some('(') => self.nested(l, 2, ')', false, depth).sub = true,
+            '$' if next == Some('\'') => self.escaped_quote(l),
             '$' => {
                 // The `$` before a quote is not part of the word.
-                if matches!(next, Some('\'' | '"')) {
+                if next == Some('"') {
                     l.add("", 3);
                 } else {
                     l.add("$", if expands(next) { 3 } else { 1 });
@@ -425,6 +467,10 @@ impl<'a> Reader<'a> {
             '{' => {
                 let braces = literal_braces(rest);
                 let len = braces.unwrap_or(1);
+                self.out.block |= !rest[1..len]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b == b'}')
+                    || braces.is_none();
                 l.add(&rest[..len], if braces.is_some() { 1 } else { 3 });
                 self.i += len;
             }
@@ -457,10 +503,39 @@ impl<'a> Reader<'a> {
                 } else {
                     1
                 };
+                self.out.block |= ch == '}';
                 l.add(ch.encode_utf8(&mut [0; 4]), level);
                 self.i += ch.len_utf8();
             }
         }
+    }
+
+    /// `$'...'`, in which a backslash keeps the quote after it. Not every shell knows this form, so a text with a kept
+    /// quote also counts as one that may end elsewhere.
+    fn escaped_quote(&mut self, l: &mut List<'a>) {
+        l.quote();
+        let start = self.i + 2;
+        let bytes = self.src.as_bytes();
+        let (mut close, mut kept) = (start, false);
+        while bytes.get(close).is_some_and(|b| *b != b'\'') {
+            if bytes[close] == b'\\' {
+                kept |= bytes.get(close + 1) == Some(&b'\'');
+                close += 1;
+            }
+            close += 1;
+        }
+        let closed = close < bytes.len();
+        let body = self.src.get(start..close).unwrap_or(&self.src[start..]);
+        l.open().code |= holds_code(body)
+            || body.split('\\').skip(1).any(|t| {
+                t.starts_with(['x', 'u', 'U', 'c']) || t.starts_with(|c| ('0'..'8').contains(&c))
+            });
+        l.add(body, 3);
+        self.out.unclosed |= kept || !closed;
+        if closed {
+            self.out.quoted.push((self.i + 1, close + 1));
+        }
+        self.i = (close + 1).min(self.src.len());
     }
 
     fn double_quoted(&mut self, l: &mut List<'a>, depth: u32) {
@@ -477,15 +552,17 @@ impl<'a> Reader<'a> {
                     break;
                 }
                 ('\\', Some('\n')) => {
-                    l.add("", 3);
+                    l.add_quoted("", 3);
                     self.i += 2;
                 }
                 ('\\', Some('$' | '`' | '"' | '\\')) => {
-                    l.add(&rest[1..2], 1);
+                    let opens = matches!(rest[2..].chars().next(), Some('(' | '"'));
+                    l.open().code |= after == Some('`') || (after == Some('$') && opens);
+                    l.add_quoted(&rest[1..2], 1);
                     self.i += 2;
                 }
-                ('`', _) => self.nested(l, 1, '`', false, depth).sub = true,
-                ('$', Some('(')) => self.nested(l, 2, ')', false, depth).sub = true,
+                ('`', _) => self.nested_quoted(l, 1, '`', false, depth).sub = true,
+                ('$', Some('(')) => self.nested_quoted(l, 2, ')', false, depth).sub = true,
                 ('$', _) if expands(after) => {
                     let name = plain_variable(rest);
                     if name.is_some() {
@@ -493,11 +570,11 @@ impl<'a> Reader<'a> {
                         w.var_at.get_or_insert(w.text.len());
                     }
                     let len = name.unwrap_or(1);
-                    l.add(&rest[..len], if name.is_some() { 2 } else { 3 });
+                    l.add_quoted(&rest[..len], if name.is_some() { 2 } else { 3 });
                     self.i += len;
                 }
                 _ => {
-                    l.add(&rest[..c.len_utf8()], 0);
+                    l.add_quoted(&rest[..c.len_utf8()], 0);
                     self.i += c.len_utf8();
                 }
             }
@@ -512,7 +589,7 @@ impl<'a> Reader<'a> {
         let body = &self.src[start..self.i];
         if body.contains(['\n', '\r']) && body.contains(['$', '`', '\\']) {
             self.out.compound = true;
-            l.add("", 3);
+            l.add_quoted("", 3);
         }
         self.i += usize::from(closed);
     }
@@ -564,7 +641,7 @@ pub(crate) fn base_name(word: &str) -> String {
 }
 
 /// The length of the `NAME=`, `NAME+=` or `NAME[..]=` that sets a variable for the command after it.
-fn assignment(word: &str) -> Option<usize> {
+pub(crate) fn assignment(word: &str) -> Option<usize> {
     let b = word.as_bytes();
     if b.first()
         .is_none_or(|c| !is_name_char(*c) || c.is_ascii_digit())
@@ -638,6 +715,8 @@ pub(crate) struct Resolved {
     pub(crate) at: Program,
     /// Only harmless variables are set, and each program on the way is named plainly or in a system folder.
     pub(crate) plain: bool,
+    /// Sets a variable that is not one of the harmless ones, which can change what the command starts.
+    pub(crate) sets: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -653,7 +732,8 @@ pub(crate) enum Program {
 pub(crate) fn resolve_program(words: &[Word], windows: bool) -> Resolved {
     let mut i = 0;
     let mut plain = true;
-    let assignments = |i: &mut usize, plain: &mut bool| {
+    let mut sets = false;
+    let mut assignments = |i: &mut usize, plain: &mut bool| {
         while let Some(w) = words.get(*i) {
             let Some(len) = assignment(&w.text) else {
                 return;
@@ -663,6 +743,7 @@ pub(crate) fn resolve_program(words: &[Word], windows: bool) -> Resolved {
                 || !harmless_assignment(&w.text)
             {
                 *plain = false;
+                sets = true;
             }
             *i += 1;
         }
@@ -679,6 +760,7 @@ pub(crate) fn resolve_program(words: &[Word], windows: bool) -> Resolved {
             return Resolved {
                 at: Program::After(i),
                 plain: false,
+                sets,
             };
         }
     }
@@ -686,10 +768,12 @@ pub(crate) fn resolve_program(words: &[Word], windows: bool) -> Resolved {
         Some(w) => Resolved {
             at: Program::At(i),
             plain: plain && is_system_program(&w.text, windows),
+            sets,
         },
         None => Resolved {
             at: Program::None,
             plain: false,
+            sets,
         },
     }
 }

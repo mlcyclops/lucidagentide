@@ -28,6 +28,8 @@ enum Rule {
     Switch(bool),
     Count(u32),
     Strings(&'static [&'static str]),
+    /// A list of programs. An entry that names none stands for every program.
+    Programs,
     OneOf(&'static [&'static str], Option<&'static str>),
     Tier,
     /// The skill registry's `{ name, kind, .. }` list.
@@ -37,7 +39,9 @@ enum Rule {
     Section(Rules),
 }
 
-use Rule::{Catalog, Count, OneOf, Remotes, Section, Strings, Switch, Text, TextOr, Tier};
+use Rule::{
+    Catalog, Count, OneOf, Programs, Remotes, Section, Strings, Switch, Text, TextOr, Tier,
+};
 
 const RULES: Rules = &[
     ("orgName", Text),
@@ -64,7 +68,7 @@ const RULES: Rules = &[
                 Section(&[
                     ("maxAutoTier", Tier),
                     ("disableDangerMode", Switch(true)),
-                    ("denylist", Strings(&[EVERY_PROGRAM])),
+                    ("denylist", Programs),
                     ("requireIsolation", Switch(true)),
                     ("lock", Switch(true)),
                 ]),
@@ -196,6 +200,10 @@ impl Rule {
             Switch(_) => v.as_bool().is_some(),
             Count(_) => v.as_f64().is_some_and(f64::is_finite),
             Strings(_) => return read_strings(v),
+            Programs => v.as_array().is_some_and(|list| {
+                list.iter()
+                    .all(|x| x.as_str().is_some_and(|s| !js_trim(s).is_empty()))
+            }),
             OneOf(words, _) => v.as_str().is_some_and(|s| words.contains(&s)),
             Tier => RiskTier::from_value(&v).is_some(),
             Remotes => v.as_array().is_some_and(|remotes| {
@@ -220,6 +228,7 @@ impl Rule {
             Switch(on) => Value::Bool(*on),
             Count(n) => Value::Number(f64::from(*n)),
             Strings(entries) => list(entries),
+            Programs => list(&[EVERY_PROGRAM]),
             OneOf(_, word) => string((*word)?),
             Tier => string(RiskTier::T0.as_str()),
             Remotes => list(&[]),

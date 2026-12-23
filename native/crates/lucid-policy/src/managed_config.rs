@@ -13,17 +13,20 @@ use std::sync::{LazyLock, OnceLock};
 use lucid_attach::attach_kinds::ATTACH_LIMITS;
 use lucid_base::mcp_catalog::{McpCatalogEntry, normalize_org_catalog};
 
-use crate::fsread::read_policy_file;
-use crate::json::Value;
+use crate::fsread::{FileCheck, read_policy_file};
+use crate::json::{REPEATED, Value};
 use crate::jsutil::{js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_parts};
 
 mod group_policy;
+mod machine_file;
 #[cfg(any(windows, test))]
 mod query;
 mod rules;
 
 pub use group_policy::{GPO_KEY, GroupPolicy, parse_registry_policy, registry_json_damaged};
+#[cfg(unix)]
+pub use machine_file::{FileFacts, owner_problem};
 pub(crate) use rules::EVERY_PROGRAM;
 use rules::{Members, close_lists, conform, member, set, strictest};
 
@@ -390,23 +393,25 @@ fn parse_policy(json: &str) -> Result<ManagedConfig, String> {
     if too_deep(json) {
         return Err(format!("it is nested more than {MAX_DEPTH} levels deep"));
     }
-    match Value::parse(json) {
+    match Value::parse_unique(json) {
+        Err(e) if e == REPEATED => Err("a setting is written twice".to_owned()),
         Err(_) => Err("it is not valid JSON".to_owned()),
         Ok(Value::Object(members)) => Ok(ManagedConfig(conform(members))),
         Ok(_) => Err("it is not a JSON object".to_owned()),
     }
 }
 
-fn read_source(path: &Path) -> Source {
-    read_policy_file(path)?
+fn read_source(path: &Path, check: Option<FileCheck<'_>>) -> Source {
+    read_policy_file(path, check)?
         .map(|text| parse_policy(&text))
         .transpose()
 }
 
-/// The machine file. A link there that leads nowhere is an administrator's file that is missing, not "no policy".
-fn read_machine_file(path: &Path) -> Source {
+/// The machine file, which counts only when `check` finds it to be an administrator's. A link there that leads nowhere
+/// is an administrator's file that is missing, not "no policy".
+fn read_machine_file(path: &Path, check: FileCheck<'_>) -> Source {
     let broken = |p: &Path| p.is_symlink() && std::fs::metadata(p).is_err();
-    match read_source(path) {
+    match read_source(path, Some(check)) {
         Ok(None) if broken(path) || path.parent().is_some_and(broken) => {
             Err("it is a link to a missing file".to_owned())
         }
@@ -438,11 +443,21 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// The effective policy of the given sources. The machine file and Group Policy win over the variable's file, which
 /// is never merged with them; the machine file wins over Group Policy per setting (ADR-0068). A source in force that
-/// cannot be used makes the whole policy [`Policy::Unusable`].
+/// cannot be used makes the whole policy [`Policy::Unusable`], and so does a machine file that others than an
+/// administrator can write or replace (ADR-R009).
 pub fn load_policy(s: &PolicySources) -> LoadedPolicy {
-    let machine = read_machine_file(&s.machine);
+    load_policy_with(s, &machine_file::problem)
+}
+
+/// [`load_policy`] with another check of who can write the machine file, for tests whose files are the user's. It gets
+/// the path and the open file, and gives the reason not to use it.
+pub fn load_policy_with(
+    s: &PolicySources,
+    check: &dyn Fn(&Path, &std::fs::File) -> Option<String>,
+) -> LoadedPolicy {
+    let machine = read_machine_file(&s.machine, check);
     let variable_path = s.variable.as_deref().filter(|p| !same_path(p, &s.machine));
-    let variable = variable_path.map_or(Ok(None), read_source);
+    let variable = variable_path.map_or(Ok(None), |p| read_source(p, None));
     let mut group_path = PathBuf::from(GPO_KEY);
     let group: Source = match &s.registry {
         GroupPolicy::Absent => Ok(None),
@@ -450,9 +465,9 @@ pub fn load_policy(s: &PolicySources) -> LoadedPolicy {
             "Group Policy gave no usable answer: the registry tools are refused or too slow, or it is larger than 64 MiB"
                 .to_owned(),
         ),
-        GroupPolicy::Text(text) => match group_policy::json_problem(text) {
-            Some(reason) => {
-                group_path = PathBuf::from(format!(r"{GPO_KEY}\Json"));
+        GroupPolicy::Text(text) => match group_policy::problem(text) {
+            Some((below, reason)) => {
+                group_path = PathBuf::from(format!("{GPO_KEY}{below}"));
                 Err(reason)
             }
             None => Ok(parse_registry_policy(text)),
@@ -999,15 +1014,17 @@ pub fn managed_jobs_policy(mc: Option<&ManagedConfig>) -> JobsPolicy {
     }
 }
 
-/// Whether a scheduled job may turn its lane's auto-approve on: only when neither ceiling is below T4.
+/// Whether a scheduled job may turn its lane's auto-approve on: only when no ceiling (jobs, loop, exec) is below T4.
 pub fn job_auto_allowed(mc: Option<&ManagedConfig>) -> bool {
-    let jobs = managed_jobs_policy(mc).max_auto_tier;
-    let loops = mc.and_then(ManagedConfig::loop_max_auto_tier);
-    let ceiling = match jobs {
-        None => loops,
-        Some(jobs) => Some(clamp_to_managed(Some(jobs), loops)),
-    };
-    ceiling.is_none_or(|c| c == RiskTier::T4)
+    let exec = mc.and_then(ManagedConfig::exec_policy);
+    [
+        managed_jobs_policy(mc).max_auto_tier,
+        mc.and_then(ManagedConfig::loop_max_auto_tier),
+        exec.and_then(|e| e.max_auto_tier),
+    ]
+    .into_iter()
+    .flatten()
+    .all(|max| max == RiskTier::T4)
 }
 
 /// The cap on concurrent Fleet lanes, `None` when unset.

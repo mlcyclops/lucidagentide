@@ -24,6 +24,7 @@ fn store(v: &Value) -> ExecStore {
         danger_mode: b(get(v, "dangerMode")),
         allow_programs: strs(get(v, "allowPrograms")),
         deny_programs: strs(get(v, "denyPrograms")),
+        max_tier: None,
     }
 }
 
@@ -34,7 +35,6 @@ fn class_value(c: &ExecClass) -> Value {
         ("key", vopt(c.key.as_deref())),
         ("alwaysPrompt", vb(c.always_prompt)),
         ("reason", vs(&c.reason)),
-        ("programs", list(&c.programs)),
     ])
 }
 
@@ -142,10 +142,6 @@ pub(crate) fn run(m: &Value) {
             ("name", vs(&name)),
             ("command", vopt(exec_command(&call, &name).as_deref())),
             ("floor", vopt(exec_floor(&call, &st, &tools).as_deref())),
-            (
-                "deny",
-                vopt(exec_managed_deny(&call, &st, &tools).as_deref()),
-            ),
         ]);
         check("exec_policy", "asks", i, input, &got, want);
     }

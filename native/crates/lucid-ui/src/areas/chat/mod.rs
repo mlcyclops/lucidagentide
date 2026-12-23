@@ -60,6 +60,7 @@ use super::{
     Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
     StreamCall, StreamItem,
 };
+use composer::attachments::Attachment;
 
 /// Status checks after a refused send, one a second.
 const RECHECKS: u32 = 60;
@@ -134,6 +135,8 @@ pub struct ChatArea {
     stream: Option<EngineStream>,
     /// Ids of the files sent with that turn, until the engine took or refused them.
     sent_files: Vec<String>,
+    /// Images sent with that turn, until the engine took them or they are given back.
+    sent_images: Vec<Attachment>,
     turn_id: Option<String>,
     turns: HashMap<usize, TurnView>,
     approvals: Approvals,
@@ -195,6 +198,7 @@ impl Default for ChatArea {
             seq: 0,
             stream: None,
             sent_files: Vec::new(),
+            sent_images: Vec::new(),
             turn_id: None,
             turns: HashMap::new(),
             approvals: Approvals::default(),
@@ -330,6 +334,8 @@ impl ChatArea {
 
     /// The read ended. A turn still live then ended without a terminal event (app.ts `run`).
     fn on_end(&mut self, r: Result<(), EngineError>, ctx: &AreaCtx<'_>, now: f64) {
+        // Read before the failed send's files return to the tray.
+        let newer = self.composer.has_draft();
         self.settle_files(false);
         // Stop ends the read at once; the engine's answer to it decides.
         if self.stopping || !self.transcript.is_running() {
@@ -340,6 +346,9 @@ impl ChatArea {
             Err(e @ EngineError::NotStarted) if !self.rejoined => {
                 self.transcript.push_notice(failure_notice(&e));
                 self.finish_turn(ctx, now);
+                // A restore may replace the thread: the prompt returns to the composer.
+                let prompt = self.last_prompt.clone();
+                self.give_back(prompt, newer);
                 return;
             }
             Err(e) if !self.lost => self.transcript.push_notice(failure_notice(&e)),
@@ -376,6 +385,9 @@ impl ChatArea {
     /// failed send puts them back, ready. Only the first call counts (app.ts `settleFiles`).
     #[expect(clippy::fn_params_excessive_bools, reason = "the TS `accepted` flag")]
     fn settle_files(&mut self, accepted: bool) {
+        if accepted {
+            self.sent_images.clear();
+        }
         self.composer
             .settler()
             .settle(std::mem::take(&mut self.sent_files), accepted);
@@ -447,7 +459,7 @@ impl ChatArea {
         self.rejoined = false;
         self.lost = false;
         self.stopping = false;
-        self.refused = None;
+        self.return_refused();
         self.recheck_at = None;
         self.rechecks = 0;
         self.turn_done = false;
@@ -677,10 +689,24 @@ impl ChatArea {
         if !self.opened.switching {
             self.composer.resume();
         }
-        let Some(prompt) = self.refused.take() else {
-            return;
-        };
-        if self.composer.has_draft() {
+        self.return_refused();
+    }
+
+    /// Gives back the refused prompt still held, if any: the thread is about to change.
+    fn return_refused(&mut self) {
+        if let Some(prompt) = self.refused.take() {
+            let newer = self.composer.has_draft();
+            self.give_back(prompt, newer);
+        }
+    }
+
+    /// Returns a prompt that was not sent to the composer; behind a newer draft it is staged
+    /// instead. Its images go back on the strip either way (a staged item cannot send them).
+    #[expect(clippy::fn_params_excessive_bools, reason = "`composerHasDraft`")]
+    fn give_back(&mut self, prompt: String, newer: bool) {
+        let images = std::mem::take(&mut self.sent_images);
+        self.composer.put_back_images(images);
+        if newer {
             restage(&mut self.staged, 0, prompt);
         } else {
             self.composer.set_text(prompt);
@@ -784,7 +810,10 @@ impl ChatArea {
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
-        ctx.recovery_moved_on();
+        // With no engine the prompt never leaves: the thread is still unused.
+        if ctx.engine().is_running() {
+            ctx.recovery_moved_on();
+        }
         self.recovering = false;
         // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
@@ -823,6 +852,7 @@ impl ChatArea {
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
         self.sent_files = ids;
+        self.sent_images = out.staged;
         self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
     }
 
@@ -836,6 +866,7 @@ impl ChatArea {
 
     /// Fires a due status check; keeps a frame coming until it is.
     fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        self.expire_page(ui, now);
         match self.recheck_at {
             Some(t) if now >= t => {
                 self.recheck_at = None;
