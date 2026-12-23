@@ -1329,13 +1329,19 @@ mod tests {
             fs::write(&here, "report").expect("report");
             let kept = s.active.keep(NAME).expect("kept");
             assert_eq!(taken(&here, &s.base.0), [""; 0]);
-            fs::hard_link(&here, &there).expect("second name");
-            assert_eq!(taken(&here, &s.base.0), [""; 0]);
-            assert!(fs::rename(&there, &here).is_err());
-            // Local drives share deletion name by name, some network drives file by file: either will do.
-            let _ = fs::remove_file(&there);
-            assert_eq!(taken(&here, &s.base.0), [""; 0]);
-            assert_eq!(fs::read_to_string(&here).expect("read"), "report");
+            // The second name goes on NTFS, and stays on a drive that counts per file: either will do.
+            let ways: [fn(&Path, &Path) -> io::Result<()>; 2] = [
+                |there, _| fs::remove_file(there),
+                |there, here| fs::rename(there, here),
+            ];
+            for go in ways {
+                let _ = fs::remove_file(&there);
+                fs::hard_link(&here, &there).expect("second name");
+                assert_eq!(taken(&here, &s.base.0), [""; 0]);
+                let _ = go(&there, &here);
+                assert_eq!(taken(&here, &s.base.0), [""; 0]);
+                assert_eq!(fs::read_to_string(&here).expect("read"), "report");
+            }
             drop(kept);
         }
 

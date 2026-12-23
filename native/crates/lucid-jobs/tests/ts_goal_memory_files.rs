@@ -633,6 +633,8 @@ mod junctions {
     use std::os::windows::fs::symlink_file;
 
     fn junction(link: &Path, target: &Path) {
+        // `cmd` takes a forward slash for a switch; the parts join with backslashes.
+        let [link, target] = [link, target].map(|p| p.components().collect::<PathBuf>());
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .args([link, target])
