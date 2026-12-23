@@ -52,6 +52,12 @@ Filled in per PR below as each screen lands.
   with `PickFile` and refuses anything but a regular file (a FIFO would block the read).
 - The Settings cards "Credential vault", "Vault destinations (Enterprise)" and "Import from .env"
   draw these cards' bodies (`settings/cards/vault.rs`); the Vault rail area draws them too.
+  Each holds its own instance and state: the rail area re-reads its list when it is shown again.
+  Replies and dialog results land in `background`, drawn or not, and a card with a call or dialog
+  under way survives a Settings reopen.
+- A load that failed is retried when the card is expanded again (the original does not retry).
+- On Linux without a file-chooser portal or zenity, a file dialog ends in `Failed("no file dialog
+  on this system")`, not rfd's cancel.
 - Field placeholders show as a label column beside each field: the kit's `text_field` and
   `secret_field` take no hint text.
 - A reply that is not a `{ok,data}`/`{ok:false,error}` envelope reads "the engine answered with
@@ -65,8 +71,8 @@ Filled in per PR below as each screen lands.
 - An empty `last4` is treated as absent, matching the original's truthy check.
 - No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
-- Back up now clears both passphrase fields (and the meter) when the request is sent; the original
-  clears them only after the file is saved, keeping them on a failure.
+- Back up now clears both passphrase fields (and the meter) only after the file is saved, as the
+  original does; a refusal, write error or cancel keeps them.
 
 ### PR 2: Import from .env card
 

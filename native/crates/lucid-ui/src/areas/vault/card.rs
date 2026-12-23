@@ -763,6 +763,7 @@ impl VaultArea {
         } = rot;
         Popover::new("vault-rotate").show(ectx, *anchor, open, |ui| {
             ui.set_max_width(320.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
             ui.label(RichText::new("Rotate secret").strong());
             let r = ui.add(Label::new(reference.as_str()).truncate());
             tooltip(r, &tip_esc(reference));

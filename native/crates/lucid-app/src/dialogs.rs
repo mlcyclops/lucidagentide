@@ -79,6 +79,10 @@ pub(crate) fn run(d: &dyn Dialogs, dialog: FileDialog) -> FileDialogResult {
 }
 
 /// The failure a dialog ends in when none can open here, instead of rfd's silent cancel.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one probe result, passed in so a test can choose it"
+)]
 fn unavailable(dialog: &FileDialog, installed: bool) -> Option<FileDialogResult> {
     if installed {
         return None;

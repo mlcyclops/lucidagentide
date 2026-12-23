@@ -204,8 +204,22 @@ pub(crate) fn audit_card(h: &Harness<'_, St>, title: &str, name: &str) {
         .iter()
         .find(|(n, _, _)| *n == want)
         .unwrap_or_else(|| panic!("{name}: no card {want} drawn"));
-    let mut boxes = lucid_ui_kit::audit::collect_boxes(h);
-    boxes.retain(|b| card.contains_rect(b.rect) && b.rect != *card);
+    let all = lucid_ui_kit::audit::collect_boxes(h);
+    let inside = |i: usize| card.contains_rect(all[i].rect) && all[i].rect != *card;
+    // `parent` is an index into the list, so it follows the boxes that are dropped.
+    let kept: Vec<usize> = (0..all.len()).filter(|&i| inside(i)).collect();
+    let boxes: Vec<_> = kept
+        .iter()
+        .map(|&i| {
+            let mut b = all[i].clone();
+            let mut at = b.parent;
+            while let Some(p) = at.filter(|&p| !inside(p)) {
+                at = all[p].parent;
+            }
+            b.parent = at.and_then(|p| kept.binary_search(&p).ok());
+            b
+        })
+        .collect();
     let report = lucid_ui_kit::audit::audit_boxes(&boxes, lucid_ui_kit::audit::MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
 }
