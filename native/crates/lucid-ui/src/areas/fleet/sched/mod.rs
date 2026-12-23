@@ -415,7 +415,7 @@ impl JobsSheet {
     }
 
     fn delete(&self, ctx: &AreaCtx<'_>, id: &str) {
-        // PORT-QUIRK: Delete asks no confirmation, as the sheet's click handler does not.
+        // PORT-QUIRK: Delete is kept as in the original sheet's click handler.
         self.post(ctx, "/api/jobs/delete", &json!({ "id": id }), |_| {
             Landed::Redraw
         });

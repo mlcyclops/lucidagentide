@@ -651,11 +651,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Session Share against the real engine (COLLAB-072, 075..077): the engine hosts its own
-    /// relay on loopback, the Remote area starts a share, a guest joins by the view link, the
-    /// roster shows it, and Stop ends it for the guest. Ignored for the same reason as above.
+    /// Session Share against the real engine (COLLAB-072, 075..077, APPD-097): the Remote area
+    /// hosts the relay on loopback and starts a share, a guest joins by the view link, the roster
+    /// shows it, and Stop ends it for the guest. Ignored for the same reason as above.
     #[test]
     #[ignore = "boots the real engine: needs bun and both bun installs"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scenario, read from top to bottom"
+    )]
     fn real_engine_hosts_a_share_a_guest_joins() {
         use eframe::egui::accesskit::Role;
         use egui_kittest::kittest::Queryable as _;
@@ -702,12 +706,6 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&body.expect("answer")).expect("json")
         };
         let port = pick_free_loopback_port().expect("relay port");
-        let served = call(EngineCall::post(
-            "/api/collab/relay/serve",
-            serde_json::json!({"enabled": true, "host": "127.0.0.1", "port": port}).to_string(),
-        ));
-        assert_eq!(served["ok"], true, "{served}");
-
         let mut h = egui_kittest::Harness::builder()
             .with_size(eframe::egui::Vec2::new(1320.0, 860.0))
             .build_ui_state(
@@ -715,7 +713,31 @@ mod tests {
                 lucid_ui::shell::Shell::new(Box::new(engine.clone())),
             );
         h.step();
-        h.get_by_role_and_label(Role::Button, "Remote agents")
+        h.get_by_role_and_label(Role::Button, "Share session (live)")
+            .click();
+        // "Host the relay here", bound to loopback so nothing is exposed.
+        until(&mut h, "the relay section", |h| {
+            h.query_by_label("Host the relay here").is_some()
+        });
+        h.get_by_label("Host the relay here").click();
+        until(&mut h, "the address picker", |h| {
+            h.query_by_role_and_label(Role::ComboBox, "Bind address")
+                .is_some()
+        });
+        h.run_steps(5);
+        h.get_by_role_and_label(Role::ComboBox, "Bind address")
+            .click();
+        h.run_steps(3);
+        h.get_by_label("127.0.0.1 - this machine only").click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "Port").focus();
+        h.run_steps(2);
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::A);
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::TextInput, "Port")
+            .type_text(&port.to_string());
+        h.run_steps(2);
+        h.get_by_label("Host the relay on this device - no third party ever touches your session, even encrypted.")
             .click();
         until(&mut h, "Start sharing", |h| {
             h.query_by_label("Start sharing").is_some()

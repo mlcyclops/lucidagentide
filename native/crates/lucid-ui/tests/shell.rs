@@ -294,3 +294,15 @@ fn look() {
         }
     }
 }
+
+/// `lucid-ui-kit/build.rs` sets these; without them parallel snapshot tests crash the process.
+#[cfg(windows)]
+#[test]
+fn windows_snapshot_settings_reach_the_tests() {
+    for name in ["WGPU_BACKEND", "RUST_TEST_THREADS"] {
+        assert!(
+            std::env::var_os(name).is_some(),
+            "{name} is not set; run the tests through cargo"
+        );
+    }
+}

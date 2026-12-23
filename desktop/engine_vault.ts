@@ -121,7 +121,7 @@ export function inferMeta(ref: string): { kind: VaultKind; label: string; envNam
   if (ref.startsWith("key:")) { const env = ref.slice(4); return { kind: "apikey", label: env, ...(isEnvName(env) ? { envName: env } : {}) }; }
   if (ref.startsWith("account:")) return { kind: "apikey", label: ref };
   if (ref.startsWith("mcp:")) return { kind: "bearer", label: ref };
-  if (ref === "turn:credential") return { kind: "password", label: "TURN credential" };
+  if (ref === "turn:credential" || ref.startsWith("turn:credential@")) return { kind: "password", label: "TURN credential" };
   if (ref.startsWith("oauth:")) return { kind: "oauth", label: ref };
   const ws = /^ws:[0-9a-f]{16}:(.+)$/.exec(ref);
   if (ws && isEnvName(ws[1])) return { kind: "apikey", label: ws[1], envName: ws[1] };

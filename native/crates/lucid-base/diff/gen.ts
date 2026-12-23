@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential fixture generator. Run from repo root: bun native/crates/lucid-base/diff/gen.ts
 import { cases as c_atomic_file } from "./cases/atomic_file.ts";
 import { cases as c_build_capabilities } from "./cases/build_capabilities.ts";
@@ -19,6 +22,11 @@ import { cases as c_addon_seam } from "./cases/addon_seam.ts";
 import { cases as c_build_flavor } from "./cases/build_flavor.ts";
 import { cases as c_port_guard } from "./cases/port_guard.ts";
 import { cases as c_system_profile } from "./cases/system_profile.ts";
+import { cases as c_model_families } from "./cases/model_families.ts";
+import { cases as c_ui_pref_keys } from "./cases/ui_pref_keys.ts";
+import { cases as c_image_data_url } from "./cases/image_data_url.ts";
+import { cases as c_net_status } from "./cases/net_status.ts";
+import { cases as c_native_dialog } from "./cases/native_dialog.ts";
 const out: Record<string, unknown> = {};
 out["atomic_file"] = await c_atomic_file();
 out["build_capabilities"] = await c_build_capabilities();
@@ -40,5 +48,10 @@ out["addon_seam"] = await c_addon_seam();
 out["build_flavor"] = await c_build_flavor();
 out["port_guard"] = await c_port_guard();
 out["system_profile"] = await c_system_profile();
+out["model_families"] = c_model_families();
+out["ui_pref_keys"] = c_ui_pref_keys();
+out["image_data_url"] = c_image_data_url();
+out["net_status"] = c_net_status();
+out["native_dialog"] = c_native_dialog();
 const path = new URL("../tests/fixtures/differential.json", import.meta.url).pathname;
 await Bun.write(path, JSON.stringify(out, null, 1) + "\n");
