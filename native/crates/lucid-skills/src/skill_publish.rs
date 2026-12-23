@@ -21,10 +21,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lucid_base::path_guard::path_within;
 use lucid_policy::json::Value;
-use lucid_session::util::{cmp_utf16, home_dir, slice_utf16};
+use lucid_session::util::{cmp_utf16, home_dir, len_utf16, slice_utf16};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::kgw_assets::device_name;
 use crate::registry_dir::{Folder, Missing};
 use crate::{js, real_file};
 
@@ -226,6 +227,21 @@ fn valid_version(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+/// Windows keeps every part of `path` as it is written: no character it refuses or reads as a drive or
+/// a stream, no dot or space at the end that it drops, no device name, none over 255 UTF-16 units.
+fn windows_keeps(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "." | ".."))
+        .all(|part| {
+            !part.ends_with(['.', ' '])
+                && !part.contains(|c| {
+                    matches!(c, '\0'..='\u{1f}' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
+                })
+                && !device_name(part)
+                && len_utf16(part) <= 255
+        })
+}
+
 /// `root` made absolute and normal, as text: what [`inside`] builds on.
 fn absolute(root: &Path) -> Option<String> {
     let root = std::path::absolute(root)
@@ -318,6 +334,14 @@ impl LocalRegistryPublisher {
     /// Writes the files, the manifest last, into real folders of the registry `root`. `dir` is the
     /// version's folder. Nothing is written for a skill that would not load back.
     fn write(a: &SkillArtifact, root: &str, dir: &str) -> io::Result<()> {
+        let mut names = [a.name.as_str(), a.version.as_str()]
+            .into_iter()
+            .chain(a.resources.iter().map(|r| r.path.as_str()));
+        if cfg!(windows) && !names.all(windows_keeps) {
+            return Err(io::Error::other(
+                "a name or resource path that Windows cannot keep",
+            ));
+        }
         let res = format!("{dir}{MAIN_SEPARATOR}res");
         // A path leading out of `res` is left out.
         let files: Files<'_> = a
@@ -510,6 +534,9 @@ pub fn load_from_local_registry(
         _ => &[],
     };
     for rel in listed.iter().filter_map(Value::as_str) {
+        if cfg!(windows) && !windows_keeps(rel) {
+            return None;
+        }
         let src = inside(&res, rel)?;
         let src = Path::new(&src).strip_prefix(&dir).ok()?;
         let at = folder.walk(src.parent()?, Missing::Refuse).ok()?;
@@ -688,4 +715,48 @@ pub fn publishers_for(
                 .filter_map(|r| remotes.0.get(&r.name).cloned()),
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_keeps;
+
+    #[test]
+    fn the_names_windows_keeps_as_written() {
+        let long = "n".repeat(255);
+        for kept in [
+            "a",
+            "scripts/run.sh",
+            "a//b/./c",
+            "x/../y",
+            "/abs",
+            "refs\\é🦀.md",
+            ".con",
+            "com10",
+            &long,
+        ] {
+            assert!(windows_keeps(kept), "{kept}");
+        }
+        let longer = "n".repeat(256);
+        for changed in [
+            "q\"uote",
+            "a:b",
+            "C:/x",
+            "a<b",
+            "a|b",
+            "a?",
+            "a*",
+            "tab\there",
+            "dot.",
+            "space ",
+            "...",
+            "nul",
+            "sub/AUX.md",
+            "com1 .txt",
+            "a./b",
+            &longer,
+        ] {
+            assert!(!windows_keeps(changed), "{changed}");
+        }
+    }
 }

@@ -303,6 +303,15 @@ fn mb(n: u64) -> String {
 
 const RESERVED_WIN: [&str; 4] = ["con", "prn", "aux", "nul"];
 
+/// Windows reads `name` as a device: what is before the first dot is one.
+pub(crate) fn device_name(name: &str) -> bool {
+    let stem = match name.find('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    reserved_device(stem.trim_matches(is_js_ws))
+}
+
 /// `com0` to `com9` and `lpt0` to `lpt9`, superscript digits included.
 fn reserved_device(stem: &str) -> bool {
     if RESERVED_WIN.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
@@ -345,11 +354,7 @@ fn sanitize_name(raw: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    let stem = match name.find('.') {
-        Some(dot) if dot > 0 => &name[..dot],
-        _ => &name,
-    };
-    if reserved_device(stem.trim_matches(is_js_ws)) {
+    if device_name(&name) {
         name.insert(0, '_');
     }
     if len_utf16(&name) > NAME_MAX {

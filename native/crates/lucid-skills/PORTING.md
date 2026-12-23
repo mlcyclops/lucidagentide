@@ -99,7 +99,7 @@ TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
 - `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`.
 - `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
 
-Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize, linked and replaced files, unreadable indexes, upload permissions, concurrent reads and writes. The Windows branches are type-checked, not run.
+Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize, linked and replaced files, unreadable indexes, upload permissions, concurrent reads and writes. On Windows the folder link in the tests is a junction.
 
 ## desktop/skill_publish.ts
 
@@ -112,6 +112,7 @@ TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
 - Stricter than the original: a resource is written and read only under `res`; every folder below the registry root must be a real folder (the root itself may be a link); a file read back must be a regular file.
 - Stricter than the original: reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and `publish` refuses, before writing anything, a skill that is over a bound.
 - Stricter than the original: a load gives the whole artifact or `None`. A listed resource that is missing, cannot be read, or does not lead to a file under `res` is not skipped.
+- Stricter than the original, on Windows: `publish` refuses, before writing anything, a name, version or resource path that Windows cannot keep as written (a refused character, a `:`, a dot or space at the end, a device name, a part over 255 UTF-16 units), and a load refuses a listed resource of that kind.
 - Publishes and loads take turns, as if single-threaded.
 - `RegistrySkillArtifact` of `skills_registry.ts` (not ported) is declared here.
 - `Debug` leaves bodies, signatures and endpoints out.

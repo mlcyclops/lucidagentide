@@ -4,6 +4,8 @@
 //! `desktop/skill_publish.test.ts` (P-SKILLREG.2, ADR-0102): the publish seam. The fail-safe contract,
 //! the confined local write and its round trip, and `publishersFor`'s local-only default.
 
+mod links;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -362,12 +364,10 @@ fn debug_leaves_the_body_and_signature_out() {
 }
 
 /// Every entry below `dir`.
-#[cfg(unix)]
 fn entries(dir: &std::path::Path) -> usize {
     std::fs::read_dir(dir).expect("a folder").count()
 }
 
-#[cfg(unix)]
 #[test]
 fn publish_writes_only_into_real_folders_of_the_registry() {
     for at in ["t", "t/1", "t/1/res", "t/1/res/sub"] {
@@ -376,7 +376,7 @@ fn publish_writes_only_into_real_folders_of_the_registry() {
         let link = root.join(at);
         std::fs::create_dir_all(link.parent().expect("parent")).expect("dirs");
         std::fs::create_dir_all(&outside).expect("outside");
-        std::os::unix::fs::symlink(&outside, &link).expect("link");
+        links::folder(&outside, &link);
         let a = build_skill_artifact("t", "1", "c", vec![resource("sub/key", "K")], None);
         let publisher = LocalRegistryPublisher::new(root.clone());
         let r = publisher.publish(&a);
@@ -392,14 +392,13 @@ fn publish_writes_only_into_real_folders_of_the_registry() {
     let dir = TempDir::new();
     let (real, root) = (dir.0.join("real"), dir.0.join("root"));
     std::fs::create_dir_all(&real).expect("real");
-    std::os::unix::fs::symlink(&real, &root).expect("link");
+    links::folder(&real, &root);
     let a = build_skill_artifact("t", "1", "c", vec![resource("a", "A")], None);
     assert!(LocalRegistryPublisher::new(root.clone()).publish(&a).ok);
     let loaded = load_from_local_registry("t", None, &root).expect("loaded");
     assert_eq!(loaded.resources, [resource("a", "A")]);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_folder_leading_out_of_the_registry_is_not_read() {
     for at in ["t", "t/1", "t/1/res"] {
@@ -408,7 +407,7 @@ fn a_folder_leading_out_of_the_registry_is_not_read() {
         let a = build_skill_artifact("t", "1", "c", vec![resource("a", "A")], None);
         assert!(LocalRegistryPublisher::new(root.clone()).publish(&a).ok);
         std::fs::rename(root.join(at), &outside).expect("moved");
-        std::os::unix::fs::symlink(&outside, root.join(at)).expect("link");
+        links::folder(&outside, &root.join(at));
         assert_eq!(
             load_from_local_registry("t", Some("1"), &root),
             None,
@@ -477,22 +476,62 @@ fn a_long_resource_name_is_published() {
     assert_eq!(loaded.resources, [resource(&name, "A")]);
 }
 
-#[cfg(unix)]
 #[test]
+#[cfg_attr(not(unix), ignore = "there are no Unix file modes here")]
 fn republishing_keeps_the_permissions_of_the_file_it_replaces() {
-    use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new();
+        let publisher = LocalRegistryPublisher::new(dir.0.clone());
+        assert!(publisher.publish(&artifact("t", "1", "c")).ok);
+        let skill = dir.0.join("t/1/SKILL.md");
+        for mode in [0o600, 0o664] {
+            std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(mode)).expect("mode");
+            assert!(publisher.publish(&artifact("t", "1", "d")).ok);
+            let kept = std::fs::metadata(&skill)
+                .expect("skill")
+                .permissions()
+                .mode();
+            assert_eq!(kept & 0o777, mode);
+        }
+    }
+}
+
+// Stricter than the original on Windows: a name it cannot keep as written is refused before anything
+// is replaced. Elsewhere these are ordinary names.
+#[test]
+fn a_name_windows_cannot_keep_leaves_the_published_skill_as_it_was_there() {
     let dir = TempDir::new();
     let publisher = LocalRegistryPublisher::new(dir.0.clone());
-    assert!(publisher.publish(&artifact("t", "1", "c")).ok);
-    let skill = dir.0.join("t/1/SKILL.md");
-    for mode in [0o600, 0o664] {
-        std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(mode)).expect("mode");
-        assert!(publisher.publish(&artifact("t", "1", "d")).ok);
-        let kept = std::fs::metadata(&skill)
-            .expect("skill")
-            .permissions()
-            .mode();
-        assert_eq!(kept & 0o777, mode);
+    assert!(publisher.publish(&artifact("t", "1", "old")).ok);
+    let with = |bad| {
+        let resources = vec![resource("a", "A"), resource(bad, "B")];
+        build_skill_artifact("t", "1", "new", resources, None)
+    };
+    let mut cases: Vec<SkillArtifact> = ["q\"uote", "a:b", "C:/x", "trail.", "sub /x"]
+        .into_iter()
+        .map(with)
+        .collect();
+    cases.extend([artifact("t", "2.", "new"), artifact("con", "1", "new")]);
+    for a in &cases {
+        let r = publisher.publish(a);
+        let what = format!("{a:?} {r:?}");
+        if cfg!(windows) {
+            assert_eq!(
+                r.reason.as_deref(),
+                Some("a name or resource path that Windows cannot keep"),
+                "{what}"
+            );
+            let kept = load_from_local_registry("t", None, &dir.0).expect("kept");
+            assert_eq!((kept.content.as_str(), kept.version.as_str()), ("old", "1"));
+            assert!(!dir.0.join("t/1/res").exists(), "{what}");
+            // Listed, not probed: `con` in a path may answer for the console.
+            let skills = std::fs::read_dir(&dir.0).expect("root").count();
+            assert_eq!(skills, 1, "{what}");
+        } else {
+            assert!(r.ok, "{what}");
+        }
     }
 }
 

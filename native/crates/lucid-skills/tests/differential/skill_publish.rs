@@ -67,7 +67,17 @@ pub(crate) fn run(m: &Value) {
                     "keyId": a.key_id, "registryRef": a.registry_ref, "resources": resources })
             });
         let got = json!({ "digest": artifact.digest, "receipt": receipt, "manifest": manifest, "loaded": loaded });
-        assert_eq!(got, c["out"], "publish[{i}] {input}");
+        let mut want = c["out"].clone();
+        // Stricter than the original on Windows, which has no `"` in a name: nothing is written for
+        // such a skill, where the original stops at that file.
+        if cfg!(windows) && artifact.resources.iter().any(|r| r.path.contains('"')) {
+            want["receipt"]["ok"] = json!(false);
+            want["receipt"]["reason"] = json!("a name or resource path that Windows cannot keep");
+            want["manifest"] = Value::Null;
+            want["loaded"] = Value::Null;
+            assert!(!root.join(&artifact.name).exists(), "publish[{i}] wrote");
+        }
+        assert_eq!(got, want, "publish[{i}] {input}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

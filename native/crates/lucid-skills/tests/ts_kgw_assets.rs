@@ -4,6 +4,8 @@
 //! `desktop/kgw_assets.test.ts`: magic-byte typing, caps, content ids, confinement and the index round
 //! trip. Its "dev.ts wiring" test reads the routes' source and stays in TypeScript.
 
+mod links;
+
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +34,14 @@ fn refuses_the_index(root: &Path) {
     );
     let removal = remove_asset("0123456789abcdef01234567.mp3", root);
     assert_eq!(removal.err().as_deref(), Some(why), "removing");
+}
+
+/// A link to the file `target`. Windows makes one for an elevated or developer-mode user, as CI is.
+fn link_file(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).expect("link");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(target, link).expect("link");
 }
 
 /// A directory that is removed when dropped.
@@ -341,14 +351,13 @@ fn refuses_another_extension_a_wrong_header_an_empty_or_oversize_body() {
     assert_eq!(left, 0, "every refusal deleted its partial file");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_root_that_is_a_link_is_never_written_through() {
     let dir = TempDir::new();
     let target = dir.0.join("elsewhere");
     std::fs::create_dir_all(&target).expect("target");
     let link = dir.0.join("linked-root");
-    std::os::unix::fs::symlink(&target, &link).expect("link");
+    links::folder(&target, &link);
     assert_eq!(
         add(&link, AssetKind::Audio, "a.ogg", &ogg(), None, 0),
         Err("The asset folder is a link, so nothing was written to it.".into())
@@ -429,7 +438,6 @@ fn an_index_too_large_to_read_is_left_alone() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_planted_link_or_a_huge_file_is_not_read() {
     let dir = TempDir::new();
@@ -439,7 +447,7 @@ fn a_planted_link_or_a_huge_file_is_not_read() {
     let elsewhere = dir.0.join("secret.wav");
     std::fs::write(&elsewhere, wav()).expect("target");
     std::fs::remove_file(&file).expect("removed");
-    std::os::unix::fs::symlink(&elsewhere, &file).expect("link");
+    link_file(&elsewhere, &file);
     assert!(read_asset(&a.id, &root).is_none());
     assert_eq!(listed(None, &root), []);
     // removing takes the link, not what it points at
@@ -520,7 +528,6 @@ fn an_index_that_cannot_be_parsed_is_never_overwritten() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn an_index_that_is_not_a_regular_file_is_never_overwritten() {
     let dir = TempDir::new();
@@ -529,20 +536,25 @@ fn an_index_that_is_not_a_regular_file_is_never_overwritten() {
     let elsewhere = dir.0.join("index.json");
     std::fs::write(&elsewhere, r#"{"assets":[]}"#).expect("target");
     let index = root.join("assets.json");
-    std::os::unix::fs::symlink(&elsewhere, &index).expect("link");
+    link_file(&elsewhere, &index);
     add(&root, AssetKind::Audio, "b.wav", &wav(), None, 0).expect_err("not stored");
     refuses_the_index(&root);
-    assert_eq!(std::fs::read_link(&index).expect("kept"), elsewhere);
+    assert!(index.is_symlink(), "still the link");
+    let target = std::fs::read_to_string(&elsewhere).expect("target");
+    assert_eq!(target, r#"{"assets":[]}"#);
 }
 
-#[cfg(unix)]
 #[test]
+#[cfg_attr(not(unix), ignore = "there are no Unix file modes here")]
 fn an_upload_is_readable_by_its_owner_only() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let dir = TempDir::new();
-    let path = upload(&dir.root(), "export.json", &[b"[]"], 1 << 20).expect("saved");
-    let mode = std::fs::metadata(path).expect("kept").permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new();
+        let path = upload(&dir.root(), "export.json", &[b"[]"], 1 << 20).expect("saved");
+        let mode = std::fs::metadata(path).expect("kept").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }
 
 #[test]
