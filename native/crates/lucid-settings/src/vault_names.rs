@@ -48,6 +48,9 @@ pub trait Vault: Send + Sync {
     /// Stores each secret, or removes the name where there is none, in one step and under the vault's lock for several
     /// processes. Removing a name that is not there is no error.
     ///
+    /// Do not call this without [`Self::read`] first: a write to a vault that cannot be read may set it aside and
+    /// start an empty one. When the read fails, write only to store a secret that has just been changed.
+    ///
     /// # Errors
     /// When nothing was stored.
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError>;
@@ -167,7 +170,8 @@ pub(crate) fn has_plain(file: &Object) -> bool {
     found
 }
 
-/// The file with the secrets filled in. The second part says that an entry names a secret the vault does not have.
+/// The file with the secrets filled in. The second part says that the vault has nothing under the name of an entry's
+/// secret, which is also so for an entry that never had one.
 pub(crate) fn fill_in(file: &Object, vault: &BTreeMap<String, Secret>) -> (Object, bool) {
     let mut shown = file.clone();
     let mut missing = false;
@@ -182,7 +186,7 @@ pub(crate) fn fill_in(file: &Object, vault: &BTreeMap<String, Secret>) -> (Objec
         if let Some(secret) = vault.get(&name) {
             entry.insert(place.field.to_owned(), json!(secret.expose()));
         } else {
-            missing |= Some(name) != place.own;
+            missing = true;
         }
     });
     let mut keys = match file.get("keys") {

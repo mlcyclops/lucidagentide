@@ -16,6 +16,7 @@ use lucid_settings::clock::Clock;
 use lucid_settings::owner::{FollowUp, MAX_BODY, Owner, Request, not_the_owner};
 use lucid_settings::registry::Effect;
 use lucid_settings::settings::{SaveError, Settings};
+use lucid_settings::vault_names::{Secret, Vault as _};
 use serde_json::{Value, json};
 
 fn open(scratch: &Scratch) -> Arc<Owner> {
@@ -180,9 +181,11 @@ struct Slow {
 
 impl FollowUp for Slow {
     fn run(&self, _: Effect, _: &[Change]) -> Result<(), String> {
-        self.runs.fetch_add(1, Ordering::SeqCst);
-        self.started.wait();
-        self.go_on.wait();
+        // Only the first run waits, so that a second one would be counted and not hang.
+        if self.runs.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.started.wait();
+            self.go_on.wait();
+        }
         Ok(())
     }
 }
@@ -210,11 +213,10 @@ fn a_second_try_waits_for_the_first_and_gets_its_answer() {
         Lines::default().log(),
     )
     .expect("an owner");
-    let message = body(
-        "one",
-        NOW + 5000,
-        &json!([{"path": ["asksageOnly"], "to": true}]),
-    );
+    // With `credentials` the message has work to do also when the file holds its value already.
+    let message = json!({"v": 1, "id": "one", "expires": NOW + 5000, "credentials": true,
+        "changes": [{"path": ["asksageOnly"], "to": true}]})
+    .to_string();
     std::thread::scope(|scope| {
         let first = scope.spawn(|| post(&owner, &message));
         started.wait();
@@ -231,7 +233,90 @@ fn a_second_try_waits_for_the_first_and_gets_its_answer() {
         assert_eq!(told(&first.join().expect("an answer")), "200 done");
         assert_eq!(told(&second.join().expect("an answer")), "200 done");
     });
-    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        2,
+        "credentials and restart, once"
+    );
+}
+
+#[test]
+fn only_a_message_with_work_waits_for_somebody_elses_restart() {
+    let scratch = Scratch::new();
+    let (started, go_on) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+    let slow = Slow {
+        started: Arc::clone(&started),
+        go_on: Arc::clone(&go_on),
+        runs: Arc::default(),
+    };
+    let owner = Owner::open(
+        scratch.file(),
+        TOKEN,
+        FakeClock::new(),
+        MemoryVault::with(&[]),
+        Box::new(slow),
+        Lines::default().log(),
+    )
+    .expect("an owner");
+    let locked = json!([{"path": ["asksageOnly"], "to": true}]);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| post(&owner, &body("1", NOW + 5000, &locked)));
+        started.wait();
+        let (answered, ordinary) = std::sync::mpsc::channel();
+        let theme = body("2", NOW + 5000, &json!([{"path": ["theme"], "to": "b"}]));
+        let owner = &owner;
+        scope.spawn(move || answered.send(told(&post(owner, &theme))));
+        let ordinary = ordinary.recv_timeout(Duration::from_secs(10));
+        // The same value once more, from another writer: its restart is not over yet either.
+        let same = scope.spawn(|| post(owner, &body("3", NOW + 5000, &locked)));
+        std::thread::sleep(Duration::from_millis(50));
+        let waited = !same.is_finished();
+        go_on.wait();
+        assert_eq!(ordinary.as_deref(), Ok("200 done"));
+        assert!(waited, "the second writer of the same value waits");
+        assert_eq!(told(&first.join().expect("an answer")), "200 done");
+        assert_eq!(told(&same.join().expect("an answer")), "200 done");
+    });
+}
+
+#[test]
+fn a_change_that_failed_can_be_tried_again_with_the_same_id() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a"}"#);
+    let owner = open(&scratch);
+    block(scratch.file())();
+    assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "500 failed");
+    std::fs::remove_dir(scratch.file()).expect("removed");
+    scratch.put(r#"{"theme":"a"}"#);
+    assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "200 done");
+    assert_eq!(scratch.json(), json!({"theme": "b"}));
+}
+
+#[test]
+fn an_old_value_with_a_secret_is_invalid_too() {
+    let scratch = Scratch::new();
+    scratch.put("{}");
+    let owner = open(&scratch);
+    for (id, path, from) in [
+        (
+            "a",
+            json!(["mcpServers"]),
+            json!([{"id": "a", "token": "t"}]),
+        ),
+        (
+            "b",
+            json!(["accounts", "p"]),
+            json!([{"id": "x", "key": "k"}]),
+        ),
+        ("c", json!(["keys"]), json!({"K": "k"})),
+    ] {
+        let change = json!([{"path": path, "from": from}]);
+        assert_eq!(
+            told(&post(&owner, &body(id, NOW + 5000, &change))),
+            "400 invalid",
+            "{id}"
+        );
+    }
 }
 
 #[test]
@@ -362,16 +447,17 @@ fn a_damaged_file_without_a_copy_starts_an_empty_profile() {
 fn the_file_has_two_spaces_no_last_line_break_and_a_copy_of_the_generation_before() {
     let scratch = Scratch::new();
     let owner = open(&scratch);
-    let mut settings = owner.load().expect("empty");
-    settings.values.insert("theme".into(), json!("ä"));
-    settings
-        .values
-        .insert("uiPrefs".into(), json!({"b": 1.0, "a": []}));
-    owner.save(&mut settings).expect("saved");
+    owner
+        .update(|settings| {
+            settings.values.insert("theme".into(), json!("ä"));
+            settings
+                .values
+                .insert("uiPrefs".into(), json!({"b": 1.0, "a": []}));
+        })
+        .expect("saved");
     let text = "{\n  \"theme\": \"ä\",\n  \"uiPrefs\": {\n    \"b\": 1,\n    \"a\": []\n  }\n}";
     assert_eq!(scratch.text(), text);
-    settings.values.insert("theme".into(), json!("c"));
-    owner.save(&mut settings).expect("saved");
+    set(&owner, "theme", json!("c"));
     let copy = scratch.0.join("lucid-gui.json.bak");
     assert_eq!(std::fs::read_to_string(&copy).expect("the copy"), text);
     #[cfg(unix)]
@@ -391,7 +477,7 @@ fn the_file_has_two_spaces_no_last_line_break_and_a_copy_of_the_generation_befor
         .expect("a file")
         .modified()
         .expect("a time");
-    owner.save(&mut settings).expect("nothing to do");
+    owner.update(|_| {}).expect("nothing to do");
     assert_eq!(
         std::fs::metadata(scratch.file())
             .expect("a file")
@@ -402,28 +488,28 @@ fn the_file_has_two_spaces_no_last_line_break_and_a_copy_of_the_generation_befor
 }
 
 #[test]
-fn a_save_writes_only_its_difference_on_top_of_what_came_in_meanwhile() {
+fn an_update_starts_from_the_file_as_it_is_and_writes_only_what_changed() {
     let scratch = Scratch::new();
     scratch.put(r#"{"theme":"a","uiPrefs":{"x":1}}"#);
     let owner = open(&scratch);
-    let mut old = owner.load().expect("loaded");
     let changes =
         json!([{"path": ["theme"], "from": "a", "to": "b"}, {"path": ["uiPrefs", "y"], "to": 2}]);
     assert_eq!(
         told(&post(&owner, &body("m", NOW + 5000, &changes))),
         "200 done"
     );
-    old.values.insert("username".into(), json!("me"));
-    old.values["uiPrefs"]["z"] = json!(3);
-    owner.save(&mut old).expect("saved");
+    owner
+        .update(|settings| {
+            settings.values.insert("username".into(), json!("me"));
+            settings.values["uiPrefs"]["z"] = json!(3);
+        })
+        .expect("saved");
     assert_eq!(
         scratch.json(),
         json!({"theme": "b", "uiPrefs": {"x": 1, "y": 2, "z": 3}, "username": "me"})
     );
-    assert!(matches!(
-        owner.save(&mut Settings::unloaded(old.values)),
-        Err(SaveError::NotLoaded)
-    ));
+    let unloaded = owner.update(|settings| *settings = Settings::unloaded(settings.values.clone()));
+    assert!(matches!(unloaded, Err(SaveError::NotLoaded)));
 }
 
 #[test]
@@ -436,7 +522,9 @@ fn undo_sets_back_only_what_still_has_the_value() {
     after.values.insert("theme".into(), json!("b"));
     after.values["uiPrefs"]["x"] = json!(2);
     after.values.shift_remove("username");
-    owner.save(&mut after).expect("saved");
+    owner
+        .update(|settings| settings.values = after.values.clone())
+        .expect("saved");
     assert_eq!(told(&post(&owner, &theme("m", "b", "c"))), "200 done");
     owner.undo(&before.values, &after.values).expect("undone");
     assert_eq!(
@@ -449,26 +537,39 @@ fn server(settings: &mut Settings) -> &mut Value {
     &mut settings.values["mcpServers"][0]
 }
 
+fn set(owner: &Owner, key: &str, value: Value) {
+    owner
+        .update(|settings| {
+            settings.values.insert(key.into(), value);
+        })
+        .expect("saved");
+}
+
 #[test]
 fn each_new_secret_gets_a_new_name_and_the_old_one_goes() {
     let scratch = Scratch::new();
     scratch.put(r#"{"mcpServers":[{"id":"a","url":"u"}]}"#);
     let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "k")]);
     let owner = owner(&scratch, &FakeClock::new(), &vault);
-    let mut settings = owner.load().expect("loaded");
-    assert_eq!(server(&mut settings)["token"], "old");
-    assert_eq!(settings.values["keys"], json!({"K": "k"}));
     // Another address with the same secret: the name stays.
-    server(&mut settings)["url"] = json!("v");
-    owner.save(&mut settings).expect("saved");
+    owner
+        .update(|settings| {
+            assert_eq!(server(settings)["token"], "old");
+            assert_eq!(settings.values["keys"], json!({"K": "k"}));
+            server(settings)["url"] = json!("v");
+        })
+        .expect("saved");
     assert_eq!(
         scratch.json(),
         json!({"mcpServers": [{"id": "a", "url": "v"}]})
     );
     // Another secret.
-    server(&mut settings)["token"] = json!("new");
-    settings.values["keys"] = json!({"L": "l"});
-    owner.save(&mut settings).expect("saved");
+    owner
+        .update(|settings| {
+            server(settings)["token"] = json!("new");
+            settings.values["keys"] = json!({"L": "l"});
+        })
+        .expect("saved");
     let name = scratch.json()["mcpServers"][0]["tokenRef"]
         .as_str()
         .expect("a name")
@@ -482,11 +583,14 @@ fn each_new_secret_gets_a_new_name_and_the_old_one_goes() {
     assert!(!scratch.text().contains("new"));
     assert_eq!(server(&mut owner.load().expect("loaded"))["token"], "new");
     // No secret any more, and that is written down.
-    server(&mut settings)
-        .as_object_mut()
-        .expect("an entry")
-        .remove("token");
-    owner.save(&mut settings).expect("saved");
+    owner
+        .update(|settings| {
+            server(settings)
+                .as_object_mut()
+                .expect("an entry")
+                .remove("token");
+        })
+        .expect("saved");
     assert_eq!(scratch.json()["mcpServers"][0]["tokenRef"], "");
     assert_eq!(vault.names(), ["key:L"]);
 }
@@ -588,19 +692,24 @@ fn without_a_vault_a_new_secret_is_an_error_and_everything_else_is_saved() {
     let vault = MemoryVault::with(&[("mcp:a@1", "t")]);
     vault.locked.store(true, Ordering::SeqCst);
     let owner = owner(&scratch, &FakeClock::new(), &vault);
-    let mut settings = owner.load().expect("loaded");
-    server(&mut settings)["url"] = json!("v");
-    owner.save(&mut settings).expect("saved");
+    owner
+        .update(|settings| server(settings)["url"] = json!("v"))
+        .expect("saved");
     assert_eq!(
         scratch.json(),
         json!({"mcpServers": [{"id": "a", "url": "v", "tokenRef": "mcp:a@1"}]})
     );
-    server(&mut settings)["token"] = json!("new");
-    assert!(matches!(
-        owner.save(&mut settings),
-        Err(SaveError::Vault(_))
-    ));
+    let saved = owner.update(|settings| server(settings)["token"] = json!("new"));
+    assert!(matches!(saved, Err(SaveError::Vault(_))));
     assert_eq!(vault.get("mcp:a@1").as_deref(), Some("t"));
+}
+
+/// Puts a folder where the file is, so that it cannot be written any more.
+fn block(file: std::path::PathBuf) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        std::fs::remove_file(&file).expect("removed");
+        std::fs::create_dir(&file).expect("a folder in its place");
+    })
 }
 
 #[test]
@@ -608,15 +717,143 @@ fn a_save_that_cannot_write_takes_its_secrets_back() {
     let scratch = Scratch::new();
     scratch.put(r#"{"mcpServers":[{"id":"a"}]}"#);
     let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "old")]);
-    let owner = owner(&scratch, &FakeClock::new(), &vault);
-    let mut settings = owner.load().expect("loaded");
-    server(&mut settings)["token"] = json!("new");
-    settings.values["keys"] = json!({"K": "new", "L": "new"});
-    std::fs::remove_file(scratch.file()).expect("removed");
-    std::fs::create_dir(scratch.file()).expect("a folder in its place");
-    assert!(matches!(owner.save(&mut settings), Err(SaveError::File(_))));
+    let hooked = Hooked::new(&vault);
+    let owner = owner(&scratch, &FakeClock::new(), &hooked);
+    *hooked.on_store.lock().expect("no test panicked") = Some(block(scratch.file()));
+    let saved = owner.update(|settings| {
+        server(settings)["token"] = json!("new");
+        settings.values["keys"] = json!({"K": "new", "L": "new"});
+    });
+    assert!(matches!(saved, Err(SaveError::File(_))));
     assert_eq!(vault.names(), ["key:K", "mcp:a"]);
     assert_eq!(vault.get("key:K").as_deref(), Some("old"));
+}
+
+#[test]
+fn a_failed_save_does_not_put_back_over_a_newer_secret() {
+    let scratch = Scratch::new();
+    scratch.put("{}");
+    let vault = MemoryVault::with(&[("key:K", "old"), ("key:L", "old")]);
+    let hooked = Hooked::new(&vault);
+    let owner = owner(&scratch, &FakeClock::new(), &hooked);
+    // Between the owner's two steps someone else stores one of the keys, and then the file cannot be written.
+    let (sender, blocked) = (Arc::clone(&vault), block(scratch.file()));
+    *hooked.on_store.lock().expect("no test panicked") = Some(Box::new(move || {
+        let newer = [("key:K".to_owned(), Some(Secret::new("newer")))];
+        sender.write(&newer).expect("stored");
+        blocked();
+    }));
+    let saved = owner.update(|settings| {
+        settings.values["keys"] = json!({"K": "mine", "L": "mine"});
+        settings.values.insert("theme".into(), json!("b"));
+    });
+    assert!(matches!(saved, Err(SaveError::File(_))));
+    assert_eq!(vault.get("key:K").as_deref(), Some("newer"));
+    assert_eq!(vault.get("key:L").as_deref(), Some("old"));
+}
+
+#[test]
+fn an_own_save_keeps_the_old_secret_until_the_file_is_written() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a","tokenRef":"mcp:a@11111111"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a@11111111", "old")]);
+    let hooked = Hooked::new(&vault);
+    let owner = owner(&scratch, &FakeClock::new(), &hooked);
+    *hooked.on_store.lock().expect("no test panicked") = Some(block(scratch.file()));
+    let saved = owner.update(|settings| server(settings)["token"] = json!("new"));
+    assert!(matches!(saved, Err(SaveError::File(_))));
+    assert_eq!(vault.names(), ["mcp:a@11111111"]);
+}
+
+#[test]
+fn a_change_from_outside_keeps_the_old_secret_until_the_file_is_written() {
+    let scratch = Scratch::new();
+    let old = json!([{"id": "a", "tokenRef": "mcp:a@11111111"}]);
+    scratch.put(&json!({"mcpServers": old}).to_string());
+    let vault = MemoryVault::with(&[("mcp:a@11111111", "old")]);
+    let clock = Arc::new(RunsOut(AtomicU32::new(9)));
+    let owner = owner(&scratch, &clock, &vault);
+    // The time is over right before the rename.
+    clock.0.store(2, Ordering::SeqCst);
+    let change = json!([{"path": ["mcpServers"], "from": old, "to": []}]);
+    assert_eq!(
+        told(&post(&owner, &body("m", NOW + 5000, &change))),
+        "410 expired"
+    );
+    assert_eq!(vault.names(), ["mcp:a@11111111"]);
+}
+
+#[test]
+fn the_secrets_the_file_still_holds_move_before_a_new_one_is_stored() {
+    for new in [Some("new"), None] {
+        let scratch = Scratch::new();
+        scratch.put(
+            r#"{"keys":{"K":"secret-k","J":"secret-j"},"mcpServers":[{"id":"a","token":"secret-a"}]}"#,
+        );
+        let vault = MemoryVault::with(&[]);
+        vault.locked.store(true, Ordering::SeqCst);
+        let owner = owner(&scratch, &FakeClock::new(), &vault);
+        owner
+            .update(|settings| {
+                // The key store is back after the settings were loaded.
+                vault.locked.store(false, Ordering::SeqCst);
+                let keys = settings.values["keys"].as_object_mut().expect("the keys");
+                match new {
+                    Some(new) => drop(keys.insert("K".into(), json!(new))),
+                    None => drop(keys.shift_remove("K")),
+                }
+                server(settings)["url"] = json!("u");
+            })
+            .expect("saved");
+        assert_eq!(vault.get("key:K").as_deref(), new);
+        assert_eq!(vault.get("key:J").as_deref(), Some("secret-j"));
+        assert_eq!(vault.get("mcp:a").as_deref(), Some("secret-a"));
+        assert_eq!(
+            scratch.json(),
+            json!({"mcpServers": [{"id": "a", "url": "u"}]}),
+            "nothing that moved comes back"
+        );
+    }
+}
+
+#[test]
+fn a_vault_that_cannot_be_decrypted_is_left_alone_while_no_secret_changes() {
+    let scratch = Scratch::new();
+    let old = json!([{"id": "a", "tokenRef": "mcp:a@11111111"}, {"id": "b", "tokenRef": "mcp:b@11111111"}]);
+    let file = json!({"mcpServers": old, "collabTurnCredential": "plain-t"}).to_string();
+    scratch.put(&file);
+    let vault = MemoryVault::with(&[("mcp:a@11111111", "a"), ("mcp:b@11111111", "b")]);
+    vault.unreadable.store(true, Ordering::SeqCst);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    assert_eq!(scratch.text(), file, "the plain secret stays in the file");
+    // A change from outside and an own one, each of which leaves a secret unused.
+    let less = json!([old[0]]);
+    let change = json!([{"path": ["mcpServers"], "from": old, "to": less}]);
+    assert_eq!(
+        told(&post(&owner, &body("m", NOW + 5000, &change))),
+        "200 done"
+    );
+    set(&owner, "mcpServers", json!([]));
+    assert_eq!(vault.set_aside.load(Ordering::SeqCst), 0);
+    assert_eq!(vault.names().len(), 2);
+}
+
+#[test]
+fn a_copy_of_a_damaged_file_loses_the_secrets_when_they_move_while_the_owner_runs() {
+    let scratch = Scratch::new();
+    let file = r#"{"mcpServers":[{"id":"a","token":"plain-secret"}]}"#;
+    scratch.put(file);
+    let kept = scratch.0.join("lucid-gui.json.corrupt-1");
+    std::fs::write(&kept, file).expect("written");
+    let vault = MemoryVault::with(&[]);
+    vault.locked.store(true, Ordering::SeqCst);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    vault.locked.store(false, Ordering::SeqCst);
+    owner.load().expect("loaded");
+    for path in [kept, scratch.file()] {
+        let text = std::fs::read_to_string(path).expect("a file");
+        assert!(!text.contains("plain-secret"), "{text}");
+    }
 }
 
 #[test]

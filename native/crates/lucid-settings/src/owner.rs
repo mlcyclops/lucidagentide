@@ -16,7 +16,8 @@ use crate::clock::Clock;
 use crate::registry::{Effect, UNLISTED, effects};
 use crate::settings::{SaveError, Settings};
 use crate::vault_names::{
-    Vault, fill_in, has_plain, keep_plain, may_have_secret, names, take_plain, without_plain,
+    Secret, Vault, fill_in, has_plain, keep_plain, may_have_secret, names, take_plain,
+    without_plain,
 };
 use crate::{FileError, Log, file, json};
 
@@ -98,7 +99,8 @@ impl Response {
 
 /// What the owner does after a change from outside, as its own routes do after the same change.
 pub trait FollowUp: Send + Sync {
-    /// Does it. `changes` are the ones of this message that were written.
+    /// Does it. `changes` are the ones of this message that were written, and only say what was touched: read the
+    /// settings again for their values, since the work of two messages may run in another order than their writes.
     ///
     /// # Errors
     /// The text goes into the log and does not change the answer.
@@ -249,17 +251,19 @@ impl Owner {
         Ok(Settings::loaded(file, shown))
     }
 
-    /// Writes what changed in these settings since they were loaded, on top of the file as it is now. The work after
-    /// a change is the caller's.
+    /// The only way the owner writes its own changes: loads the settings, lets `change` change them and writes what
+    /// changed, with nothing in between. So a new value that comes from the old one, such as a count, is right, and
+    /// every secret an entry names is still there. Make the change from what `change` is given: a value kept from an
+    /// earlier load may be out of date. `change` must not call this owner. The work after a change is the caller's.
     ///
-    /// # Errors
-    /// Nothing was saved.
-    pub fn save(&self, settings: &mut Settings) -> Result<(), SaveError> {
-        self.save_in(&lock(&self.writing), settings)
-    }
-
-    /// Loads the settings, lets `change` change them and saves them, with nothing else in between. A new value that
-    /// comes from the old one, such as a count, needs this: [`Self::save`] does not compare old values.
+    /// Settings loaded earlier cannot be saved:
+    ///
+    /// ```compile_fail
+    /// use lucid_settings::{owner::Owner, settings::Settings};
+    /// fn keep(owner: &Owner, mut earlier: Settings) {
+    ///     let _ = owner.save(&mut earlier);
+    /// }
+    /// ```
     ///
     /// # Errors
     /// Nothing was saved.
@@ -267,7 +271,7 @@ impl Owner {
         let writing = lock(&self.writing);
         let mut settings = self.load_in(&writing)?;
         change(&mut settings);
-        self.save_in(&writing, &mut settings)
+        self.save_in(&writing, settings)
     }
 
     /// Sets back the settings that differ between `before` and `after`, where the file still holds the value of
@@ -279,45 +283,64 @@ impl Owner {
         self.update(|settings| settings.undo(before, after))
     }
 
-    fn save_in(
-        &self,
-        writing: &MutexGuard<'_, ()>,
-        settings: &mut Settings,
-    ) -> Result<(), SaveError> {
+    fn save_in(&self, writing: &MutexGuard<'_, ()>, settings: Settings) -> Result<(), SaveError> {
         let (loaded, taken) = settings.take_out()?;
-        let changes = diff(loaded, &taken.file);
-        // The secrets go in before the file that names them.
+        let changes = diff(&loaded, &taken.file);
+        // The secrets the file itself still holds move first, so that an old one cannot go over a new one.
+        let (file, bytes) = self.current(writing)?;
+        // The new secrets go in before the file that names them.
         let stored: Vec<_> = taken.entries.into_iter().chain(taken.keys).collect();
-        let mut put_back = Vec::new();
+        let mut before = Vec::new();
         if !stored.is_empty() {
             // A vault that cannot be read may start afresh with the first new secret; there is nothing to put back.
             let vault = self.vault.read().unwrap_or_default();
-            put_back.extend(
+            before.extend(
                 stored
                     .iter()
                     .map(|(name, _)| (name.clone(), vault.get(name).cloned())),
             );
             self.vault.write(&stored)?;
         }
-        let written = self.current(writing).and_then(|(file, bytes)| {
-            let mut new = file.clone();
-            for change in &changes {
-                change.apply(&mut new);
-            }
-            if !changes.is_empty() {
-                file::write(&self.path, bytes.as_deref(), &new, &|| true, &*self.log)?;
-                self.remove_unused(&changes, &file, &new);
-            }
-            Ok(())
-        });
-        if let Err(e) = written {
-            if !put_back.is_empty() {
-                self.try_vault(&put_back);
-            }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut new = file.clone();
+        for change in &changes {
+            change.apply(&mut new);
+        }
+        // What was loaded may hold secrets that have moved since: they do not come back into the file.
+        if !has_plain(&file) && has_plain(&new) {
+            take_plain(&mut new);
+        }
+        if let Err(e) = file::write(&self.path, bytes.as_deref(), &new, &|| true, &*self.log) {
+            self.put_back(&stored, before);
             return Err(e.into());
         }
-        settings.saved(taken.file);
+        self.remove_unused(&changes, &file, &new);
         Ok(())
+    }
+
+    /// After a save that could not write the file: each name gets back what it held `before`, where it still holds
+    /// what that save `stored`. Someone else may have stored a newer secret meanwhile.
+    fn put_back(&self, stored: &[(String, Option<Secret>)], before: Vec<(String, Option<Secret>)>) {
+        if stored.is_empty() {
+            return;
+        }
+        let written = self.vault.read().and_then(|now| {
+            let back: Vec<_> = stored
+                .iter()
+                .zip(before)
+                .filter(|((name, new), _)| now.get(name) == new.as_ref())
+                .map(|(_, old)| old)
+                .collect();
+            if back.is_empty() {
+                return Ok(());
+            }
+            self.vault.write(&back)
+        });
+        if let Err(e) = written {
+            (self.log)(&format!("an unused secret stays in the vault: {e}"));
+        }
     }
 
     /// The file as it is now, repaired, with its secrets in the vault. Also its bytes.
@@ -330,7 +353,10 @@ impl Owner {
             return Ok((file, bytes));
         }
         match self.move_secrets(&file) {
-            Ok(moved) => Ok(moved),
+            Ok(moved) => {
+                self.clean_copies();
+                Ok(moved)
+            }
             Err(why) => {
                 (self.log)(&format!("the secrets stay in the settings file: {why}"));
                 Ok((file, bytes))
@@ -342,7 +368,11 @@ impl Owner {
     fn move_secrets(&self, file: &Object) -> Result<(Object, Option<Vec<u8>>), String> {
         let mut moved = file.clone();
         let secrets = take_plain(&mut moved);
-        self.vault.write(&secrets).map_err(|e| e.to_string())?;
+        // A vault that cannot be read is left as it is.
+        self.vault
+            .read()
+            .and_then(|_| self.vault.write(&secrets))
+            .map_err(|e| e.to_string())?;
         let bytes = json::to_text(&Value::Object(moved.clone())).into_bytes();
         // The generation before is written without the secrets too.
         file::write(&self.path, Some(&bytes), &moved, &|| true, &*self.log)
@@ -371,13 +401,11 @@ impl Owner {
             .difference(&used)
             .map(|name| (name.clone(), None))
             .collect();
-        if !unused.is_empty() {
-            self.try_vault(&unused);
+        if unused.is_empty() {
+            return;
         }
-    }
-
-    fn try_vault(&self, changes: &[(String, Option<crate::vault_names::Secret>)]) {
-        if let Err(e) = self.vault.write(changes) {
+        // A vault that cannot be read is left as it is.
+        if let Err(e) = self.vault.read().and_then(|_| self.vault.write(&unused)) {
             (self.log)(&format!("an unused secret stays in the vault: {e}"));
         }
     }
@@ -461,9 +489,14 @@ impl Owner {
         // It is on disk: whatever happens from here on, the answer is `done`.
         working.answer = Response::done();
         working.decided = true;
-        let _one_at_a_time = lock(&self.following_up);
         // An agent that runs still has the old keys.
         let first: &[Effect] = if message.credentials { UNLISTED } else { &[] };
+        // A message with no work does not wait for the work of another one. All its settings count, not only the
+        // written ones: a second writer of the same value gets its answer when that work is done.
+        if effects(message.changes.iter().map(|c| c.key.as_str()), first).is_empty() {
+            return;
+        }
+        let _one_at_a_time = lock(&self.following_up);
         for effect in effects(written.iter().map(|c| c.key.as_str()), first) {
             if let Err(e) = self.follow_up.run(effect, &written) {
                 (self.log)(&format!("after a change of the settings, {effect:?}: {e}"));

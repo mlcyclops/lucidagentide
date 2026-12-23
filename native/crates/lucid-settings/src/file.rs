@@ -97,6 +97,16 @@ pub(crate) fn read_and_repair(
     now_ms: i64,
     log: &dyn Fn(&str),
 ) -> Result<(Object, Option<Vec<u8>>), FileError> {
+    repair_with(path, now_ms, log, &|| {})
+}
+
+/// [`read_and_repair`]; `meanwhile` runs after the damaged bytes are kept and before they are replaced.
+fn repair_with(
+    path: &Path,
+    now_ms: i64,
+    log: &dyn Fn(&str),
+    meanwhile: &dyn Fn(),
+) -> Result<(Object, Option<Vec<u8>>), FileError> {
     // Someone may put another file in place while this one is repaired; then the new one counts.
     for _ in 0..5 {
         let damaged = match read(path)? {
@@ -109,6 +119,7 @@ pub(crate) fn read_and_repair(
             _ => None,
         };
         let kept = keep(path, &damaged, now_ms)?;
+        meanwhile();
         let mut replaced = false;
         let mut unchanged = || {
             replaced = read_bytes(path)?.as_ref() != Some(&damaged);
@@ -329,5 +340,26 @@ mod tests {
         assert_eq!(tries.get(), 3);
         assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 0);
         std::fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn a_damaged_file_that_is_replaced_during_the_repair_is_left_in_place() {
+        for copy in [true, false] {
+            let dir = std::env::temp_dir().join(format!("lucid-settings-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("a folder");
+            let path = dir.join("s.json");
+            std::fs::write(&path, "{").expect("written");
+            if copy {
+                std::fs::write(backup(&path), r#"{"theme":"copy"}"#).expect("written");
+            }
+            let (settings, _) = repair_with(&path, 1, &|_| {}, &|| {
+                std::fs::write(&path, r#"{"theme":"new"}"#).expect("written");
+            })
+            .expect("read");
+            assert_eq!(settings["theme"], "new", "with a copy: {copy}");
+            assert_eq!(std::fs::read(&path).expect("there"), br#"{"theme":"new"}"#);
+            assert!(!beside(&path, ".corrupt-1").exists());
+            std::fs::remove_dir_all(&dir).expect("removed");
+        }
     }
 }

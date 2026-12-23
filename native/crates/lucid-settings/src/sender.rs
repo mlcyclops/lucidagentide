@@ -165,7 +165,8 @@ impl Reader {
     ///
     /// # Errors
     /// Always.
-    pub fn save(&self, _settings: &mut Settings) -> Result<(), SaveError> {
+    pub fn save(&self, settings: Settings) -> Result<(), SaveError> {
+        drop(settings);
         Err(SaveError::ReadOnly)
     }
 }
@@ -384,15 +385,26 @@ impl Sender {
         self.0.view.load(|| self.0.file_with_open_changes())
     }
 
-    /// Sends what changed in these settings since they were loaded.
+    /// Sends what changed in these settings since they were loaded, and uses them up. After a refusal, or for the next
+    /// change, load again: a change is told apart from what was loaded.
+    ///
+    /// Saved settings are gone:
+    ///
+    /// ```compile_fail
+    /// use lucid_settings::{sender::Sender, settings::Settings};
+    /// fn twice(sender: &Sender, mut settings: Settings) {
+    ///     let _ = sender.save(&mut settings);
+    ///     let _ = sender.save(&mut settings);
+    /// }
+    /// ```
     ///
     /// # Errors
     /// Nothing was sent, and nothing was changed.
-    pub fn save(&self, settings: &mut Settings) -> Result<Saving, SaveError> {
+    pub fn save(&self, settings: Settings) -> Result<Saving, SaveError> {
         let shared = &self.0;
         let (loaded, taken) = settings.take_out()?;
         let (notes, changes): (Vec<_>, Vec<_>) =
-            diff(&without_plain(loaded), &without_plain(&taken.file))
+            diff(&without_plain(&loaded), &without_plain(&taken.file))
                 .into_iter()
                 .partition(|c| NOTES.contains(&c.key.as_str()));
         if let Some(change) = changes.iter().find(|c| carries_secret(c)) {
@@ -442,7 +454,6 @@ impl Sender {
         });
         drop(state);
         shared.changed.notify_all();
-        settings.saved(taken.file);
         Ok(Saving {
             shared: Arc::clone(shared),
             message,
@@ -457,7 +468,7 @@ impl Sender {
     pub fn undo(&self, before: &Object, after: &Object) -> Result<Saving, SaveError> {
         let mut settings = self.load()?;
         settings.undo(before, after);
-        self.save(&mut settings)
+        self.save(settings)
     }
 
     /// Waits while a change of a security setting is open. A request that changes something calls this first.
@@ -507,6 +518,9 @@ enum Answer {
 
 fn answer(status: u16, body: &[u8]) -> Answer {
     let body: Value = serde_json::from_slice(body).unwrap_or_default();
+    if body["v"].as_f64() != Some(1.0) {
+        return Answer::None;
+    }
     match (status, body["result"].as_str()) {
         (200, Some("done")) => Answer::Done,
         (409, Some("changed")) => Answer::Changed,
@@ -846,8 +860,9 @@ fn remove_secrets(view: &View, stored: &[String]) {
         .filter(|name| !used.contains(*name))
         .map(|name| (name.clone(), None))
         .collect();
+    // A vault that cannot be read is left as it is.
     if !unused.is_empty()
-        && let Err(e) = view.vault.write(&unused)
+        && let Err(e) = view.vault.read().and_then(|_| view.vault.write(&unused))
     {
         (view.log)(&format!("an unused secret stays in the vault: {e}"));
     }

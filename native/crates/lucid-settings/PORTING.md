@@ -44,9 +44,17 @@ CI does that in `.github/workflows/settings-path.yml` on Linux and Windows.
 - JSON is kept exactly. Half of a surrogate pair in the file goes through unchanged, and it equals nothing a message
   can carry. Names that are whole numbers stay where they are in the file.
 - A file with a number past a double, or nested deeper than 127, is an error that changes nothing. It is not damaged.
-- The new value of a count comes from the old one, so the owner changes it with `Owner::update`, which loads and saves
-  with nothing in between. In TypeScript a load and a save without an `await` have the same effect.
-- A second try of a message whose work is still running waits for that work.
+- The owner writes its own changes only through `Owner::update`, which loads, lets the caller change and saves with
+  nothing in between. A count is then right, and every secret an entry names is there. In TypeScript a load and a save
+  without an `await` have the same effect.
+- `Sender::save` uses the settings up: whoever saves again loads again. TypeScript's setters do that too.
+- The secrets the file itself still holds move before an own save stores new ones, as in the original, and the older
+  copies beside the file are cleaned after each move.
+- A write that stores no new secret reads the vault first and leaves one that cannot be read as it is.
+- A save that cannot write the file puts back only the names that still hold what it stored.
+- A second try of a message whose work is still running waits for that work. A message with no work after it does not
+  wait for the work of another one.
+- The work of two messages may run in another order than their writes, so `FollowUp` reads the settings again.
 - The work after a change follows only what was written. A change that was in the file already starts none.
 - The change to an entry of a setting that is no map in the file is answered with `changed`.
 - A message without changes that does not say `credentials` is `invalid`.

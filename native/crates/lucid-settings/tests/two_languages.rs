@@ -174,7 +174,7 @@ impl Part {
                 let mut settings = sender.load().map_err(|e| e.to_string())?;
                 let value = value(settings.values.get(key));
                 settings.values.insert(key.to_owned(), value);
-                let saving = sender.save(&mut settings).map_err(|e| e.to_string())?;
+                let saving = sender.save(settings).map_err(|e| e.to_string())?;
                 saving.wait().map_err(|e| e.to_string())
             }
         }

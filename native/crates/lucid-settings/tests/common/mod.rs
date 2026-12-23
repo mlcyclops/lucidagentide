@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -110,7 +110,14 @@ impl Clock for FakeClock {
 #[derive(Default)]
 pub(crate) struct MemoryVault {
     pub(crate) secrets: Mutex<BTreeMap<String, Secret>>,
-    pub(crate) locked: std::sync::atomic::AtomicBool,
+    pub(crate) locked: AtomicBool,
+    /// It cannot be decrypted: reading fails, and a write sets it aside and starts an empty one, as the engine's
+    /// vault does.
+    pub(crate) unreadable: AtomicBool,
+    /// How often that happened.
+    pub(crate) set_aside: AtomicU32,
+    /// How often it was asked for anything while it could not be decrypted.
+    pub(crate) asked: AtomicU32,
 }
 
 impl MemoryVault {
@@ -158,11 +165,20 @@ impl MemoryVault {
 impl Vault for MemoryVault {
     fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
         self.open()?;
+        if self.unreadable.load(Ordering::SeqCst) {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            return Err(VaultError("it cannot be decrypted".into()));
+        }
         Ok(self.secrets.lock().expect("no test panicked").clone())
     }
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
         self.open()?;
         let mut secrets = self.secrets.lock().expect("no test panicked");
+        if self.unreadable.swap(false, Ordering::SeqCst) {
+            secrets.clear();
+            self.set_aside.fetch_add(1, Ordering::SeqCst);
+            self.asked.fetch_add(1, Ordering::SeqCst);
+        }
         for (name, secret) in changes {
             match secret {
                 Some(secret) => secrets.insert(name.clone(), secret.clone()),
@@ -170,6 +186,49 @@ impl Vault for MemoryVault {
             };
         }
         Ok(())
+    }
+}
+
+/// Something a test does in the middle of a call, once.
+pub(crate) type Once = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+/// A vault in front of another, to step in between.
+pub(crate) struct Hooked {
+    pub(crate) inner: Arc<MemoryVault>,
+    /// Before the next read.
+    pub(crate) on_read: Once,
+    /// After the next write that stores a secret.
+    pub(crate) on_store: Once,
+}
+
+impl Hooked {
+    pub(crate) fn new(inner: &Arc<MemoryVault>) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::clone(inner),
+            on_read: Once::default(),
+            on_store: Once::default(),
+        })
+    }
+}
+
+fn run_once(once: &Once) {
+    let step = once.lock().expect("no test panicked").take();
+    if let Some(step) = step {
+        step();
+    }
+}
+
+impl Vault for Hooked {
+    fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
+        run_once(&self.on_read);
+        self.inner.read()
+    }
+    fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
+        let written = self.inner.write(changes);
+        if changes.iter().any(|(_, secret)| secret.is_some()) {
+            run_once(&self.on_store);
+        }
+        written
     }
 }
 
@@ -204,12 +263,12 @@ impl Lines {
     }
 }
 
-pub(crate) fn owner<C: Clock + 'static>(
+pub(crate) fn owner<C: Clock + 'static, V: Vault + 'static>(
     scratch: &Scratch,
     clock: &Arc<C>,
-    vault: &Arc<MemoryVault>,
+    vault: &Arc<V>,
 ) -> Arc<Owner> {
-    let (clock, vault) = (Arc::<C>::clone(clock), Arc::<MemoryVault>::clone(vault));
+    let (clock, vault) = (Arc::<C>::clone(clock), Arc::<V>::clone(vault));
     let log = Lines::default().log();
     Arc::new(
         Owner::open(

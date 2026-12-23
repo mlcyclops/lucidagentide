@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::*;
 use lucid_settings::FileError;
-use lucid_settings::sender::{Delivery, NotSaved, Reader, Sender};
+use lucid_settings::sender::{Delivery, NotSaved, Reader, Saving, Sender};
 use lucid_settings::settings::{SaveError, Settings};
 use serde_json::{Value, json};
 
@@ -38,6 +38,13 @@ fn pair(scratch: &Scratch, vault: &Arc<MemoryVault>) -> Sender {
 
 fn set(settings: &mut Settings, key: &str, value: Value) {
     settings.values.insert(key.into(), value);
+}
+
+/// Loads, changes and saves: a saved object is gone.
+fn change(sender: &Sender, edit: impl FnOnce(&mut Settings)) -> Saving {
+    let mut settings = sender.load().expect("loaded");
+    edit(&mut settings);
+    sender.save(settings).expect("sent")
 }
 
 /// A transport that stops at every message until the test gives the answer.
@@ -73,7 +80,7 @@ fn an_ordinary_setting_shows_at_once_and_a_security_setting_after_the_answer() {
     // On and off: both wait. So does a setting nobody has listed.
     set(&mut settings, "asksageOnly", json!(false));
     set(&mut settings, "something new", json!(1));
-    let saving = sender.save(&mut settings).expect("sent");
+    let saving = sender.save(settings).expect("sent");
     let message = held.next();
     let shown = sender.load().expect("loaded").values;
     assert_eq!(
@@ -100,18 +107,18 @@ fn a_refused_change_is_gone_and_so_is_what_builds_on_it() {
     let scratch = Scratch::new();
     scratch.put(r#"{"theme":"a"}"#);
     let (sender, held) = held(&scratch, &no_vault(), &Lines::default());
+    let first = change(&sender, |s| set(s, "theme", json!("b")));
+    let second = change(&sender, |s| {
+        set(s, "theme", json!("c"));
+        set(s, "username", json!("me"));
+    });
+    let third = change(&sender, |s| set(s, "username", json!("you")));
     let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "theme", json!("b"));
-    let first = sender.save(&mut settings).expect("sent");
-    set(&mut settings, "theme", json!("c"));
-    set(&mut settings, "username", json!("me"));
-    let second = sender.save(&mut settings).expect("sent");
-    set(&mut settings, "username", json!("you"));
-    let third = sender.save(&mut settings).expect("sent");
     set(&mut settings, "tourSeen", json!(true));
-    let fourth = sender.save(&mut settings).expect("sent");
+    let shown = settings.values.clone();
+    let fourth = sender.save(settings).expect("sent");
     held.next();
-    assert_eq!(sender.load().expect("loaded").values, settings.values);
+    assert_eq!(sender.load().expect("loaded").values, shown);
     held.answers.send(answer(409, "changed")).expect("sent");
     assert_eq!(first.wait(), Err(NotSaved::Changed));
     assert_eq!(second.wait(), Err(NotSaved::BuiltOnRefused));
@@ -162,9 +169,7 @@ fn tried(answers: Vec<Delivery>, takes_ms: u32, in_file: &str) -> (Result<(), No
             answers[(log.len() - 1).min(answers.len() - 1)].clone()
         },
     );
-    let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "theme", json!("b"));
-    let result = sender.save(&mut settings).expect("sent").wait();
+    let result = change(&sender, |s| set(s, "theme", json!("b"))).wait();
     let tries = std::mem::take(&mut *tries.lock().expect("no test panicked"));
     (result, tries)
 }
@@ -231,6 +236,8 @@ fn not_saved_is_only_said_when_it_is_certain() {
         (200, ""),
         (200, r#"{"result":"else"}"#),
         (500, r#"{"v":1,"result":"done"}"#),
+        (200, r#"{"v":2,"result":"done"}"#),
+        (200, r#"{"result":"done"}"#),
         (404, "<html>"),
     ] {
         let unknown = Delivery::Answer {
@@ -281,10 +288,8 @@ fn setting_the_clock_of_the_machine_changes_nothing() {
                 deliver(&owner, body)
             },
         );
-        let mut settings = sender.load().expect("loaded");
-        set(&mut settings, "theme", json!("b"));
         assert_eq!(
-            sender.save(&mut settings).expect("sent").wait(),
+            change(&sender, |s| set(s, "theme", json!("b"))).wait(),
             Ok(()),
             "{jump}"
         );
@@ -317,11 +322,9 @@ fn notes_wait_for_the_owner_and_only_the_newest_value_counts() {
             deliver(&owner, body)
         },
     );
-    let mut settings = sender.load().expect("loaded");
     for model in ["b", "c", "d"] {
-        set(&mut settings, "lastModel", json!(model));
         assert_eq!(
-            sender.save(&mut settings).expect("sent").wait(),
+            change(&sender, |s| set(s, "lastModel", json!(model))).wait(),
             Ok(()),
             "nobody waits for a note"
         );
@@ -342,13 +345,10 @@ fn a_note_that_may_have_been_written_goes_first_and_its_successor_after_it() {
     let scratch = Scratch::new();
     let lines = Lines::default();
     let (sender, held) = held(&scratch, &no_vault(), &lines);
-    let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "lastModel", json!("a"));
-    sender.save(&mut settings).expect("sent").forget();
+    change(&sender, |s| set(s, "lastModel", json!("a"))).forget();
     let first = held.next();
     for model in ["b", "c"] {
-        set(&mut settings, "lastModel", json!(model));
-        sender.save(&mut settings).expect("sent").forget();
+        change(&sender, |s| set(s, "lastModel", json!(model))).forget();
     }
     held.answers.send(Delivery::NoAnswer).expect("sent");
     let again = held.next();
@@ -377,12 +377,10 @@ fn failures_are_added_to_what_the_owner_has() {
     let scratch = Scratch::new();
     scratch.put(r#"{"judgeFailures":{"m":{"failures":2,"lastAt":1}}}"#);
     let (sender, held) = held(&scratch, &no_vault(), &Lines::default());
-    let mut settings = sender.load().expect("loaded");
-    settings.values["judgeFailures"]["m"] = json!({"failures": 3, "lastAt": 3});
-    sender.save(&mut settings).expect("sent").forget();
+    let count = |to: Value| change(&sender, |s| s.values["judgeFailures"]["m"] = to).forget();
+    count(json!({"failures": 3, "lastAt": 3}));
     held.next();
-    settings.values["judgeFailures"]["m"] = json!({"failures": 5, "lastAt": 5});
-    sender.save(&mut settings).expect("sent").forget();
+    count(json!({"failures": 5, "lastAt": 5}));
     scratch.put(r#"{"judgeFailures":{"m":{"failures":10,"lastAt":9}}}"#);
     held.answers.send(answer(409, "changed")).expect("sent");
     assert_eq!(
@@ -396,9 +394,7 @@ fn new_keys_are_in_the_vault_and_the_owner_hears_of_them_once() {
     let scratch = Scratch::new();
     let vault = no_vault();
     let (sender, held) = held(&scratch, &vault, &Lines::default());
-    let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "keys", json!({"A": "secret-1"}));
-    let first = sender.save(&mut settings).expect("sent");
+    let first = change(&sender, |s| set(s, "keys", json!({"A": "secret-1"})));
     let message = held.next();
     assert_eq!(
         (&message["changes"], &message["credentials"]),
@@ -407,8 +403,9 @@ fn new_keys_are_in_the_vault_and_the_owner_hears_of_them_once() {
     assert_eq!(vault.get("key:A").as_deref(), Some("secret-1"));
     let mut waiting = vec![];
     for key in ["B", "C"] {
-        settings.values["keys"][key] = json!("secret-2");
-        waiting.push(sender.save(&mut settings).expect("sent"));
+        waiting.push(change(&sender, |s| {
+            s.values["keys"][key] = json!("secret-2");
+        }));
     }
     held.answers.send(answer(200, "done")).expect("sent");
     assert_eq!(first.wait(), Ok(()));
@@ -437,7 +434,7 @@ fn a_new_secret_never_leaves_the_vault_and_goes_when_the_change_is_refused() {
         settings.values["mcpServers"][0]["token"] = json!("secret");
         settings.values["accounts"]["p"][0]["key"] = json!("secret");
         set(&mut settings, "collabTurnCredential", json!("secret"));
-        let saving = sender.save(&mut settings).expect("sent");
+        let saving = sender.save(settings).expect("sent");
         let message = held.next();
         assert!(!message.to_string().contains("secret"), "{message}");
         assert_eq!(vault.names().len(), 4);
@@ -492,21 +489,18 @@ fn the_sender_does_not_touch_a_secret_the_file_still_holds() {
         &Lines::default(),
         |_, _| answer(200, "done"),
     );
-    let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "theme", json!("b"));
     assert_eq!(
-        sender.save(&mut settings).expect("another setting").wait(),
+        change(&sender, |s| set(s, "theme", json!("b"))).wait(),
         Ok(())
     );
+    let mut settings = sender.load().expect("loaded");
     settings.values["keys"]["A"] = json!("2");
-    assert!(
-        matches!(sender.save(&mut settings), Err(SaveError::PlainSecret(key)) if key == "key:A")
-    );
+    assert!(matches!(sender.save(settings), Err(SaveError::PlainSecret(key)) if key == "key:A"));
     assert_eq!(vault.names(), [""; 0]);
     vault.locked.store(true, Ordering::SeqCst);
     let mut settings = sender.load().expect("loaded");
     settings.values["keys"]["B"] = json!("3");
-    assert!(sender.save(&mut settings).is_err());
+    assert!(sender.save(settings).is_err());
 }
 
 #[test]
@@ -519,7 +513,7 @@ fn undo_goes_to_the_owner_too() {
     let mut after = before.clone();
     set(&mut after, "asksageOnly", json!(false));
     after.values["mcpServers"][0]["token"] = json!("new");
-    assert_eq!(sender.save(&mut after).expect("sent").wait(), Ok(()));
+    assert_eq!(sender.save(after.clone()).expect("sent").wait(), Ok(()));
     assert_eq!(
         sender.load().expect("loaded").values["mcpServers"][0]["token"],
         json!("new")
@@ -536,7 +530,7 @@ fn undo_goes_to_the_owner_too() {
     assert_eq!(now["mcpServers"][0]["token"], json!("old"));
     assert_eq!(vault.names().len(), 1);
     assert!(matches!(
-        sender.save(&mut Settings::unloaded(now)),
+        sender.save(Settings::unloaded(now)),
         Err(SaveError::NotLoaded)
     ));
 }
@@ -545,13 +539,10 @@ fn undo_goes_to_the_owner_too() {
 fn a_request_waits_while_a_security_setting_is_open() {
     let scratch = Scratch::new();
     let (sender, held) = held(&scratch, &no_vault(), &Lines::default());
-    let mut settings = sender.load().expect("loaded");
-    set(&mut settings, "theme", json!("b"));
-    let theme = sender.save(&mut settings).expect("sent");
+    let theme = change(&sender, |s| set(s, "theme", json!("b")));
     held.next();
     sender.wait_for_security_settings();
-    set(&mut settings, "govconCui", json!(true));
-    let cui = sender.save(&mut settings).expect("sent");
+    let cui = change(&sender, |s| set(s, "govconCui", json!(true)));
     std::thread::scope(|scope| {
         let request = scope.spawn(|| sender.wait_for_security_settings());
         held.answers.send(answer(200, "done")).expect("sent");
@@ -593,14 +584,12 @@ fn the_environment_follows_a_confirmed_change_and_a_forgotten_refusal_is_in_the_
         lines.log(),
     )
     .expect("a sender");
-    let mut settings = sender.load().expect("loaded");
     for (key, want) in [("asksageBaseUrl", 1), ("theme", 1)] {
-        set(&mut settings, key, json!("secret value"));
-        assert_eq!(sender.save(&mut settings).expect("sent").wait(), Ok(()));
+        let saving = change(&sender, |s| set(s, key, json!("secret value")));
+        assert_eq!(saving.wait(), Ok(()));
         assert_eq!(times.load(Ordering::SeqCst), want);
     }
-    set(&mut settings, "asksagePersona", json!("secret value"));
-    sender.save(&mut settings).expect("sent").forget();
+    change(&sender, |s| set(s, "asksagePersona", json!("secret value"))).forget();
     until("the line in the log", || {
         lines.text().contains("asksagePersona")
     });
@@ -632,7 +621,7 @@ fn who_only_reads_uses_the_last_copy_of_a_damaged_file_and_does_not_repair_it() 
     );
     scratch.put(A);
     let reader = reader(&scratch).expect("a reader");
-    let mut settings = reader.load().expect("loaded");
+    let settings = reader.load().expect("loaded");
     assert_eq!(
         Value::Object(settings.values.clone()),
         json!({"theme": "a", "keys": {"A": "k"}})
@@ -644,10 +633,7 @@ fn who_only_reads_uses_the_last_copy_of_a_damaged_file_and_does_not_repair_it() 
     );
     assert_eq!(scratch.text(), "{");
     assert_eq!(scratch.others(), [""; 0]);
-    assert!(matches!(
-        reader.save(&mut settings),
-        Err(SaveError::ReadOnly)
-    ));
+    assert!(matches!(reader.save(settings), Err(SaveError::ReadOnly)));
     // Two writes of the same size in one tick of the file system's clock.
     for i in 0..100 {
         scratch.put(&format!(r#"{{"theme":"{}"}}"#, i % 10));
@@ -682,18 +668,19 @@ fn an_entry_whose_secret_the_file_still_holds_can_be_changed_and_keeps_it() {
             deliver(&owner, body)
         },
     );
-    let mut settings = sender.load().expect("loaded");
-    settings.values["mcpServers"][0]["url"] = json!("u");
-    assert_eq!(sender.save(&mut settings).expect("sent").wait(), Ok(()));
+    let saving = change(&sender, |s| s.values["mcpServers"][0]["url"] = json!("u"));
+    assert_eq!(saving.wait(), Ok(()));
     let want = json!({"keys": {"A": "key"}, "mcpServers": [{"id": "a", "url": "u", "token": "old"}, {"id": "b", "token": "b"}]});
     assert_eq!(scratch.json(), want);
     // A new secret takes its place, and an entry without one loses it.
-    settings.values["mcpServers"][0]["token"] = json!("new");
-    settings.values["mcpServers"][1]
-        .as_object_mut()
-        .expect("an entry")
-        .remove("token");
-    assert_eq!(sender.save(&mut settings).expect("sent").wait(), Ok(()));
+    let saving = change(&sender, |s| {
+        s.values["mcpServers"][0]["token"] = json!("new");
+        s.values["mcpServers"][1]
+            .as_object_mut()
+            .expect("an entry")
+            .remove("token");
+    });
+    assert_eq!(saving.wait(), Ok(()));
     let file = scratch.json();
     assert_eq!(file["mcpServers"][0]["tokenRef"], vault.names()[0].as_str());
     assert_eq!(file["mcpServers"][1], json!({"id": "b", "tokenRef": ""}));
@@ -702,4 +689,93 @@ fn an_entry_whose_secret_the_file_still_holds_can_be_changed_and_keeps_it() {
         sender.load().expect("loaded").values["mcpServers"][0]["token"],
         json!("new")
     );
+}
+
+#[test]
+fn a_change_that_was_not_saved_can_be_made_again() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"asksageOnly":false,"mcpServers":[]}"#);
+    let vault = no_vault();
+    let clock = FakeClock::new();
+    let owner = owner(&scratch, &clock, &vault);
+    let up = Arc::new(AtomicBool::new(false));
+    let open = Arc::clone(&up);
+    let sender = sender(
+        &scratch,
+        &clock,
+        &vault,
+        &Lines::default(),
+        move |body, _| {
+            if open.load(Ordering::SeqCst) {
+                deliver(&owner, body)
+            } else {
+                Delivery::NotReached
+            }
+        },
+    );
+    let mut settings = sender.load().expect("loaded");
+    set(&mut settings, "asksageOnly", json!(true));
+    set(
+        &mut settings,
+        "mcpServers",
+        json!([{"id": "a", "token": "t0ken"}]),
+    );
+    let kept = settings.clone();
+    let first = sender.save(settings).expect("sent").wait();
+    assert_eq!(first, Err(NotSaved::NotSaved));
+    up.store(true, Ordering::SeqCst);
+    // What was kept from before still knows what it was loaded from, and so sends both changes again.
+    assert_eq!(sender.save(kept).expect("sent").wait(), Ok(()));
+    assert_eq!(scratch.json()["asksageOnly"], json!(true));
+    assert_eq!(
+        sender.load().expect("loaded").values["mcpServers"][0]["token"],
+        json!("t0ken")
+    );
+}
+
+#[test]
+fn a_refused_change_leaves_a_vault_alone_that_cannot_be_decrypted_by_then() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a", "old")]);
+    let (sender, held) = held(&scratch, &vault, &Lines::default());
+    let saving = change(&sender, |s| {
+        s.values["mcpServers"][0]["token"] = json!("new");
+    });
+    held.next();
+    vault.unreadable.store(true, Ordering::SeqCst);
+    held.answers.send(answer(409, "changed")).expect("sent");
+    assert_eq!(saving.wait(), Err(NotSaved::Changed));
+    until("the vault was asked", || {
+        vault.asked.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(vault.set_aside.load(Ordering::SeqCst), 0);
+    assert_eq!(vault.names().len(), 2);
+}
+
+#[test]
+fn a_reader_finds_a_key_that_is_replaced_while_it_reads() {
+    for first in ["mcp:a", "mcp:a@11111111"] {
+        let scratch = Scratch::new();
+        let old = if first == "mcp:a" {
+            json!([{"id": "a"}])
+        } else {
+            json!([{"id": "a", "tokenRef": first}])
+        };
+        scratch.put(&json!({"mcpServers": old}).to_string());
+        let vault = MemoryVault::with(&[(first, "one"), ("mcp:a@22222222", "two")]);
+        let owner = owner(&scratch, &FakeClock::new(), &vault);
+        let hooked = Hooked::new(&vault);
+        // The reader has read the file, and has not read the vault yet.
+        *hooked.on_read.lock().expect("no test panicked") = Some(Box::new(move || {
+            let new = json!([{"id": "a", "tokenRef": "mcp:a@22222222"}]);
+            let change = json!([{"path": ["mcpServers"], "from": old, "to": new}]);
+            let answer = post(&owner, &body("m", NOW + 5000, &change));
+            assert_eq!(told(&answer), "200 done");
+        }));
+        let reader =
+            Reader::open(scratch.file(), hooked, Lines::default().log()).expect("a reader");
+        let token = &reader.load().expect("loaded").values["mcpServers"][0]["token"];
+        assert_eq!(*token, json!("two"), "{first}");
+    }
 }

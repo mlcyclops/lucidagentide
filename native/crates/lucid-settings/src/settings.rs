@@ -57,20 +57,13 @@ impl Settings {
         self.loaded.as_ref().is_some_and(|l| has_plain(&l.file))
     }
 
-    /// What was loaded, and the settings with their secrets taken out.
-    pub(crate) fn take_out(&self) -> Result<(&Object, TakenOut), SaveError> {
-        let loaded = self.loaded.as_ref().ok_or(SaveError::NotLoaded)?;
+    /// What was loaded, and the settings with their secrets taken out. This uses them up: whoever saves again loads
+    /// again, so that the difference is taken from what is in the file.
+    pub(crate) fn take_out(self) -> Result<(Object, TakenOut), SaveError> {
+        let loaded = self.loaded.ok_or(SaveError::NotLoaded)?;
         let taken = take_out(&self.values, &loaded.file, &loaded.shown)
             .map_err(|_| SaveError::EntryWithoutId)?;
-        Ok((&loaded.file, taken))
-    }
-
-    /// From now on the difference counts from here.
-    pub(crate) fn saved(&mut self, file: Object) {
-        self.loaded = Some(Loaded {
-            file,
-            shown: self.values.clone(),
-        });
+        Ok((loaded.file, taken))
     }
 
     /// Sets back what differs between `before` and `after`, where these settings still hold the value of `after`.
