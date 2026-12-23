@@ -5,6 +5,7 @@
 //! `harness/creator/design/*.ts`. No egui, no file system, no network. Anything read from a file or a
 //! model reply is untrusted and an unknown or broken input is refused (AGENTS.md invariant 3).
 
+pub mod anim;
 pub mod blend;
 pub mod color;
 pub mod doc;
