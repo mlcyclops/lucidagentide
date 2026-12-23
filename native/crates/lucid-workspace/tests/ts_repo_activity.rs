@@ -61,6 +61,7 @@ fn raw_base() -> RepoRaw {
         name_status: "M\tsrc/app.ts\nM\tsrc/old.ts".to_owned(),
         pr_json: Some(r#"[{"number":7,"title":"Add login","author":{"login":"ada"},"state":"OPEN","url":"u","updatedAt":"2026-07-05T00:00:00Z"}]"#.to_owned()),
         pr_status: PrStatus::Ok,
+        unread: Vec::new(),
     }
 }
 

@@ -48,6 +48,7 @@ fn raw(v: &Value) -> RepoRaw {
         name_status: text(&v["nameStatus"]),
         pr_json: v["prJson"].as_str().map(str::to_owned),
         pr_status: status(&v["prStatus"]),
+        unread: Vec::new(),
     }
 }
 

@@ -135,6 +135,9 @@ pub struct RepoActivity {
     pub pr_status: PrStatus,
     /// Totals.
     pub totals: Totals,
+    /// What could not be read, so what is here is incomplete.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 /// One branch's raw `git log` output.
@@ -182,6 +185,8 @@ pub struct RepoRaw {
     pub pr_json: Option<String>,
     /// Why PRs are or are not there.
     pub pr_status: PrStatus,
+    /// What could not be read, so what is here is incomplete.
+    pub unread: Vec<String>,
 }
 
 impl fmt::Debug for RepoRaw {
@@ -483,14 +488,15 @@ pub fn build_repo_activity(raw: &RepoRaw) -> RepoActivity {
         prs,
         pr_status: raw.pr_status,
         totals,
+        unread: raw.unread.clone(),
     }
 }
 
 // ── untrusted text ──────────────────────────────────────────────────────────────────────────────────
 
 /// Makes externally written text inert markdown: one line, no code breakout, HTML and pipes escaped,
-/// at most `max` UTF-16 units; `-` when empty. Stricter than the original: it also makes no link or
-/// image.
+/// at most `max` UTF-16 units; `-` when empty. Stricter than the original: it also makes no
+/// markdown link or image. A bare web address stays one, and a renderer that links those still does.
 pub fn clean(s: &str, max: usize) -> String {
     static CONTROLS: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\x00-\x1f]+"));
     static TICKS: LazyLock<Regex> = LazyLock::new(|| pattern("`+"));
@@ -547,10 +553,12 @@ fn plural(n: usize) -> &'static str {
 }
 
 fn annex_repo(a: &RepoActivity, per_branch: usize, out: &mut Vec<String>) {
-    let remote = if a.remote_url.is_empty() {
+    let remote = if !a.remote_url.is_empty() {
+        format!("  \u{b7}  `{}`", clean(&a.remote_url, 120))
+    } else if a.unread.is_empty() {
         "  \u{b7}  _local only (no remote)_".to_owned()
     } else {
-        format!("  \u{b7}  `{}`", clean(&a.remote_url, 120))
+        String::new() // whether there is one may be what could not be read
     };
     out.push(format!("### {}{remote}", clean(&a.label, 60)));
     out.push(String::new());
@@ -575,9 +583,16 @@ fn annex_repo(a: &RepoActivity, per_branch: usize, out: &mut Vec<String>) {
     ));
     out.push(String::new());
 
-    if a.branches.is_empty() {
+    if !a.unread.is_empty() {
+        out.push(format!(
+            "_Some of it could not be read ({}): what is shown here is incomplete._",
+            clean(&a.unread.join(", "), 200)
+        ));
+        out.push(String::new());
+    }
+    if a.branches.is_empty() && a.unread.is_empty() {
         out.push("_No recent commits in the selected window._".to_owned());
-    } else {
+    } else if !a.branches.is_empty() {
         out.push("**Recent commits by branch**".to_owned());
         out.push(String::new());
         for b in &a.branches {

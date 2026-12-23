@@ -18,7 +18,9 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::Tmp;
-use lucid_workspace::repo_activity::{PrStatus, RemoteRef, RepoActivity, parse_remote_url};
+use lucid_workspace::repo_activity::{
+    AnnexOptions, PrStatus, RemoteRef, RepoActivity, parse_remote_url, render_repo_activity_annex,
+};
 use lucid_workspace::repo_collect::*;
 
 fn s(p: &Path) -> String {
@@ -94,11 +96,35 @@ fn script(path: &str, body: &str) {
     assert!(child.wait().unwrap().success(), "script written");
 }
 
+fn git_path() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(name))
+        .find(|p| p.is_absolute() && p.is_file())
+}
+
+/// A temp folder of the fake's own.
+struct Scratch(Tmp);
+impl Default for Scratch {
+    fn default() -> Self {
+        Scratch(Tmp::new("own"))
+    }
+}
+impl Scratch {
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
 #[derive(Default)]
 struct Fake {
+    scratch: Scratch,
+    fetch_dir: Option<PathBuf>,
+    limit: Option<u64>,
     workspace: String,
     recent: Vec<String>,
     tracked: Mutex<Vec<String>>,
+    git: Option<PathBuf>,
     gh: Option<PathBuf>,
     clone: Option<Result<String, String>>,
     cloned: Mutex<Vec<String>>,
@@ -106,6 +132,9 @@ struct Fake {
 }
 
 impl ReportHost for Fake {
+    fn git(&self) -> Option<PathBuf> {
+        self.git.clone().or_else(git_path)
+    }
     fn gh(&self) -> Option<PathBuf> {
         self.gh.clone()
     }
@@ -118,9 +147,17 @@ impl ReportHost for Fake {
     fn report_repos(&self) -> Vec<String> {
         self.tracked.lock().unwrap().clone()
     }
-    fn save_report_repos(&self, repos: &[String]) -> io::Result<()> {
-        *self.tracked.lock().unwrap() = repos.to_vec();
+    fn update_report_repos(&self, change: &mut dyn FnMut(&mut Vec<String>)) -> io::Result<()> {
+        change(&mut self.tracked.lock().unwrap());
         Ok(())
+    }
+    fn fetch_dir(&self) -> Option<PathBuf> {
+        self.fetch_dir
+            .clone()
+            .or_else(|| Some(self.scratch.path().join("own")))
+    }
+    fn fetch_limit(&self) -> u64 {
+        self.limit.unwrap_or(1 << 20)
     }
     fn clone_repo(&self, url: &str) -> Result<String, String> {
         self.cloned.lock().unwrap().push(url.to_owned());
@@ -573,7 +610,7 @@ fn char_repo_collect_hooks_and_monitors_of_a_repo_are_not_run() {
 
 #[cfg(unix)]
 #[test]
-fn char_repo_collect_a_repo_whose_settings_name_a_program_is_not_fetched() {
+fn char_repo_collect_a_repos_own_settings_do_not_reach_the_fetch() {
     let t = Tmp::new("programs");
     let work = with_origin(&t);
     let marker = s(&t.path().join("ran"));
@@ -583,32 +620,14 @@ fn char_repo_collect_a_repo_whose_settings_name_a_program_is_not_fetched() {
         ("remote.origin.uploadpack", program.as_str()),
         ("core.sshCommand", program.as_str()),
         ("credential.helper", "!false"),
-        ("url.https://user:s3cret@host/.insteadOf", "x:"),
     ] {
         git(&work, &["config", key, value]);
         let host = Fake::default();
         let activity = collect(&host, &work, Want::Fetch);
-        assert!(!activity.fetch.ok, "{key}");
-        let reason = activity.fetch.reason.unwrap();
-        assert!(reason.starts_with("not fetched"), "{reason}");
-        assert!(!reason.contains("s3cret"), "{reason}");
-        assert_eq!(*host.events.lock().unwrap(), [], "{key}");
-        assert_eq!(
-            activity.totals.commits, 1,
-            "{key}: local history is still read"
-        );
+        assert!(activity.fetch.ok, "{key}: {:?}", activity.fetch);
+        assert_eq!(activity.totals.commits, 1, "{key}");
         git(&work, &["config", "--unset", key]);
     }
-    // Settings tools add on their own do not block the fetch.
-    for (key, value) in [
-        ("remote.origin.gh-resolved", "base"),
-        ("branch.main.vscode-merge-base", "origin/main"),
-        ("core.hooksPath", ".husky"),
-        ("submodule.x.url", "https://example.test/x"),
-    ] {
-        git(&work, &["config", key, value]);
-    }
-    assert!(collect(&Fake::default(), &work, Want::Fetch).fetch.ok);
     assert!(!Path::new(&marker).exists());
 }
 
@@ -627,4 +646,397 @@ fn char_repo_collect_a_branch_named_like_an_option_is_only_a_branch() {
             .iter()
             .any(|b| b.branch == "--output=pwned")
     );
+}
+
+// ── stricter than the original: a report changes nothing in the user's repo ─
+
+#[cfg(unix)]
+fn refs(dir: &str) -> String {
+    let out = Command::new("git")
+        .args(["for-each-ref"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// `origin` gets a commit and a branch the repo has not seen.
+#[cfg(unix)]
+fn move_origin_on(t: &Tmp) {
+    let other = s(&t.path().join("other"));
+    git(&s(t.path()), &["clone", "-q", "bare", "other"]);
+    git(&other, &["config", "user.email", "o@t.test"]);
+    git(&other, &["config", "user.name", "Other"]);
+    commit(&other, "b.txt", 2, "from the remote", 0);
+    git(&other, &["push", "-q", "origin", "main", "main:topic"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_sync_keeps_every_branch_and_tag_whatever_the_settings_say() {
+    let t = Tmp::new("refs");
+    let work = with_origin(&t);
+    move_origin_on(&t);
+    git(&work, &["checkout", "-q", "-b", "unpushed"]);
+    commit(&work, "mine.txt", 1, "only here", 0);
+    git(&work, &["checkout", "-q", "--detach", "main"]);
+    git(&work, &["tag", "v1"]);
+    git(&work, &["remote", "add", "side", "nowhere"]);
+    for (key, value) in [
+        ("remote.origin.fetch", "+refs/heads/*:refs/heads/*"),
+        ("fetch.pruneTags", "true"),
+        ("fetch.prune", "true"),
+        ("remote.origin.mirror", "true"),
+    ] {
+        git(&work, &["config", key, value]);
+    }
+    let before = refs(&work);
+    let activity = collect(&Fake::default(), &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    assert_eq!(refs(&work), before);
+    assert!(before.contains("refs/heads/unpushed") && before.contains("refs/tags/v1"));
+    // What the remote has now is in the report all the same, counted once.
+    let has = |name: &str| activity.branches.iter().any(|b| b.branch == name);
+    assert!(has("unpushed") && has("origin/topic"), "{activity:?}");
+    assert_eq!(activity.totals.commits, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_sync_writes_through_no_link_in_the_repo() {
+    let t = Tmp::new("links");
+    let work = with_origin(&t);
+    move_origin_on(&t);
+    let outside = s(&t.path().join("outside"));
+    let git_dir = Path::new(&work).join(".git");
+    for file in ["FETCH_HEAD", "logs/refs/remotes/origin/main"] {
+        std::fs::write(&outside, "mine\n").unwrap();
+        let link = git_dir.join(file);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        git(
+            &work,
+            &[
+                "update-ref",
+                "--no-deref",
+                "refs/remotes/origin/main",
+                "main",
+            ],
+        );
+        std::fs::write(&outside, "mine\n").unwrap();
+        let activity = collect(&Fake::default(), &work, Want::Fetch);
+        assert!(activity.fetch.ok, "{:?}", activity.fetch);
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "mine\n",
+            "{file}"
+        );
+    }
+}
+
+/// A git that runs `first` before a fetch.
+#[cfg(unix)]
+fn git_after(t: &Tmp, first: &str) -> PathBuf {
+    let path = s(&t.path().join("git-wrapper"));
+    script(
+        &path,
+        &format!("case \" $* \" in *\" fetch \"*) {first} ;; esac\nexec git \"$@\""),
+    );
+    PathBuf::from(path)
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_settings_that_change_before_the_sync_do_not_reach_it() {
+    let t = Tmp::new("race");
+    let work = with_origin(&t);
+    let marker = s(&t.path().join("ran"));
+    let program = s(&t.path().join("program"));
+    script(
+        &program,
+        &format!("echo x >> {marker}; exec git-upload-pack \"$@\""),
+    );
+    let host = Fake {
+        git: Some(git_after(
+            &t,
+            &format!("git -C {work} config remote.origin.uploadpack {program}"),
+        )),
+        ..Fake::default()
+    };
+    let activity = collect(&host, &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    assert!(!Path::new(&marker).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_url_runs_no_helper_program() {
+    let t = Tmp::new("helper");
+    let work = with_origin(&t);
+    let marker = s(&t.path().join("ran"));
+    let bin = s(&t.path().join("bin"));
+    std::fs::create_dir(&bin).unwrap();
+    script(
+        &format!("{bin}/git-remote-zz"),
+        &format!("echo x >> {marker}; exit 1"),
+    );
+    let host = Fake {
+        git: Some(git_after(&t, &format!("PATH={bin}:$PATH; export PATH"))),
+        ..Fake::default()
+    };
+    for url in ["zz::x", "zz://x", "ext::sh -c true", "--upload-pack=x"] {
+        git(&work, &["config", "remote.origin.url", url]);
+        let activity = collect(&host, &work, Want::Fetch);
+        assert!(!activity.fetch.ok, "{url}");
+        assert_eq!(
+            activity.totals.commits, 1,
+            "{url}: local history is still read"
+        );
+    }
+    assert!(!Path::new(&marker).exists());
+}
+
+/// The commit of an object in `.git` of the test repo is unreadable, or its settings are.
+#[test]
+fn char_repo_collect_what_could_not_be_read_is_said() {
+    let t = Tmp::new("unread");
+    let work = with_origin(&t);
+    let config = Path::new(&work).join(".git/config");
+    let good = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "[remote \"origin\"\nurl = x\n").unwrap();
+    let activity = collect(&Fake::default(), &work, Want::Fetch);
+    let annex =
+        render_repo_activity_annex(std::slice::from_ref(&activity), AnnexOptions::default());
+    for claim in ["local only", "No recent commits", "no remote configured"] {
+        assert!(!annex.contains(claim), "{annex}");
+    }
+    assert!(annex.contains("could not be read"), "{annex}");
+
+    // One branch whose commit is gone: the others are listed and it is named.
+    std::fs::write(&config, good).unwrap();
+    git(&work, &["checkout", "-q", "-b", "broken"]);
+    commit(&work, "b.txt", 1, "to be lost", 0);
+    let heads = Path::new(&work).join(".git/refs/heads/broken");
+    git(&work, &["checkout", "-q", "main"]);
+    let sha = std::fs::read_to_string(heads).unwrap();
+    let (dir, file) = sha.trim().split_at(2);
+    std::fs::remove_file(Path::new(&work).join(".git/objects").join(dir).join(file)).unwrap();
+    let activity = collect(&Fake::default(), &work, Want::History);
+    let annex = render_repo_activity_annex(&[activity], AnnexOptions::default());
+    assert!(annex.contains("could not be read"), "{annex}");
+    assert!(!annex.contains("No recent commits"), "{annex}");
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_pr_list_that_cannot_be_read_is_an_error() {
+    let t = Tmp::new("ghbad");
+    let work = repo(&t, "work");
+    commit(&work, "a", 1, "init", 0);
+    let url = "https://github.com/acme/widgets.git";
+    git(&work, &["remote", "add", "origin", url]);
+    for open in ["not json", "{}", ""] {
+        let gh = fake_gh(&t, &format!("[ \"$1\" = auth ] || echo '{open}'"));
+        let host = Fake {
+            gh: Some(gh),
+            ..Fake::default()
+        };
+        let activity = collect(&host, &work, Want::Prs);
+        assert_eq!(activity.pr_status, PrStatus::Error, "{open}");
+        let events = host.events.lock().unwrap();
+        assert!(
+            events[0].reason.ends_with("(failed)"),
+            "{}",
+            events[0].reason
+        );
+    }
+    // Only the merged list fails: the open ones are listed, and the gap is said.
+    let gh = fake_gh(
+        &t,
+        r#"case "$*" in *"--state merged"*) exit 1 ;; *open*) echo '[{"number":2,"title":"t","state":"OPEN"}]' ;; esac"#,
+    );
+    let host = Fake {
+        gh: Some(gh),
+        ..Fake::default()
+    };
+    let activity = collect(&host, &work, Want::Prs);
+    assert_eq!((activity.pr_status, activity.prs.len()), (PrStatus::Ok, 1));
+    let annex = render_repo_activity_annex(&[activity], AnnexOptions::default());
+    assert!(annex.contains("merged pull requests"), "{annex}");
+}
+
+#[test]
+fn char_repo_collect_an_empty_git_folder_does_not_answer_for_its_parent() {
+    let t = Tmp::new("parent");
+    let work = repo(&t, "work");
+    commit(&work, "a", 1, "init", 0);
+    let inner = Path::new(&work).join("inner");
+    std::fs::create_dir_all(inner.join(".git")).unwrap();
+    let activity = collect(&Fake::default(), &s(&inner), Want::History);
+    assert_eq!(activity.totals.commits, 0);
+}
+
+/// Runs itself again with variables that would point git elsewhere.
+#[test]
+fn char_repo_collect_inherited_git_variables_do_not_reach_git() {
+    const INNER: &str = "LUCID_TEST_INNER";
+    if std::env::var_os(INNER).is_none() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "char_repo_collect_inherited_git_variables_do_not_reach_git",
+            ])
+            .env(INNER, "1")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "remote.origin.url")
+            .env("GIT_CONFIG_VALUE_0", "https://elsewhere.test/a/b")
+            .env("GIT_OBJECT_DIRECTORY", "/nowhere")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        return;
+    }
+    let t = Tmp::new("env");
+    let work = t.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let work = s(&work);
+    // This test's own git runs must not get them either.
+    let clean = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&work)
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    clean(&["init", "-q", "-b", "main"]);
+    clean(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let activity = collect(&Fake::default(), &work, Want::Fetch);
+    assert_eq!(activity.remote_url, "");
+    assert_eq!(activity.totals.commits, 1);
+}
+
+#[test]
+fn char_repo_collect_lucids_own_repository_is_private_and_gone_after_the_report() {
+    let t = Tmp::new("own");
+    let work = with_origin(&t);
+    let fetch_dir = t.path().join("fetches");
+    // One a killed engine left long ago, one another engine uses now, and something else.
+    for name in ["fetch-old", "fetch-now", "mine"] {
+        std::fs::create_dir_all(fetch_dir.join(name)).unwrap();
+    }
+    for name in ["fetch-old", "mine"] {
+        let long_ago = SystemTime::now() - Duration::from_hours(2);
+        let folder = std::fs::File::open(fetch_dir.join(name)).unwrap();
+        folder.set_modified(long_ago).unwrap();
+    }
+    let host = Fake {
+        fetch_dir: Some(fetch_dir.clone()),
+        #[cfg(unix)]
+        git: Some(git_after(
+            &t,
+            &format!(
+                "stat -c %a \"$GIT_DIR\" 2>/dev/null >{0}/modes || stat -f %Lp \"$GIT_DIR\" >{0}/modes; ls \"$GIT_DIR/hooks\" >>{0}/modes 2>/dev/null",
+                s(t.path())
+            ),
+        )),
+        ..Fake::default()
+    };
+    let activity = collect(&host, &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    #[cfg(unix)]
+    assert_eq!(t.read("modes"), "700\n");
+    let mut left: Vec<_> = std::fs::read_dir(&fetch_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["fetch-now", "mine"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_a_fetch_is_bounded_in_size() {
+    let t = Tmp::new("size");
+    let work = with_origin(&t);
+    let blob = Path::new(&work).join("noise");
+    let made = Command::new("sh")
+        .args(["-c", "head -c 400000 /dev/urandom > \"$0\"", &s(&blob)])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "noise"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let small = Fake {
+        limit: Some(100_000),
+        ..Fake::default()
+    };
+    let activity = collect(&small, &work, Want::Fetch);
+    let reason = activity.fetch.reason.unwrap();
+    assert!(reason.contains("more history"), "{reason}");
+    assert_eq!(activity.totals.commits, 2, "local history is still read");
+    assert_eq!(
+        std::fs::read_dir(small.scratch.path().join("own"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(collect(&Fake::default(), &work, Want::Fetch).fetch.ok);
+}
+
+#[test]
+fn char_repo_collect_a_relative_origin_is_found() {
+    let t = Tmp::new("relative");
+    let work = with_origin(&t);
+    git(&work, &["config", "remote.origin.url", "../bare"]);
+    let activity = collect(&Fake::default(), &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+}
+
+#[test]
+fn char_repo_collect_a_sha256_repo_is_reported() {
+    let t = Tmp::new("sha256");
+    let bare = s(&t.path().join("bare"));
+    let work = s(&t.path().join("work"));
+    for (dir, args) in [(&bare, &["--bare"][..]), (&work, &[])] {
+        std::fs::create_dir(dir).unwrap();
+        git(
+            dir,
+            &[
+                &["init", "-q", "-b", "main", "--object-format=sha256"],
+                args,
+            ]
+            .concat(),
+        );
+    }
+    git(&work, &["config", "user.email", "t@t.test"]);
+    git(&work, &["config", "user.name", "Test"]);
+    commit(&work, "a.txt", 3, "init", 0);
+    git(&work, &["remote", "add", "origin", &bare]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let activity = collect(&Fake::default(), &work, Want::Fetch);
+    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    assert_eq!((activity.totals.commits, activity.totals.added), (1, 3));
+    assert_eq!(activity.unread, Vec::<String>::new());
+}
+
+/// Two adds at once: the host's update is one step, so neither is lost.
+#[test]
+fn char_repo_collect_two_adds_at_once_keep_both() {
+    let t = Tmp::new("adds");
+    let repos: Vec<String> = (0..8).map(|i| repo(&t, &format!("r{i}"))).collect();
+    let host = Fake::default();
+    std::thread::scope(|scope| {
+        for path in &repos {
+            scope.spawn(|| add_report_repo(&host, path, "").unwrap());
+        }
+    });
+    let mut tracked = host.tracked.lock().unwrap().clone();
+    tracked.sort();
+    assert_eq!(tracked, repos);
 }
