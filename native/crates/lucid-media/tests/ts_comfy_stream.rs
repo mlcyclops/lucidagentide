@@ -215,3 +215,40 @@ fn ts_comfy_stream_the_list_is_capped_at_24() {
     assert_eq!(got.len(), 24);
     assert_eq!(got[23].filename, "frame_23.png");
 }
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
+];
+const JPEG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46];
+const GIF: &[u8] = b"GIF89a\x10\0";
+const WEBP: &[u8] = b"RIFF\x24\0\0\0WEBP";
+const WEBM: &[u8] = &[0x1a, 0x45, 0xdf, 0xa3, 1, 0, 0, 0];
+const MP4: &[u8] = b"\0\0\0\x18ftypisom";
+const GLB: &[u8] = b"glTF\x02\0\0\0\x10\0\0\0";
+
+#[test]
+fn ts_comfy_stream_every_supported_container_is_recognized_by_its_magic_bytes() {
+    for (bytes, mime) in [
+        (PNG, "image/png"),
+        (JPEG, "image/jpeg"),
+        (GIF, "image/gif"),
+        (WEBP, "image/webp"),
+        (WEBM, "video/webm"),
+        (MP4, "video/mp4"),
+        (GLB, "model/gltf-binary"),
+    ] {
+        assert_eq!(sniff_mime(bytes), Some(mime));
+    }
+}
+
+#[test]
+fn ts_comfy_stream_bytes_with_no_recognizable_magic_sniff_to_null_instead_of_a_guess() {
+    for bytes in [&[1, 2, 3, 4, 5, 6, 7, 8][..], &[], &[0x89]] {
+        assert_eq!(sniff_mime(bytes), None, "{bytes:?}");
+    }
+}
+
+#[test]
+fn ts_comfy_stream_a_riff_container_that_is_not_webp_is_not_called_webp() {
+    assert_eq!(sniff_mime(b"RIFF\x24\0\0\0WAVE"), None);
+}

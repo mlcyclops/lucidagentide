@@ -1584,6 +1584,1933 @@
    }
   ]
  },
+ "creator_drift": {
+  "path": [
+   {
+    "input": {
+     "env": {},
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {},
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {},
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {},
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/s.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/s.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/s.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/s.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/run/u/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/run/u/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "win32",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "darwin",
+     "home": "/home/x\\/"
+    },
+    "output": "/home/x/Library/Application Support/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "linux",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "freebsd",
+     "home": "/home/x\\/"
+    },
+    "output": "/tmp/drift/mcp-session.json"
+   }
+  ],
+  "exes": [
+   {
+    "input": {
+     "env": {},
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {},
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {},
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  /s.json "
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "DRIFT_MCP_SESSION_PATH": "  "
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": " /run/u// "
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "XDG_RUNTIME_DIR": "/"
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe",
+     "C:\\L\\Programs\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "LOCALAPPDATA": "C:\\L\\\\"
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": "/h//"
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift",
+     "/h/.local/share/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "win32"
+    },
+    "output": [
+     "C:\\Program Files\\Drift\\drift.exe"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "darwin"
+    },
+    "output": [
+     "/Applications/Drift.app/Contents/MacOS/Drift"
+    ]
+   },
+   {
+    "input": {
+     "env": {
+      "HOME": " "
+     },
+     "platform": "linux"
+    },
+    "output": [
+     "/usr/bin/drift",
+     "/usr/local/bin/drift",
+     "/var/lib/flatpak/exports/bin/org.cutwire.Drift"
+    ]
+   }
+  ],
+  "session": [
+   {
+    "input": "",
+    "output": null
+   },
+   {
+    "input": "{",
+    "output": null
+   },
+   {
+    "input": "null",
+    "output": null
+   },
+   {
+    "input": "[]",
+    "output": null
+   },
+   {
+    "input": "1",
+    "output": null
+   },
+   {
+    "input": "{}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":4731,\"token\":\"t\",\"pid\":2}",
+    "output": {
+     "port": 4731,
+     "url": "http://127.0.0.1:4731/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":65535,\"token\":\"t\",\"pid\":2}",
+    "output": {
+     "port": 65535,
+     "url": "http://127.0.0.1:65535/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":65536,\"token\":\"t\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":0,\"token\":\"t\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":-1,\"token\":\"t\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1.5,\"token\":\"t\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":4731,\"token\":\"t\",\"pid\":2}",
+    "output": {
+     "port": 4731,
+     "url": "http://127.0.0.1:4731/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":\"4731\",\"token\":\"t\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":0}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":-3}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":1.5}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":7}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "t",
+     "pid": 7
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":\"7\"}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"\",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"  \",\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\" tk \",\"pid\":2}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "tk",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":5,\"pid\":2}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"\"}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"  \"}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\" http://localhost:9/x \"}",
+    "output": {
+     "port": 1,
+     "url": "http://localhost:9/x",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"http://[::1]:9/mcp\"}",
+    "output": {
+     "port": 1,
+     "url": "http://[::1]:9/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"http://127.1:9/\"}",
+    "output": {
+     "port": 1,
+     "url": "http://127.1:9/",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"https://127.0.0.1:9/mcp\"}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"http://10.0.0.1/\"}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"http://localhost.evil/\"}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"nonsense\"}",
+    "output": null
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":5}",
+    "output": {
+     "port": 1,
+     "url": "http://127.0.0.1:1/mcp",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "{\"port\":1,\"token\":\"t\",\"pid\":2,\"url\":\"HTTP://LOCALHOST:80/\"}",
+    "output": {
+     "port": 1,
+     "url": "HTTP://LOCALHOST:80/",
+     "token": "t",
+     "pid": 2
+    }
+   },
+   {
+    "input": "﻿{\"port\":1,\"token\":\"t\",\"pid\":2}",
+    "output": null
+   }
+  ],
+  "library": [
+   {
+    "input": {
+     "path": "",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "  ",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "A path is required."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "a.mp4",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/mp4"
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/webm"
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "gif",
+     "mime": "image/gif"
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "/a is not an MP4, WebM, or GIF by its bytes (it reads as image/png)."
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "/a is not an MP4, WebM, or GIF by its bytes."
+    }
+   },
+   {
+    "input": {
+     "path": "/a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "/a is empty: the export has not finished writing."
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/mp4"
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/webm"
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "gif",
+     "mime": "image/gif"
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "C:\\a is not an MP4, WebM, or GIF by its bytes (it reads as image/png)."
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "C:\\a is not an MP4, WebM, or GIF by its bytes."
+    }
+   },
+   {
+    "input": {
+     "path": " C:\\a ",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "C:\\a is empty: the export has not finished writing."
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/mp4"
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/webm"
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "gif",
+     "mime": "image/gif"
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "c:/a is not an MP4, WebM, or GIF by its bytes (it reads as image/png)."
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "c:/a is not an MP4, WebM, or GIF by its bytes."
+    }
+   },
+   {
+    "input": {
+     "path": "c:/a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "c:/a is empty: the export has not finished writing."
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/mp4"
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "video",
+     "mime": "video/webm"
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": true,
+     "kind": "gif",
+     "mime": "image/gif"
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "\\\\s\\a is not an MP4, WebM, or GIF by its bytes (it reads as image/png)."
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "\\\\s\\a is not an MP4, WebM, or GIF by its bytes."
+    }
+   },
+   {
+    "input": {
+     "path": "\\\\s\\a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "\\\\s\\a is empty: the export has not finished writing."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "\\a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "C:a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": [
+      0,
+      0,
+      0,
+      24,
+      102,
+      116,
+      121,
+      112
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": [
+      26,
+      69,
+      223,
+      163
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": [
+      71,
+      73,
+      70,
+      56
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": [
+      137,
+      80,
+      78,
+      71
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": [
+      1,
+      2,
+      3
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "path": "1:\\a",
+     "bytes": []
+    },
+    "output": {
+     "ok": false,
+     "error": "The export path must be absolute."
+    }
+   }
+  ],
+  "call": [
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"plain\"},{\"type\":\"text\",\"text\":\"two\"},{\"type\":\"image\",\"data\":\"AA\"},{\"type\":\"image\"},{\"type\":\"other\"}]}}"
+    },
+    "output": {
+     "ok": true,
+     "isError": false,
+     "text": "plain\ntwo",
+     "payload": null,
+     "images": [
+      {
+       "mimeType": "image/png",
+       "data": "AA"
+      }
+     ]
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":false}\"}]}}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "{\"ok\":false}",
+     "payload": {
+      "ok": false
+     },
+     "images": [],
+     "error": "tool reported an error."
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":false,\\\"error\\\":\\\"  e\\\\u0001 \\\",\\\"detail\\\":\\\"d\\\"}\"}]}}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "{\"ok\":false,\"error\":\"  e\\u0001 \",\"detail\":\"d\"}",
+     "payload": {
+      "ok": false,
+      "error": "  e\u0001 ",
+      "detail": "d"
+     },
+     "images": [],
+     "error": "tool: e (d)"
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"result\":{\"isError\":\"yes\",\"content\":\"x\"}}"
+    },
+    "output": {
+     "ok": true,
+     "isError": false,
+     "text": "",
+     "payload": null,
+     "images": []
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"result\":null}"
+    },
+    "output": {
+     "ok": true,
+     "isError": false,
+     "text": "",
+     "payload": null,
+     "images": []
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"error\":\"bad thing\"}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift rejected tools/call: bad thing",
+     "status": 200
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"error\":{\"code\":1.5}}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift rejected tools/call (1.5): rpc error",
+     "status": 200
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"error\":{\"message\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"code\":-32000}}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift rejected tools/call (-32000): mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "status": 200
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "{\"error\":false,\"result\":{}}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift rejected tools/call: rpc error",
+     "status": 200
+    }
+   },
+   {
+    "input": {
+     "status": 500,
+     "body": "{\"error\":\" boom\\n\"}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift answered 500: boom",
+     "status": 500
+    }
+   },
+   {
+    "input": {
+     "status": 500,
+     "body": "nope"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift answered 500.",
+     "status": 500
+    }
+   },
+   {
+    "input": {
+     "status": 404,
+     "body": "{}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "Drift answered 404.",
+     "status": 404
+    }
+   },
+   {
+    "input": {
+     "status": 401,
+     "body": ""
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "unauthorized",
+     "status": 401
+    }
+   },
+   {
+    "input": {
+     "status": 403,
+     "body": "{}"
+    },
+    "output": {
+     "ok": false,
+     "isError": true,
+     "text": "",
+     "payload": null,
+     "images": [],
+     "error": "unauthorized",
+     "status": 403
+    }
+   },
+   {
+    "input": {
+     "status": 200,
+     "body": "﻿{\"result\":{\"content\":[]}}"
+    },
+    "output": {
+     "ok": true,
+     "isError": false,
+     "text": "",
+     "payload": null,
+     "images": []
+    }
+   }
+  ]
+ },
  "creator_editor": {
   "seeds": [
    {

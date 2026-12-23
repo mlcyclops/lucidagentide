@@ -954,7 +954,7 @@ impl fmt::Debug for ComfyClient {
 }
 
 /// Only `http` and `https` addresses without credentials are contacted.
-fn may_contact(url: &str) -> bool {
+pub(crate) fn may_contact(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| {
         matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none()
     })

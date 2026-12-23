@@ -778,9 +778,9 @@ Differences:
 
 ## comfy_stream
 
-TS: `harness/creator/comfy_stream.ts`, sha `2ccb8b42aace65714249981a4e000f0a7d0a7d44`. Only `parseHistoryOutputs` with `ComfyOutputRef` and `MediaKind`, which `creator_image` needs; the progress socket, `sniffMime` and `mimeMismatch` are not ported.
+TS: `harness/creator/comfy_stream.ts`, sha `2ccb8b42aace65714249981a4e000f0a7d0a7d44`. Only `parseHistoryOutputs` with `ComfyOutputRef` and `MediaKind`, which `creator_image` needs, and `sniffMime`, which `creator_drift` needs; the progress socket and `mimeMismatch` are not ported.
 
-TS tests: the 21 `parseHistoryOutputs` tests of 88 are `ts_comfy_stream_*`.
+TS tests: the 21 `parseHistoryOutputs` and 3 `sniffMime` tests of 88 are `ts_comfy_stream_*`.
 
 ## creator_image
 
@@ -824,6 +824,19 @@ Differences:
 - Unlocked behaviour and notes are as in TS.
 
 Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 1 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
+
+## creator_drift
+
+TS: `desktop/creator_drift.ts`, blob `3d6f9c38dc2af42e5391714995739dbe132fcf8e`. Rust: `src/creator_drift.rs`.
+
+Names are the TS names in snake case. `DriftFetch` is the crate's one HTTP seam, `ComfyTransport`; `DriftClient` methods take it. `DriftInitResult` is `Result<DriftInit, DriftRpcError>`. `DRIFT_LIBRARY_MIME` is the match in `plan_drift_library_import`. `CreatorEndpointDef` is `lucid_policy`'s.
+
+Differences:
+- Stricter than the original: a 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
+- A session file or a reply with a BOM or a lone surrogate escape is read (the surrogate as U+FFFD); `JSON.parse` of the file refuses a BOM.
+- Kept: `latest(0)` gives every entry, as `slice(-0)` does.
+
+Tests: `tests/ts_creator_drift.rs` (12 of 12 TS tests and 2 `char_`); differential: session path, session parsing, executable paths, library import, tool call replies.
 
 ## Implementation notes
 

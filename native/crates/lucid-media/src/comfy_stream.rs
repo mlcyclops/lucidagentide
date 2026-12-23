@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The history half of `harness/creator/comfy_stream.ts` (CREATOR-3, ADR-0287): every media file a `ComfyUI`
-//! `/history` entry lists. The websocket progress reader and the magic-byte sniffing are not here.
+//! `/history` entry lists, and the magic-byte sniffing. The websocket progress reader is not here.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -156,4 +156,27 @@ pub fn parse_history_outputs(raw: &Value, prompt_id: &str) -> Vec<ComfyOutputRef
         }
     }
     refs
+}
+
+/// Name a payload from its first bytes. This is the only opinion about a file's type that is not the
+/// remote server's.
+pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
+    let at = |from: usize, magic: &[u8]| bytes.get(from..).is_some_and(|b| b.starts_with(magic));
+    Some(if at(0, b"\x89PNG") {
+        "image/png"
+    } else if at(0, b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if at(0, b"GIF8") {
+        "image/gif"
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        "image/webp"
+    } else if at(0, b"\x1a\x45\xdf\xa3") {
+        "video/webm"
+    } else if at(4, b"ftyp") {
+        "video/mp4"
+    } else if at(0, b"glTF") {
+        "model/gltf-binary"
+    } else {
+        return None;
+    })
 }

@@ -1,7 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The in-memory job ledger and artifact store the render tests share.
+//! The in-memory job ledger, artifact store and HTTP fake the tests share.
+
+#![allow(
+    dead_code,
+    clippy::allow_attributes,
+    reason = "each test binary uses its own part"
+)]
 
 use std::collections::BTreeMap;
 use std::io;
@@ -102,5 +108,86 @@ impl Artifacts {
         self.texts
             .get(&artifact_ledger(BASE))
             .map_or_else(Vec::new, |l| fold_artifacts(l))
+    }
+}
+
+pub(crate) mod http {
+    //! A scripted [`ComfyTransport`] that records what was sent.
+
+    use std::collections::VecDeque;
+    use std::io;
+
+    use lucid_media::creator_image::{
+        ComfyBody, ComfyMethod, ComfyRequest, ComfyResponse, ComfyTransport,
+    };
+    use serde_json::Value;
+
+    pub(crate) struct Sent {
+        pub(crate) method: ComfyMethod,
+        pub(crate) url: String,
+        pub(crate) headers: Vec<(String, String)>,
+        pub(crate) body: String,
+        pub(crate) timeout_ms: u64,
+    }
+
+    impl Sent {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        }
+
+        pub(crate) fn json(&self) -> Value {
+            serde_json::from_str(&self.body).expect("a JSON body")
+        }
+    }
+
+    /// Answers from a queue. An empty queue is a dead server.
+    #[derive(Default)]
+    pub(crate) struct Http {
+        pub(crate) replies: VecDeque<io::Result<ComfyResponse>>,
+        pub(crate) seen: Vec<Sent>,
+    }
+
+    impl Http {
+        pub(crate) fn new(replies: impl IntoIterator<Item = io::Result<ComfyResponse>>) -> Self {
+            Self {
+                replies: replies.into_iter().collect(),
+                seen: Vec::new(),
+            }
+        }
+    }
+
+    impl ComfyTransport for Http {
+        fn send(&mut self, request: &ComfyRequest<'_>) -> io::Result<ComfyResponse> {
+            self.seen.push(Sent {
+                method: request.method,
+                url: request.url.to_string(),
+                headers: request.headers.clone(),
+                body: match request.body {
+                    ComfyBody::Json(json) => json.to_string(),
+                    _ => String::new(),
+                },
+                timeout_ms: request.timeout_ms,
+            });
+            self.replies
+                .pop_front()
+                .unwrap_or_else(|| Err(io::ErrorKind::ConnectionRefused.into()))
+        }
+    }
+
+    /// A reply, as the transport answers it.
+    #[expect(clippy::unnecessary_wraps, reason = "what `send` returns")]
+    pub(crate) fn raw(status: u16, body: &[u8]) -> io::Result<ComfyResponse> {
+        Ok(ComfyResponse {
+            status,
+            content_type: Some("application/json".to_string()),
+            body: body.to_vec(),
+        })
+    }
+
+    pub(crate) fn reply(status: u16, body: &Value) -> io::Result<ComfyResponse> {
+        raw(status, body.to_string().as_bytes())
     }
 }

@@ -7,6 +7,7 @@
 pub mod blender_cli;
 pub mod comfy_stream;
 pub mod creator_blender;
+pub mod creator_drift;
 pub mod creator_editor;
 pub mod creator_hyperframes;
 pub mod creator_image;
