@@ -2533,6 +2533,7 @@ name = "lucid-vault"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "lucid-base",
  "lucid-policy",
  "regex",
  "serde",

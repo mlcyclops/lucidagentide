@@ -11,6 +11,7 @@ mod js;
 pub mod market_token;
 pub mod oauth_failure;
 pub mod oscrypt_seed;
+pub mod secret_fallback;
 pub mod secret_intake_view;
 pub mod vault_hint;
 

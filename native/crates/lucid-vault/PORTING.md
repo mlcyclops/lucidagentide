@@ -1,13 +1,14 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. |
-| `getrandom` | `cred_vault`: the random part of a minted ref. |
+| `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
+| `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. |
 | `regex` | `device_code`, `oauth_failure`: the JS regexes are ported verbatim. JS `\b`, `\w`, `\d` and the `i` flag are ASCII-only without the `u` flag, so those parts use `(?i-u:...)` and explicit classes. JS `\s` is spelled out as an explicit set (includes U+FEFF, excludes U+0085). |
 | `serde_json` (`preserve_order`) | `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
@@ -56,6 +57,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | oscrypt_seed.test.ts | 11 | tests/oscrypt_seed.rs | 11 `ts_oscrypt_seed_*` |
 | vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
 | cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
+| secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 11 `char_secret_fallback_*`. No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 25 `diff_*`, one per public function, >= 10 cases each |
@@ -87,6 +89,22 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - A ref minted from a fractional `created_at` truncates it (TS mints a ref with a `.` and then throws `invalid-ref`). `created_at` is `Date.now()` in every caller.
 - `CredMeta`'s `Debug` omits `last4`.
 
+## secret_fallback
+
+- `process.env`, `os.homedir()` and `process.platform` are the `HostEnv` value. `os.tmpdir()` is reimplemented over it (TMPDIR, TMP, TEMP on POSIX; TEMP, TMP, SystemRoot on Windows), because `std::env::temp_dir` reads only TMPDIR.
+- The TS promise and `setInterval` are a `FallbackSession` with a timer thread: `wait` / `try_wait` hand the value out once, `poll` is one tick, `Ticker::Manual` is the TS `ticker` seam, and dropping the session disposes it. `timeoutMs` is `timeout`.
+- The default editor is spawned and reaped on a thread. No shell.
+- Stricter than TS, on purpose:
+  - A directory owned by another user is never entered by the sweep (counted `kept`). In a shared sticky temp folder its owner could swap it for a link between the `lstat` and the `readdir`, and TS would then zero files of ours through it.
+  - A file in an orphan directory is wiped only if the opened handle is the same file (`dev`, `ino`) the `lstat` saw.
+  - The workspace check compares path components, so a child named like `..cache` counts as inside (TS `rel.startsWith("..")` calls it outside).
+  - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD): a FIFO in place of the secret file cannot hang the watcher.
+  - `Debug` of the session and of `UserOnlyFile` prints no path, since the path never reaches the agent.
+- UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
+- A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
+- The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. `whoami` and `icacls` get a 10 s and 256 KiB limit (TS has none). A trustee removal order is sorted, not listing order.
+
 ## Gitignore trap
 
-The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `native/crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs`. Verify a port with `git ls-files` or a clean-clone build, not only a local test run.
+The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `native/crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs` (and `secret_fallback.rs`, `ts_secret_fallback.rs`). Verify a port with `git ls-files` or a clean-clone build, not only a local test run.

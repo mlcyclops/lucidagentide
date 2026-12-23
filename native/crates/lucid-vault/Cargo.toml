@@ -9,6 +9,7 @@ description = "Rust port of the LUCID desktop vault helpers (device code, market
 
 [dependencies]
 getrandom.workspace = true
+lucid-base.workspace = true
 lucid-policy.workspace = true
 regex = "1"
 serde = { version = "1", features = ["derive"] }

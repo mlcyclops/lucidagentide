@@ -5,6 +5,18 @@
 
 use serde_json::{Number, Value};
 
+/// JS `s.slice(0, n)` in UTF-16 units. A surrogate pair the cut would split is dropped whole.
+pub(crate) fn utf16_head(s: &str, n: usize) -> &str {
+    let mut units = 0;
+    for (i, c) in s.char_indices() {
+        units += c.len_utf16();
+        if units > n {
+            return s.get(..i).unwrap_or(s);
+        }
+    }
+    s
+}
+
 /// JS `s.slice(-n)` in UTF-16 units, `n > 0`. A surrogate pair the cut would split is dropped whole.
 pub(crate) fn utf16_tail(s: &str, n: usize) -> &str {
     let mut units = 0;
@@ -16,7 +28,7 @@ pub(crate) fn utf16_tail(s: &str, n: usize) -> &str {
         }
         start = i;
     }
-    &s[start..]
+    s.get(start..).unwrap_or_default()
 }
 
 /// JS `String(n)`.
