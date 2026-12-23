@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-
 /// A policy file larger than this is not one.
 const MAX_POLICY_BYTES: u64 = 4 * 1024 * 1024;
 const GPO_KEY: &str = "HKLM\\Software\\Policies\\LucidAgentIDE";
