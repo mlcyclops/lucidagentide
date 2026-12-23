@@ -16,6 +16,7 @@ import { parseTokenRecord, renewRecord, viewOf } from "../../../../desktop/marke
 import { SECRET_MANAGER_LABELS } from "../../../../desktop/secret_intake_view.ts";
 import credVaultCases from "./cases_cred_vault.ts";
 import meetingsHubCases from "./cases_meetings_hub.ts";
+import credEnvCases from "./cases_cred_env.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};
@@ -238,6 +239,9 @@ credVaultCases(add);
 
 // ---- meetings_hub ----
 meetingsHubCases(add);
+
+// ---- cred_env ----
+credEnvCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

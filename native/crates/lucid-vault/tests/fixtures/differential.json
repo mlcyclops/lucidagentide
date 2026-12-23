@@ -9647,5 +9647,331 @@
     "start": ""
    }
   }
+ ],
+ "cred_env_plan": [
+  {
+   "name": "0",
+   "input": {
+    "creds": {},
+    "embeddings": null
+   },
+   "expected": {}
+  },
+  {
+   "name": "1",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_EMBEDDINGS_KEY": "fake-embed",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": null
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "apikey",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_EMBEDDINGS_KEY": "fake-embed",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "basic",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": {
+     "enabled": false,
+     "authKind": "bearer",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other",
+     "": "fake-empty"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer",
+     "vaultRef": ""
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_GIT_PAT_GITHUB_COM": "fake-gh",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "creds": {
+     "figma_pat": "",
+     "git_pat": null,
+     "meeting_hub_token": "!"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {}
+  },
+  {
+   "name": "9",
+   "input": {
+    "creds": {
+     "figma_pat": "fake-figma",
+     "git_pat": "fake-git",
+     "git_pat_github_com": "fake-gh",
+     "meeting_hub_token": "fake-hub",
+     "embed": "fake-embed",
+     "other": "fake-other"
+    },
+    "refsThrow": true,
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer",
+     "vaultRef": "embed"
+    }
+   },
+   "expected": {
+    "LUCID_FIGMA_TOKEN": "fake-figma",
+    "LUCID_GIT_PAT": "fake-git",
+    "LUCID_EMBEDDINGS_KEY": "fake-embed",
+    "LUCID_MEETING_HUB_TOKEN": "fake-hub"
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "creds": {
+     "git_pat_": "fake",
+     "git_pat_!!": "fake",
+     "git_pat_A.b-C": "fake-caps",
+     "git_pat_gitlab_com": "!"
+    },
+    "embeddings": null
+   },
+   "expected": {
+    "LUCID_GIT_PAT_ABC": "fake-caps"
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "creds": {
+     "git_pat_a_b": "first",
+     "git_pat_A_B": "second"
+    },
+    "embeddings": null
+   },
+   "expected": {
+    "LUCID_GIT_PAT_A_B": "second"
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "creds": {
+     "embed": "fake-embed"
+    },
+    "embeddings": {
+     "enabled": true,
+     "authKind": "bearer",
+     "vaultRef": "gone"
+    }
+   },
+   "expected": {}
+  }
+ ],
+ "creator_target_env_name": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": "LUCID_CREATOR_TARGET_"
+  },
+  {
+   "name": "1",
+   "input": "cred_apikey_1",
+   "expected": "LUCID_CREATOR_TARGET_CRED_APIKEY_1"
+  },
+  {
+   "name": "2",
+   "input": "a-b.c d",
+   "expected": "LUCID_CREATOR_TARGET_A_B_C_D"
+  },
+  {
+   "name": "3",
+   "input": "UPPER_0",
+   "expected": "LUCID_CREATOR_TARGET_UPPER_0"
+  },
+  {
+   "name": "4",
+   "input": "é",
+   "expected": "LUCID_CREATOR_TARGET__"
+  },
+  {
+   "name": "5",
+   "input": "ß",
+   "expected": "LUCID_CREATOR_TARGET_SS"
+  },
+  {
+   "name": "6",
+   "input": "ﬁ",
+   "expected": "LUCID_CREATOR_TARGET_FI"
+  },
+  {
+   "name": "7",
+   "input": "a😀b",
+   "expected": "LUCID_CREATOR_TARGET_A__B"
+  },
+  {
+   "name": "8",
+   "input": "ı",
+   "expected": "LUCID_CREATOR_TARGET_I"
+  },
+  {
+   "name": "9",
+   "input": "ſ",
+   "expected": "LUCID_CREATOR_TARGET_S"
+  },
+  {
+   "name": "10",
+   "input": "x/y\\z",
+   "expected": "LUCID_CREATOR_TARGET_X_Y_Z"
+  },
+  {
+   "name": "11",
+   "input": "中",
+   "expected": "LUCID_CREATOR_TARGET__"
+  },
+  {
+   "name": "12",
+   "input": "tab\t",
+   "expected": "LUCID_CREATOR_TARGET_TAB_"
+  }
  ]
 }

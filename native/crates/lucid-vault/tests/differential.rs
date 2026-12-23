@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
+use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
@@ -590,5 +591,47 @@ fn diff_normalize_todos() {
 fn diff_normalize_upcoming() {
     check("normalize_upcoming", |i| {
         value(meetings_hub::normalize_upcoming(i))
+    });
+}
+
+// ---- cred_env ----
+
+/// The case's `creds` object: `null` reads as absent, `"!"` fails to read.
+struct Creds<'a>(&'a Value);
+
+impl CredSource for Creds<'_> {
+    fn refs(&self) -> Result<Vec<String>, CredSourceError> {
+        if self.0["refsThrow"] == json!(true) {
+            return Err(CredSourceError);
+        }
+        let creds = self.0["creds"].as_object().expect("creds");
+        Ok(creds.keys().cloned().collect())
+    }
+    fn read(&self, reference: &str) -> Result<Option<String>, CredSourceError> {
+        match self.0["creds"].get(reference).and_then(Value::as_str) {
+            Some("!") => Err(CredSourceError),
+            found => Ok(found.map(str::to_owned)),
+        }
+    }
+}
+
+#[test]
+fn diff_cred_env_plan() {
+    check("cred_env_plan", |i| {
+        let e = &i["embeddings"];
+        let embeddings = e.is_object().then(|| cred_env::EmbeddingsAuth {
+            enabled: e["enabled"] == json!(true),
+            auth_kind: s(&e["authKind"]),
+            vault_ref: e["vaultRef"].as_str(),
+        });
+        let env = cred_env::cred_env_plan(&Creds(i), embeddings.as_ref());
+        value(env.into_map())
+    });
+}
+
+#[test]
+fn diff_creator_target_env_name() {
+    check("creator_target_env_name", |i| {
+        json!(cred_env::creator_target_env_name(s(i)))
     });
 }

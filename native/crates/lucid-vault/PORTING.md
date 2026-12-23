@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -8,7 +8,7 @@ Rust port of `desktop/*.ts` modules: `cred_vault`, `device_code`, `market_token`
 | --- | --- |
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
-| `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. |
+| `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
 | `url` | `meetings_hub`: `new URL` for the operator's Hub URL, and `URLSearchParams` encoding. |
 | `hmac`, `sha2` | `meetings_hub`: the `/ext/hello` proof (std has no SHA-256; `lucid-relay-client` already uses both). |
 | `base64` | `meetings_hub`: the base64url nonce. |
@@ -62,9 +62,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
 | secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 11 `char_secret_fallback_*`. No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
 | meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 6 `char_meetings_hub_*` |
+| (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 6 `char_cred_env_*`, one per branch |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 31 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 33 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -120,6 +121,12 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - Quirk kept: a 200 open-items reply that is not JSON gives `open_todos: Some([])`, which the panel reads as all done.
 - `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
 - Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
+
+## cred_env
+
+- `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
+- The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
+- When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
 
 ## Gitignore trap
 
