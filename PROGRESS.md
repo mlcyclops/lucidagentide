@@ -7186,3 +7186,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## P-REPORT.12 (ADR-0851): LUCID's own git on the user's repositories goes through host git
+- **shipped (2026-12-23):** the report, the change graph, the goal loop's scopes, the vault's .env scan, the code activity count and the Agent folder repair use host git; the report fetches https and ssh origins into a copy LUCID keeps, names what it did not read, and shows origins without user info.
+- **stubbed:** none.
+- **next:** the same rule in the Rust port of the report collector.

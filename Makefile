@@ -2383,3 +2383,9 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-REPORT.12
+demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a repository goes through host git; the report fetches into a copy LUCID keeps and names what it did not read, down to one branch; an origin's user info and repository text stay plain. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_report_12.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/report_host_git.test.ts desktop/report_copy.test.ts desktop/host_git_callers.test.ts desktop/host_git_sites.test.ts desktop/host_git.test.ts desktop/repo_collect.test.ts desktop/repo_fs.test.ts desktop/git_sweep.test.ts desktop/git_broker.test.ts desktop/vault_env_import.test.ts harness/brief/repo_activity.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_report_12.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_report_12.mjs; else echo "demo-P-REPORT.12: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

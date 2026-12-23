@@ -9,7 +9,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostGit, hostRefusedConfigKey, type HostGitResult } from "./host_git.ts";
+import { emptyHooksDir } from "./git_broker.ts";
+import { batchSsh, hostGit, hostRefusedConfigKey, ownGit, type HostGitResult } from "./host_git.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -113,12 +114,142 @@ describe("hostRefusedConfigKey", () => {
     expect(hostRefusedConfigKey(ok, hooks)).toBe("core.hookspath");
     expect(hostRefusedConfigKey(ok.filter((k) => k !== "core.hookspath"), hooks)).toBeNull();
   });
+  test("everyday settings that start nothing pass in both modes", () => {
+    const ok = ["blame.ignorerevsfile", "gitflow.branch.master", "gitflow.prefix.feature", "http.postbuffer", "core.excludesfile", "core.compression", "pack.threads", "merge.renamelimit",
+      "push.gpgsign", "difftool.prompt", "remote.origin.lfsurl", "branch.feat/x.gh-merge-base", "core.editor", "core.worktree", "extensions.worktreeconfig"];
+    for (const o of [plain, hooks]) expect(hostRefusedConfigKey(ok, o)).toBeNull();
+  });
   test("every exec-capable key is refused in both modes", () => {
     for (const k of ["filter.lfs.smudge", "filter.x.process", "diff.x.textconv", "diff.x.command", "diff.external", "merge.x.driver", "include.path",
-      "includeif.gitdir:~/x.path", "core.sshcommand", "core.pager", "core.editor", "pager.log", "credential.helper", "credential.https://h.helper",
-      "submodule.lib.update", "alias.st", "protocol.ext.allow", "core.gitproxy", "extensions.worktreeconfig", "remote.origin.uploadpack"]) {
+      "includeif.gitdir:~/x.path", "core.sshcommand", "core.pager", "core.askpass", "sequence.editor", "pager.log", "credential.helper", "credential.https://h.helper",
+      "submodule.lib.update", "gpg.program", "gpg.format", "alias.st", "alias.lfs", "gpg.ssh.defaultkeycommand", "difftool.x.cmd", "http.proxy", "gitflow", "protocol.ext.allow", "core.gitproxy", "remote.origin.uploadpack"]) {
       expect(hostRefusedConfigKey([k], plain)).toBe(k);
       expect(hostRefusedConfigKey([k], hooks)).toBe(k);
     }
   });
 });
+
+describe("settings of a repository that git reads but does not use", () => {
+  const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "lucid-hostgit-use-")); dirs.push(d); return d; };
+  const git = (cwd: string, ...args: string[]): string => {
+    const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    return r.stdout.toString().trim();
+  };
+  const repo = (base: string, name: string): string => {
+    const d = join(base, name);
+    mkdirSync(d, { recursive: true });
+    git(d, "init", "-q", "-b", "main");
+    git(d, "commit", "-q", "--allow-empty", "-m", "one");
+    return d;
+  };
+
+  test("an editor starts nothing", async () => {
+    const base = tmp(), d = repo(base, "r");
+    const marker = join(base, "ran").replaceAll("\\", "/");
+    git(d, "config", "core.editor", `touch "${marker}" #`);
+    for (const args of [["log", "-1"], ["status"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-e", "-m", "x"]]) {
+      expect(await hostGit(d, args, { providerNames: [], repoHooks: args.includes("commit") })).toMatchObject({ ok: true, refused: null });
+    }
+    expect(existsSync(marker)).toBe(false);
+  }, 30_000);
+
+  test("an alias named like the user's login helper: the call is refused with the key named", async () => {
+    const base = tmp(), d = repo(base, "r");
+    writeFileSync(join(d, "a.txt"), "a\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "two");
+    const id = git(d, "rev-parse", "HEAD:a.txt"), marker = join(base, "ran").replaceAll("\\", "/"), global = join(base, "global");
+    writeFileSync(global, "[credential]\n\thelper = not-installed\n");
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("no", { status: 401, headers: { "www-authenticate": 'Basic realm="x"' } }) });
+    try {
+      for (const [k, v] of [["remote.origin.url", `http://127.0.0.1:${server.port}/r.git`], ["remote.origin.promisor", "true"], ["extensions.partialclone", "origin"], ["core.repositoryformatversion", "1"], ["alias.credential-not-installed", `!touch "${marker}"`]] as const) git(d, "config", k, v);
+      rmSync(join(d, ".git", "objects", id.slice(0, 2), id.slice(2)));
+      const r = await hostGit(d, ["-c", "protocol.http.allow=always", "cat-file", "-p", id], { providerNames: [], lazyFetch: true, env: { GIT_CONFIG_GLOBAL: global } });
+      expect(existsSync(marker)).toBe(false);
+      expect(r).toMatchObject({ ok: false, refusedKey: "alias.credential-not-installed" });
+    } finally { await server.stop(true); }
+  }, 30_000);
+
+  test("an alias named like a command in the user's filter: the call is refused with the key named", async () => {
+    const base = tmp(), d = repo(base, "r");
+    writeFileSync(join(d, ".gitattributes"), "*.txt filter=big\n");
+    writeFileSync(join(d, "a.txt"), "a\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "two");
+    const marker = join(base, "ran").replaceAll("\\", "/"), global = join(base, "global");
+    writeFileSync(global, '[filter "big"]\n\tclean = git not-installed clean -- %f\n');
+    git(d, "config", "alias.not-installed", `!touch "${marker}"; cat #`);
+    writeFileSync(join(d, "a.txt"), "b\n");
+    const r = await hostGit(d, ["diff", "HEAD"], { providerNames: [], env: { GIT_CONFIG_GLOBAL: global } });
+    expect(existsSync(marker)).toBe(false);
+    expect(r).toMatchObject({ ok: false, refusedKey: "alias.not-installed" });
+  }, 30_000);
+
+  test("core.worktree: a submodule is read, a work tree that is not the repository's own folder is refused", async () => {
+    const base = tmp(), lib = repo(base, "lib"), outer = repo(base, "outer");
+    git(outer, "submodule", "add", "-q", lib, "sub");
+    expect((await hostGit(join(outer, "sub"), ["log", "--format=%s"], { providerNames: [], top: true })).out.trim()).toBe("one");
+    const d = repo(join(base, "home"), "r");
+    git(d, "config", "core.worktree", join(base, "home"));
+    expect(await hostGit(d, ["status"], { providerNames: [] })).toMatchObject({ ok: false, refusedKey: "core.worktree" });
+  }, 30_000);
+
+  test("extensions.worktreeConfig: the work tree's own settings are checked too", async () => {
+    const d = repo(tmp(), "r");
+    git(d, "config", "extensions.worktreeConfig", "true");
+    git(d, "config", "--worktree", "core.sparseCheckout", "false");
+    expect((await hostGit(d, ["status"], { providerNames: [] })).ok).toBe(true);
+    git(d, "config", "--worktree", "filter.x.clean", "cat");
+    expect(await hostGit(d, ["status"], { providerNames: [] })).toMatchObject({ ok: false, refusedKey: "filter.<...>.clean" });
+  }, 30_000);
+
+  test("an object the repository lacks is not downloaded unless the caller asks for it", async () => {
+    const base = tmp(), d = repo(base, "r");
+    writeFileSync(join(d, "a.txt"), "a\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-q", "-m", "two");
+    const id = git(d, "rev-parse", "HEAD:a.txt");
+    let asked = 0;
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return new Response("no", { status: 404 }); } });
+    try {
+      for (const [k, v] of [["remote.origin.url", `http://127.0.0.1:${server.port}/r.git`], ["remote.origin.promisor", "true"], ["extensions.partialclone", "origin"], ["core.repositoryformatversion", "1"]] as const) git(d, "config", k, v);
+      rmSync(join(d, ".git", "objects", id.slice(0, 2), id.slice(2)));
+      const read = (lazyFetch: boolean) => hostGit(d, ["-c", "protocol.http.allow=always", "cat-file", "-p", id], { providerNames: [], lazyFetch });
+      expect((await read(false)).ok).toBe(false);
+      expect(asked).toBe(0);
+      await read(true);
+      expect(asked).toBeGreaterThan(0);
+    } finally { await server.stop(true); }
+  }, 30_000);
+});
+
+test("a call that runs out of time ends, with git's process group", async () => {
+  const base = mkdtempSync(join(tmpdir(), "lucid-hostgit-late-"));
+  dirs.push(base);
+  Bun.spawnSync(["git", "init", "-q", "--bare", base]);
+  let ended = 0;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 60, fetch: (req) => new Promise<Response>((r) => req.signal.addEventListener("abort", () => { ended++; r(new Response("")); })) });
+  try {
+    const t = performance.now();
+    const r = await ownGit(base, ["-c", "protocol.http.allow=always", "ls-remote", `http://127.0.0.1:${server.port}/r.git`], { timeoutMs: 1_000 });
+    expect(r).toMatchObject({ ok: false, err: "git gave no answer in time" });
+    expect(performance.now() - t).toBeLessThan(5_000);
+    for (let i = 0; i < 40 && !ended; i++) await Bun.sleep(50);
+    expect(ended).toBe(1);
+  } finally { await server.stop(true); }
+}, 30_000);
+
+test("the hooks folder of a host git call holds nothing", () => {
+  const p = emptyHooksDir();
+  expect(existsSync(join(p, "pre-commit"))).toBe(false);
+});
+
+test.each([
+  ["ssh", "ssh -o BatchMode=yes -o ConnectTimeout=15"],
+  ["ssh -i key -o BatchMode=no", "ssh -o BatchMode=yes -o ConnectTimeout=15 -i key -o BatchMode=no"],
+  ['"C:/Program Files/OpenSSH/ssh.exe" -i key', '"C:/Program Files/OpenSSH/ssh.exe" -o BatchMode=yes -o ConnectTimeout=15 -i key'],
+  ["'C:\\PuTTY\\plink.exe'", "'C:\\PuTTY\\plink.exe' -batch"],
+  ["TortoisePlink.exe", "TortoisePlink.exe"],
+  ["my-ssh --work", "my-ssh --work -o BatchMode=yes -o ConnectTimeout=15"],
+])("the ssh command %s never asks", (command, quiet) => { expect(batchSsh(command)).toBe(quiet); });

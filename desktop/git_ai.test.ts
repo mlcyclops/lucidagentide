@@ -341,7 +341,7 @@ describe("real git", () => {
         const ai = realAi(dir);
         for (const r of [await ai.status("lane"), await ai.draft("lane"), await ai.commit("lane", "Add two")]) {
           expect(r.ok).toBe(false);
-          if (!r.ok) expect(r.error.toLowerCase()).toContain(`"${key.toLowerCase()}"`);
+          if (!r.ok) expect(r.error.toLowerCase()).toContain(`"filter.<...>.clean"`);
         }
         expect(existsSync(marker)).toBe(false);
         expect(plainGit(dir, "rev-parse", "HEAD")).toBe(head);

@@ -36,11 +36,12 @@ import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, 
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { blankDotEnv, mapEnvName, parseDotEnv, type DotEnvAssignment, type DotEnvProblem, type EnvSlotKind } from "./env_file.ts";
 import { mayHoldWorkspaceEnv, providerKeyEnvs } from "./env_name_policy.ts";
 import { isEnvName, readVault, vaultLast4, type VaultKind, type VaultMetaPatch } from "./engine_vault.ts";
+import { hostGit } from "./host_git.ts";
+import { findRepoRoot, readRepoFile } from "./repo_fs.ts";
 import { keyVaultDir } from "./settings_store.ts";
 import { isSyncedPath } from "./synced_path.ts";
 import { applyVaultEnv } from "./vault_env.ts";
@@ -140,31 +141,18 @@ const GIT_TIMEOUT_MS = 15_000;
 
 // v2.5.1 upgrade review VAULT-ENV-SCAN-SYNC-GIT: the probes were Bun.spawnSync on the engine's event loop,
 // and the renderer offers a scan once per workspace on open, so `git log --all` on a large repository or a
-// slow drive stalled every request the engine served. Now async: killed after GIT_TIMEOUT_MS, and a killed
-// or failed probe is null ("git cannot say"). stderr is not read, so it is not piped (a full pipe would
-// block git).
-async function git(cwd: string, args: string[]): Promise<{ code: number; out: string } | null> {
-  try {
-    const p = Bun.spawn([gitExe(), ...args], {
-      cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-    });
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; try { p.kill(); } catch { /* already exited */ } }, GIT_TIMEOUT_MS);
-    try {
-      const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-      return timedOut ? null : { code, out };
-    } finally { clearTimeout(timer); }
-  } catch { return null; }
-}
-const insideGit = async (workspace: string): Promise<boolean> => (await git(workspace, ["rev-parse", "--is-inside-work-tree"]))?.out.trim() === "true";
+// slow drive stalled every request the engine served. Now async, through host_git.ts (ADR-0851): stopped after
+// GIT_TIMEOUT_MS, and a probe that was stopped, failed or refused is no answer ("git cannot say").
+const git = (cwd: string, args: string[]) => hostGit(cwd, args, { timeoutMs: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: "0" } });
+/** Is the workspace in a repository? Also one git cannot open or whose settings host git does not read. */
+const insideGit = async (workspace: string): Promise<boolean> => (await findRepoRoot(workspace)) !== null;
 
 /** Did any commit on any ref ever contain `file` (relative to `workspace`)? Null when git cannot say.
  *  Removing the file now does not remove it from that history: the caller warns to ROTATE. */
 export async function gitEverCommitted(workspace: string, file: string): Promise<boolean | null> {
   if (!(await insideGit(workspace))) return null;
-  const r = await git(workspace, ["log", "--all", "--format=%H", "-n", "1", "--", file]);
-  if (!r || r.code !== 0) return null;
+  const r = await git(workspace, ["log", "--all", "--no-show-signature", "--format=%H", "-n", "1", "--", file]);
+  if (!r.ok) return null;
   return r.out.trim().length > 0;
 }
 
@@ -173,19 +161,20 @@ export async function gitEverCommitted(workspace: string, file: string): Promise
 export async function isIgnored(workspace: string, file: string): Promise<boolean> {
   if (await insideGit(workspace)) {
     const r = await git(workspace, ["check-ignore", "-q", "--", file]);
-    if (r && (r.code === 0 || r.code === 1)) return r.code === 0; // 128 = git failed: read the file below
+    if (r.code === 0 || r.code === 1) return r.code === 0; // 128 = git failed or was not run: read the file below
   }
   const gi = join(workspace, ".gitignore");
   if (!existsSync(gi)) return false;
   const patterns = new Set([file, `/${file}`, ".env*", "/.env*", ...(file === ".env" ? [] : [".env.*", "/.env.*"])]);
-  return readFileSync(gi, "utf8").split(/\r?\n/).some((l) => patterns.has(l.trim()));
+  return ((await readRepoFile(gi)) ?? "").split(/\r?\n/).some((l) => patterns.has(l.trim()));
 }
 
 /** Append `/<file>` to the workspace's `.gitignore` (created when absent). False when already ignored. */
 export async function ensureGitignored(workspace: string, file: string): Promise<boolean> {
   if (await isIgnored(workspace, file)) return false;
   const gi = join(workspace, ".gitignore");
-  const prev = existsSync(gi) ? readFileSync(gi, "utf8") : "";
+  const prev = existsSync(gi) ? await readRepoFile(gi) : "";
+  if (prev === null) throw new Error(".gitignore is not a file LUCID can read");
   const eol = prev.includes("\r\n") ? "\r\n" : "\n";
   const sepNl = prev && !prev.endsWith("\n") ? eol : "";
   writeAtomic(gi, `${prev}${sepNl}# secrets live in the LUCID vault (P-VAULT-ENV.1)${eol}/${file}${eol}`);
@@ -215,7 +204,8 @@ async function plan(workspace: string, file: string): Promise<{ scan: EnvScan; r
   const isGit = exists && probedGit;
   const ignored = exists && probedIgnored;
   const committed = isGit ? probedCommitted : null;
-  const tracked = committed === true || (isGit && !ignored);
+  // In a repository whose history git cannot tell about, the file counts as the repository's.
+  const tracked = isGit && (committed !== false || !ignored);
   const providers = providerKeyEnvs();
   const filled = new Map<string, string>(); // ref -> the name that fills it (first-ranked wins)
   const rows: PlannedRow[] = [];
