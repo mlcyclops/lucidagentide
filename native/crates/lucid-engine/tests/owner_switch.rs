@@ -67,7 +67,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (refused) return owners.notOwnerReply(refused);
   if (req.method === "GET") return Response.json({ ok: true });
   const id = await req.text();
-  await Bun.sleep(3); // as a write that takes its time
+  await Bun.sleep(25); // as a write that takes its time
   owners.mustOwn("skills");
   note("written", id);
   return Response.json({ ok: true });
@@ -199,13 +199,12 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
             200 => assert!(there, "{id} was confirmed and is lost"),
             // Not passed on.
             501 | 503 => assert!(!there, "{id} was refused and is written ({name})"),
-            // It may have reached the engine, and the client was told so.
-            502 => {}
+            // 502 as well: a request on its way is answered before the engine is ended.
             _ => panic!("{id}: {code} {name}"),
         }
     }
     println!("{ROUNDS} times there and back: {counts:?}");
-    assert!(counts[&(200, "")] > 50, "{counts:?}");
+    assert!(counts[&(200, "")] > 40, "{counts:?}");
     assert!(counts[&(501, "route_not_served")] > 10, "{counts:?}");
     program.kill().await.expect("it can be killed");
     soon("the group to be free", async {
