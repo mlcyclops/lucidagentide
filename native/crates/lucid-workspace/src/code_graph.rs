@@ -4,7 +4,7 @@
 // Port of desktop/code_graph.ts.
 // Deviations from TS: clocks are injected (now_ms); directory entries are visited sorted by name.
 
-use crate::js::{posix_dirname, posix_join, posix_normalize};
+use crate::js::{WS_CLASS, posix_dirname, posix_join, posix_normalize};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -89,22 +89,21 @@ fn is_src(name: &str) -> bool {
         .is_some_and(|(_, e)| matches!(e, "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs"))
 }
 
-// JS `\s` (ECMAScript WhiteSpace + LineTerminator) and an ASCII-only `\b`, as in the TS regexes.
-const WS: &str = r"[\t\n\x0B\x0C\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]";
+// JS `\s` and an ASCII-only `\b`, as in the TS regexes.
 
 #[expect(
     clippy::unwrap_used,
     reason = "constant regex literal, verified by tests"
 )]
 static FROM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r#"(?-u:\b)from{WS}+['"]([^'"]+)['"]"#)).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r#"(?-u:\b)from{WS_CLASS}+['"]([^'"]+)['"]"#)).unwrap());
 #[expect(
     clippy::unwrap_used,
     reason = "constant regex literal, verified by tests"
 )]
 static IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?-u:\b)import{WS}*\({WS}*['"]([^'"]+)['"]{WS}*\)"#
+        r#"(?-u:\b)import{WS_CLASS}*\({WS_CLASS}*['"]([^'"]+)['"]{WS_CLASS}*\)"#
     ))
     .unwrap()
 });
@@ -114,7 +113,7 @@ static IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
 )]
 static REQUIRE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?-u:\b)require{WS}*\({WS}*['"]([^'"]+)['"]{WS}*\)"#
+        r#"(?-u:\b)require{WS_CLASS}*\({WS_CLASS}*['"]([^'"]+)['"]{WS_CLASS}*\)"#
     ))
     .unwrap()
 });
