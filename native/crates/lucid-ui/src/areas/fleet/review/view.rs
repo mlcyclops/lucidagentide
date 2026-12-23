@@ -14,7 +14,7 @@ use lucid_ui_kit::widgets::{icon_button, one_line_label, tooltip};
 
 use super::model::{File, NOTE_MAX_ROWS, Row, RowKind, note_location, range_label, select_in_hunk};
 use super::store::Note;
-use super::{NoteBox, Open, Review, Sel, plural};
+use super::{NoteBox, Open, Review, Sel, commit, plural};
 use crate::areas::AreaCtx;
 
 /// `.dnr-side` width.
@@ -33,6 +33,8 @@ enum Act {
     Close,
     Reload,
     Send,
+    /// The footer's Commit button: opens or closes the commit panel.
+    Commit,
     SaveBox,
     CancelBox,
     /// A press on a diff row.
@@ -76,6 +78,7 @@ pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
     keys(ui, rv, &mut acts);
     let Some(o) = rv.open.as_ref() else { return };
     let notes = rv.notes_of(&o.lane).to_vec();
+    let mut opener = None;
     let modal = Modal::new(Id::unique("fleet-review")).show(ui.ctx(), |ui| {
         ui.set_width(w);
         ui.set_height(h);
@@ -98,10 +101,18 @@ pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
                 side(ui, p, o, &notes, &mut acts);
             });
         });
-        foot(ui, p, o, &notes, &mut acts);
+        opener = Some(foot(ui, p, o, &notes, &mut acts));
     });
     if modal.backdrop_response.clicked() {
         acts.push(Act::Close);
+    }
+    // Drawn after the dialog, so it sits one layer above it (`popoverLayer`, ADR-0632).
+    if let Some((rect, id)) = opener
+        && let Some(o) = rv.open.as_mut()
+        && let Some(panel) = &mut o.commit
+        && !panel.show(ui.ctx(), ctx, rect, id)
+    {
+        o.commit = None;
     }
     for a in acts {
         apply(ui, ctx, rv, a);
@@ -111,6 +122,10 @@ pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
 /// Esc, C and the gutter's Up and Down (`onKey`).
 fn keys(ui: &Ui, rv: &mut Review, acts: &mut Vec<Act>) {
     let Some(o) = rv.open.as_mut() else { return };
+    // The commit panel takes Esc itself, and typing in it is no shortcut here.
+    if o.commit.is_some() {
+        return;
+    }
     if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         if o.note_box.is_some() {
             acts.push(Act::CancelBox);
@@ -613,8 +628,9 @@ fn note_item(ui: &mut Ui, p: &Palette, o: &mut Open, n: &Note, acts: &mut Vec<Ac
     ui.add_space(2.0);
 }
 
-fn foot(ui: &mut Ui, p: &Palette, o: &Open, notes: &[Note], acts: &mut Vec<Act>) {
-    ui.horizontal(|ui| {
+/// The footer. Returns where the Commit button is, the commit panel's anchor.
+fn foot(ui: &mut Ui, p: &Palette, o: &Open, notes: &[Note], acts: &mut Vec<Act>) -> (Rect, Id) {
+    let row = ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let label = if o.sending {
                 "Sending...".to_owned()
@@ -628,17 +644,30 @@ fn foot(ui: &mut Ui, p: &Palette, o: &Open, notes: &[Note], acts: &mut Vec<Act>)
             {
                 acts.push(Act::Send);
             }
-            // The commit panel (`git_ai_panel.ts`) is not ported: its button shows, disabled.
-            ui.add_enabled(false, Button::new("Commit").min_size(vec2(0.0, 26.0)))
-                .on_disabled_hover_text("The commit panel is not ported to the Rust app yet");
+            let commit = ui.add(
+                Button::new("Commit")
+                    .selected(o.commit.is_some())
+                    .min_size(vec2(0.0, 26.0)),
+            );
+            let commit = tooltip(
+                commit,
+                "Commit|Opens the commit panel: commit this agent's staged files, or draft the message with AI",
+            );
+            if commit.clicked() {
+                acts.push(Act::Commit);
+            }
+            let opener = (commit.rect, commit.id);
             let tone = if o.tone == super::Tone::Warn {
                 c(p, "amber")
             } else {
                 c(p, "txt-3")
             };
             ui.add(Label::new(RichText::new(&o.msg).size(11.5).color(tone)).truncate());
-        });
+            opener
+        })
+        .inner
     });
+    row.inner
 }
 
 fn apply(ui: &Ui, ctx: &AreaCtx<'_>, rv: &mut Review, a: Act) {
@@ -646,6 +675,14 @@ fn apply(ui: &Ui, ctx: &AreaCtx<'_>, rv: &mut Review, a: Act) {
         Act::Close => rv.close(ui),
         Act::Reload => rv.load(ctx),
         Act::Send => rv.send(ctx),
+        Act::Commit => {
+            if let Some(o) = &mut rv.open {
+                o.commit = match o.commit {
+                    Some(_) => None,
+                    None => Some(commit::Panel::open(o.lane.clone(), ctx)),
+                };
+            }
+        }
         Act::SaveBox => rv.save_box(ctx),
         Act::CancelBox => {
             if let Some(o) = &mut rv.open {
