@@ -8,9 +8,10 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use lucid_vault::market_auth_store::*;
 use lucid_vault::market_token::{
@@ -24,10 +25,14 @@ struct State {
     entries: BTreeMap<String, (String, VaultKind, String)>,
 }
 
+type Hook = Box<dyn FnOnce() + Send>;
+
 #[derive(Clone, Default)]
 struct Fake {
     state: Arc<Mutex<State>>,
     refuse: Arc<AtomicBool>,
+    unreadable: Arc<AtomicBool>,
+    after_get: Arc<Mutex<Option<(&'static str, Hook)>>>,
 }
 
 impl Fake {
@@ -36,6 +41,10 @@ impl Fake {
     }
     fn raw(&self, reference: &str) -> Option<String> {
         self.state().entries.get(reference).map(|e| e.0.clone())
+    }
+    /// Runs `hook` once, after the next `get` of `reference` has read its value.
+    fn after_next_get(&self, reference: &'static str, hook: impl FnOnce() + Send + 'static) {
+        *self.after_get.lock().expect("the fake never panics") = Some((reference, Box::new(hook)));
     }
     fn set_raw(&self, reference: &str, value: &str) {
         self.state().entries.insert(
@@ -46,8 +55,21 @@ impl Fake {
 }
 
 impl MarketVault for Fake {
-    fn get(&self, reference: &str) -> Option<String> {
-        self.raw(reference)
+    fn get(&self, reference: &str) -> io::Result<Option<String>> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(io::Error::other("unreadable"));
+        }
+        let value = self.raw(reference);
+        let hook = self
+            .after_get
+            .lock()
+            .expect("the fake never panics")
+            .take_if(|(name, _)| *name == reference);
+        // Run with no fake lock held, so another caller can use the vault meanwhile.
+        if let Some((_, hook)) = hook {
+            hook();
+        }
+        Ok(value)
     }
     fn put(&self, write: &VaultWrite<'_>) -> io::Result<()> {
         if self.refuse.load(Ordering::SeqCst) {
@@ -360,6 +382,21 @@ fn char_market_auth_store_renewing_while_signed_out_asks_nobody() {
 }
 
 #[test]
+fn char_market_auth_store_a_sign_in_that_lands_after_an_empty_read_is_reported() {
+    let (fake, s) = store();
+    s.set_market_auth(&expired()).unwrap();
+    let signed_in = fake.raw(MARKET_AUTH_REF).unwrap();
+    s.clear_market_auth().unwrap();
+    let vault = fake.clone();
+    fake.after_next_get(MARKET_AUTH_REF, move || {
+        vault.set_raw(MARKET_AUTH_REF, &signed_in);
+    });
+    let r = s.renew_market_auth(&options(), &mut |_| panic!("not reached"));
+    assert_eq!(r.status, RenewStatus::Ok);
+    assert_eq!(r.view.unwrap().id_token, EXPIRED_ID);
+}
+
+#[test]
 fn char_market_auth_store_a_sign_in_that_lands_during_a_renewal_wins() {
     for google in [rolled, revoked] {
         let (_, s) = store();
@@ -388,53 +425,154 @@ fn char_market_auth_store_a_sign_in_that_lands_during_a_renewal_wins() {
     assert_eq!(s.read_market_auth(), None);
 }
 
-#[test]
-fn char_market_auth_store_concurrent_callers_share_one_renewal() {
-    let (_, s) = store();
-    s.set_market_auth(&expired()).unwrap();
-    let calls = AtomicUsize::new(0);
-    let (entered_tx, entered_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let release_rx = Mutex::new(release_rx);
-    let forced = RenewOptions {
-        force: true,
-        ..options()
+/// A hold on one caller, inside the vault call that runs [`Gate::hook`].
+struct Gate {
+    hook: Option<Box<dyn FnOnce() + Send>>,
+    entered: mpsc::Receiver<()>,
+    release: mpsc::Sender<()>,
+}
+
+fn gate() -> Gate {
+    let (entered_tx, entered) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let hook = move || {
+        entered_tx.send(()).expect("the test waits");
+        let _ = held.recv_timeout(Duration::from_secs(10));
     };
+    Gate {
+        hook: Some(Box::new(hook)),
+        entered,
+        release,
+    }
+}
+
+/// Runs `first` until it is held, then `second` on another thread while it stays held, then lets
+/// `first` go. A `second` that has to wait never finishes early, so the bounded wait cannot fail
+/// correct code; it only gives a `second` that does not wait the time to get ahead.
+fn overlap(
+    entered: &mpsc::Receiver<()>,
+    release: &mpsc::Sender<()>,
+    first: impl FnOnce() + Send,
+    second: impl FnOnce() + Send,
+) {
     thread::scope(|scope| {
-        let leader = scope.spawn(|| {
-            s.renew_market_auth(&forced, &mut |req| {
-                calls.fetch_add(1, Ordering::SeqCst);
-                entered_tx.send(()).unwrap();
-                release_rx.lock().unwrap().recv().unwrap();
-                rolled(req)
-            })
+        scope.spawn(first);
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the first caller reached the vault call");
+        let (done_tx, done) = mpsc::channel();
+        scope.spawn(move || {
+            second();
+            let _ = done_tx.send(());
         });
-        entered_rx.recv().unwrap();
-        // Forced, so a caller that did not join the flight would have to ask Google itself.
-        let followers: Vec<_> = (0..4)
-            .map(|_| {
-                scope.spawn(|| {
-                    s.renew_market_auth(&forced, &mut |req| {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        rolled(req)
-                    })
-                })
-            })
-            .collect();
-        thread::sleep(std::time::Duration::from_millis(500));
-        release_tx.send(()).unwrap();
-        let first = leader.join().unwrap();
-        for f in followers {
-            assert_eq!(f.join().unwrap(), first);
-        }
+        let _ = done.recv_timeout(Duration::from_secs(1));
+        release.send(()).expect("the first caller is held");
     });
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    // The next call after the flight starts a new one.
-    s.renew_market_auth(&forced, &mut |req| {
-        calls.fetch_add(1, Ordering::SeqCst);
-        rolled(req)
+}
+
+/// Runs `second` while a renewal of the expired record has re-read the vault and not yet stored.
+fn during_commit(fake: &Fake, s: &MarketAuthStore<Fake>, second: impl FnOnce() + Send) {
+    s.set_market_auth(&expired()).expect("the fake takes it");
+    let mut gate = gate();
+    let mut hook = gate.hook.take();
+    overlap(
+        &gate.entered,
+        &gate.release,
+        || {
+            s.renew_market_auth(&options(), &mut |req| {
+                // Armed once Google is asked, so the vault read that follows is the one under the lock.
+                fake.after_next_get(MARKET_AUTH_REF, hook.take().expect("Google is asked once"));
+                rolled(req)
+            });
+        },
+        second,
+    );
+}
+
+#[test]
+fn char_market_auth_store_a_sign_in_waits_for_a_commit_and_is_kept() {
+    let (fake, s) = store();
+    let newer = TokenRecord {
+        id_token: "NEWER-ID".into(),
+        refresh_token: Some("FAKE-NEWER-REFRESH".into()),
+        ..expired()
+    };
+    during_commit(&fake, &s, || s.set_market_auth(&newer).unwrap());
+    assert_eq!(s.read_market_auth(), Some(newer));
+}
+
+#[test]
+fn char_market_auth_store_a_sign_out_waits_for_a_commit_and_is_kept() {
+    let (fake, s) = store();
+    during_commit(&fake, &s, || s.clear_market_auth().unwrap());
+    assert_eq!(s.read_market_auth(), None);
+}
+
+#[test]
+fn char_market_auth_store_a_renewal_in_commit_is_not_started_again() {
+    let (fake, s) = store();
+    let (sent_tx, sent) = mpsc::channel();
+    during_commit(&fake, &s, || {
+        s.renew_market_auth(&options(), &mut |req| {
+            sent_tx.send(req.body.clone()).unwrap();
+            rolled(req)
+        });
     });
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // A caller that joins sends nothing; one that comes after the commit finds a live token.
+    assert_eq!(sent.try_iter().collect::<Vec<_>>(), Vec::<String>::new());
+}
+
+#[test]
+fn char_market_auth_store_two_receipt_merges_keep_both() {
+    let (fake, s) = store();
+    let mut gate = gate();
+    fake.after_next_get(MARKET_RECEIPTS_REF, gate.hook.take().unwrap());
+    let write = |set: Value| {
+        s.write_receipts(&stamps(&set)).expect("the fake takes it");
+    };
+    overlap(
+        &gate.entered,
+        &gate.release,
+        || write(json!({"a": 1})),
+        || write(json!({"b": 2})),
+    );
+    assert_eq!(held(&s), vec![("a".into(), 1.0), ("b".into(), 2.0)]);
+}
+
+#[test]
+fn char_market_auth_store_an_unreadable_vault_renews_nothing() {
+    let (fake, s) = store();
+    s.set_market_auth(&expired()).unwrap();
+    let unavailable = RenewReply {
+        status: RenewStatus::Unavailable,
+        view: None,
+    };
+    fake.unreadable.store(true, Ordering::SeqCst);
+    let r = s.renew_market_auth(&options(), &mut |_| panic!("not reached"));
+    assert_eq!(r, unavailable);
+    // Readable for the first read, unreadable for the one before storing.
+    fake.unreadable.store(false, Ordering::SeqCst);
+    let held = fake.raw(MARKET_AUTH_REF);
+    for google in [rolled, revoked] {
+        fake.unreadable.store(false, Ordering::SeqCst);
+        let r = s.renew_market_auth(&options(), &mut |req| {
+            fake.unreadable.store(true, Ordering::SeqCst);
+            google(req)
+        });
+        assert_eq!(r, unavailable);
+        assert_eq!(fake.raw(MARKET_AUTH_REF), held);
+    }
+}
+
+#[test]
+fn char_market_auth_store_an_unreadable_vault_keeps_the_held_receipts() {
+    let (fake, s) = store();
+    s.write_receipts(&stamps(&json!({"w": 1}))).unwrap();
+    fake.unreadable.store(true, Ordering::SeqCst);
+    assert!(s.write_receipts(&stamps(&json!({"x": 2}))).is_err());
+    assert_eq!(s.read_receipts(), Vec::new());
+    fake.unreadable.store(false, Ordering::SeqCst);
+    assert_eq!(held(&s), vec![("w".into(), 1.0)]);
 }
 
 #[test]
