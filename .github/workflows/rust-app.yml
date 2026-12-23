@@ -3,7 +3,7 @@ name: Rust app
 # Gate for the native/ Cargo workspace of the Rust desktop app (ADR-R001). native/lucid-relay and
 # native/lucid-holder are outside this workspace and keep their own workflow.
 #
-# Self-hosted runners only. The repo is public, so fork pull requests never run here: every job
+# Self-hosted runners, except Windows: that row runs on GitHub's own (free for public repos). The repo is public, so fork pull requests never run here: every job
 # checks that the head repo is this repo before it takes a runner.
 
 on:
@@ -41,13 +41,13 @@ jobs:
     name: fmt, clippy, test, doc (${{ matrix.name }})
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.timeout || 45 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { name: linux-x64, runs-on: [self-hosted, Linux, X64] }
-          - { name: windows-x64, runs-on: [self-hosted, Windows, X64] }
+          - { name: windows-x64, runs-on: windows-latest, timeout: 120 }
           - { name: macos-arm64, runs-on: [self-hosted, macOS, ARM64] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
