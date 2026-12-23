@@ -5,6 +5,7 @@
 
 use lucid_policy::json::Value;
 use lucid_session::util::js_num;
+use serde::Serializer;
 
 /// `String(v ?? "")`.
 pub(crate) fn text(v: Option<&Value>) -> String {
@@ -15,5 +16,20 @@ pub(crate) fn text(v: Option<&Value>) -> String {
         Some(Value::Number(n)) => js_num(*n),
         Some(Value::Array(a)) => a.iter().map(|x| text(Some(x))).collect::<Vec<_>>().join(","),
         Some(Value::Object(_)) => "[object Object]".into(),
+    }
+}
+
+/// A number as `JSON.stringify` writes it.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde `serialize_with` passes a reference"
+)]
+pub(crate) fn number<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if !x.is_finite() {
+        return serializer.serialize_unit();
+    }
+    match js_num(*x).parse::<i64>() {
+        Ok(whole) => serializer.serialize_i64(whole),
+        Err(_) => serializer.serialize_f64(*x),
     }
 }

@@ -20,7 +20,7 @@ use std::{fmt, fs};
 
 use lucid_policy::json::Value;
 use lucid_session::util::{cmp_utf16, home_dir, is_js_ws, len_utf16, slice_utf16};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::{js, lock, real_file};
@@ -106,33 +106,13 @@ pub struct KgwAsset {
     /// The type the bytes declared.
     pub mime: String,
     /// Size. A number as the index holds it.
-    #[serde(serialize_with = "number")]
+    #[serde(serialize_with = "crate::values::number")]
     pub bytes: f64,
     /// ISO time.
     pub created_at: String,
     /// Where it came from, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<AssetOrigin>,
-}
-
-/// A size prints without `.0`, as `JSON.stringify` writes it.
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde `serialize_with` passes a reference"
-)]
-fn number<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-    if x.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(x) {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a whole number in 0..=2^53 converts exactly"
-        )]
-        let n = *x as u64;
-        serializer.serialize_u64(n)
-    } else {
-        serializer.serialize_f64(*x)
-    }
 }
 
 /// True for a well-formed asset id.
