@@ -356,6 +356,10 @@ impl Shell {
 
     /// After every area drew: acts on what they asked for.
     fn frame_end(&mut self, ui: &Ui, palette: &'static Palette) {
+        // An event raised off a reply must not wait for the next input.
+        if self.requests.needs_frame() {
+            ui.ctx().request_repaint();
+        }
         if let Some(id) = self.requests.take_open() {
             self.nav = self.nav.open(id);
         }

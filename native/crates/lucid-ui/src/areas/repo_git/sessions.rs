@@ -54,6 +54,11 @@ impl SessionRow {
         }
     }
 
+    /// The model id, when the engine sent one.
+    pub(super) fn model_id(&self) -> Option<&str> {
+        Some(self.model.as_str()).filter(|m| !m.is_empty() && *m != "-")
+    }
+
     /// The bold model label.
     pub(super) fn model_label<'a>(&'a self, names: &'a HashMap<String, String>) -> &'a str {
         names.get(&self.model).map_or_else(

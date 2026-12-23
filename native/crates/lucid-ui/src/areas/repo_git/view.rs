@@ -7,10 +7,11 @@ use std::collections::HashMap;
 
 use egui::text::LayoutJob;
 use egui::{
-    Color32, CornerRadius, Frame, Label, Margin, RichText, Role, Sense, Stroke, TextFormat,
-    TextStyle, Ui, Vec2, WidgetInfo, vec2,
+    Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Role, Sense, Stroke,
+    TextFormat, TextStyle, Ui, Vec2, WidgetInfo, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::button;
 
 use super::sessions::{Listing, SessionRow};
 use crate::session_switch::BadgeTone;
@@ -38,8 +39,23 @@ pub(super) enum State<'a> {
     },
 }
 
-pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) {
-    ui.heading("Sessions");
+/// What the user pressed.
+#[derive(Debug)]
+pub(super) enum Act {
+    Open(String),
+    New,
+}
+
+pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        ui.heading("Sessions");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if button(ui, "New session").clicked() {
+                act = Some(Act::New);
+            }
+        });
+    });
     ui.add_space(ROW_GAP);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -60,11 +76,14 @@ pub(super) fn draw(ui: &mut Ui, palette: &Palette, state: State<'_>) {
                     now_ms,
                 } => {
                     for row in &list.rows {
-                        session_row(ui, palette, row, active, names, now_ms);
+                        if session_row(ui, palette, row, active, names, now_ms) {
+                            act = Some(Act::Open(row.id.clone()));
+                        }
                     }
                 }
             }
         });
+    act
 }
 
 fn color(palette: &Palette, token: &str, ui: &Ui) -> Color32 {
@@ -111,7 +130,7 @@ fn session_row(
     highlighted: Option<&str>,
     names: &HashMap<String, String>,
     now_ms: f64,
-) {
+) -> bool {
     let active = highlighted == Some(&row.id);
     let accent = color(palette, "accent", ui);
     let (fill, stroke) = if active {
@@ -176,17 +195,34 @@ fn session_row(
     let response = ui.interact(
         rect,
         ui.scope_id().with(("session", &row.id)),
-        Sense::hover(),
+        Sense::click(),
     );
     response.widget_info(|| {
-        WidgetInfo::selected(Role::Label, true, active, format!("Session: {}", row.title))
+        WidgetInfo::selected(
+            Role::Button,
+            true,
+            active,
+            format!("Session: {}", row.title),
+        )
     });
-    response.on_hover_ui(|ui| {
-        ui.set_max_width(320.0);
-        ui.label(RichText::new(&row.title).strong());
-        let live = badge
-            .as_ref()
-            .map_or_else(String::new, |b| format!(" \u{b7} {}", b.text));
-        ui.label(format!("{model} \u{b7} {details}{live}"));
-    });
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(9),
+            Stroke::new(1.0, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let clicked = response.clicked();
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_ui(|ui| {
+            ui.set_max_width(320.0);
+            ui.label(RichText::new(&row.title).strong());
+            let live = badge
+                .as_ref()
+                .map_or_else(String::new, |b| format!(" \u{b7} {}", b.text));
+            ui.label(format!("{model} \u{b7} {details}{live}"));
+        });
+    clicked
 }

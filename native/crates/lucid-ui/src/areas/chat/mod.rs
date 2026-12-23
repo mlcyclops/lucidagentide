@@ -12,6 +12,7 @@ pub mod images;
 mod jsnum;
 pub mod judgment;
 pub mod queue;
+mod session;
 pub mod stall;
 pub mod steps;
 pub mod stop_guard;
@@ -72,6 +73,10 @@ enum Incoming {
     RecoveryChecked(bool),
     /// `/api/interject` answered.
     Interject(Result<String, String>),
+    /// The transcript page of an opened session, by request number.
+    Page(u64, Option<String>),
+    /// `/api/chat/status` after that page.
+    OpenStatus(u64, Option<String>),
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
@@ -88,7 +93,7 @@ impl Incoming {
     fn outlives_turn(&self) -> bool {
         matches!(
             self,
-            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_)
+            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_) | Self::Page(..)
         )
     }
 }
@@ -168,6 +173,8 @@ pub struct ChatArea {
     restage_before: Option<QueueEntry>,
     /// When the latest turn ended, epoch ms; arms the delegation settle check.
     turn_ended_at: Option<f64>,
+    /// The session opened from the list.
+    opened: session::Opened,
 }
 
 impl Default for ChatArea {
@@ -207,6 +214,7 @@ impl Default for ChatArea {
             downloads: None,
             restage_before: None,
             turn_ended_at: None,
+            opened: session::Opened::default(),
         }
     }
 }
@@ -397,6 +405,8 @@ impl ChatArea {
                     }
                 }
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
+                Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
+                Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
                 Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
@@ -570,9 +580,11 @@ impl ChatArea {
         } else {
             StreamJoin::Fresh
         };
-        if let (Some((started, running, session, pending)), Some(v)) =
-            (snapshot_fields(raw), self.live_view())
-        {
+        let fields = snapshot_fields(raw);
+        if let Some((_, _, Some(session), _)) = &fields {
+            self.opened.id = Some(session.clone());
+        }
+        if let (Some((started, running, session, pending)), Some(v)) = (fields, self.live_view()) {
             let at = epoch_ms();
             v.hud.restart_from(at - started, now);
             let snap = SnapshotView {
@@ -652,7 +664,9 @@ impl ChatArea {
             self.recheck_at = Some(now + 1.0);
             return;
         }
-        self.composer.resume();
+        if !self.opened.switching {
+            self.composer.resume();
+        }
         let Some(prompt) = self.refused.take() else {
             return;
         };
@@ -837,6 +851,21 @@ fn respond(ctx: &AreaCtx<'_>, a: Answer) {
     }
 }
 
+/// The thread while an opened session has nothing to show yet; true when Retry was pressed.
+fn session_state_ui(ui: &mut Ui, opened: &session::Opened) -> bool {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() * 0.35);
+        if opened.failed {
+            one_line_label(ui, "Couldn't load this session's transcript.");
+            button(ui, "Retry").clicked()
+        } else {
+            one_line_label(ui, "Loading session...");
+            false
+        }
+    })
+    .inner
+}
+
 /// A blinking stream cursor (app.ts `.cursor`).
 fn cursor(ui: &mut Ui, now: f64) {
     ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -897,6 +926,10 @@ impl Area for ChatArea {
                     .timeout(2500.0),
                 );
             }
+            ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept => self.on_session_event(event, ctx),
             ShellEvent::OpenInIde { .. }
             | ShellEvent::RightSurfaceOpened
             | ShellEvent::TurnEnded => {}
@@ -915,8 +948,12 @@ impl Area for ChatArea {
         let mut picked = None;
         let mut ask = false;
         let mut reconnect = false;
+        let mut retry = false;
         let download;
-        {
+        if self.transcript.entries().is_empty() && (self.opened.loading || self.opened.failed) {
+            download = None;
+            retry = session_state_ui(ui, &self.opened);
+        } else {
             let (turns, approvals) = (&mut self.turns, &self.approvals);
             let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
@@ -973,6 +1010,10 @@ impl Area for ChatArea {
         }
         if reconnect {
             self.reconnect(ctx);
+        }
+        if retry && let Some(id) = self.opened.id.clone() {
+            self.open_session(&id, ctx);
+            self.composer.pause();
         }
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));

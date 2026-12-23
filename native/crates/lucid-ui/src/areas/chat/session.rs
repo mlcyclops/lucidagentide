@@ -1,0 +1,211 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The conversation of an opened session (`app.ts` `resumeSession`, `renderThread`): the
+//! `/api/session?id=` page, its loading, empty and error states, the live turn of a session
+//! Main is working on, and the hold on Send while Main switches.
+
+use std::sync::Arc;
+
+use lucid_api::sessions::SessionPage;
+use serde_json::Value as Json;
+
+use super::approvals::Approvals;
+use super::transcript::Transcript;
+use super::turn_end::Reasoning;
+use super::{ChatArea, Hud, Incoming, TurnView, push};
+use crate::areas::{AreaCtx, EngineCall, ShellEvent};
+
+/// Messages a resume loads (`RESUME_TAIL`).
+const TAIL: u32 = 400;
+/// Recently opened pages kept to paint at once (P-PERF.1).
+const CACHED: usize = 5;
+
+/// What the area knows about the opened session.
+#[derive(Debug, Default)]
+pub(super) struct Opened {
+    /// The session on screen, when known.
+    pub(super) id: Option<String>,
+    /// Numbers each page request; only the newest lands.
+    ask: u64,
+    pub(super) loading: bool,
+    pub(super) failed: bool,
+    /// Main is switching: Send waits.
+    pub(super) switching: bool,
+    /// Page bodies, newest last.
+    cache: Vec<(String, String)>,
+}
+
+fn parse_page(body: &str) -> Option<SessionPage> {
+    let mut v: Json = serde_json::from_str(body).ok()?;
+    serde_json::from_value(v.get_mut("data")?.take()).ok()
+}
+
+impl ChatArea {
+    /// Send waits while Main switches or the opened transcript is still on its way.
+    fn hold_send(&mut self) {
+        if self.opened.switching || self.opened.loading {
+            self.composer.pause();
+        } else {
+            self.composer.resume();
+        }
+    }
+
+    pub(super) fn on_session_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        match event {
+            ShellEvent::SessionSwitching => self.opened.switching = true,
+            ShellEvent::SessionKept => self.opened.switching = false,
+            ShellEvent::SessionReset => {
+                self.leave_view(ctx);
+                self.opened.id = None;
+            }
+            ShellEvent::SessionOpened { id } => {
+                self.opened.switching = false;
+                let live = self.transcript.is_running() && self.opened.id.as_ref() == Some(id);
+                if !live {
+                    self.open_session(id, ctx);
+                }
+            }
+            ShellEvent::WorkspaceOpened(_)
+            | ShellEvent::TurnEnded
+            | ShellEvent::OpenInIde { .. }
+            | ShellEvent::SendToChat(_)
+            | ShellEvent::RightSurfaceOpened
+            | ShellEvent::Recovery(_) => return,
+        }
+        self.hold_send();
+    }
+
+    /// Drops the view of the turn on screen (`leaveTurnView`): the engine's turn is untouched.
+    fn leave_view(&mut self, ctx: &AreaCtx<'_>) {
+        // A recovery run serving the view being left is over (`turnViewEpoch`).
+        ctx.recovery_moved_on();
+        self.recovering = false;
+        self.settle_files(false);
+        self.seq += 1;
+        self.stream = None;
+        self.turn_id = None;
+        self.turns.clear();
+        self.approvals = Approvals::default();
+        self.banner = None;
+        self.saw_snapshot = false;
+        self.rejoined = false;
+        self.lost = false;
+        self.stopping = false;
+        self.refused = None;
+        self.recheck_at = None;
+        self.turn_done = false;
+        self.turn_ended_at = None;
+        self.was_running = false;
+        self.transcript = Transcript::new();
+        self.opened.ask += 1;
+        self.opened.loading = false;
+        self.opened.failed = false;
+    }
+
+    /// Paints what is cached and asks for the transcript tail.
+    pub(super) fn open_session(&mut self, id: &str, ctx: &AreaCtx<'_>) {
+        self.leave_view(ctx);
+        self.opened.id = Some(id.to_owned());
+        self.opened.loading = true;
+        if let Some(page) = self
+            .opened
+            .cache
+            .iter()
+            .find(|(c, _)| c == id)
+            .and_then(|(_, body)| parse_page(body))
+        {
+            self.show_page(&page);
+        }
+        let path = format!(
+            "/api/session?id={}&limit={TAIL}",
+            crate::areas::providers::hub_ui::encode_component(id)
+        );
+        let (inbox, seq, ask) = (Arc::clone(&self.inbox), self.seq, self.opened.ask);
+        ctx.engine().call(
+            EngineCall::get(path),
+            Box::new(move |r| push(&inbox, seq, [Incoming::Page(ask, r.ok())])),
+        );
+    }
+
+    fn show_page(&mut self, page: &SessionPage) {
+        self.transcript = Transcript::new();
+        for m in &page.messages {
+            self.transcript.push_restored(&m.role, &m.text);
+        }
+        let shown = page.messages.len();
+        if usize::try_from(page.total).is_ok_and(|total| total > shown) {
+            self.transcript.set_head_note(format!(
+                "Showing the last {shown} of {} messages",
+                page.total
+            ));
+        }
+    }
+
+    pub(super) fn on_page(&mut self, ask: u64, body: Option<String>, ctx: &AreaCtx<'_>) {
+        let Some(id) = self.opened.id.clone().filter(|_| ask == self.opened.ask) else {
+            return;
+        };
+        self.opened.loading = false;
+        let parsed = body.and_then(|b| parse_page(&b).map(|p| (b, p)));
+        let Some((body, page)) = parsed else {
+            // A cached paint stays; with none the thread says it failed.
+            self.opened.failed = self.transcript.entries().is_empty();
+            self.hold_send();
+            return;
+        };
+        let at = self.opened.cache.iter().position(|(c, _)| *c == id);
+        let painted = at.map(|i| self.opened.cache.remove(i));
+        if painted.is_none_or(|(_, old)| old != body) {
+            self.show_page(&page);
+        }
+        self.opened.cache.push((id, body));
+        if self.opened.cache.len() > CACHED {
+            self.opened.cache.remove(0);
+        }
+        self.hold_send();
+        // Main may be working on this session: then its live turn is adopted.
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        ctx.engine().call(
+            EngineCall::get("/api/chat/status"),
+            Box::new(move |r| push(&inbox, seq, [Incoming::OpenStatus(ask, r.ok())])),
+        );
+    }
+
+    /// `adoptMasterTurn`: attach to the turn Main runs on the opened session.
+    pub(super) fn on_open_status(
+        &mut self,
+        ask: u64,
+        body: Option<String>,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
+        let Some(v) = body.and_then(|b| serde_json::from_str::<Json>(&b).ok()) else {
+            return;
+        };
+        let status = &v["data"];
+        if ask != self.opened.ask
+            || status["running"].as_bool() != Some(true)
+            || status["sessionId"].as_str() != self.opened.id.as_deref()
+        {
+            return;
+        }
+        let Some(turn) = status["turnId"].as_str() else {
+            return;
+        };
+        self.turn_id = Some(turn.to_owned());
+        let at = self.transcript.resume_live();
+        let hud = Hud::new("", usize::try_from(self.seq).unwrap_or_default(), now);
+        self.turns.insert(
+            at,
+            TurnView {
+                hud,
+                reasoning: Reasoning::default(),
+                no_response: None,
+                notes: Vec::new(),
+                end_text: None,
+            },
+        );
+        self.attach(ctx);
+    }
+}
