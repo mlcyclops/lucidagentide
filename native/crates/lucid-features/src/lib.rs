@@ -9,6 +9,8 @@ pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;
 pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
+pub mod attention;
+pub mod attention_center;
 pub mod browser_control;
 pub mod browser_snapshot;
 pub mod console_host;

@@ -15,6 +15,8 @@ mod ask_lucid_actions;
 mod ask_lucid_features;
 #[path = "differential/ask_lucid_followups.rs"]
 mod ask_lucid_followups;
+#[path = "differential/attention.rs"]
+mod attention;
 #[path = "differential/browser_snapshot.rs"]
 mod browser_snapshot;
 
@@ -66,4 +68,9 @@ fn diff_browser_snapshot() {
 #[test]
 fn diff_ask_lucid_followups() {
     ask_lucid_followups::run(&FIXTURE["ask_lucid_followups"]);
+}
+
+#[test]
+fn diff_attention() {
+    attention::run(&FIXTURE["attention"]);
 }
