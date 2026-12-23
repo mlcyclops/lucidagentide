@@ -35,8 +35,8 @@ pub enum Isolation {
 pub enum Sandbox {
     /// This start, which wraps the one asked about.
     Wrapped {
-        /// What to run, by absolute path: the sandbox plan names bubblewrap by its bare name, which
-        /// is refused here. Its variables are added under those of the start.
+        /// What to run, by absolute path; a bare name is refused. Its variables are added under
+        /// those of the start.
         start: ContainedSpawn,
         /// How the wrapped program is named.
         carries: Carries,

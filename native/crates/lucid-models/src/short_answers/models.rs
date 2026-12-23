@@ -10,7 +10,8 @@ use lucid_policy::lockdown_route::{
 };
 use serde_json::{Map, Value};
 
-/// What a policy file may say (`ManagedConfig` in `desktop/managed_config.ts`).
+/// What a policy file says (`ManagedConfig` in `desktop/managed_config.ts`): a key that differs
+/// from one of these only in case is a slip.
 const CONFIG_KEYS: [&str; 18] = [
     "orgName",
     "attribution",
@@ -47,20 +48,37 @@ pub struct ManagedConfig {
 
 impl ManagedConfig {
     /// Read the whole configuration: the object in the policy file, not what `managedConfig()`
-    /// wraps it in.
+    /// wraps it in. A key this version does not know is left alone, as the policy file is read
+    /// everywhere else, except under `models`, where it may be a restriction.
     ///
     /// # Errors
-    /// Anything in it that is not known, by its exact name, or that cannot be understood. The host
-    /// must then answer that there is no rule.
+    /// The key and what to do, as the user reads it: a key that is a slip for a known one, any
+    /// unknown key under `models`, or a value that cannot be understood. The host must answer
+    /// [`Host::models`](super::Host::models) with it.
     pub fn read(config: &Value) -> Result<Self, String> {
-        let config = known(config, "the managed configuration", &CONFIG_KEYS)?;
+        let config = object(config, "the managed configuration")?;
+        if let Some((key, meant)) = config.keys().find_map(|key| Some((key, slip(key)?))) {
+            return Err(format!(
+                "the managed configuration has the key {key:?}, which is not read: {meant}"
+            ));
+        }
         let mut read = Self {
             locked: flag(config.get("asksageOnly"), "asksageOnly")?,
             allowed: Vec::new(),
             denied: Vec::new(),
         };
         if let Some(models) = config.get("models").filter(|m| !m.is_null()) {
-            let models = known(models, "models in the managed configuration", &MODELS_KEYS)?;
+            let models = object(models, "models in the managed configuration")?;
+            if let Some(key) = models.keys().find(|k| !MODELS_KEYS.contains(&k.as_str())) {
+                let meant = meant(&MODELS_KEYS, key).map_or_else(
+                    || "update LUCID or ask your administrator".to_owned(),
+                    written,
+                );
+                return Err(format!(
+                    "the managed configuration has the key {key:?} under models, which this \
+                     version does not know: {meant}"
+                ));
+            }
             read.locked |= flag(models.get("asksageOnly"), "models.asksageOnly")?;
             read.allowed = list(models.get("allowed"), "models.allowed")?;
             read.denied = list(models.get("denied"), "models.denied")?;
@@ -181,45 +199,75 @@ impl ModelRule {
     }
 }
 
-/// The object, when it has no key but these.
-fn known<'a>(
-    value: &'a Value,
-    what: &str,
-    keys: &[&str],
-) -> Result<&'a Map<String, Value>, String> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| format!("{what} is no object"))?;
-    match object.keys().find(|key| !keys.contains(&key.as_str())) {
-        Some(key) => Err(format!("{key:?} in {what} is not known")),
-        None => Ok(object),
+/// The one of `keys` that `key` is in another case.
+fn meant<'a>(keys: &[&'a str], key: &str) -> Option<&'a str> {
+    keys.iter()
+        .find(|known| known.eq_ignore_ascii_case(key))
+        .copied()
+}
+
+fn written(key: &str) -> String {
+    format!("ask your administrator to write it {key:?}")
+}
+
+/// What to do about a key at the top that was meant to be read; None for one that may be left
+/// alone.
+fn slip(key: &str) -> Option<String> {
+    if CONFIG_KEYS.contains(&key) {
+        None
+    } else if let Some(known) = meant(&CONFIG_KEYS, key) {
+        Some(written(known))
+    } else if key.eq_ignore_ascii_case("model") {
+        Some(written("models"))
+    } else {
+        // The wrapper of `managedConfig()`, or a file written like it.
+        meant(&["config", "path"], key)
+            .map(|_| "ask your administrator to put the settings at the top level".to_owned())
     }
+}
+
+fn object<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>, String> {
+    value
+        .as_object()
+        .ok_or_else(|| wrong(&format!("{what} is no object")))
+}
+
+/// A value that cannot be understood, and what to do.
+fn wrong(problem: &str) -> String {
+    format!("{problem}: ask your administrator to correct it")
 }
 
 fn flag(value: Option<&Value>, name: &str) -> Result<bool, String> {
     match value {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(on)) => Ok(*on),
-        Some(_) => Err(format!(
+        Some(_) => Err(wrong(&format!(
             "{name} in the managed configuration is no true or false"
-        )),
+        ))),
     }
 }
 
+/// The entries in lower case, without those of blank text; only `[]` may name nothing.
 fn list(value: Option<&Value>, name: &str) -> Result<Vec<String>, String> {
-    let wrong = || format!("{name} in the managed configuration is no list of texts");
+    let no_list = || {
+        wrong(&format!(
+            "{name} in the managed configuration is no list of texts"
+        ))
+    };
     let entries = match value {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(entries)) => entries,
-        Some(_) => return Err(wrong()),
+        Some(_) => return Err(no_list()),
     };
     let texts = entries
         .iter()
-        .map(|e| e.as_str().map(str::to_lowercase).ok_or_else(wrong))
-        .filter(|e| e.as_ref().map_or(true, |e| !e.is_empty()))
+        .map(|e| e.as_str().map(str::to_lowercase).ok_or_else(no_list))
+        .filter(|e| e.as_ref().map_or(true, |e| !e.trim().is_empty()))
         .collect::<Result<Vec<_>, _>>()?;
     if texts.is_empty() && !entries.is_empty() {
-        return Err(format!("{name} in the managed configuration names nothing"));
+        return Err(wrong(&format!(
+            "{name} in the managed configuration names nothing"
+        )));
     }
     Ok(texts)
 }

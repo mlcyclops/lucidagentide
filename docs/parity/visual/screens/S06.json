@@ -1,0 +1,59 @@
+{
+ "id": "S06",
+ "title": "Model picker",
+ "old": {
+  "manifest": "SHELL",
+  "entry": "SHELL-POPOVER-MODEL",
+  "upto": 2
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "contains": "claude-opus",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "model.badge",
+   "old": {
+    "css": "#modelBadge"
+   },
+   "new": {
+    "contains": "claude-opus",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "model.popover",
+   "old": {
+    "css": ".popover.show"
+   },
+   "new": {
+    "contains": "Add or manage providers"
+   }
+  },
+  {
+   "name": "model.search",
+   "old": {
+    "css": ".popover.show input"
+   },
+   "new": {
+    "contains": "Search models"
+   }
+  },
+  {
+   "name": "model.manage",
+   "old": {
+    "css": ".popover.show button",
+    "text": "manage providers"
+   },
+   "new": {
+    "contains": "Add or manage providers"
+   }
+  }
+ ]
+}

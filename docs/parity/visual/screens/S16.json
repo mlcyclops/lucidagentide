@@ -1,0 +1,62 @@
+{
+ "id": "S16",
+ "title": "Security inspector",
+ "old": {
+  "manifest": "SHELL",
+  "entry": "SHELL-APP-INSPECTOR-SECURITY",
+  "upto": 2
+ },
+ "new": {
+  "steps": []
+ },
+ "elements": [
+  {
+   "name": "inspector",
+   "old": {
+    "css": "#inspector"
+   },
+   "new": {
+    "panel": "lucid-inspector"
+   }
+  },
+  {
+   "name": "inspector.tab.security",
+   "old": {
+    "css": ".insp-tab.sec"
+   },
+   "new": {
+    "label": "Security",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "inspector.tab.memory",
+   "old": {
+    "css": ".insp-tab.mem"
+   },
+   "new": {
+    "label": "Memory",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "inspector.intro",
+   "old": {
+    "css": ".sec-intro"
+   },
+   "new": {
+    "contains": "Active protection"
+   }
+  },
+  {
+   "name": "inspector.quarantine",
+   "old": {
+    "css": ".acc-head",
+    "text": "Quarantine review"
+   },
+   "new": {
+    "contains": "Quarantine review"
+   }
+  }
+ ]
+}

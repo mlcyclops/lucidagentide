@@ -10,7 +10,7 @@
 //! is ciphertext, the restore reply is counts.
 
 use std::fmt;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -20,10 +20,13 @@ use egui::{
 };
 use lucid_ui_kit::widgets::tip_text::tip_esc;
 use lucid_ui_kit::widgets::{
-    Popover, ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
+    Popover, ToastOpts, ToastTone, button, one_line_label, secret_field, tooltip,
 };
 
-use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
+use super::super::{
+    Area, AreaCtx, AreaId, DialogTicket, Engine, EngineCall, EngineError, FileDialog,
+    FileDialogResult, FileFilter,
+};
 use super::dest_card::DestCard;
 use super::env_card::EnvCard;
 use super::intake::RequestDialog;
@@ -136,9 +139,12 @@ pub struct VaultArea {
     confirm_remove: Option<String>,
     bk_pass: String,
     bk_pass2: String,
-    bk_path: String,
+    /// The save dialog under way, and the entry count its backup holds.
+    bk_save: Option<(DialogTicket, f64)>,
     bk_busy: bool,
-    rs_path: String,
+    /// The "Choose file" dialog under way.
+    rs_pick: Option<DialogTicket>,
+    rs_path: Option<PathBuf>,
     rs_pass: String,
     rs_result: String,
     rs_pending: Option<String>,
@@ -146,6 +152,10 @@ pub struct VaultArea {
     env: EnvCard,
     dest: DestCard,
     requests: RequestDialog,
+    /// The egui context of the last frame drawn, for replies that land while hidden.
+    ectx: Option<Context>,
+    /// The pass the area last drew in; a gap means it was opened again.
+    drawn_pass: Option<u64>,
 }
 
 // Field contents never print: a typed value or passphrase must not reach a log.
@@ -187,9 +197,10 @@ impl VaultArea {
             confirm_remove: None,
             bk_pass: String::new(),
             bk_pass2: String::new(),
-            bk_path: String::new(),
+            bk_save: None,
             bk_busy: false,
-            rs_path: String::new(),
+            rs_pick: None,
+            rs_path: None,
             rs_pass: String::new(),
             rs_result: String::new(),
             rs_pending: None,
@@ -197,6 +208,8 @@ impl VaultArea {
             env: EnvCard::new(),
             dest: DestCard::new(),
             requests: RequestDialog::new(),
+            ectx: None,
+            drawn_pass: None,
         }
     }
 
@@ -210,6 +223,14 @@ impl VaultArea {
     #[expect(clippy::fn_params_excessive_bools, reason = "a plain setter")]
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    /// A load that failed (the engine was not up yet) is tried again when the card is opened.
+    pub(crate) fn retry_failed_load(&mut self, ectx: &Context, engine: &dyn Engine) {
+        if matches!(self.load, Load::Error(_)) {
+            self.load = Load::Loading;
+            self.load_list(ectx, engine, Refresh::Force);
+        }
     }
 
     /// Re-read the list in the background. A background refresh never wipes a passphrase or a
@@ -249,7 +270,7 @@ impl VaultArea {
 
     /// `hydrateVaultSettings`'s busy test.
     fn busy(&self) -> bool {
-        !self.rs_path.is_empty()
+        self.rs_path.is_some()
             || !self.bk_pass.is_empty()
             || !self.bk_pass2.is_empty()
             || !self.rs_pass.is_empty()
@@ -314,7 +335,7 @@ impl VaultArea {
         wipe(&mut self.bk_pass);
         wipe(&mut self.bk_pass2);
         wipe(&mut self.rs_pass);
-        self.rs_path.clear();
+        self.rs_path = None;
         self.rs_result = self.rs_pending.take().unwrap_or_default();
         if let (Some(r), Load::List(l)) = (&self.confirm_remove, &self.load)
             && !l.entries.iter().any(|e| &e.reference == r)
@@ -349,46 +370,75 @@ impl VaultArea {
     }
 
     fn land_backup(&mut self, actx: &AreaCtx<'_>, res: ApiResult) {
-        self.bk_busy = false;
         let d = match res {
-            Err(e) => return actx.toast(danger("Backup not made", e, 5200.0)),
+            Err(e) => {
+                self.bk_busy = false;
+                return actx.toast(danger("Backup not made", e, 5200.0));
+            }
             Ok(d) => d,
         };
         let file = str_at(&d, "file").unwrap_or("");
         if file.is_empty() {
+            self.bk_busy = false;
             return actx.toast(danger(
                 "Backup not made",
                 "The engine answered without a backup file.",
                 5200.0,
             ));
         }
-        let filename = str_at(&d, "filename").unwrap_or("lucid-vault.lucidvault");
         let count = num_at(&d, "count").unwrap_or(0.0);
-        let target = if self.bk_path.trim().is_empty() {
-            home().map(|h| default_target(&h, filename))
-        } else {
-            expand(self.bk_path.trim())
-        };
-        let saved = target
-            .ok_or_else(|| "no home folder to save into".to_owned())
-            .and_then(|p| {
-                write_private(&p, file)
-                    .map(|()| p.display().to_string())
-                    .map_err(|e| match e.kind() {
-                        std::io::ErrorKind::AlreadyExists => {
-                            "a file with that name already exists".to_owned()
-                        }
-                        _ => e.to_string(),
-                    })
-            });
-        match saved {
-            Err(e) => actx.toast(danger("Backup not saved", e, 5200.0)),
-            Ok(location) => {
-                actx.toast(
-                    ToastOpts::new("Vault backed up", backup_desc(count, &location))
+        // The button stays busy until the save dialog ends (`saveBackup`).
+        let ticket = actx.file_dialog(FileDialog::SaveText {
+            title: "Save the encrypted vault backup".into(),
+            default_name: str_at(&d, "filename")
+                .unwrap_or("lucid-vault.lucidvault")
+                .to_owned(),
+            filters: vec![FileFilter::new("LUCID vault backup", ["lucidvault"])],
+            text: file.to_owned(),
+        });
+        self.bk_save = Some((ticket, count));
+    }
+
+    fn land_dialogs(&mut self, actx: &AreaCtx<'_>) {
+        if let Some((ticket, count)) = self.bk_save
+            && let Some(r) = actx.dialog_result(ticket)
+        {
+            self.bk_save = None;
+            self.bk_busy = false;
+            match r {
+                // Cleared only once the file is written: after a failure the user presses again.
+                FileDialogResult::Picked(p) => {
+                    wipe(&mut self.bk_pass);
+                    wipe(&mut self.bk_pass2);
+                    actx.toast(
+                        ToastOpts::new(
+                            "Vault backed up",
+                            backup_desc(count, &p.display().to_string()),
+                        )
                         .tone(ToastTone::Ok)
                         .timeout(5200.0),
-                );
+                    );
+                }
+                FileDialogResult::Cancelled => actx.toast(
+                    ToastOpts::new("Backup not saved", "The save dialog was canceled.")
+                        .tone(ToastTone::Info)
+                        .timeout(3200.0),
+                ),
+                FileDialogResult::Failed(e) => {
+                    actx.toast(danger("Backup not saved", e, 5200.0));
+                }
+            }
+        }
+        if let Some(ticket) = self.rs_pick
+            && let Some(r) = actx.dialog_result(ticket)
+        {
+            self.rs_pick = None;
+            match r {
+                FileDialogResult::Picked(p) => self.rs_path = Some(p),
+                FileDialogResult::Cancelled => {}
+                FileDialogResult::Failed(e) => {
+                    actx.toast(danger("No file chosen", e, 5200.0));
+                }
             }
         }
     }
@@ -440,8 +490,6 @@ impl VaultArea {
         }
         self.bk_busy = true;
         let body = json!({ "passphrase": self.bk_pass }).to_string();
-        wipe(&mut self.bk_pass);
-        wipe(&mut self.bk_pass2);
         self.send(
             ectx,
             actx.engine(),
@@ -451,13 +499,13 @@ impl VaultArea {
     }
 
     fn restore(&mut self, ectx: &Context, actx: &AreaCtx<'_>) {
-        if self.rs_path.trim().is_empty() {
+        let Some(path) = self.rs_path.as_deref() else {
             return actx.toast(warn(
                 "Choose a backup file",
                 "Pick the .lucidvault file to restore.",
                 3200.0,
             ));
-        }
+        };
         if self.rs_pass.is_empty() {
             return actx.toast(warn(
                 "Enter the passphrase",
@@ -465,10 +513,7 @@ impl VaultArea {
                 3200.0,
             ));
         }
-        let Some(path) = expand(self.rs_path.trim()) else {
-            return actx.toast(danger("Nothing restored", "no home folder", 6000.0));
-        };
-        let text = match read_backup(&path) {
+        let text = match read_backup(path) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 return actx.toast(danger(
@@ -506,10 +551,8 @@ impl VaultArea {
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, "Credential vault"));
         if resp.clicked() {
             self.open = !self.open;
-            // A load that failed (the engine was not up yet) is tried again on the next open.
-            if self.open && matches!(self.load, Load::Error(_)) {
-                self.load = Load::Loading;
-                self.load_list(ui.ctx(), actx.engine(), Refresh::Force);
+            if self.open {
+                self.retry_failed_load(ui.ctx(), actx.engine());
             }
         }
         let txt = color(actx, "txt", ui.visuals().text_color());
@@ -662,9 +705,6 @@ impl VaultArea {
                 };
                 ui.add(Label::new(RichText::new(line).color(tone)).truncate());
             }
-            labeled(ui, "Save to", |ui| {
-                text_field(ui, &mut self.bk_path, "Save backup to");
-            });
             ui.add_enabled_ui(!self.bk_busy, |ui| go = button(ui, "Back up now").clicked());
             ui.label(RichText::new("Makes an encrypted .lucidvault file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.").color(muted));
         });
@@ -680,12 +720,18 @@ impl VaultArea {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.label(RichText::new("Restore").strong());
-            labeled(ui, "Backup file", |ui| {
-                text_field(ui, &mut self.rs_path, "Backup file path");
-            });
-            let name = Path::new(self.rs_path.trim())
-                .file_name()
-                .map_or_else(|| "No file chosen".to_owned(), |n| n.to_string_lossy().into_owned());
+            let idle = self.rs_pick.is_none();
+            if ui.add_enabled_ui(idle, |ui| button(ui, "Choose file")).inner.clicked() {
+                self.rs_pick = Some(actx.file_dialog(FileDialog::PickFile {
+                    title: "Choose a backup file".into(),
+                    filters: vec![FileFilter::new("LUCID vault backup", ["lucidvault", "json"])],
+                }));
+            }
+            let name = self
+                .rs_path
+                .as_deref()
+                .and_then(Path::file_name)
+                .map_or_else(|| "No file chosen".into(), |n| n.to_string_lossy());
             one_line_label(ui, &name);
             labeled(ui, "The backup's passphrase", |ui| {
                 secret_field(ui, &mut self.rs_pass, "Restore passphrase");
@@ -717,6 +763,7 @@ impl VaultArea {
         } = rot;
         Popover::new("vault-rotate").show(ectx, *anchor, open, |ui| {
             ui.set_max_width(320.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
             ui.label(RichText::new("Rotate secret").strong());
             let r = ui.add(Label::new(reference.as_str()).truncate());
             tooltip(r, &tip_esc(reference));
@@ -745,18 +792,68 @@ impl VaultArea {
     }
 }
 
+impl VaultArea {
+    /// Lands replies and dialog results, and loads the list on the first frame.
+    fn pump(&mut self, ectx: &Context, ctx: &AreaCtx<'_>) {
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
+        self.land(ectx, ctx);
+        self.land_dialogs(ctx);
+        if !self.started {
+            self.started = true;
+            self.load_list(ectx, ctx.engine(), Refresh::Background);
+        }
+    }
+
+    /// The card's body without its own header or scroll area, for a host that draws both (the
+    /// Settings "Credential vault" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let ectx = ui.ctx().clone();
+        self.pump(&ectx, ctx);
+        self.body(ui, &ectx, ctx);
+        self.rotate_popover(&ectx, ctx);
+    }
+
+    /// The header's sub line once the list has arrived.
+    pub(crate) fn header_sub(&self) -> Option<String> {
+        match &self.load {
+            Load::List(l) => Some(section_sub(l.entries.len())),
+            Load::Error(_) => Some(section_sub(0)),
+            Load::Loading => None,
+        }
+    }
+
+    /// A call or a file dialog is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.bk_save.is_some() || self.rs_pick.is_some() || super::in_flight(&self.inbox)
+    }
+}
+
 impl Area for VaultArea {
     fn id(&self) -> AreaId {
         AreaId::Vault
     }
 
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(ectx) = self.ectx.clone() {
+            self.land(&ectx, ctx);
+            self.land_dialogs(ctx);
+        }
+        self.dest.background(ctx);
+        self.env.background(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
-        self.land(&ectx, ctx);
-        if !self.started {
-            self.started = true;
-            self.load_list(&ectx, ctx.engine(), Refresh::Background);
+        // Settings draws its own vault card, so a secret may have changed while this was hidden.
+        let pass = ectx.cumulative_pass_nr();
+        if self.drawn_pass.is_some_and(|last| pass > last + 1) {
+            self.retry_failed_load(&ectx, ctx.engine());
+            self.refresh(&ectx, ctx.engine());
         }
+        self.drawn_pass = Some(pass);
+        self.pump(&ectx, ctx);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.header(ui, ctx);
             if self.open {
@@ -920,32 +1017,6 @@ fn warn(title: &str, desc: &str, ms: f64) -> ToastOpts {
         .timeout(ms)
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
-
-/// The engine's backup name inside `home`: its last component only, so a reply cannot steer the
-/// write out of the folder.
-fn default_target(home: &Path, filename: &str) -> PathBuf {
-    home.join(
-        Path::new(filename)
-            .file_name()
-            .unwrap_or_else(|| "lucid-vault.lucidvault".as_ref()),
-    )
-}
-
-/// `~/x` against the home folder; other paths as typed.
-fn expand(p: &str) -> Option<PathBuf> {
-    match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
-        Some(rest) => home().map(|h| h.join(rest)),
-        None if p == "~" => home(),
-        None => Some(PathBuf::from(p)),
-    }
-}
-
 /// Read a backup to restore: a regular file of at most [`MAX_BACKUP_BYTES`]; `Ok(None)` when it
 /// is larger. A FIFO or device is refused before it is opened, so a read never blocks on one.
 fn read_backup(path: &Path) -> std::io::Result<Option<String>> {
@@ -967,19 +1038,6 @@ fn read_backup(path: &Path) -> std::io::Result<Option<String>> {
         return Ok(None);
     }
     Ok(Some(text))
-}
-
-/// Write the backup readable by the owner only (0600 on unix). Never replaces or follows an
-/// existing file or link: an existing name fails with `AlreadyExists`.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(path)?.write_all(text.as_bytes())
 }
 
 #[cfg(test)]
@@ -1005,40 +1063,5 @@ mod tests {
             api_result(Ok("<html>".into())),
             Err(UNREADABLE_REPLY.into())
         );
-    }
-
-    #[test]
-    fn backup_name_stays_in_the_home_folder() {
-        let home = Path::new("/home/dev");
-        for name in ["../../x.lucidvault", "/etc/x.lucidvault", "x.lucidvault"] {
-            assert_eq!(default_target(home, name), home.join("x.lucidvault"));
-        }
-        assert_eq!(
-            default_target(home, ".."),
-            home.join("lucid-vault.lucidvault")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn backup_file_is_private() {
-        use std::os::unix::fs::PermissionsExt;
-        let p = std::env::temp_dir().join(format!(
-            "lucid-vault-card-{}.lucidvault",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&p);
-        write_private(&p, "{}").expect("write");
-        let mode = std::fs::metadata(&p).expect("meta").permissions().mode() & 0o777;
-        let again = write_private(&p, "x").map_err(|e| e.kind());
-        let kept = std::fs::read_to_string(&p).expect("read");
-        let _ = std::fs::remove_file(&p);
-        assert_eq!(mode, 0o600, "owner-only");
-        assert_eq!(
-            again,
-            Err(std::io::ErrorKind::AlreadyExists),
-            "never overwrites"
-        );
-        assert_eq!(kept, "{}", "existing file untouched");
     }
 }

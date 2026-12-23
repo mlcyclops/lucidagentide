@@ -2,7 +2,7 @@
 
 Generated from `staging/rust-integration` @ 83896e85 by a static import scan of `desktop/**/*.ts` (build/ excluded); the UI, harness and renderer-import classification was redone at 14393900 (see the rules below). Line counts are physical lines. "Tests" counts `test(`/`it(` calls in `<module>*.test.ts`.
 
-- 342 TypeScript source modules outside renderer/ and build/ (scripts/ is QA tooling, not ported). The engine moves to Rust too (ADR-R001 amendment 3): the list below says which move last; every other one has a crate row here or a unit in `plan.md`. `harness/` files are under [Harness folders](#harness-folders). Some pure renderer/ files the engine imports are mapped to `lucid-base`, never to `lucid-ui`.
+- 343 TypeScript source modules outside renderer/ and build/ (scripts/ is QA tooling, not ported). The engine moves to Rust too (ADR-R001 amendment 3): the list below says which move last; every other one has a crate row here or a unit in `plan.md`. `harness/` files are under [Harness folders](#harness-folders). Some pure renderer/ files the engine imports are mapped to `lucid-base`, never to `lucid-ui`.
 - A module counts as UI when it imports `electron`, or names `BrowserWindow`, `ipcMain`, `document.` or `window.` in code. Comments, strings and regex literals are blanked first, so prose such as "the result window." or "word/document.xml" does not count. Imports from `renderer/` are part of the graph: a pure renderer/ file an engine module imports is mapped to an engine crate (here `lucid-base`), never to `lucid-ui`.
 - The sources that depend on omp, the gate or prompt assembly are listed under [Moves last](#moves-last-depends-on-omp-the-gate-or-prompt-assembly); `bun tools/parity_engine_boundary.ts --check` fails when that list, `desktop/` and `harness/` disagree (`--write` regenerates it).
 - `bun tools/parity_owners.ts` checks ownership against `desktop/` and `plan.md`: one owner per module, crate rows import only modules in a crate or in that list, every `harness/` file has a crate or is in that list, the UI list is UI.
@@ -11,11 +11,11 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 27 | 5173 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 28 | 5410 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 26 | 4481 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 26 | 4482 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
@@ -102,6 +102,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 |---|---|---|---|---|---|
 | `atomic_file.ts` | 46 | 0 | none | - | attention_center, engine_vault, fleet_boards, kgw_assets, secret_intake, settings_store, vault_env_import |
 | `build_capabilities.ts` | 184 | 0 | 15 in build_capabilities.test.ts | - | build_flavor, dev, main |
+| `common_lock.ts` | 237 | 0 | 9 in common_lock.test.ts | - | scripts/common_lock_child |
 | `crash_dumps.ts` | 126 | 0 | 31 in crash_dumps.test.ts, crash_dumps_installer.test.ts | - | dev, main |
 | `exe_path.ts` | 118 | 0 | 8 in exe_path.test.ts | - | acp, addon_seam, browser_relay_host, compliance_report, dev, engine_pf_smoke, headroom, kg_device_unlock (+18) |
 | `git_url.ts` | 115 | 0 | 8 in git_url.test.ts | - | cred_env, env_file, repo_identity, repo_probe, workspace |
@@ -127,6 +128,12 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `native_dialog.ts` | 263 | 1 | 5 in native_dialog.test.ts | exe_path | dev, kg_device_unlock, renderer/bridge |
 | `mxc_runtime.ts` | 370 | 1 | 16 in mxc_runtime.test.ts | ../harness/runs/mxc_assets, ../harness/runs/sandbox_exec, ../harness/runs/sandbox_mxc, exe_path | acp_backend, dev, lane_holder |
 | `renderer/image_data_url.ts` | 35 | 0 | none | - | ask_lucid_service, collab/pwa_view, dev, renderer/ask_image_card, renderer/capture_driver, renderer/chat_images, renderer/composer_attachments |
+
+### lucid-settings
+
+| Module | Lines | Level | Tests | Imports (desktop) | Imported by |
+|---|---|---|---|---|---|
+| `settings_path.ts` | 457 | 1 | 57 in settings_path.test.ts, settings_path_engine.test.ts | origin_guard | dev, settings_store |
 
 ### lucid-attach
 
@@ -217,7 +224,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `result_window.ts` | 146 | 0 | 29 in result_window.test.ts | - | acp_backend, dev, renderer/app, renderer/bridge, renderer/chat_events, renderer/local_providers_ui, renderer/result_window_view, result_window_overlay (+1) |
 | `usage_meter.ts` | 401 | 0 | 20 in usage_meter.test.ts | - | dev, ratelimit_probe, renderer/bridge, renderer/usage_meter_seg |
 | `result_window_overlay.ts` | 14 | 1 | none | result_window | acp_backend |
-| `headroom.ts` | 102 | 4 | none | exe_path, settings_store | dev |
+| `headroom.ts` | 103 | 4 | none | exe_path, settings_store | dev |
 | `mcp_probe.ts` | 146 | 4 | 6 in mcp_probe.test.ts | settings_store | dev |
 | `ratelimit_probe.ts` | 86 | 4 | 4 in ratelimit_probe.test.ts | settings_store, usage_meter | dev |
 | `model_endpoints.ts` | 492 | 1 | 41 in model_endpoints.test.ts | local_providers, network_whitelist, renderer/local_presets | dev, renderer/bridge, renderer/local_providers_ui |
@@ -471,7 +478,7 @@ a row here, or `bun tools/parity_owners.ts` fails. These are targets: a row does
 <!-- engine-boundary:start (generated by bun tools/parity_engine_boundary.ts --write) -->
 ## Moves last: depends on omp, the gate or prompt assembly
 
-ADR-R001 amendment 3. 59 of 342 `desktop/` modules and 101 of 250 `harness/` source files move to Rust last; every other one has a crate. "Moves last, reason" names the first omp import or boundary harness file found on the source's value-import path, or the router or gate-decision reason (the gate decision rows are kept by review in `GATE_DECIDERS`).
+ADR-R001 amendment 3. 59 of 344 `desktop/` modules and 108 of 258 `harness/` source files move to Rust last; every other one has a crate. "Moves last, reason" names the first omp import or boundary harness file found on the source's value-import path, or the router or gate-decision reason (the gate decision rows are kept by review in `GATE_DECIDERS`).
 
 Harness files that the other desktop modules import (the allowlist; none reaches omp, a hook, a tool, the gate, the scanner client, prompt assembly or the event log): `harness/agent/secret_guard.ts`, `harness/brief/change_graph.ts`, `harness/brief/repo_activity.ts`, `harness/brief/tts_backend.ts`, `harness/contracts.ts`, `harness/creator/blender_cli.ts`, `harness/creator/comfy_stream.ts`, `harness/creator/creator_endpoint.ts`, `harness/creator/design/agent_view.ts`, `harness/creator/design/anim.ts`, `harness/creator/design/color.ts`, `harness/creator/design/doc.ts`, `harness/creator/design/limits.ts`, `harness/creator/design/path.ts`, `harness/creator/design/sniff.ts`, `harness/creator/design/svg_check.ts`, `harness/creator/design/types.ts`, `harness/creator/design/util.ts`, `harness/creator/imaging.ts`, `harness/creator/imaging_core.ts`, `harness/creator/meme_layout.ts`, `harness/creator/mix.ts`, `harness/creator/timeline.ts`, `harness/crypto/fips_crypto.ts`, `harness/fs_dirs.ts`, `harness/kb/pack.ts`, `harness/maintainer/os_schedule.ts`, `harness/memory/eval_metrics_ingest.ts`, `harness/personal/crypto.ts`, `harness/personal/import_adapters.ts`, `harness/personal/protectors.ts`, `harness/personal/unzip.ts`, `harness/plugins/package.ts`, `harness/runs/egress_proxy.ts`, `harness/runs/loc_count.ts`, `harness/runs/mxc_assets.ts`, `harness/runs/sandbox_exec.ts`, `harness/runs/sandbox_mxc.ts`, `harness/voice/resample.ts`, `harness/voice/whistle.ts`.
 
@@ -550,6 +557,12 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/engine_channel.ts` | harness/omp/engine_channel.ts |
 | `harness/omp/engine_endpoint.ts` | harness/omp/engine_endpoint.ts |
 | `harness/omp/fleet_extension.ts` | harness/omp/fleet_extension.ts |
+| `harness/omp/gate_probe/cases.ts` | harness/omp/gate_probe/cases.ts |
+| `harness/omp/gate_probe/ext/gate_off.ts` | harness/omp/gate_probe/ext/gate_off.ts |
+| `harness/omp/gate_probe/ext/late_tool.ts` | harness/omp/gate_probe/ext/late_tool.ts |
+| `harness/omp/gate_probe/fake_model.ts` | harness/omp/gate_probe/fake_model.ts |
+| `harness/omp/gate_probe/mcp_server.ts` | harness/omp/gate_probe/mcp_server.ts |
+| `harness/omp/gate_probe/run.ts` | harness/omp/gate_probe/run.ts |
 | `harness/omp/img2threejs_extension.ts` | harness/omp/img2threejs_extension.ts |
 | `harness/omp/interject_extension.ts` | harness/omp/interject_extension.ts |
 | `harness/omp/judgment_extension.ts` | harness/omp/judgment_extension.ts |
@@ -589,6 +602,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/security/approvals.ts` | @oh-my-pi |
 | `harness/security/gate.ts` | harness/security/gate.ts |
 | `harness/security/large_scan.ts` | harness/security/gate.ts |
+| `harness/security/scanner_beside.ts` | harness/omp/stderr_notice.ts |
 | `harness/security/scanner_client.ts` | harness/security/scanner_client.ts |
 | `harness/security/spill_provenance.ts` | gate decision: the trust label of a spilled tool result follows it when read back |
 | `harness/security/trust_propagation.ts` | gate decision: a derived fact takes the most severe trust label of its sources |

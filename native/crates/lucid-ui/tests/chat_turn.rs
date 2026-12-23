@@ -485,6 +485,24 @@ fn refused_send_pauses_then_gives_the_prompt_back() {
 }
 
 #[test]
+fn a_refused_prompt_survives_a_folder_change() {
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"A chat turn is already running\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "second prompt");
+    assert!(has(&h, NOT_SENT_BUSY));
+    let s = h.state_mut();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+    let moved = lucid_ui::areas::ShellEvent::WorkspaceOpened("/tmp/other".into());
+    s.area.on_event(&moved, &ctx);
+    h.run();
+    assert_eq!(
+        h.get_by_role(Role::MultilineTextInput).value().as_deref(),
+        Some("second prompt")
+    );
+}
+
+#[test]
 fn reconnect_banner_rejoins_or_says_why_not() {
     // APPA-394, APPA-395, CHAT-128
     const PARTIAL: &str = concat!(
@@ -791,6 +809,25 @@ scenes! {
     reconnect_dark_narrow: reconnect_scene, "lucid-dark", NARROW, "lucid-dark-narrow";
     reconnect_light_wide: reconnect_scene, "lucid-light", WIDE, "lucid-light-wide";
     reconnect_light_narrow: reconnect_scene, "lucid-light", NARROW, "lucid-light-narrow";
+}
+
+#[test]
+fn a_prompt_typed_after_new_session_is_sent() {
+    // "New session" tells the conversation `SessionSwitching`, then only `SessionReset` once Main
+    // holds the new session (repo_git/switch.rs): Send must be back.
+    let engine = Script::default();
+    let mut h = direct(engine.clone());
+    for event in [
+        lucid_ui::areas::ShellEvent::SessionSwitching,
+        lucid_ui::areas::ShellEvent::SessionReset,
+    ] {
+        let s = h.state_mut();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+        s.area.on_event(&event, &ctx);
+    }
+    h.run();
+    send(&mut h, "first prompt of the new session");
+    assert_eq!(engine.calls_to("/api/chat").len(), 1, "the prompt was sent");
 }
 
 #[test]
