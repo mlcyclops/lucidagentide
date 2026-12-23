@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential fixture generator: runs the TS originals in desktop/ and records input/expected pairs
 // for tests/differential.rs. Run from the repo root: bun native/crates/lucid-jobs/diff/gen.ts
 //
@@ -8,9 +11,26 @@ import { describeCron, firesBetween, nextFire, parseCron } from "../../../../des
 import { addTurnSpend, normalizeBudget, overBudget } from "../../../../desktop/loop_budget.ts";
 import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../../desktop/loop_estimate.ts";
 import { parseGoalVerdict } from "../../../../desktop/goal_verdict.ts";
-import { writeFileSync } from "node:fs";
+import { enc } from "./cases_common.ts";
+import loopReportCases from "./cases_loop_report.ts";
+import loopRunlogCases from "./cases_loop_runlog.ts";
+import goalMemoryCases from "./cases_goal_memory.ts";
+import loopPreflightCases from "./cases_loop_preflight.ts";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const enc = (x: number): unknown => Number.isNaN(x) ? { $: "NaN" } : x === Infinity ? { $: "Infinity" } : x === -Infinity ? { $: "-Infinity" } : Object.is(x, -0) ? { $: "-0" } : x;
+// report_store reads homedir() at import time and Bun caches it at startup, so re-exec with HOME pointed at a scratch dir.
+const scratch = process.env.LUCID_GEN_SCRATCH ?? mkdtempSync(join(tmpdir(), "lucid-jobs-gen-"));
+if (!process.env.LUCID_GEN_SCRATCH) {
+  const r = Bun.spawnSync([process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, HOME: scratch, USERPROFILE: scratch, LUCID_GEN_SCRATCH: scratch }, stdout: "inherit", stderr: "inherit" });
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(r.exitCode ?? 1);
+}
+if (homedir() !== scratch) throw new Error("homedir() is not the scratch dir; refusing to touch the real home");
+const reports = await import("../../../../desktop/report_store.ts");
+
 const N = Number.NaN, INF = Infinity;
 const u = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0, ms = 0) => Date.UTC(y, mo - 1, d, h, mi, s, ms);
 
@@ -132,7 +152,66 @@ for (const x of usdIn) add("format_usd", { n: enc(x), expected: formatUSD(x) });
 const tokIn = [900, 1_500, 21_000, 63_000, 1_200_000, 0, 999, 999.5, 1000, 1049, 1050, 9999, 9999.9, 10_000, 10_499, 10_500, 999_499, 999_500, 999_999, 999_999.9, 1_000_000, 1_049_999, 1_050_000, 12_345_678, 1e12, 1e21, N, INF, -INF, -5, -1500, -0, 0.1 + 0.2, 0.5, 1e-7];
 for (const x of tokIn) add("format_tokens", { n: enc(x), expected: formatTokens(x) });
 
+// ---- report_store
+const briefs = join(scratch, ".omp", "lucid-briefs");
+const archive = join(briefs, "archived");
+type BFile = { name: string; text: string; secs: number; archived?: boolean };
+const put = (f: BFile) => { const dir = f.archived ? archive : briefs; mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, f.name), f.text); utimesSync(join(dir, f.name), f.secs, f.secs); };
+const wipe = () => rmSync(briefs, { recursive: true, force: true });
+
+for (const [id, role] of [
+  ["1", "Product Owner"], ["1", "  -- QA / Test --  "], ["1", ""], ["1", "!!!"], ["1", "\u65e5\u672c"], ["1", "Kelvin \u212a"], ["1", "\u0130stanbul"], ["1", "a very long role name that goes past the cap"],
+  ["1", "twenty-three characters -x"], ["abc", "dev"], ["../../x", "dev"], ["..", "dev"], ["a/b", "dev"], ["", "dev"], ["1", "Stra\u00dfe \u0391\u03a3"], ["1", "42"],
+] as [string, string][]) {
+  wipe();
+  add("brief_save", { id, role, expected: reports.saveBrief(id, role, "# T") });
+}
+
+const one = (name: string, text: string): BFile => ({ name, text, secs: 7 });
+const listScen: { files: BFile[]; limit: number; archived: boolean }[] = [
+  ...["## Sub\n# Top", "#NoSpace\r\n# Real\r\nmore", "  # indented", "\uFEFF# after a BOM", "x\u2028# after a line separator", "x\u0085# after NEL", "#  ", "# ", "#\n", "#\n\n  Spans  \nlines", "#\n \n", "#\t\u00a0tabbed\u00a0 \r", "#\u0085nel", "# " + "\u{1F600}".repeat(61), "# " + "a".repeat(200), "", "# one\n# two"].map((text) => ({ files: [one("1-t.md", text)], limit: 50, archived: false })),
+  { files: ["100-dev.md", "200-po-lead.md", "notes.md", "A1B-X.md", "-x.md", "1-.md", ".md", "\u00e9-x.md", "a_b-c.md", "1-a\u2028b.md"].map((n, i) => ({ name: n, text: "# " + n, secs: 100 - i })), limit: 50, archived: false },
+  { files: [{ name: "1-a.md", text: "# old", secs: 10 }, { name: "2-a.md", text: "# new", secs: 30 }, { name: "3-a.md", text: "# mid", secs: 20 }, one("skip.txt", "# no"), one("X.MD", "# no")], limit: 2, archived: false },
+  { files: [{ name: "c-x.md", text: "# c", secs: 1 }, { name: "a-x.md", text: "# a", secs: 3 }, { name: "B-x.md", text: "# B", secs: 2 }], limit: 50, archived: false },
+  { files: [one("1-a.md", "# t")], limit: 0, archived: false },
+  { files: [one("1-a.md", "# active"), { name: "2-b.md", text: "# gone", secs: 9, archived: true }], limit: 50, archived: true },
+  { files: [one("1-a.md", "# active"), { name: "2-b.md", text: "# gone", secs: 9, archived: true }], limit: 50, archived: false },
+  { files: [], limit: 50, archived: false },
+];
+for (const sc of listScen) {
+  wipe();
+  sc.files.forEach(put);
+  add("brief_list", { ...sc, expected: reports.listBriefs(sc.limit, sc.archived) });
+}
+
+type BOp = [string, string, boolean?];
+const names = (d: string) => { try { return readdirSync(d); } catch { return []; } }; // a missing folder lists as empty
+const tree = () => [briefs, archive].map((d) => names(d).filter((n) => n !== "archived").sort().map((n) => [n, readFileSync(join(d, n), "utf8")]));
+const opScen: BOp[][] = [
+  [["delete", "1-a.md"], ["archive", "1-a.md"], ["archive", "1-a.md"], ["read", "1-a.md"], ["read", "1-a.md", true], ["restore", "1-a.md"], ["archive", "1-a.md"], ["delete", "1-a.md"], ["delete", "1-a.md"]],
+  [["restore", "1-a.md"]], [["archive", "missing.md"], ["restore", "missing.md"], ["delete", "missing.md"], ["read", "missing.md"]],
+  [["read", "../../outside.md"]], [["read", "/1-a.md"]], [["read", "x/../1-a.md"]], [["read", ""]], [["read", ".."]],
+  [["archive", ""]], [["restore", ""]], [["delete", ""]], [["archive", "../../outside.md"]], [["delete", "../1-a.md"]], [["archive", "/1-a.md"], ["delete", "/1-a.md"]],
+  [["archive", "1-a.md"], ["delete", "x/../1-a.md"]],
+];
+for (const ops of opScen) {
+  wipe();
+  put(one("1-a.md", "# t"));
+  writeFileSync(join(scratch, "outside.md"), "secret");
+  const results = ops.map(([op, rel, archived]) =>
+    op === "read" ? reports.readBrief(rel, archived ?? false)
+    : op === "archive" ? reports.archiveBrief(rel)
+    : op === "restore" ? reports.restoreBrief(rel)
+    : reports.deleteBrief(rel));
+  add("brief_ops", { ops, expected: results, tree: tree() });
+}
+rmSync(scratch, { recursive: true, force: true });
+
+// ---- one file per later module
+for (const cases of [loopReportCases, loopRunlogCases, goalMemoryCases, loopPreflightCases]) Object.assign(out, cases());
+
 const body = Object.entries(out).map(([k, v]) => `${JSON.stringify(k)}: [\n${v.map((c) => "  " + JSON.stringify(c)).join(",\n")}\n]`).join(",\n");
-if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(body)) throw new Error("lone surrogate in fixture: serde_json cannot read it");
+// JSON.stringify writes a lone surrogate as a `\udXXX` escape (an odd run of backslashes), a pair as raw text.
+if (/(?<!\\)(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/.test(body)) throw new Error("lone surrogate in fixture: serde_json cannot read it");
 writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), `{\n${body}\n}\n`);
 console.log(Object.entries(out).map(([k, v]) => `${k}=${v.length}`).join(" "));

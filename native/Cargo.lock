@@ -2450,7 +2450,11 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "lucid-base",
+ "lucid-policy",
+ "rustix 1.1.6",
  "serde_json",
+ "winapi-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
