@@ -6,6 +6,10 @@ Encoders, importers and pixel resizing of `harness/creator/design/*.ts`. Byte pr
 | Rust module | TS source | Tests |
 | --- | --- | --- |
 | `export::resample` | `resample.ts` | `tests/ts_resample.rs` (the 10 of `resample.test.ts`, plus `box_blur3` edges), `differential_export.rs` |
+| `export::png_stream` | `png_stream.ts` | `tests/ts_png_stream.rs` (the 6 of `png_stream.test.ts`), `differential_export.rs` |
+| `export::apng` | `apng.ts` | `tests/ts_apng.rs` (the 4 of `apng.test.ts`), `differential_export.rs` |
+| `export::gif` | `gif.ts` | `tests/ts_gif.rs` (the 12 of `gif.test.ts`), `differential_export.rs` (bytes equal) |
+| `export::imaging` | `imaging_core.ts` (frame check, chunk framing, LZW) | through the encoders |
 
 Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid-design/diff/gen_export.ts`.
 
@@ -16,3 +20,14 @@ Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid
 - `unsharp` and `resample_lanczos3` return `ExportError::Invalid` with the TypeScript message instead of
   throwing.
 - `box_blur3` also leaves a plane shorter than `w * h` unchanged; TypeScript would write `NaN`.
+- Deflate is `flate2`'s, not the browser's `CompressionStream`: the compressed bytes of PNG and APNG differ,
+  the filtered rows and every other chunk are equal. `flate2` was already in the lock file through `image`.
+- `read_rows` returns anything `AsRef<[u8]>`, so a raster hands out slices without a copy. Its "reused
+  buffer" test became an owned-strip test: a Rust callback cannot lend its own scratch buffer.
+- `AbortSignal` is an `AtomicBool`; the abort is `ExportError::Aborted`.
+- `encodePngAsync` is `encode_png`; `encodeApng` and `encodeAnimatedGif` are not async. `filterRows` and
+  `deflateBytes` are not public: nothing outside the encoders calls them.
+- `number | number[]` delays are `Delays::All` / `Delays::PerFrame`. An unknown dither or palette mode is
+  unrepresentable.
+- `encode_apng` refuses a frame whose compressed data would pass the PNG chunk limit (2^31 - 1 bytes);
+  TypeScript would write a truncated length.

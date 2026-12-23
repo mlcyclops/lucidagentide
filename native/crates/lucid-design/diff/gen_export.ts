@@ -5,9 +5,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import gif from "./cases_gif.ts";
+import png from "./cases_png.ts";
 import resample from "./cases_resample.ts";
 
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "tests", "fixtures", "export.json");
-const all = { resample: resample() };
+const all = { resample: resample(), png: await png(), gif: gif() };
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(all) + "\n");
