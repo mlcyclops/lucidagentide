@@ -21,7 +21,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, s};
-use super::super::form::note;
+use super::super::form::{lead, note};
 use super::notifications::switch;
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -274,6 +274,7 @@ impl Card for Trivia {
     }
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.background(ctx);
+        lead(ui);
         if switch(
             ui,
             &mut self.on,

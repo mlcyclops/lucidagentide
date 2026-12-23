@@ -24,7 +24,7 @@ const PAD: f32 = 14.0;
 /// [`PAD`] as a frame margin.
 const PAD_M: i8 = 14;
 /// Gap between the blocks of a card (`--set-gap-row`).
-pub(super) const ROW_GAP: f32 = 10.0;
+pub(crate) const ROW_GAP: f32 = 10.0;
 /// `.set-lbl`.
 const TITLE: TypeStyle = CAPTION.spacing(1.3).upper();
 /// `.set-sub` beside it.

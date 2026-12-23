@@ -273,13 +273,10 @@ fn tick_box(ui: &Ui, rect: Rect, resp: &Response, on: Tick, ring: Color32) {
                 Stroke::new(2.0, on_accent(l.accent)),
             ));
         }
+        // As Chromium draws a chosen radio, in either scheme: a thin ring, white, the dot.
         Tick::Dot => {
-            p.circle_filled(
-                rect.center(),
-                TICK / 2.0,
-                if l.dark { fill } else { Color32::WHITE },
-            );
-            p.circle_stroke(rect.center(), TICK / 2.0 - 1.0, Stroke::new(2.0, l.accent));
+            p.circle_filled(rect.center(), TICK / 2.0, l.accent);
+            p.circle_filled(rect.center(), TICK / 2.0 - 1.0, Color32::WHITE);
             p.circle_filled(rect.center(), TICK * 0.3, l.accent);
         }
         Tick::Off | Tick::Ring => {
@@ -353,7 +350,14 @@ fn toggle_row(ui: &mut Ui, on: Tick, title: &str, desc: &[Span<'_>], line: TickL
         text_w,
     );
     let text = ui.painter().layout_job(job);
-    let height = text.size().y.max(TICK) + 2.0 * pad_y;
+    // Chromium keeps 2px over a box and 3px under it; a radio has nothing under it, and stands a
+    // pixel further in.
+    let (under, inset) = if matches!(on, Tick::On | Tick::Off) {
+        (3.0, TICK_X)
+    } else {
+        (0.0, TICK_X + 1.0)
+    };
+    let height = text.size().y.max(TICK + 2.0 + under) + 2.0 * pad_y;
     let (row, mut resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let outer = row.with_min_x(row.left() - pad_x);
     let checked = matches!(on, Tick::On | Tick::Dot);
@@ -363,7 +367,7 @@ fn toggle_row(ui: &mut Ui, on: Tick, title: &str, desc: &[Span<'_>], line: TickL
         Role::RadioButton
     };
     resp.widget_info(|| WidgetInfo::selected(role, ui.is_enabled(), checked, title));
-    let at = Rect::from_min_size(row.min + vec2(TICK_X, pad_y + 2.0), egui::Vec2::splat(TICK));
+    let at = Rect::from_min_size(row.min + vec2(inset, pad_y + 2.0), egui::Vec2::splat(TICK));
     let text_at = pos2(at.right() + line.gap, row.top() + pad_y);
     if !desc.is_empty() {
         // A screen reader reads the description after the switch.
@@ -422,11 +426,12 @@ pub fn choice(ui: &mut Ui, on: bool, title: &str, desc: &[Span<'_>]) -> Response
     )
 }
 
-/// A checkbox with plain text beside it, 12px (`.voice-check`, `.lp-ext`), named `name`.
+/// A checkbox with plain text beside it, 12px (`.voice-check`, `.lp-ext`), named `name`. `text` may be
+/// empty: the box alone.
 pub fn check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> Response {
     let l = look(ui.ctx());
     let width = ui.available_width();
-    let gap = 8.0;
+    let gap = if text.is_empty() { 0.0 } else { 8.0 };
     let g = SMALL.wrapped(ui.ctx(), text, l.txt_2, (width - TICK - gap).max(40.0));
     let size = vec2(TICK + gap + g.size().x, g.size().y.max(TICK) + 4.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
@@ -449,7 +454,7 @@ pub fn check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> Response {
         Color32::TRANSPARENT,
     );
     let text_at = pos2(at.right() + gap, rect.center().y - g.size().y / 2.0);
-    if name != text {
+    if name != text && !text.is_empty() {
         let r = Rect::from_min_size(text_at, g.size());
         let d = ui.interact(r, resp.id.with("description"), Sense::hover());
         d.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));

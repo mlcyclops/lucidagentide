@@ -309,7 +309,7 @@ impl Card for Workspace {
     }
 
     /// Reads the folder while the card is still closed, for the header's name.
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.info.poll(ctx);
         true
     }

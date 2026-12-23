@@ -14,7 +14,7 @@ use lucid_ui_kit::parts::{Button, NoteTone, TextInput, empty_state};
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::json;
 
-use super::super::form::{bare_row, field_width, note_icon, trail_width};
+use super::super::form::{bare_row, field_width, note_icon, note_lead, trail_width};
 use super::providers::data;
 use super::{Card, CardReq};
 use crate::areas::providers::hub::HubSectionKey;
@@ -121,6 +121,7 @@ impl Card for Others {
         let acked = self
             .acked
             .unwrap_or_else(|| data(v).is_some_and(|d| b(d, "acknowledged")));
+        note_lead(ui);
         if !acked {
             note_icon(
                 ui,

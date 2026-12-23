@@ -12,21 +12,24 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use egui::{
-    Align, Checkbox, CollapsingHeader, Color32, ComboBox, Context, CornerRadius, Frame, Label,
-    Layout, Margin, RichText, Role, Sense, Shape, Stroke, TextWrapMode, Ui, WidgetInfo, pos2, vec2,
-};
-use lucid_ui_kit::widgets::tip_text::tip_esc;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, tooltip};
+use egui::{Color32, Context, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, check, note_rich, note_with};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, Tone, badge, empty_state};
+use lucid_ui_kit::type_scale::ROW_LARGE;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use super::super::settings::form::{
+    ROW_GAP, details, field_width, icon_btn, note_lead, pick, prov, split_row, trail_width,
+};
 use super::super::{AreaCtx, EngineCall, EngineError};
 use super::env_view::{
     BLANK_NOW, DEFAULT_MINUTES, EnvScan, EnvScanRow, IMPORT, INTRO, MINUTES, ROTATE_BADGE, SCAN,
-    SUB, TITLE, Tone, WRITE_NOW, blank_label, committed_note, confirm_label, gitignore_label,
-    ignored_note, import_from, import_summary, last4_badge, no_entries, not_found, offer_desc,
-    preselected, problems_note, refused_desc, scan_error, scan_from, slot_badge, state_badge,
-    tracked_note, write_note, write_summary, written_desc,
+    SUB, TITLE, Tone as Verdict, WRITE_NOW, blank_label, committed_note, confirm_label,
+    gitignore_label, ignored_note, import_from, import_summary, last4_badge, no_entries, not_found,
+    offer_desc, preselected, problems_note, refused_desc, scan_error, scan_from, slot_badge,
+    state_badge, tracked_note, write_note, write_summary, written_desc,
 };
 
 /// The panel's text for a call that never reached the engine.
@@ -266,7 +269,7 @@ impl EnvCard {
             Ok(r) => r,
         };
         let s = import_summary(&r);
-        let tone = if s.tone == Tone::Ok {
+        let tone = if s.tone == Verdict::Ok {
             ToastTone::Ok
         } else {
             ToastTone::Warn
@@ -375,20 +378,19 @@ impl EnvCard {
         let Some(n) = self.offer else {
             return;
         };
-        let mut pick = None;
-        frame(ctx, ui, "line").show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(OFFER_TITLE).strong());
-            ui.label(offer_desc(n));
+        let text = offer_desc(n);
+        let ask = [Span::B(OFFER_TITLE), Span::T(" "), Span::T(&text)];
+        let pick = note_with(ui, NoteTone::Plain, "info", &ask, |ui| {
             ui.horizontal(|ui| {
-                if button(ui, "Review").clicked() {
-                    pick = Some(true);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if ui.add(Button::new("Review").kind(ButtonKind::Ok)).clicked() {
+                    return Some(true);
                 }
-                if button(ui, "Not now").clicked() {
-                    pick = Some(false);
-                }
-            });
-        });
+                ui.add(Button::new("Not now")).clicked().then_some(false)
+            })
+            .inner
+        })
+        .inner;
         match pick {
             Some(true) => {
                 self.offer = None;
@@ -398,37 +400,37 @@ impl EnvCard {
             Some(false) => self.offer = None,
             None => {}
         }
-        ui.add_space(6.0);
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let muted = color(ctx, "txt-3", ui.visuals().weak_text_color());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(INTRO[0]).color(muted));
-            ui.label(RichText::new(INTRO[1]).strong().color(muted));
-            ui.label(RichText::new(INTRO[2]).color(muted));
-        });
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        note_lead(ui);
+        let [before, file, after] = INTRO;
+        let intro = [
+            Span::T(before),
+            Span::T(" "),
+            Span::B(file),
+            Span::T(" "),
+            Span::T(after),
+        ];
+        note_rich(ui, NoteTone::Plain, "shield", &intro);
         let scan_busy = self.busy.contains(&Action::Scan);
-        if ui
-            .add_enabled_ui(!scan_busy, |ui| button(ui, SCAN))
-            .inner
-            .clicked()
-        {
+        let scan = ui.add_enabled_ui(!scan_busy, |ui| {
+            icon_btn(ui, "refresh", SCAN, ButtonKind::Default).clicked()
+        });
+        if scan.inner {
             self.scan(ctx);
         }
-        ui.add_space(6.0);
         match &self.out {
             Out::Idle => {}
             Out::Error(e) => {
-                ui.label(RichText::new(e).color(muted));
+                empty_state(ui, e);
             }
             Out::Scan { .. } => self.scan_ui(ui, ctx),
         }
     }
 
     fn scan_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let muted = color(ctx, "txt-3", ui.visuals().weak_text_color());
         // While a scan runs, the one on screen is about to be replaced.
         let import_busy = self.busy.contains(&Action::Import) || self.busy.contains(&Action::Scan);
         let scans = self.scans;
@@ -442,26 +444,20 @@ impl EnvCard {
         };
         let file = scan.file.clone();
         if !scan.exists {
-            ui.label(RichText::new(not_found(&file)).color(muted));
+            empty_state(ui, &not_found(&file));
             return;
         }
         if let Some(p) = problems_note(scan) {
-            ui.label(RichText::new(p).color(muted));
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(&p)]);
         }
         if scan.rows.is_empty() {
-            ui.label(RichText::new(no_entries(&file)).color(muted));
+            empty_state(ui, &no_entries(&file));
             return;
         }
-        if let Some(c) = committed_note(scan) {
-            ui.horizontal_wrapped(|ui| {
-                badge(ui, ctx, ROTATE_BADGE, Tone::Danger);
-                ui.label(c);
-            });
-        }
         if let Some(t) = tracked_note(scan) {
-            ui.label(RichText::new(t).color(muted));
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(&t)]);
         }
-        ui.add_space(4.0);
+        let committed = committed_note(scan);
         for ((r, tick), conf) in scan
             .rows
             .iter()
@@ -470,27 +466,32 @@ impl EnvCard {
         {
             // Ids per scan: a press on the old list cannot release on the new one.
             ui.push_id(scans, |ui| {
-                ui.push_id(&r.name, |ui| scan_row(ui, ctx, r, tick, conf));
+                ui.push_id(&r.name, |ui| scan_row(ui, r, tick, conf));
             });
-            ui.add_space(4.0);
         }
-        ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-        let l = blank_label(&file);
-        let r = ui.checkbox(&mut self.blank, l.as_str());
-        tooltip(r, &tip_esc(&l));
+        if let Some(c) = &committed {
+            note_with(ui, NoteTone::Plain, "info", &[Span::T(c)], |ui| {
+                badge(ui, ROTATE_BADGE, Tone::Red);
+            });
+        }
+        let text = blank_label(&file);
+        check(ui, &mut self.blank, &text, &text);
         if scan.ignored {
-            one_line_label(ui, &ignored_note(&file));
+            let text = ignored_note(&file);
+            note_rich(ui, NoteTone::Plain, "check", &[Span::T(&text)]);
         } else {
-            let l = gitignore_label(&file);
-            let r = ui.checkbox(&mut self.gitignore, l.as_str());
-            tooltip(r, &tip_esc(&l));
+            let text = gitignore_label(&file);
+            check(ui, &mut self.gitignore, &text, &text);
         }
-        let mut go_import = false;
-        ui.push_id(scans, |ui| {
-            ui.add_enabled_ui(!import_busy, |ui| go_import = button(ui, IMPORT).clicked());
-        });
-        ui.add_space(4.0);
-        let (go_write, go_blank) = write_block(ui, ctx, &file, &mut self.minutes, &self.busy);
+        let go_import = ui
+            .push_id(scans, |ui| {
+                ui.add_enabled_ui(!import_busy, |ui| {
+                    icon_btn(ui, "check", IMPORT, ButtonKind::Ok).clicked()
+                })
+                .inner
+            })
+            .inner;
+        let (go_write, go_blank) = write_block(ui, &file, &mut self.minutes, &self.busy);
         if go_import {
             self.import(ctx);
         }
@@ -508,6 +509,23 @@ impl EnvCard {
         }
     }
 
+    /// The card's body for the Settings card, which draws the header itself.
+    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.ectx = Some(ui.ctx().clone());
+        self.land(ctx);
+        self.body(ui, ctx);
+    }
+
+    /// Lands replies in a frame the card is not drawn in.
+    pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    /// Whether a call is under way.
+    pub(crate) fn pending(&self) -> bool {
+        !self.busy.is_empty()
+    }
+
     /// Draw the card and land replies (an offer's scan included).
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.ectx = Some(ui.ctx().clone());
@@ -520,75 +538,76 @@ impl EnvCard {
     }
 }
 
-fn scan_row(ui: &mut Ui, ctx: &AreaCtx<'_>, r: &EnvScanRow, tick: &mut bool, conf: &mut bool) {
-    frame(ctx, ui, "line").show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+fn scan_row(ui: &mut Ui, r: &EnvScanRow, tick: &mut bool, conf: &mut bool) {
+    prov(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        split_row(
+            ui,
+            24.0,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let (state, tone) = state_badge(r);
-                badge(ui, ctx, &state, tone);
+                let tone = match tone {
+                    Verdict::Ok => Tone::Green,
+                    Verdict::None => Tone::Neutral,
+                    Verdict::Warn => Tone::Amber,
+                    Verdict::Danger => Tone::Red,
+                };
+                badge(ui, &state, tone);
                 if let Some(l4) = last4_badge(r) {
-                    badge(ui, ctx, &l4, Tone::None);
+                    badge(ui, &l4, Tone::Cyan);
                 }
-                badge(ui, ctx, &slot_badge(r), Tone::None);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let cb = Checkbox::new(tick, RichText::new(&r.name).strong());
-                    let resp = ui.add_enabled(r.blocked.is_none(), cb);
-                    tooltip(resp, &tip_esc(&r.name));
+                badge(ui, &slot_badge(r), Tone::Cyan);
+            },
+            |ui| {
+                let l = look(ui.ctx());
+                ui.add_enabled_ui(r.blocked.is_none(), |ui| {
+                    ui.horizontal(|ui| {
+                        check(ui, tick, &r.name, "");
+                        ROW_LARGE.weight(600.0).line_label(ui, &r.name, l.txt);
+                    });
                 });
-            });
-        });
-        if let Some(l) = confirm_label(r) {
-            let resp = ui.checkbox(conf, l.as_str());
-            tooltip(resp, &tip_esc(&l));
+            },
+        );
+        if let Some(text) = confirm_label(r) {
+            check(ui, conf, &text, &text);
         }
     });
 }
 
 /// The collapsed temporary-write block; returns whether Write now and Blank now were clicked.
-fn write_block(
-    ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
-    file: &str,
-    minutes: &mut u32,
-    busy: &HashSet<Action>,
-) -> (bool, bool) {
-    let muted = color(ctx, "txt-3", ui.visuals().weak_text_color());
+fn write_block(ui: &mut Ui, file: &str, minutes: &mut u32, busy: &HashSet<Action>) -> (bool, bool) {
     let mut go_write = false;
     let mut go_blank = false;
-    CollapsingHeader::new(write_summary(file))
-        .id_salt("vault-env-write")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-            ui.label(RichText::new(write_note(file)).color(muted));
-            ui.horizontal(|ui| {
-                let shown = MINUTES
-                    .iter()
-                    .find(|(m, _)| m == minutes)
-                    .map_or("", |(_, l)| l);
-                ComboBox::from_id_salt("vault-env-minutes")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (m, l) in MINUTES {
-                            ui.selectable_value(minutes, m, l);
-                        }
-                    })
-                    .response
-                    .widget_info(|| {
-                        let mut i = WidgetInfo::labeled(Role::ComboBox, true, "Duration");
-                        i.current_text_value = Some(shown.into());
-                        i
-                    });
-                ui.add_enabled_ui(!busy.contains(&Action::Write), |ui| {
-                    go_write = button(ui, WRITE_NOW).clicked();
-                });
-                ui.add_enabled_ui(!busy.contains(&Action::Blank), |ui| {
-                    go_blank = button(ui, BLANK_NOW).clicked();
-                });
-            });
+    details(ui, "vault-env-write", &write_summary(file), |ui| {
+        let text = write_note(file);
+        note_rich(ui, NoteTone::Plain, "info", &[Span::T(&text)]);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let ids = MINUTES.map(|(m, _)| m.to_string());
+            let options: Vec<(&str, &str)> = ids
+                .iter()
+                .zip(MINUTES)
+                .map(|(id, (_, l))| (id.as_str(), l))
+                .collect();
+            let now = minutes.to_string();
+            let room = trail_width(ui, &[&[("download", WRITE_NOW), ("close", BLANK_NOW)]]);
+            let width = field_width(ui, room);
+            if let Some(m) = pick(ui, "Duration", &now, width, &options).1 {
+                *minutes = m.parse().unwrap_or(*minutes);
+            }
+            go_write = ui
+                .add_enabled_ui(!busy.contains(&Action::Write), |ui| {
+                    icon_btn(ui, "download", WRITE_NOW, ButtonKind::Default).clicked()
+                })
+                .inner;
+            go_blank = ui
+                .add_enabled_ui(!busy.contains(&Action::Blank), |ui| {
+                    icon_btn(ui, "close", BLANK_NOW, ButtonKind::Danger).clicked()
+                })
+                .inner;
         });
+    });
     (go_write, go_blank)
 }
 
@@ -635,36 +654,6 @@ fn land_blank(ctx: &AreaCtx<'_>, res: ApiResult) {
 
 fn toast(title: &str, desc: impl Into<String>, tone: ToastTone, ms: f64) -> ToastOpts {
     ToastOpts::new(title, desc).tone(tone).timeout(ms)
-}
-
-fn badge(ui: &mut Ui, ctx: &AreaCtx<'_>, text: &str, tone: Tone) {
-    let token = match tone {
-        Tone::Ok => "green-txt",
-        Tone::None => "txt-2",
-        Tone::Warn => "amber-txt",
-        Tone::Danger => "red-txt",
-    };
-    let fg = color(ctx, token, ui.visuals().text_color());
-    let bg = color(ctx, "bg-3", ui.visuals().faint_bg_color);
-    Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text).small().color(fg)).selectable(false))
-        });
-}
-
-fn frame(ctx: &AreaCtx<'_>, ui: &Ui, token: &str) -> Frame {
-    let line = color(
-        ctx,
-        token,
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
 }
 
 fn color(ctx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {

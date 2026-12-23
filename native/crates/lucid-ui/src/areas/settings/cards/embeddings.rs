@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, b, ready, s};
 use super::super::form::{
-    COL_GAP, bare_row, field_row, field_width, icon_btn, marks, pick, trail_width,
+    COL_GAP, bare_row, field_row, field_width, icon_btn, marks, note_lead, pick, trail_width,
 };
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -420,6 +420,7 @@ impl Card for Embeddings {
         let cfg = data.get("config").unwrap_or(&Value::Null);
         let active = b(data, "active");
         let form = self.form.get_or_insert_with(|| Form::from_cfg(cfg));
+        note_lead(ui);
         let ground = marks(
             "Ground the agent on your own notes with SEMANTIC search. Point at a LOCAL Ollama (offline / air-gap: `http://localhost:11434/v1` · `nomic-embed-text` · dim 768) or a cloud endpoint (OpenAI `text-embedding-3-small` · dim 1536). Off = lexical search only.",
         );

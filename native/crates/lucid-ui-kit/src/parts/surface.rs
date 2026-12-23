@@ -58,7 +58,11 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> 
 
 /// [`card`] with a dashed border: the form that adds one more (`.prov` with `border-style: dashed`).
 pub fn card_dashed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
-    let part = &look(ui.ctx()).card;
+    dashed(ui, &look(ui.ctx()).card, add)
+}
+
+/// A full-width surface drawn as `part` at rest, with its border dashed.
+pub fn dashed<R>(ui: &mut Ui, part: &Part, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let mut face = part.rest.clone();
     let border = std::mem::take(&mut face.border);
     let out = surface(ui, part, &face, |ui| {

@@ -318,7 +318,7 @@ impl SettingsArea {
                     }
                     let mut ported = self.cards.get_mut(s.sec);
                     if let Some(c) = ported.as_mut()
-                        && !c.shown(ctx)
+                        && !c.shown(ui, ctx)
                     {
                         continue;
                     }

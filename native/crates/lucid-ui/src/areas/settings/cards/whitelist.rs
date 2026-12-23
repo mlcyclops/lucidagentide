@@ -16,7 +16,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::form::{
-    COL_GAP, icon_btn, lead, note, note_icon, pick, prov, prov_head, prov_new, rule,
+    COL_GAP, icon_btn, note, note_icon, pick, prov, prov_head, prov_new, rule,
 };
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, b, ready, s};
@@ -223,8 +223,9 @@ impl Whitelist {
                 ALL_TIP,
             ),
         ];
-        lead(ui);
-        for (which, key, name, text, tip) in rows {
+        for (i, (which, key, name, text, tip)) in rows.into_iter().enumerate() {
+            // Each switch keeps its own margin; the rows are 8px apart.
+            ui.add_space(if i == 0 { 10.0 } else { 8.0 });
             let mut on = b(p, key);
             let flipped = ui
                 .horizontal_top(|ui| {

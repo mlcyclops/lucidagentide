@@ -1887,6 +1887,8 @@ pub(crate) fn quota_notice(ui: &mut Ui, ctx: &AreaCtx<'_>) {
     note_with(ui, NoteTone::Plain, "info", &spans, |ui| {
         let l = look(ui.ctx());
         let style = l.note.text;
+        // The paragraphs follow each other without a gap.
+        ui.add_space(-6.0);
         ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
         for para in rest {
             rich(ui, &form::marks(para), style, l.note.rest.text);

@@ -15,18 +15,23 @@
 //! shell's backdrop renderer and is not drawn.
 
 use egui::{
-    Color32, CornerRadius, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, TextStyle,
-    TextWrapMode, Theme, Ui, WidgetInfo, WidgetText, vec2,
+    Align, Color32, CornerRadius, CursorIcon, Id, Key, Layout, Painter, Pos2, Rect, Response, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::mix;
+use lucid_ui_kit::parts::form::{Span, group_label, rich, toggle};
+use lucid_ui_kit::parts::thread::{Open, chevron, turned};
+use lucid_ui_kit::parts::{paint_part, surface};
 use lucid_ui_kit::theme::THEMES;
 use lucid_ui_kit::theme::{
     SYSTEM_THEME_ID, Scheme, ThemeDef, parse_color, resolve_theme, theme_groups,
 };
-use lucid_ui_kit::widgets::{ToastOpts, one_line_label};
+use lucid_ui_kit::type_scale::{CAPTION, LABEL, NOTE, SMALL, TypeStyle};
+use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::super::form::note;
-use super::chat_scroll::select_row;
+use super::super::form::{note, pick, rule};
 use super::notifications::ui_pref;
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
@@ -43,7 +48,6 @@ const SEASON_KEYS: [&str; 4] = [
 ];
 /// `.theme-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) }`.
 const TILE_MIN_W: f32 = 220.0;
-const TILE_H: f32 = 64.0;
 const GAP: f32 = 8.0;
 /// The "Match system" swatch: one chip from each side, so it reads as "either".
 const SYSTEM_SWATCH: [&str; 3] = ["#0a0b0f", "#c64bd6", "#edeff6"];
@@ -130,92 +134,107 @@ fn tile(ui: &mut Ui, rect: Rect, t: &Tile<'_>, pref: &str) -> Response {
     let on = pref == t.id;
     let resp = ui.interact(rect, ui.scope_id().with(t.id), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, t.label));
-    let vis = ui.visuals();
-    let accent = vis.selection.stroke.color;
-    let stroke = if on {
-        Stroke::new(2.0, accent)
-    } else if resp.hovered() {
-        vis.widgets.hovered.bg_stroke
+    let l = look(ui.ctx());
+    let part = &l.theme_tile;
+    let painted = paint_part(ui, rect, &resp, part, on.into());
+    let p = &painted.painter;
+    let inner = rect - part.margin();
+    // One line high: the swatch and the name, then the words under both.
+    let line = NAME.line_px();
+    let mid = inner.top() + line / 2.0;
+    let edge = if on {
+        mix(l.accent_2, 0.45, l.line_strong)
     } else {
-        Stroke::new(1.0, vis.widgets.noninteractive.bg_stroke.color)
+        l.line_strong
     };
-    let fill = if on {
-        vis.selection.bg_fill.gamma_multiply(0.35)
-    } else {
-        vis.widgets.inactive.weak_bg_fill
-    };
-    let p = ui.painter_at(rect);
-    p.rect(
-        rect,
-        CornerRadius::same(8),
-        fill,
-        stroke,
-        StrokeKind::Inside,
-    );
-    let inner = rect.shrink(10.0);
-    // `.theme-sw`: three chips in a row.
-    let chip = 14.0;
-    for (i, c) in (0u8..).zip(t.swatch) {
-        let x = inner.left() + f32::from(i) * (chip + 4.0);
-        let r = Rect::from_min_size(egui::pos2(x, inner.top()), vec2(chip, chip));
-        let col = parse_color(c).unwrap_or(Color32::GRAY);
-        p.rect(
-            r,
-            CornerRadius::same(4),
-            col,
-            Stroke::new(1.0, vis.weak_text_color().gamma_multiply(0.6)),
-            StrokeKind::Inside,
-        );
-    }
-    let text_w = inner.width();
-    let name = WidgetText::from(egui::RichText::new(t.label).strong()).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        text_w - 3.0 * (chip + 4.0),
-        TextStyle::Body,
-    );
-    let name_pos = egui::pos2(inner.left() + 3.0 * (chip + 4.0) + 2.0, inner.top() - 1.0);
-    p.galley(name_pos, name, vis.strong_text_color());
-    let blurb = WidgetText::from(t.blurb).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        text_w,
-        TextStyle::Small,
-    );
-    let blurb_pos = egui::pos2(inner.left(), inner.bottom() - blurb.size().y);
-    p.galley(blurb_pos, blurb, vis.weak_text_color());
-    resp.on_hover_text(t.blurb)
+    swatch(p, pos2(inner.left(), mid), t.swatch, edge);
+    let left = inner.left() + SWATCH.x + 9.0;
+    let name = NAME.one_line(ui.ctx(), t.label, l.txt, inner.right() - left);
+    p.galley(pos2(left, mid - name.size().y / 2.0), name, l.txt);
+    let ink = if on { l.txt_2 } else { l.txt_3 };
+    let blurb = BLURB.wrapped(ui.ctx(), t.blurb, ink, inner.width());
+    p.galley(pos2(inner.left(), inner.top() + line + 4.0), blurb, ink);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// `.theme-grid`: `auto-fill` columns at least [`TILE_MIN_W`] wide. Returns the picked id.
+/// `.theme-nm`.
+const NAME: TypeStyle = NOTE.weight(650.0);
+/// `.theme-bl`.
+const BLURB: TypeStyle = CAPTION.line(1.5);
+/// `.theme-sw`: three chips of 11 by 17 in one rounded border.
+const SWATCH: Vec2 = vec2(35.0, 19.0);
+
+/// `.theme-sw` with its left edge's middle at `at`. Colors that do not parse leave it hatched, as
+/// `.season-sw-none`.
+fn swatch(p: &Painter, at: Pos2, colors: [&str; 3], edge: Color32) {
+    let rect = Rect::from_min_size(pos2(at.x, at.y - SWATCH.y / 2.0), SWATCH);
+    let round = CornerRadius::same(9);
+    let chips = colors.map(parse_color);
+    if let [Some(a), Some(b), Some(c)] = chips {
+        // The halves first, so each end keeps its round corners, then the middle over them.
+        let third = SWATCH.x / 3.0;
+        let inner = rect.shrink(0.5);
+        let mid = rect.center().x;
+        let (west, east) = (
+            CornerRadius {
+                ne: 0,
+                se: 0,
+                ..round
+            },
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ..round
+            },
+        );
+        p.rect_filled(inner.with_max_x(mid), west, a);
+        p.rect_filled(inner.with_min_x(mid), east, c);
+        p.rect_filled(rect.shrink2(vec2(third, 0.5)), 0.0, b);
+    } else {
+        let l = look(p.ctx());
+        p.rect_filled(rect, round, l.bg_2);
+        let hatch = p.with_clip_rect(rect.shrink2(vec2(3.0, 1.0)));
+        let mut x = rect.left() - SWATCH.y;
+        while x < rect.right() {
+            let line = [pos2(x, rect.bottom()), pos2(x + SWATCH.y, rect.top())];
+            hatch.line_segment(line, Stroke::new(3.0, l.bg_4));
+            x += 8.5;
+        }
+    }
+    p.rect_stroke(rect, round, Stroke::new(1.0, edge), StrokeKind::Inside);
+}
+
+/// `.theme-grid`: `auto-fill` columns at least [`TILE_MIN_W`] wide; a row is as high as its tallest
+/// tile. Returns the picked id.
 fn grid<'a>(ui: &mut Ui, tiles: &[Tile<'a>], pref: &str) -> Option<&'a str> {
     let w = ui.available_width();
-    let cols = (((w + GAP) / (TILE_MIN_W + GAP)).floor()).max(1.0);
-    let tile_w = (w - GAP * (cols - 1.0)) / cols;
-    let mut picked = None;
-    let mut col = 0.0;
-    let mut row_top = ui.cursor().top();
-    let left = ui.cursor().left();
-    for t in tiles {
-        if col >= cols {
-            col = 0.0;
-            row_top += TILE_H + GAP;
-        }
-        let rect = Rect::from_min_size(
-            egui::pos2(left + col * (tile_w + GAP), row_top),
-            vec2(tile_w, TILE_H),
-        );
-        if tile(ui, rect, t, pref).clicked() {
-            picked = Some(t.id);
-        }
-        col += 1.0;
+    let mut cols: u16 = 1;
+    while f32::from(cols + 1) * (TILE_MIN_W + GAP) <= w + GAP {
+        cols += 1;
     }
-    let rows_h = if tiles.is_empty() {
-        0.0
-    } else {
-        row_top - ui.cursor().top() + TILE_H
-    };
-    ui.allocate_space(vec2(w, rows_h));
+    let tile_w = (w - GAP * f32::from(cols - 1)) / f32::from(cols);
+    let mut picked = None;
+    let margin = look(ui.ctx()).theme_tile.margin();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = GAP;
+        for row in tiles.chunks(usize::from(cols)) {
+            let words = row.iter().map(|t| {
+                let width = tile_w - margin.sum().x;
+                let g = BLURB.wrapped(ui.ctx(), t.blurb, Color32::PLACEHOLDER, width);
+                g.size().y
+            });
+            let words = words.fold(0.0, f32::max);
+            let height = (margin.sum().y + NAME.line_px() + 4.0 + words).ceil();
+            let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
+            for (i, t) in (0_u8..).zip(row) {
+                let left = rect.left() + f32::from(i) * (tile_w + GAP);
+                let at = Rect::from_min_size(pos2(left, rect.top()), vec2(tile_w, height));
+                if tile(ui, at, t, pref).clicked() {
+                    picked = Some(t.id);
+                }
+            }
+        }
+    });
     picked
 }
 
@@ -227,11 +246,9 @@ fn season_swatch(s: &seasons::Season) -> [&'static str; 3] {
         .map_or(["", "", ""], |t| t.swatch)
 }
 
-/// One `.season-opt` row (or the trigger): chips, name, kind, dates, blurb.
+/// One `.season-opt` row: swatch, name, kind, dates, blurb.
 struct Row<'a> {
     id: Id,
-    /// Accessible name when it differs from the painted name (the trigger).
-    a11y: &'a str,
     on: bool,
     name: &'a str,
     kind: &'a str,
@@ -240,92 +257,106 @@ struct Row<'a> {
     swatch: [&'a str; 3],
 }
 
-const ROW_H: f32 = 44.0;
-
-fn season_row(ui: &mut Ui, r: &Row<'_>, role: Role) -> Response {
-    let on = r.on;
-    let name = if r.a11y.is_empty() { r.name } else { r.a11y };
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::hover());
+fn season_row(ui: &mut Ui, r: &Row<'_>) -> Response {
+    let l = look(ui.ctx());
+    let part = &l.season_row;
+    let line = NAME.line_px();
+    let height = part.margin().sum().y + line + 2.0 + BLURB.line_px();
+    let size = vec2(ui.available_width(), height);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let resp = ui.interact(rect, r.id, Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(role, true, on, name));
-    let vis = ui.visuals();
-    let stroke = if resp.has_focus() || on {
-        Stroke::new(1.5, vis.selection.stroke.color)
-    } else if resp.hovered() {
-        vis.widgets.hovered.bg_stroke
-    } else {
-        Stroke::new(1.0, vis.widgets.noninteractive.bg_stroke.color)
-    };
-    let p = ui.painter_at(rect);
-    p.rect(
-        rect,
-        CornerRadius::same(6),
-        vis.widgets.inactive.weak_bg_fill,
-        stroke,
-        StrokeKind::Inside,
-    );
-    let inner = rect.shrink2(vec2(10.0, 6.0));
-    let chip = 12.0;
-    for (i, c) in (0u8..).zip(r.swatch) {
-        let x = inner.left() + f32::from(i) * (chip + 3.0);
-        let cr = Rect::from_min_size(egui::pos2(x, inner.top() + 1.0), vec2(chip, chip));
-        if let Some(col) = parse_color(c) {
-            p.rect(
-                cr,
-                CornerRadius::same(3),
-                col,
-                Stroke::new(1.0, vis.weak_text_color().gamma_multiply(0.6)),
-                StrokeKind::Inside,
-            );
-        } else {
-            p.rect_stroke(
-                cr,
-                CornerRadius::same(3),
-                Stroke::new(1.0, vis.weak_text_color()),
-                StrokeKind::Inside,
-            );
-        }
+    resp.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, r.on, r.name));
+    let painted = paint_part(ui, rect, &resp, part, r.on.into());
+    let p = &painted.painter;
+    let inner = rect - part.margin();
+    let mid = inner.top() + line / 2.0;
+    swatch(p, pos2(inner.left(), mid), r.swatch, l.line_strong);
+    // `grid-template-columns: auto minmax(0,1fr) auto minmax(108px,auto)`.
+    let when = LABEL
+        .tabular()
+        .one_line(ui.ctx(), r.when, l.txt_3, inner.width() * 0.45);
+    let when_w = when.size().x.max(108.0);
+    let at = pos2(inner.right() - when.size().x, mid - when.size().y / 2.0);
+    p.galley(at, when, l.txt_3);
+    let mut right = inner.right() - when_w - 10.0;
+    if !r.kind.is_empty() {
+        let kind = &l.season_kind;
+        let ink = kind.rest.text;
+        let g = kind.text.one_line(ui.ctx(), r.kind, ink, f32::INFINITY);
+        let size = vec2(g.size().x + kind.margin().sum().x, kind.height());
+        let at = Rect::from_min_size(pos2(right - size.x, mid - size.y / 2.0), size);
+        kind.rest.paint(p, at);
+        p.galley(at.center() - g.size() / 2.0, g, ink);
+        right = at.left() - 10.0;
     }
-    let x0 = inner.left() + 3.0 * (chip + 3.0) + 4.0;
-    let right = format!(
-        "{}{}{}",
-        r.kind,
-        if r.kind.is_empty() { "" } else { "  " },
-        r.when
+    let left = inner.left() + SWATCH.x + 10.0;
+    let name = NAME.one_line(ui.ctx(), r.name, l.txt, (right - left).max(20.0));
+    p.galley(pos2(left, mid - name.size().y / 2.0), name, l.txt);
+    let ink = if r.on { l.txt_2 } else { l.txt_3 };
+    let blurb = BLURB.one_line(ui.ctx(), r.blurb, ink, inner.right() - left);
+    p.galley(pos2(left, inner.top() + line + 2.0), blurb, ink);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// `.season-trigger`: the pick, how it was made, and a chevron that points up while the list is open.
+fn season_trigger(ui: &mut Ui, open: Open, name: &str, when: &str, colors: [&str; 3]) -> Response {
+    const CHEVRON: f32 = 14.0;
+    let l = look(ui.ctx());
+    let part = &l.season_trigger;
+    let height = part.margin().sum().y + NAME.line_px();
+    let size = vec2(ui.available_width(), height);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let resp = ui.interact(rect, Id::unique("season-trigger"), Sense::click());
+    let on = open == Open::Yes;
+    // Named for what it does; the pick it shows is drawn.
+    resp.widget_info(|| WidgetInfo::selected(Role::ComboBox, true, on, "Choose a special theme"));
+    if resp.hovered() {
+        ui.painter().rect_filled(rect.shrink(1.0), 10.0, l.bg_3);
+    }
+    if resp.has_focus() {
+        let ring = Stroke::new(2.0, l.accent_2);
+        ui.painter()
+            .rect_stroke(rect, 11.0, ring, StrokeKind::Inside);
+    }
+    let inner = rect - part.margin();
+    let mid = inner.center().y;
+    swatch(ui.painter(), pos2(inner.left(), mid), colors, l.line_strong);
+    let chev = pos2(inner.right() - CHEVRON / 2.0, mid);
+    let chev = Rect::from_center_size(chev, Vec2::splat(CHEVRON));
+    let turn = 1.0 + 2.0 * turned(ui.ctx(), resp.id, on);
+    chevron(ui.painter(), chev, turn, if on { l.txt_2 } else { l.txt_4 });
+    let when = LABEL.one_line(ui.ctx(), when, l.txt_3, inner.width() * 0.4);
+    let at = pos2(
+        chev.left() - 10.0 - when.size().x,
+        mid - when.size().y / 2.0,
     );
-    let rg = WidgetText::from(right).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        (inner.width() * 0.45).max(40.0),
-        TextStyle::Small,
+    let left = inner.left() + SWATCH.x + 10.0;
+    let name = NAME.one_line(ui.ctx(), name, l.txt, (at.x - 10.0 - left).max(20.0));
+    ui.painter().galley(at, when, l.txt_3);
+    ui.painter()
+        .galley(pos2(left, mid - name.size().y / 2.0), name, l.txt);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// `.season-field`: a small label over its select. Returns another value when one was picked.
+fn field(
+    ui: &mut Ui,
+    width: f32,
+    label: &str,
+    now: &str,
+    options: &[(&'static str, &str)],
+) -> Option<&'static str> {
+    let size = vec2(
+        width,
+        CAPTION.line_px() + 4.0 + look(ui.ctx()).input.height(),
     );
-    let rw = rg.size().x;
-    p.galley(
-        egui::pos2(inner.right() - rw, inner.top()),
-        rg,
-        vis.weak_text_color(),
-    );
-    let ng = WidgetText::from(egui::RichText::new(r.name).strong()).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        (inner.right() - rw - 8.0 - x0).max(20.0),
-        TextStyle::Body,
-    );
-    p.galley(
-        egui::pos2(x0, inner.top() - 2.0),
-        ng,
-        vis.strong_text_color(),
-    );
-    let bg = WidgetText::from(r.blurb).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        inner.width(),
-        TextStyle::Small,
-    );
-    let by = inner.bottom() - bg.size().y;
-    p.galley(egui::pos2(inner.left(), by), bg, vis.weak_text_color());
-    resp
+    ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        group_label(ui, label);
+        pick(ui, label, now, width, options).1
+    })
+    .inner
 }
 
 impl ThemeCard {
@@ -373,77 +404,59 @@ impl ThemeCard {
 
     /// `secSeason`: the Special themes block under the tiles.
     fn season_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        one_line_label(ui, "Special themes");
-        ui.add_space(4.0);
+        group_label(ui, "Special themes");
         if !self.load_season(ui, ctx) {
             return;
         }
         let day = self.day;
-        if ui
-            .add(egui::Checkbox::new(
-                &mut self.season.auto,
-                egui::RichText::new("Change with U.S. holidays and events").strong(),
-            ))
-            .changed()
-        {
+        let about = [Span::T(
+            "switches to the special theme for today's holiday or event month, then back to your \
+             theme when it ends.",
+        )];
+        let title = "Change with U.S. holidays and events";
+        if toggle(ui, &mut self.season.auto, title, &about).changed() {
             self.put(ctx, 0, if self.season.auto { "1" } else { "" });
         }
-        ui.label(
-            egui::RichText::new(
-                "Switches to the special theme for today's holiday or event month, then back to \
-                 your theme when it ends.",
-            )
-            .weak(),
-        );
-        let status = if let Some(live) = seasons::active(day) {
+        let quiet = look(ui.ctx()).txt_3;
+        if let Some(live) = seasons::active(day) {
             let tail = if self.season.auto {
                 ""
             } else {
                 ". Turn this on to switch to it."
             };
-            format!("Today: {} ({}){tail}", live.label, seasons::when(live, day))
+            let rest = format!(" ({}){tail}", seasons::when(live, day));
+            let line = [Span::T("Today: "), Span::B(live.label), Span::T(&rest)];
+            rich(ui, &line, SMALL, quiet);
         } else if let Some((s, w)) = seasons::next_up(day) {
-            format!("Next up: {}, {}.", s.label, seasons::range_label(w))
-        } else {
-            String::new()
-        };
-        if !status.is_empty() {
-            ui.add_space(4.0);
-            one_line_label(ui, &status);
+            let rest = format!(", {}.", seasons::range_label(w));
+            let line = [Span::T("Next up: "), Span::B(s.label), Span::T(&rest)];
+            rich(ui, &line, SMALL, quiet);
         }
-        ui.add_space(6.0);
         let auto = self.season.auto;
         let none_name = if auto { "Follow the calendar" } else { "None" };
         let none_when = if auto { "Automatic" } else { "Your theme" };
-        let pinned = seasons::by_id(&self.season.pick);
-        let trig = match pinned {
-            Some(s) => Row {
-                id: Id::unique("season-trigger"),
-                a11y: "Choose a special theme",
-                on: self.menu_open,
-                name: s.label,
-                kind: "",
-                when: "Pinned",
-                blurb: s.blurb,
-                swatch: season_swatch(s),
-            },
-            None => Row {
-                id: Id::unique("season-trigger"),
-                a11y: "Choose a special theme",
-                on: self.menu_open,
-                name: none_name,
-                kind: "",
-                when: none_when,
-                blurb: if auto {
-                    "Today's holiday or event month, then your own theme."
-                } else {
-                    "Keep your own theme."
-                },
-                swatch: ["", "", ""],
-            },
+        let part = &look(ui.ctx()).season_box;
+        let face = if self.menu_open {
+            &part.selected
+        } else {
+            &part.rest
         };
-        // The trigger is named for what it does; the pick it shows is drawn.
-        let t = season_row(ui, &trig, Role::ComboBox);
+        surface(ui, part, face, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.season_list(ui, ctx, none_name, none_when);
+        });
+        self.backdrop_ui(ui, ctx);
+    }
+
+    /// `.season-dd`: the trigger and, while open, the list under it.
+    fn season_list(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, none_name: &str, none_when: &str) {
+        let day = self.day;
+        let pinned = seasons::by_id(&self.season.pick);
+        let (name, when, colors) = pinned.map_or((none_name, none_when, ["", "", ""]), |s| {
+            (s.label, "Pinned", season_swatch(s))
+        });
+        let t = season_trigger(ui, self.menu_open.into(), name, when, colors);
         if self.focus_to == Some(usize::MAX) {
             t.request_focus();
             self.focus_to = None;
@@ -464,8 +477,6 @@ impl ThemeCard {
             let pick = self.season.pick.clone();
             self.put(ctx, 1, &pick);
         }
-        ui.add_space(8.0);
-        self.backdrop_ui(ui, ctx);
     }
 
     /// The Backdrop and Show it selects.
@@ -473,19 +484,25 @@ impl ThemeCard {
         let mut scenes: Vec<(&'static str, &'static str)> = vec![("", "Match the theme")];
         scenes.extend_from_slice(seasons::SCENES);
         scenes.push(("none", "No backdrop"));
-        if select_row(ui, "Backdrop", &mut self.scene, &scenes) {
-            self.put(ctx, 2, self.scene);
+        let places = [
+            ("stage", "On the LUCID Agent stage"),
+            ("everywhere", "Behind every chat"),
+        ];
+        let (mut scene, mut place) = (None, None);
+        // `.season-fields`: two columns of at least 220px.
+        let w = ui.available_width();
+        let half = if w >= 448.0 { (w - 8.0) / 2.0 } else { w };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            scene = field(ui, half, "Backdrop", self.scene, &scenes);
+            place = field(ui, half, "Show it", self.place, &places);
+        });
+        if let Some(v) = scene {
+            self.scene = v;
+            self.put(ctx, 2, v);
         }
-        ui.add_space(6.0);
-        if select_row(
-            ui,
-            "Show it",
-            &mut self.place,
-            &[
-                ("stage", "On the LUCID Agent stage"),
-                ("everywhere", "Behind every chat"),
-            ],
-        ) {
+        if let Some(v) = place {
+            self.place = v;
             // `stage` is the default and is stored as a removal.
             let v = if self.place == "everywhere" {
                 "everywhere"
@@ -506,7 +523,6 @@ impl ThemeCard {
             .collect();
         let mut rows = vec![Row {
             id: Id::unique(("season-opt", 0usize)),
-            a11y: "",
             on: self.season.pick.is_empty(),
             name: none_name,
             kind: "",
@@ -521,7 +537,6 @@ impl ThemeCard {
         for (i, (s, w)) in seasons::SEASONS.iter().zip(&whens).enumerate() {
             rows.push(Row {
                 id: Id::unique(("season-opt", i + 1)),
-                a11y: "",
                 on: self.season.pick == s.id,
                 name: s.label,
                 kind: if s.kind == seasons::Kind::Holiday {
@@ -541,21 +556,28 @@ impl ThemeCard {
         let mut focused = None;
         let want = self.focus_to;
         let mut consumed = false;
-        ui.indent("season-menu", |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            for (i, (r, id)) in rows.iter().zip(&ids).enumerate() {
-                let resp = season_row(ui, r, Role::ListBoxOption);
-                if want == Some(i) {
-                    resp.request_focus();
-                    consumed = true;
-                }
-                if resp.has_focus() {
-                    focused = Some(i);
-                }
-                if resp.clicked() {
-                    picked = Some(*id);
-                }
-            }
+        rule(ui);
+        egui::Frame::new().inner_margin(4).show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("season-menu")
+                .max_height(352.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (i, (r, id)) in rows.iter().zip(&ids).enumerate() {
+                        let resp = season_row(ui, r);
+                        if want == Some(i) {
+                            resp.request_focus();
+                            resp.scroll_to_me(None);
+                            consumed = true;
+                        }
+                        if resp.has_focus() {
+                            focused = Some(i);
+                        }
+                        if resp.clicked() {
+                            picked = Some(*id);
+                        }
+                    }
+                });
         });
         if consumed {
             self.focus_to = None;
@@ -650,18 +672,16 @@ impl Card for ThemeCard {
             blurb: &sys_blurb,
             swatch: SYSTEM_SWATCH,
         };
+        // `.theme-grid { margin-top: 8px }`.
+        ui.add_space(8.0);
         let mut picked = grid(ui, &[sys], &pref).map(str::to_owned);
         for (sch, themes) in theme_groups() {
-            ui.add_space(10.0);
-            one_line_label(
-                ui,
-                if sch == Scheme::Light {
-                    "Light"
-                } else {
-                    "Dark"
-                },
-            );
-            ui.add_space(4.0);
+            let scheme = if sch == Scheme::Light {
+                "Light"
+            } else {
+                "Dark"
+            };
+            group_label(ui, scheme);
             let tiles: Vec<Tile<'_>> = themes.into_iter().map(Tile::from).collect();
             if let Some(id) = grid(ui, &tiles, &pref) {
                 picked = Some(id.to_owned());
@@ -670,14 +690,10 @@ impl Card for ThemeCard {
         if let Some(id) = picked {
             self.pick(ctx, &id);
         }
-        ui.add_space(10.0);
         note(
             ui,
-            "Applies instantly across the app, the code editor, and the trainer. LUCID defaults to \
-             Lucid Dark. Match system follows your OS light/dark setting; picking a theme explicitly \
-             pins it, so a change to your OS setting will no longer move it.",
+            "Applies instantly across the app, the code editor, and the trainer. LUCID defaults to **Lucid Dark**. **Match system** follows your OS light/dark setting; picking a theme explicitly pins it, so a change to your OS setting will no longer move it.",
         );
-        ui.add_space(10.0);
         self.season_ui(ui, ctx);
     }
 }

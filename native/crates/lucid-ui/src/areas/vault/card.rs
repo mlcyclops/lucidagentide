@@ -15,14 +15,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use egui::{
-    Align, Color32, Context, CornerRadius, Frame, Key, Label, Layout, Margin, Rect, RichText, Role,
-    ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
+    Color32, Context, Key, Rect, Role, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
-use lucid_ui_kit::widgets::tip_text::tip_esc;
-use lucid_ui_kit::widgets::{
-    Popover, ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_rich, note_with, skeleton};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, card_dashed, empty_state,
 };
+use lucid_ui_kit::type_scale::{LABEL, NOTE};
+use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, tooltip};
 
+use super::super::settings::form::{
+    COL_GAP, ROW_GAP, field_row, icon_btn, note, note_icon, note_lead, prov, prov_head,
+};
 use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
 use super::dest_card::DestCard;
 use super::env_card::EnvCard;
@@ -556,35 +561,30 @@ impl VaultArea {
     }
 
     fn body(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        note_lead(ui);
         let list = match &self.load {
             Load::Loading => {
-                one_line_label(ui, "Loading the vault");
+                skeleton(ui, "Loading the vault");
                 return;
             }
             Load::Error(e) => {
-                ui.label(RichText::new(e).color(red));
+                note_rich(ui, NoteTone::Plain, "shield", &[Span::T(e)]);
                 return;
             }
             Load::List(l) => l,
         };
-        let note = status_note(&list.status);
-        if list.status.state == "ok" {
-            ui.label(RichText::new(note).color(muted));
-        } else {
-            ui.label(RichText::new(note).color(red));
-        }
-        ui.add_space(6.0);
+        let text = status_note(&list.status);
+        note_rich(ui, NoteTone::Plain, "shield", &[Span::T(&text)]);
         let mut rotate_hit: Option<(String, Rect)> = None;
         let mut remove_hit: Option<String> = None;
         let mut anchor: Option<Rect> = None;
         let mut confirm: Option<bool> = None;
         if list.entries.is_empty() {
-            ui.label(RichText::new(EMPTY).color(muted));
+            empty_state(ui, EMPTY);
         }
         for m in &list.entries {
-            let out = row(ui, actx, m, self.confirm_remove.as_deref());
+            let out = row(ui, m, self.confirm_remove.as_deref());
             if out.rotate {
                 rotate_hit = Some((m.reference.clone(), out.rotate_rect));
             }
@@ -601,7 +601,6 @@ impl VaultArea {
             if out.confirm.is_some() {
                 confirm = out.confirm;
             }
-            ui.add_space(6.0);
         }
         if let (Some(a), Some(r)) = (anchor, self.rotate.as_mut()) {
             r.anchor = a;
@@ -636,37 +635,38 @@ impl VaultArea {
             None => {}
         }
         self.backup_card(ui, ectx, actx);
-        ui.add_space(6.0);
         self.restore_card(ui, ectx, actx);
     }
 
     fn backup_card(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-        let mut go = false;
-        tools_frame(actx, ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new("Back up now").strong());
-            labeled(ui, "Backup passphrase (10+ characters)", |ui| {
-                secret_field(ui, &mut self.bk_pass, "Backup passphrase");
-            });
-            labeled(ui, "Type the passphrase again", |ui| {
-                secret_field(ui, &mut self.bk_pass2, "Confirm backup passphrase");
-            });
+        let go = tools(ui, "download", "Back up now", |ui| {
+            let full = ui.available_width();
+            let field = TextInput::new(&mut self.bk_pass, "Backup passphrase")
+                .hint("Backup passphrase (10+ characters)");
+            ui.add(field.secret().width(full));
+            let field = TextInput::new(&mut self.bk_pass2, "Confirm backup passphrase")
+                .hint("Type the passphrase again");
+            ui.add(field.secret().width(full));
             let (score, line) = strength_line(&self.bk_pass, &self.bk_pass2);
             if !line.is_empty() {
-                let tone = match score {
-                    0 | 1 => color(actx, "red-txt", ui.visuals().error_fg_color),
-                    2 => color(actx, "amber-txt", ui.visuals().warn_fg_color),
-                    _ => color(actx, "green-txt", ui.visuals().text_color()),
+                let l = look(ui.ctx());
+                let ink = match score {
+                    0 | 1 => l.red_txt,
+                    2 => l.cyan_txt,
+                    _ => l.green_txt,
                 };
-                ui.add(Label::new(RichText::new(line).color(tone)).truncate());
+                LABEL.line_label(ui, &line, ink);
             }
-            labeled(ui, "Save to", |ui| {
-                text_field(ui, &mut self.bk_path, "Save backup to");
+            let field = TextInput::new(&mut self.bk_path, "Save backup to");
+            field_row(ui, "Save to", full, |ui| ui.add(field.width(full)), |_| {});
+            let go = ui.add_enabled_ui(!self.bk_busy, |ui| {
+                icon_btn(ui, "download", "Back up now", ButtonKind::Ok).clicked()
             });
-            ui.add_enabled_ui(!self.bk_busy, |ui| go = button(ui, "Back up now").clicked());
-            ui.label(RichText::new("Makes an encrypted .lucidvault file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.").color(muted));
+            note(
+                ui,
+                "Makes an encrypted **.lucidvault** file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.",
+            );
+            go.inner
         });
         if go {
             self.backup(ectx, actx);
@@ -674,27 +674,36 @@ impl VaultArea {
     }
 
     fn restore_card(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-        let mut go = false;
-        tools_frame(actx, ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new("Restore").strong());
-            labeled(ui, "Backup file", |ui| {
-                text_field(ui, &mut self.rs_path, "Backup file path");
+        let go = tools(ui, "refresh", "Restore", |ui| {
+            let full = ui.available_width();
+            let quiet = look(ui.ctx()).txt_3;
+            let field = TextInput::new(&mut self.rs_path, "Backup file path");
+            field_row(
+                ui,
+                "Backup file",
+                full,
+                |ui| ui.add(field.width(full)),
+                |_| {},
+            );
+            let name = Path::new(self.rs_path.trim()).file_name().map_or_else(
+                || "No file chosen".to_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            LABEL.line_label(ui, &name, quiet);
+            let field = TextInput::new(&mut self.rs_pass, "Restore passphrase")
+                .hint("The backup's passphrase");
+            ui.add(field.secret().width(full));
+            let go = ui.add_enabled_ui(!self.rs_busy, |ui| {
+                icon_btn(ui, "check", "Restore", ButtonKind::Ok).clicked()
             });
-            let name = Path::new(self.rs_path.trim())
-                .file_name()
-                .map_or_else(|| "No file chosen".to_owned(), |n| n.to_string_lossy().into_owned());
-            one_line_label(ui, &name);
-            labeled(ui, "The backup's passphrase", |ui| {
-                secret_field(ui, &mut self.rs_pass, "Restore passphrase");
-            });
-            ui.add_enabled_ui(!self.rs_busy, |ui| go = button(ui, "Restore").clicked());
             if !self.rs_result.is_empty() {
-                one_line_label(ui, &self.rs_result);
+                LABEL.line_label(ui, &self.rs_result, quiet);
             }
-            ui.label(RichText::new("Newer wins: an entry missing here is added, one the backup holds a newer copy of is updated, anything else is kept as is. A wrong passphrase or an altered file restores nothing.").color(muted));
+            note(
+                ui,
+                "Newer wins: an entry missing here is added, one the backup holds a newer copy of is updated, anything else is kept as is. A wrong passphrase or an altered file restores nothing.",
+            );
+            go.inner
         });
         if go {
             self.restore(ectx, actx);
@@ -702,7 +711,6 @@ impl VaultArea {
     }
 
     fn rotate_popover(&mut self, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ectx.global_style().visuals.weak_text_color());
         let Some(rot) = self.rotate.as_mut() else {
             return;
         };
@@ -716,17 +724,23 @@ impl VaultArea {
             busy,
         } = rot;
         Popover::new("vault-rotate").show(ectx, *anchor, open, |ui| {
-            ui.set_max_width(320.0);
-            ui.label(RichText::new("Rotate secret").strong());
-            let r = ui.add(Label::new(reference.as_str()).truncate());
-            tooltip(r, &tip_esc(reference));
-            let field = secret_field(ui, value, "Paste the new value");
+            ui.set_width(320.0);
+            ui.spacing_mut().item_spacing.y = ROW_GAP;
+            let l = look(ui.ctx());
+            NOTE.weight(600.0).line_label(ui, "Rotate secret", l.txt);
+            LABEL.line_label(ui, reference, l.txt_3);
+            let hint = "Paste the new value";
+            let field = TextInput::new(value, hint).hint(hint).secret();
+            let field = ui.add(field.width(ui.available_width()));
             // The key press that opened the popover is still "pressed" on this first frame.
             let first = std::mem::take(focus);
             if first {
                 field.request_focus();
             }
-            let rotate = ui.add_enabled_ui(!*busy, |ui| button(ui, "Rotate")).inner;
+            let rotate = ui.add_enabled_ui(!*busy, |ui| {
+                icon_btn(ui, "check", "Rotate", ButtonKind::Ok)
+            });
+            let rotate = rotate.inner;
             submit |= rotate.clicked();
             // Enter anywhere in the card (its field or its button) submits.
             if !first
@@ -735,13 +749,50 @@ impl VaultArea {
             {
                 submit = true;
             }
-            ui.label(RichText::new("Replaced in place under the same reference. If the vault cannot store it, the old value stays (fail-closed).").color(muted));
+            note_icon(
+                ui,
+                "shield",
+                "Replaced in place under the same reference. If the vault cannot store it, the old value stays (fail-closed).",
+            );
         });
         if !rot.open {
             self.close_rotate();
         } else if submit {
             self.submit_rotate(ectx, actx);
         }
+    }
+}
+
+impl VaultArea {
+    /// The card's body for the Settings "Credential vault" card, which draws the header itself.
+    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let ectx = ui.ctx().clone();
+        self.warm(&ectx, ctx);
+        self.body(ui, &ectx, ctx);
+        self.rotate_popover(&ectx, ctx);
+    }
+
+    /// Lands replies and reads the list once, drawn or not.
+    pub(crate) fn warm(&mut self, ectx: &Context, ctx: &AreaCtx<'_>) {
+        self.land(ectx, ctx);
+        if !self.started {
+            self.started = true;
+            self.load_list(ectx, ctx.engine(), Refresh::Background);
+        }
+    }
+
+    /// The header's line once the list was read.
+    pub(crate) fn count_line(&self) -> Option<String> {
+        match &self.load {
+            Load::Loading => None,
+            Load::Error(_) => Some(section_sub(0)),
+            Load::List(l) => Some(section_sub(l.entries.len())),
+        }
+    }
+
+    /// Whether a call is under way. Each one holds the inbox.
+    pub(crate) fn pending(&self) -> bool {
+        Arc::strong_count(&self.inbox) > 1
     }
 }
 
@@ -752,11 +803,7 @@ impl Area for VaultArea {
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
-        self.land(&ectx, ctx);
-        if !self.started {
-            self.started = true;
-            self.load_list(&ectx, ctx.engine(), Refresh::Background);
-        }
+        self.warm(&ectx, ctx);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             self.header(ui, ctx);
             if self.open {
@@ -787,127 +834,76 @@ struct RowOut {
     confirm: Option<bool>,
 }
 
-fn row(ui: &mut Ui, actx: &AreaCtx<'_>, m: &VaultMeta, confirming: Option<&str>) -> RowOut {
-    let line = color(
-        actx,
-        "line",
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let label = if m.label.is_empty() {
-                &m.reference
-            } else {
-                &m.label
-            };
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    badge(ui, actx, source_label(&m.source), "txt-2");
-                    if let Some(l4) = &m.last4 {
-                        let r = badge(ui, actx, &last4_badge(l4), "txt-2");
-                        tooltip(r, LAST4_TIP);
-                    }
-                    badge(ui, actx, kind_label(&m.kind), "green-txt");
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let r = ui.add(Label::new(RichText::new(label).strong()).truncate());
-                        tooltip(r, &tip_esc(label));
-                    });
-                });
-            });
-            let r =
-                ui.add(Label::new(RichText::new(&m.reference).monospace().color(muted)).truncate());
-            tooltip(r, &tip_esc(&m.reference));
-            one_line_label(ui, &where_used(m));
-            one_line_label(ui, &dates_line(m));
-            let mut out = RowOut {
-                rotate: false,
-                rotate_rect: Rect::NOTHING,
-                remove: false,
-                confirm: None,
-            };
-            ui.horizontal(|ui| {
-                let r = tooltip(button(ui, "Rotate"), ROTATE_TIP);
-                out.rotate = r.clicked();
-                out.rotate_rect = r.rect;
-                out.remove = tooltip(button(ui, "Remove"), REMOVE_TIP).clicked();
-            });
-            if confirming == Some(m.reference.as_str()) {
-                out.confirm = confirm_row(ui, actx, &m.reference);
+fn row(ui: &mut Ui, m: &VaultMeta, confirming: Option<&str>) -> RowOut {
+    prov(ui, |ui| {
+        let l = look(ui.ctx());
+        let label = if m.label.is_empty() {
+            &m.reference
+        } else {
+            &m.label
+        };
+        prov_head(ui, None, label, &[], |ui| {
+            // Right to left.
+            badge(ui, source_label(&m.source), Tone::Cyan);
+            if let Some(l4) = &m.last4 {
+                tooltip(badge(ui, &last4_badge(l4), Tone::Cyan), LAST4_TIP);
             }
-            out
-        })
-        .inner
-}
-
-/// The inline remove confirmation (the original is a toast with Cancel and Remove actions; the
-/// kit's toasts have no actions).
-fn confirm_row(ui: &mut Ui, actx: &AreaCtx<'_>, reference: &str) -> Option<bool> {
-    let amber = color(actx, "amber", ui.visuals().warn_fg_color);
-    let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-    Frame::new()
-        .stroke(Stroke::new(1.0, amber))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new("Remove this secret?").strong());
-            ui.label(remove_desc(reference));
-            ui.horizontal(|ui| {
-                if button(ui, "Cancel").clicked() {
-                    return Some(false);
-                }
-                let r = ui.add(
-                    egui::Button::new(RichText::new("Remove").color(red)).min_size(vec2(0.0, 28.0)),
-                );
-                r.clicked().then_some(true)
-            })
-            .inner
-        })
-        .inner
-}
-
-fn badge(ui: &mut Ui, actx: &AreaCtx<'_>, text: &str, token: &str) -> egui::Response {
-    let fg = color(actx, token, ui.visuals().text_color());
-    let bg = color(actx, "bg-3", ui.visuals().faint_bg_color);
-    Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text).small().color(fg)).selectable(false))
-        })
-        .inner
-}
-
-/// Width of the label column beside a form field (the original's placeholders).
-const FIELD_LABEL_W: f32 = 240.0;
-
-/// A field with its one-line label in a fixed column on the left.
-fn labeled(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui(vec2(FIELD_LABEL_W, 28.0), |ui| {
-            ui.set_min_width(FIELD_LABEL_W);
-            one_line_label(ui, label);
+            badge(ui, kind_label(&m.kind), Tone::Green);
         });
-        add(ui);
-    });
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            LABEL.mono().line_label(ui, &m.reference, l.txt_3);
+            LABEL.line_label(ui, &where_used(m), l.txt_3);
+            LABEL.line_label(ui, &dates_line(m), l.txt_3);
+        });
+        let mut out = RowOut {
+            rotate: false,
+            rotate_rect: Rect::NOTHING,
+            remove: false,
+            confirm: None,
+        };
+        ui.horizontal(|ui| {
+            let r = icon_btn(ui, "refresh", "Rotate", ButtonKind::Default);
+            let r = tooltip(r, ROTATE_TIP);
+            out.rotate = r.clicked();
+            out.rotate_rect = r.rect;
+            let r = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
+            out.remove = tooltip(r, REMOVE_TIP).clicked();
+        });
+        if confirming == Some(m.reference.as_str()) {
+            let desc = remove_desc(&m.reference);
+            out.confirm = confirm_note(ui, "Remove this secret?", &desc, "Remove");
+        }
+        out
+    })
 }
 
-fn tools_frame(actx: &AreaCtx<'_>, ui: &Ui) -> Frame {
-    let line = color(
-        actx,
-        "line",
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
+/// A question asked in place, with Cancel and the button that does it (the original is a toast with
+/// actions; the kit's toasts have none). `Some(true)` confirmed, `Some(false)` canceled.
+pub(super) fn confirm_note(ui: &mut Ui, title: &str, desc: &str, yes: &str) -> Option<bool> {
+    let ask = [Span::B(title), Span::T(" "), Span::T(desc)];
+    note_with(ui, NoteTone::Warn, "info", &ask, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if ui.add(Button::new("Cancel")).clicked() {
+                return Some(false);
+            }
+            let yes = Button::new(yes).kind(ButtonKind::Danger);
+            ui.add(yes).clicked().then_some(true)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// `.vault-tools`: a dashed card with its glyph and title.
+fn tools<R>(ui: &mut Ui, icon: &str, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_dashed(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(COL_GAP, ROW_GAP);
+        prov_head(ui, Some(icon), title, &[], |_| {});
+        add(ui)
+    })
+    .inner
 }
 
 fn color(actx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {

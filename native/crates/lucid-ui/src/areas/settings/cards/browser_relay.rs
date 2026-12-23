@@ -222,7 +222,8 @@ fn status_lines(ui: &mut Ui, lines: &[(Tone, String)]) {
                 let width = ui.available_width();
                 let mut job = SMALL.line(1.5).job(ui.ctx(), text, ink, width);
                 job.wrap.break_anywhere = !text.contains(' ');
-                ui.add(egui::Label::new(job));
+                // A row does not wrap a label on its own.
+                ui.add(egui::Label::new(job).wrap());
             });
         }
     });
@@ -300,7 +301,7 @@ impl Card for BrowserRelay {
     }
 
     /// Reads the status while the card is still collapsed, for the header's sub.
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.status.poll(ctx);
         true
     }
