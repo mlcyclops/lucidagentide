@@ -733,7 +733,7 @@ TS tests: all 28 are `ts_creator_monitor_*`; 2 `char_` tests (refusal messages a
 
 Differences:
 - `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
-- `SECRET_SHAPE` is a second copy of the pattern in `desktop/creator_registry.ts` (lucid-policy, not ported). Use that port's when it lands.
+- The secret pattern is `lucid_policy::creator_registry::looks_like_secret`, the one copy.
 - `parse_prometheus_text` is stricter than the original: only the wanted names are read (`ts_creator_monitor_prometheus_text_parsing_keeps_labels_and_drops_nan_and_inf`). It returns names in byte order, TS in first-seen order.
 - DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
 - The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.

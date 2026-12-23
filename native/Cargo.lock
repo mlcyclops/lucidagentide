@@ -2416,6 +2416,7 @@ dependencies = [
  "flate2",
  "icu_normalizer",
  "lucid-base",
+ "lucid-policy",
  "regex",
  "serde",
  "serde_json",
@@ -2440,6 +2441,9 @@ version = "0.1.0"
 dependencies = [
  "idna",
  "regex",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

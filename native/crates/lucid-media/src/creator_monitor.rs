@@ -16,6 +16,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use lucid_base::system_profile::{CpuInfo, ProcGroup, ProfileIo, busy_pct, cpu_totals, fmt_mb};
+use lucid_policy::creator_registry::looks_like_secret;
 use regex::Regex;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -484,12 +485,6 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a constant pattern compiles")
 }
 
-// Same pattern as `SECRET_SHAPE` in `desktop/creator_registry.ts`, which lucid-policy has not ported yet.
-static SECRET_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(sk-[A-Za-z0-9-]{12,}|xi-api-key|Bearer\s+[A-Za-z0-9._-]{12,}|[A-Za-z0-9_-]{32,}\.[A-Za-z0-9_-]{12,})",
-    )
-});
 static TARGET_ID: LazyLock<Regex> = LazyLock::new(|| regex("^[a-z0-9][a-z0-9_-]{1,48}$"));
 static VAULT_REF: LazyLock<Regex> = LazyLock::new(|| regex("^[a-z0-9][a-z0-9_-]{1,64}$"));
 
@@ -519,7 +514,7 @@ pub fn validate_remote_target(def: &RemoteTargetDef) -> TargetValidation {
         errors.push("kind must be dcgm-exporter or lucid-agent");
     }
     if let Some(name) = def.vault_ref.as_deref().filter(|n| !n.is_empty())
-        && (!VAULT_REF.is_match(name) || SECRET_SHAPE.is_match(name))
+        && (!VAULT_REF.is_match(name) || looks_like_secret(name))
     {
         errors.push("vaultRef must be a credential NAME, not a value");
     }

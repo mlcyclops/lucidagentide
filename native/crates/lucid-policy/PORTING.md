@@ -69,3 +69,21 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - Documented, not fixed: incident times and pids truncate to `i64` (a fractional `at` loses its fraction and can reorder; pid 1e20 saturates); incident dir `""` means the cwd where TS `!dir` means no folder; `report_path` is not normalized; `judgment_policy` overlay and the whitelist file are written in place (not atomic), a crash can leave a truncated file, which the loader treats as empty (fail closed); `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) on duplicate keys, local files only; `url_scheme_host` accepts `file:` hosts differently from TS (`file://C:/x`), and voice engine names `constructor`/`__proto__` hit Object.prototype in TS (refusal text differs, allowed is false in both).
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
 - Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.
+
+## creator_registry (with cui_policy)
+
+TS: `desktop/creator_registry.ts` (blob `877972fc7cc75ab6fdd5174c698e602df2e51a10`) and `desktop/cui_policy.ts` (blob `bf47e27091578e89c1a7b5dc3646315e739d4ed3`). One Rust file, `src/creator_registry.rs`: the two TS files import each other.
+
+Names are the TS names in snake case. `creatorSpec`, `validateCreatorEndpoint` (returns `CreatorValidation`), `scanForInlineSecret`, `foldProviderStatus`, `providerCuiVerdict`, `creatorRegistryStatus`, `cuiProviderVerdict`, `gateCreatorProvider`, `cuiRefusal` keep their shape; `isLoopbackHost` is `is_cui_loopback_host` (the crate's `lockdown_route::is_loopback_host` is a different, wider test). `SECRET_SHAPE` is private behind `looks_like_secret`, which `lucid-media` also uses. String unions are enums with `as_str`.
+
+Dependencies added: `serde`, `serde_json` (the declarations come from and the rows go to JSON) and `url` (WHATWG parsing as `new URL`, including userinfo).
+
+Differences:
+- Stricter than the original: under lockdown, a zone that is not `local`, `internal` or `external` is refused. A `vaultRef` shaped like a secret is refused.
+- `CreatorEndpointDef` keeps `args`, `enclave` and `workflow` as JSON values so the validator can report them; `provider_id` and `zone` are strings for the same reason. A wrong JSON type in any other field (a number for `label`) fails to deserialize, where TS reaches the validator.
+- A `null` in `args`, `enabled` or a text field: TS treats it as absent; `args: null` and text fields do too, `enabled: null` fails to deserialize.
+- The workflow JSON check is `serde_json`'s skipping parser, which has no depth limit, like `JSON.parse`.
+- `gate_creator_provider` takes a sink that returns a `Result`; TS catches a throwing one.
+- `Debug` of a declaration or its row view shows no free text.
+
+Tests: `tests/ts_creator_registry.rs` (34 of 34 TS tests, plus 3 `char_`), `tests/ts_cui_policy.rs` (16 of 16), `tests/diff_creator_registry.rs` over `tests/fixtures/creator_registry.json` (catalog, validator, loopback, verdicts, rows).
