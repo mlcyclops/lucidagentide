@@ -915,6 +915,8 @@ impl ChatArea {
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
         self.sent_files = ids;
+        self.transcript
+            .set_sent_images(out.staged.iter().map(|a| a.data_url.clone()));
         self.sent_images = out.staged;
         self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
     }
@@ -1477,15 +1479,19 @@ impl ChatArea {
 
     fn download(&self, d: &Download, ctx: &AreaCtx<'_>) {
         let Some(dir) = self.downloads.clone().or_else(downloads_dir) else {
-            let mut t = ToastOpts::new("Image not saved", "No Downloads folder was found.");
+            let mut t = ToastOpts::new("Not saved", "No Downloads folder was found.");
             t.tone = ToastTone::Warn;
             ctx.toast(t);
             return;
         };
+        let what = if d.text.is_some() { "Reply" } else { "Image" };
         match save(&dir, d) {
-            Ok(path) => ctx.toast(ToastOpts::new("Image saved", path.display().to_string())),
+            Ok(path) => ctx.toast(ToastOpts::new(
+                format!("{what} saved"),
+                path.display().to_string(),
+            )),
             Err(e) => {
-                let mut t = ToastOpts::new("Image not saved", format!("{e}."));
+                let mut t = ToastOpts::new(format!("{what} not saved"), format!("{e}."));
                 t.tone = ToastTone::Warn;
                 ctx.toast(t);
             }
