@@ -11,7 +11,7 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
-mod parts;
+pub(crate) mod parts;
 pub mod queue;
 mod session;
 pub mod stall;
@@ -121,6 +121,10 @@ struct TurnView {
 pub struct ChatArea {
     /// The slices of the conversation (`parts/mod.rs`). A new slice goes there, not here.
     parts: Vec<Box<dyn parts::ChatPart>>,
+    /// A part's hook runs: the list is out of the area (`each_part`).
+    parts_out: bool,
+    /// The thread started over inside a part's hook: the parts hear of it once that round ends.
+    reset_pending: bool,
     transcript: Transcript,
     composer: Composer,
     inbox: Inbox,
@@ -181,6 +185,8 @@ impl Default for ChatArea {
     fn default() -> Self {
         Self {
             parts: parts::all(),
+            parts_out: false,
+            reset_pending: false,
             transcript: Transcript::new(),
             composer: Composer::new(
                 ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
@@ -448,7 +454,6 @@ impl ChatArea {
         self.was_running = false;
         self.slow_toasted = false;
         self.turn_ended_at = None;
-        self.each_part(|p, chat| p.on_reset(chat));
     }
 
     fn live_view(&mut self) -> Option<&mut TurnView> {
