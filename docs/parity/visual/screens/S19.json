@@ -1,0 +1,68 @@
+{
+ "id": "S19",
+ "title": "Knowledge view",
+ "old": {
+  "manifest": "KNOWLEDGE",
+  "entry": "KNOWLEDGE-GRAPH",
+  "upto": 4
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Knowledge graph",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "kg.panel",
+   "old": {
+    "css": "#knowledge"
+   },
+   "new": {
+    "contains": "Knowledge"
+   }
+  },
+  {
+   "name": "kg.search",
+   "old": {
+    "css": "#kgSearch"
+   },
+   "new": {
+    "contains": "Find a node"
+   }
+  },
+  {
+   "name": "kg.packs",
+   "old": {
+    "css": "#kgPacks"
+   },
+   "new": {
+    "label": "Packs",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "kg.data",
+   "old": {
+    "css": "#kgData"
+   },
+   "new": {
+    "contains": "Data",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "kg.canvas",
+   "old": {
+    "css": "#kgCanvas"
+   },
+   "new": {
+    "contains": "graph"
+   }
+  }
+ ]
+}

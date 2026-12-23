@@ -1,0 +1,103 @@
+{
+ "id": "S09",
+ "title": "Fleet floating panel over the chat",
+ "old": {
+  "manifest": "FLEET",
+  "entry": "FLEET-LANE-STREAM",
+  "upto": 1
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Fleet",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "fleet.panel",
+   "old": {
+    "css": "#fleetDock"
+   },
+   "new": {
+    "role": "Window",
+    "label": "LUCID Fleet"
+   }
+  },
+  {
+   "name": "fleet.title",
+   "old": {
+    "css": ".share-dock-title"
+   },
+   "new": {
+    "label": "LUCID Fleet",
+    "role": "Label"
+   }
+  },
+  {
+   "name": "fleet.add",
+   "old": {
+    "css": ".fleet-add-btn",
+    "text": "Agent"
+   },
+   "new": {
+    "label": "+ Agent",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "fleet.more",
+   "old": {
+    "css": ".fleet-more-btn"
+   },
+   "new": {
+    "label": "More",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "fleet.card",
+   "old": {
+    "css": ".fleet-card"
+   },
+   "new": {
+    "label": "sample-platform",
+    "role": "Label",
+    "frame": 1
+   }
+  },
+  {
+   "name": "fleet.card.name",
+   "old": {
+    "css": ".fleet-lane-name"
+   },
+   "new": {
+    "label": "sample-platform"
+   }
+  },
+  {
+   "name": "fleet.card.input",
+   "old": {
+    "css": ".fleet-card textarea, .fleet-card input"
+   },
+   "new": {
+    "label": "Prompt this agent",
+    "role": "MultilineTextInput"
+   }
+  },
+  {
+   "name": "fleet.card.cancel",
+   "old": {
+    "css": ".fleet-card button",
+    "text": "Cancel"
+   },
+   "new": {
+    "label": "\u00d7 Cancel",
+    "role": "Button"
+   }
+  }
+ ]
+}
