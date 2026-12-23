@@ -2479,6 +2479,7 @@ dependencies = [
  "lucid-policy",
  "regex",
  "serde_json",
+ "tokio",
  "url",
 ]
 
@@ -2486,12 +2487,17 @@ dependencies = [
 name = "lucid-policy"
 version = "0.1.0"
 dependencies = [
+ "http",
+ "hyper-util",
  "idna",
+ "lucid-attach",
  "lucid-base",
  "regex",
  "serde",
  "serde_json",
+ "tokio",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
