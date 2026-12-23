@@ -509,21 +509,23 @@ impl EnvCard {
         }
     }
 
-    /// The card's body for the Settings card, which draws the header itself.
-    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// The card's body without its own header, for a host that draws one (the Settings
+    /// "Import from .env" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.ectx = Some(ui.ctx().clone());
         self.land(ctx);
+        self.offer_row(ui, ctx);
         self.body(ui, ctx);
     }
 
-    /// Lands replies in a frame the card is not drawn in.
+    /// Lands replies while the card is not drawn.
     pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.land(ctx);
     }
 
-    /// Whether a call is under way.
-    pub(crate) fn pending(&self) -> bool {
-        !self.busy.is_empty()
+    /// A call is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        super::in_flight(&self.inbox)
     }
 
     /// Draw the card and land replies (an offer's scan included).

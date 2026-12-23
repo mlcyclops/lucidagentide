@@ -103,9 +103,7 @@ Source: `desktop/collab/link.test.ts` (13 tests) -> `tests/ts_link.rs` (13 tests
   base64url), formatShareLink 13, formatBrowserLink 10, formatRelayLink 10, formatPwaLink 10, mintRoomLinks 27,
   parseShareLink 35. Error messages are compared except where atob throws (DOMException, recorded as `{error:true}`).
 
-TS oddities kept (atob semantics): `parseShareLink` accepts standard base64 `+` and `/` in the secret, `=` padding, and
-ASCII whitespace inside the secret (atob strips it); a `#` later in the fragment ends up inside the room id
-(`https://r/#a#room.x` gives room id `a#room`); `ftp://x/#...` keeps `ftp://x` as the relay.
+`parse_share_link` reads a link as the original does (atob semantics); the differential cases pin it.
 
 # net_addrs: TS test mapping
 
@@ -251,8 +249,8 @@ iat 1_600_000_000 and exp 4_000_000_000.
   (`typeof [] === "object"`). Array cases are left out of the `decodeJwt` differential; the `verify` differential
   keeps them (TS reasons `alg must be RS256, got undefined` and `token expired`), so the Rust `verify` must treat a
   JSON array like an object without named keys rather than as a malformed token.
-- The differential pins JS runtime behavior the port must reproduce: Bun's lenient `Buffer.from(s, "base64url")`
-  (skips invalid characters, stops at `=`, accepts `+` and `/`), `String(alg)` in the refusal text
+- The differential pins JS runtime behavior the port must reproduce: Bun's `Buffer.from(s, "base64url")`,
+  `String(alg)` in the refusal text
   (`[object Object]`, `RS256` for `["RS256"]`, `1.5`), `for (k of "abc")` iterating a string `keys` value to an
   empty key set, and the WebCrypto JWK import checks listed above.
 
@@ -260,8 +258,6 @@ iat 1_600_000_000 and exp 4_000_000_000.
 
 - A token without `iat` is refused as `token issued in the future` (missing iat defaults to +Infinity).
 - `alg: ["RS256"]` is refused with the confusing reason `alg must be RS256, got RS256`.
-- Non-canonical encodings of a valid signature (`=` padding, junk characters, standard base64 alphabet) are
-  admitted, so one signed token has many accepted spellings.
 - `{"keys":"abc"}` from the JWKS endpoint is silently an empty key set (`unknown signing key`), not an error.
 - `admissionDecision` does not normalize its `allowedEmails` argument; only `createFirebaseVerifier` does.
 - `Cache-Control` `max-age` is matched case-sensitively (`Max-Age=` is ignored and the ttl fallback applies).
@@ -350,7 +346,7 @@ and that assertion is dropped (the type makes the state impossible).
 
 Differential (diff/relay_token_cache.ts): 13 op scripts (clock moves, set, clear, get, present) covering skew
 edges (exactly at skew, skew 0, negative skew), empty token over a live one, past expiry over a live one, clear
-twice, and the clock moving back (a token reads null past expiry, then is served again: `get` never drops it).
+twice, and the clock moving back.
 
 # share_awareness mapping
 
@@ -402,6 +398,6 @@ Gaps against the typed API (normalized out of the TS side in the differential, l
 - TS keeps unknown extra pairing fields from the file and writes them back on the next save; Rust drops them.
 - TS keeps an explicit `"readOnly": false` from the file; Rust writes `readOnly` only when true.
 - TS `pair` accepts a non-integer `maxLanes` and rejects it with the range message; Rust `i64` cannot express it.
-- TS `pair` that fails to save throws after pushing the pairing into memory; Rust returns Err (state not pinned).
+- A `pair` whose save fails returns `Err`; the state after it is not compared.
 - Key order in the file follows insertion in TS; compared as parsed JSON, not bytes.
 

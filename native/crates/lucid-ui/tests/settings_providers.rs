@@ -467,7 +467,7 @@ fn a_refused_save_is_reported_after_settings_closed() {
     ] {
         let e = full()
             .post("/api/auth/key", r#"{"ok":false,"error":"vault"}"#)
-            .hold(Method::Post, "/api/auth/key");
+            .holding(Method::Post, "/api/auth/key");
         let mut h = card_of(card, row, e);
         paste(&mut h, env, "sk-test");
         h.run();
@@ -486,7 +486,7 @@ fn a_save_pending_across_a_reopen_is_reported() {
     use lucid_ui::areas::Method;
     let e = full()
         .post("/api/auth/key", r#"{"ok":false,"error":"vault"}"#)
-        .hold(Method::Post, "/api/auth/key");
+        .holding(Method::Post, "/api/auth/key");
     let mut h = card_of("providers", "Google \u{b7} Gemini", e);
     paste(&mut h, "GEMINI_API_KEY", "sk-test");
     h.run();
@@ -531,8 +531,8 @@ fn sign_out_and_relock_replies_land_after_settings_closed() {
     let e = full()
         .post("/api/auth/logout-all", r#"{"ok":true,"data":{}}"#)
         .post("/api/thirdparty-ack", &fixture("providers/ack-locked.json"))
-        .hold(Method::Post, "/api/auth/logout-all")
-        .hold(Method::Post, "/api/thirdparty-ack");
+        .holding(Method::Post, "/api/auth/logout-all")
+        .holding(Method::Post, "/api/thirdparty-ack");
     let mut h = harness(lucid_dark(), WIDE, e, |a| {
         show_card(a, "models", "providers");
         show_card(a, "models", "others");

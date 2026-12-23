@@ -55,7 +55,10 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
-        .show(ui, |ui| body(ui, p, f, &live));
+        .show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
+            body(ui, p, f, &live);
+        });
     // The risk modal takes Esc before the dock reads it as minimize.
     actions::risk_modal(ui.ctx(), p, &mut f.acts);
     if menu_was_open {
@@ -347,7 +350,7 @@ fn card_head(
         .show(ui, |ui| {
             // The band spans the card, not just its buttons.
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(7.0, 6.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
                 ui.painter().circle_filled(rect.center(), 4.5, accent);

@@ -213,6 +213,10 @@ fn mini_lucid_presence_size_and_engine_kept_suggestions() {
     assert!(radio(&h, "Off"), "untouched install is off");
     assert!(radio(&h, "Small"));
     h.get_by_role_and_label(Role::RadioButton, "Always").click();
+    h.run();
+    h.get_by_role_and_label(Role::RadioButton, "Large (classic)")
+        .scroll_to_me();
+    h.run();
     h.get_by_role_and_label(Role::RadioButton, "Large (classic)")
         .click();
     h.run();

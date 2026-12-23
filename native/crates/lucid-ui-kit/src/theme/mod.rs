@@ -155,6 +155,7 @@ pub fn lucid_light() -> &'static Palette {
 ///
 /// With the kit's look on ([`look::enable`]) it also sets text sizes, spacing and scrollbars.
 pub fn apply(ctx: &egui::Context, p: &Palette) {
+    look::enable(ctx);
     look::set_current(ctx, p);
     let theme = if p.dark {
         egui::Theme::Dark

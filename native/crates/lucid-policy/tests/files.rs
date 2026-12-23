@@ -132,6 +132,48 @@ fn whitelist_file_is_0600_even_over_a_loose_existing_file() {
 }
 
 #[test]
+fn whitelist_updates_at_once_keep_each_other_and_a_reader_never_sees_a_torn_file() {
+    let t = Tmp::new("wlrace");
+    let p = t.0.join("w.json");
+    let add = |id: &str| {
+        let raw = Value::parse(&format!(
+            r#"{{"entries":[{{"id":"{id}","pattern":"x.com"}}]}}"#
+        ))
+        .unwrap();
+        let entry = sanitize_store(&raw).entries.remove(0);
+        update_whitelist(&p, |store| upsert_entry(&store, &entry));
+    };
+    add("seed");
+    std::thread::scope(|scope| {
+        for writer in 0..4 {
+            let add = &add;
+            scope.spawn(move || (0..25).for_each(|n| add(&format!("{writer}-{n}"))));
+        }
+        for _ in 0..500 {
+            assert_ne!(load_whitelist(&p).entries.len(), 0, "torn");
+        }
+    });
+    assert_eq!(load_whitelist(&p).entries.len(), 101);
+    assert_eq!(
+        fs::read_dir(&t.0).unwrap().count(),
+        1,
+        "no temp file is left"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn whitelist_behind_a_symlink_is_written_at_its_target() {
+    let t = Tmp::new("wllink");
+    let (link, real) = (t.0.join("w.json"), t.0.join("real.json"));
+    fs::write(&real, "{}").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    save_whitelist(&link, &empty_store());
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(fs::read_to_string(&real).unwrap().contains("\"entries\""));
+}
+
+#[test]
 fn whitelist_unreadable_inputs_load_as_the_empty_store() {
     let t = Tmp::new("wlbad");
     let empty = empty_store();

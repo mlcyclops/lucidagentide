@@ -282,7 +282,8 @@ pub(super) fn hint(ui: &Ui, ctx: &AreaCtx<'_>) -> Vec<Act> {
 
 /// The rail button: a painted open book and sparkle, a dot while an update card is held.
 pub(super) fn rail_button(ui: &mut Ui, ctx: &AreaCtx<'_>, card: &UpdateCard) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(36.0, ui.available_height().min(36.0)), Sense::click());
     let name = card.rail_label();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     if ui.is_rect_visible(rect) {

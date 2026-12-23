@@ -212,6 +212,27 @@ fn a_closed_dialog_gives_the_focus_back_to_what_opened_it() {
     assert!(button(&h));
 }
 
+#[test]
+fn settings_is_in_sight_on_the_rail_of_the_smallest_window() {
+    let mut shell = Shell::new(Box::new(NoEngine));
+    let scale = shell.scale();
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::from(lucid_ui::shell::MIN_SIZE) / scale)
+        .with_pixels_per_point(scale)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run_steps(4);
+    let status_bar = h.ctx.content_rect().bottom() - 30.0;
+    let settings = h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings");
+    assert!(
+        settings.rect().bottom() <= status_bar,
+        "{:?}",
+        settings.rect()
+    );
+    press(&mut h, "Settings");
+    h.run_steps(4);
+    assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+}
+
 /// Pictures to look at, not evidence: `LUCID_LOOK=<dir> cargo test -p lucid-ui --test shell look`.
 #[test]
 fn look() {
@@ -243,21 +264,7 @@ fn look() {
                 let mut hn = Harness::builder()
                     .with_size(egui::vec2(w, h) / scale)
                     .with_pixels_per_point(scale)
-                    // The bundled skills' "→" is in no font the app loads yet.
-                    .allow_missing_glyphs()
-                    .build_ui_state(
-                        move |ui, shell: &mut Shell| {
-                            // The kit's fonts, which the app turns on later (PR B).
-                            if !lucid_ui_kit::look::enabled(ui.ctx()) {
-                                lucid_ui_kit::look::enable(ui.ctx());
-                                ui.ctx().request_repaint();
-                                return;
-                            }
-                            shell.set_theme(theme);
-                            shell.ui(ui);
-                        },
-                        shell,
-                    );
+                    .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
                 hn.run_steps(6);
                 if let Some((_, button)) = [("agents", "Show Agents"), ("ask", "Ask Lucid")]
                     .into_iter()
@@ -271,5 +278,17 @@ fn look() {
                 image.save(file).expect("save");
             }
         }
+    }
+}
+
+/// `lucid-ui-kit/build.rs` sets these; without them parallel snapshot tests crash the process.
+#[cfg(windows)]
+#[test]
+fn windows_snapshot_settings_reach_the_tests() {
+    for name in ["WGPU_BACKEND", "RUST_TEST_THREADS"] {
+        assert!(
+            std::env::var_os(name).is_some(),
+            "{name} is not set; run the tests through cargo"
+        );
     }
 }

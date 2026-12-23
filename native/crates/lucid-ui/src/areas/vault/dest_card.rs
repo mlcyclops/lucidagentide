@@ -205,6 +205,8 @@ pub struct DestCard {
     revision: u64,
     /// The vault is being re-read before a push is confirmed.
     counting: bool,
+    /// The egui context of the last frame drawn, for replies that land while hidden.
+    ectx: Option<Context>,
 }
 
 // Prints counts and flags only: names and form contents stay out of logs.
@@ -255,6 +257,7 @@ impl DestCard {
             saving: false,
             revision: 0,
             counting: false,
+            ectx: None,
         }
     }
 
@@ -262,6 +265,50 @@ impl DestCard {
     #[expect(clippy::fn_params_excessive_bools, reason = "a plain setter")]
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
+    }
+
+    /// The card's body without its own header, for a host that draws one (the Settings "Vault
+    /// destinations" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let ectx = ui.ctx().clone();
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
+        self.land(&ectx, ctx);
+        if !self.started {
+            self.started = true;
+            self.hydrate(&ectx, ctx.engine());
+        }
+        // Consumed, so Esc closes the confirm row and not Settings with it.
+        if self.confirm.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.confirm = None;
+        }
+        self.body(ui, &ectx, ctx);
+    }
+
+    /// The host showed the card again: secrets may have been added elsewhere since it loaded.
+    pub(crate) fn shown_again(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if !self.started {
+        } else if matches!(self.load, Load::Error(_)) {
+            self.load = Load::Loading;
+            self.hydrate(ui.ctx(), ctx.engine());
+        } else {
+            self.recount(ui.ctx(), ctx.engine());
+        }
+    }
+
+    /// Lands replies while the card is not drawn.
+    pub(crate) fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(ectx) = self.ectx.clone() {
+            self.land(&ectx, ctx);
+        }
+    }
+
+    /// A call is under way, so the card must outlive a Settings reopen.
+    pub(crate) fn is_busy(&self) -> bool {
+        super::in_flight(&self.inbox)
     }
 
     /// Draws the card and runs its engine calls.
@@ -274,15 +321,11 @@ impl DestCard {
         }
     }
 
-    /// The card's body for the Settings card, which draws the header itself.
-    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.warm(ui, ctx);
-        let ectx = ui.ctx().clone();
-        self.body(ui, &ectx, ctx);
-    }
-
     fn warm(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
+        if self.ectx.is_none() {
+            self.ectx = Some(ectx.clone());
+        }
         self.land(&ectx, ctx);
         if !self.started {
             self.started = true;
@@ -291,11 +334,6 @@ impl DestCard {
         if self.confirm.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm = None;
         }
-    }
-
-    /// Whether a call is under way. Each one holds the inbox.
-    pub(crate) fn pending(&self) -> bool {
-        Arc::strong_count(&self.inbox) > 1
     }
 
     /// `hydrateVaultDestinations`: the view and the vault refs in parallel; a stale pair is dropped.

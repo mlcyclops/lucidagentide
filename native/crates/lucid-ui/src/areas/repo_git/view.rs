@@ -13,7 +13,9 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::Lanes;
-use lucid_ui_kit::parts::{IconButton, IconButtonKind, SearchInput};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::tooltip;
@@ -76,7 +78,8 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
         return false;
     }
     let second = matches!(bar, WsBar::Ready { repo: Some(_), .. });
-    let height = if second { 56.0 } else { 38.0 };
+    // `padding: 9px 11px` around a 15 px line, and the border.
+    let height = if second { 53.0 } else { 35.0 };
     let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let label = match bar {
@@ -104,7 +107,7 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(vec2(11.0, 9.0));
-    let top = inner.top() + 10.0;
+    let top = inner.top() + 8.5;
     let square = |x: f32, y: f32, size: f32| {
         egui::Rect::from_min_size(pos2(x, y - size / 2.0), vec2(size, size))
     };
@@ -554,7 +557,7 @@ fn action_button(
 
 /// A wrapped quiet paragraph (`.side-empty`).
 fn note(ui: &mut Ui, text: &str) {
-    let ink = lucid_ui_kit::look::look(ui.ctx()).txt_4;
+    let ink = look(ui.ctx()).txt_4;
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 14))
         .show(ui, |ui| TypeStyle::new(12.0).line(1.6).label(ui, text, ink));
@@ -605,7 +608,7 @@ fn find_bar(ui: &mut Ui, palette: &Palette, bar: Bar<'_>) -> Option<Act> {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add_space(4.0);
         let w = ui.available_width() - TOGGLE - 6.0 - 4.0;
-        let field = ui.add(SearchInput::new(text, SEARCH_NAME, "Search sessions").width(w));
+        let field = search_field(ui, text, w);
         // egui drops focus on Escape before this runs.
         if (field.has_focus() || field.lost_focus())
             && !text.is_empty()
@@ -622,6 +625,48 @@ fn find_bar(ui: &mut Ui, palette: &Palette, bar: Bar<'_>) -> Option<Act> {
         }
     });
     act
+}
+
+/// `.sess-search`: a 29 px box with a 13 px magnifier; smaller than the kit's `.cfg-search`.
+fn search_field(ui: &mut Ui, text: &mut String, width: f32) -> Response {
+    let l = look(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 29.0), Sense::hover());
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let icon = egui::Rect::from_center_size(
+        pos2(rect.left() + 9.0 + 6.5, rect.center().y),
+        Vec2::splat(13.0),
+    );
+    paint_icon(ui.painter(), icon, "search", l.txt_3);
+    let style = TypeStyle::new(12.0);
+    let hint = style.job(ui.ctx(), "Search sessions", l.txt_4, f32::INFINITY);
+    let inner = egui::Rect::from_min_max(
+        pos2(icon.right() + 6.0, rect.top()),
+        pos2(rect.right() - 9.0, rect.bottom()),
+    );
+    let edit = egui::TextEdit::singleline(text)
+        .frame(egui::Frame::NONE)
+        .font(FontId::proportional(12.0))
+        .text_color(l.txt)
+        .hint_text(hint)
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(inner.width());
+    // A child of its own: `Ui::put` would move the row's cursor back into the box.
+    let field = ui
+        .new_child(egui::UiBuilder::new().max_rect(inner))
+        .add_sized(inner.size(), edit);
+    ui.ctx()
+        .accesskit_node_builder(field.id, |n| n.set_label(SEARCH_NAME));
+    let focused = field.has_focus();
+    let edge = if focused { l.accent_2 } else { l.line };
+    let mut shapes = vec![egui::Shape::rect_filled(rect, 8, l.bg_1)];
+    if focused {
+        let ring = Stroke::new(2.0, l.accent_2.gamma_multiply(0.18));
+        shapes.push(egui::Shape::rect_stroke(rect, 8, ring, StrokeKind::Outside));
+    }
+    let line = Stroke::new(1.0, edge);
+    shapes.push(egui::Shape::rect_stroke(rect, 8, line, StrokeKind::Inside));
+    ui.painter().set(slot, egui::Shape::Vec(shapes));
+    field
 }
 
 /// The share glyph, with the count of hidden agent sessions on its corner.
@@ -646,21 +691,13 @@ fn agents_toggle(ui: &mut Ui, palette: &Palette, spokes: Lanes, hidden: u64) -> 
     let painter = ui.painter();
     painter.rect(
         rect,
-        CornerRadius::same(7),
+        CornerRadius::same(8),
         fill,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
-    let stroke = Stroke::new(1.4, tint);
-    let c = rect.center();
-    let [left, top, bottom] = [vec2(-4.5, 0.0), vec2(4.0, -5.0), vec2(4.0, 5.0)].map(|d| c + d);
-    for node in [left, top, bottom] {
-        painter.circle_stroke(node, 2.2, stroke);
-    }
-    for end in [top, bottom] {
-        let along = (end - left).normalized() * 2.2;
-        painter.line_segment([left + along, end - along], stroke);
-    }
+    let glyph = egui::Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+    paint_icon(painter, glyph, "share", tint);
     if let Some(n) = &badge {
         let text = painter.layout_no_wrap(
             n.clone(),

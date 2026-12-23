@@ -182,6 +182,9 @@ impl Workspace {
 
     /// `applyWorkspace`: switch folders, telling the user the agent restarts.
     fn open(&mut self, ctx: &AreaCtx<'_>, path: &str) {
+        if !may_move(ctx) {
+            return;
+        }
         ctx.toast(
             ToastOpts::new(
                 "Switching workspace…",
@@ -270,6 +273,27 @@ impl Workspace {
             (Act::None, Ok(_)) => {}
         }
     }
+}
+
+/// Whether the engine may move to another folder now. It restarts its agent there, which would
+/// drop a session being restored, so it may not during the restore. A move made before the
+/// restore is decided takes the thread, as a session switch does.
+fn may_move(ctx: &AreaCtx<'_>) -> bool {
+    if ctx.restoring() {
+        ctx.toast(
+            ToastOpts::new(
+                "Workspace is busy",
+                "LUCID is restoring your previous session. Try again in a moment.",
+            )
+            .tone(ToastTone::Warn),
+        );
+        return false;
+    }
+    // With no engine nothing is sent.
+    if ctx.engine().is_running() {
+        ctx.recovery_moved_on();
+    }
+    true
 }
 
 /// Whether an Open left the folder as it was although another one was asked for.
@@ -586,6 +610,9 @@ impl Workspace {
                 }));
             }
             Todo::Clone if !self.clone_url.trim().is_empty() => {
+                if !may_move(ctx) {
+                    return;
+                }
                 ctx.toast(
                     ToastOpts::new("Cloning…", "Fetching the repo - this can take a moment.")
                         .timeout(2500.0),

@@ -139,8 +139,6 @@ pub struct LocalScreen {
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
-    /// The egui pass the embedded card was last drawn in; a gap reads the engine again.
-    last_pass: Option<u64>,
 }
 
 impl Default for LocalScreen {
@@ -250,7 +248,6 @@ impl LocalScreen {
             confirms: Vec::new(),
             reconfirm: None,
             busy: None,
-            last_pass: None,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -983,11 +980,9 @@ impl LocalScreen {
         self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Add(def.clone()));
     }
 
-    /// Draws the screen: its title over the scrolling card.
+    /// Draws the card as its own screen: title, then the body in a scroll area.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.tick(ui, ctx);
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        let col = |t: &str| ctx.palette().color(t).unwrap_or(Color32::GRAY);
         ui.horizontal(|ui| {
             ui.label(RichText::new(TITLE.0).size(15.0).strong().color(col("txt")));
             ui.add(
@@ -995,29 +990,25 @@ impl LocalScreen {
             );
         });
         ui.separator();
-        let mut act = None;
         ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| self.content(ui, &mut act));
-        if let Some(a) = act {
-            self.act(ctx, a);
-        }
+            .show(ui, |ui| self.card_body(ui, ctx));
     }
 
-    /// The card without its title and scroll area, for the Settings "Local Providers" card
-    /// (`hydrateLocalProviders`). Drawn again after being away, it reads the engine again.
-    pub(crate) fn embed(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let pass = ui.ctx().cumulative_pass_nr();
-        if self.last_pass.is_some_and(|p| pass > p + 1) {
-            self.load(ctx);
-        }
-        self.last_pass = Some(pass);
+    /// The card without title or scroll area, for a host that draws both (the Settings "Local
+    /// Providers" card).
+    pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.tick(ui, ctx);
         let mut act = None;
         self.content(ui, &mut act);
         if let Some(a) = act {
             self.act(ctx, a);
         }
+    }
+
+    /// Reads the engine again on the next frame, keeping the form and any call under way.
+    pub(crate) fn reload(&mut self) {
+        self.list = Load::Idle;
     }
 
     /// The first load, landed replies and Escape.
