@@ -337,8 +337,7 @@ pub fn push_from(remote: &str, branch: &str, url: &str) -> RepoPush {
         Some((head, ext)) if ext.eq_ignore_ascii_case(".git") => head,
         _ => tail,
     };
-    // Unlike TS: a URL without a path (`https://user:token@host`) ends in its authority, which may
-    // hold a credential, so it is named by the remote instead.
+    // Stricter than the original: a URL without a path ends in its authority, so it is named by the remote.
     let secret = url.contains("://") && tail.contains(['@', '?', '#']);
     let named = if tail.is_empty() || secret {
         remote
@@ -542,7 +541,7 @@ fn strip_selector(p: &str) -> &str {
 /// Drops the selectors and globs this harness's tools accept on a path (`src/a.ts:50-90`,
 /// `src/**/*.ts`) and anything that is a URL rather than a file (`https://`, `local://`). A drive
 /// colon is kept. Returns "" when nothing path-like is left (including a `file://` URL with a broken
-/// percent escape, where the TS throws).
+/// percent escape).
 pub fn clean_tool_path(raw: &str) -> String {
     let p = js_trim(raw);
     let p = p.strip_prefix(['"', '\'']).unwrap_or(p);

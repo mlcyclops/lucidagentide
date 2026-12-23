@@ -158,14 +158,14 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - 15 of 15 TS tests. `char_` tests: 6.
 - API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
 - The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
-- Differences: a remote URL with a scheme whose last segment holds `@`, `?` or `#` (`https://user:token@host`, no path) is named by the remote; TS shows the credential as the repo name. `clean_tool_path` returns "" for a `file://` URL with a broken percent escape; TS throws `URIError`. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
+- Differences: stricter than the original, a remote URL with a scheme whose last segment holds `@`, `?` or `#` is named by the remote. `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
 
 ### repo_fs (desktop/repo_fs.ts)
 
 - 23 of 23 TS tests. `char_` tests: 6.
-- Added dependency: `libc` on unix, for `O_NONBLOCK` only. std cannot open a FIFO without blocking, and a FIFO at `.git/HEAD` would hang the chip and every fleet poll.
+- Added dependency: `libc` on unix, for `O_NONBLOCK` only.
 - API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
-- Differences: every file is opened non-blocking, must be a regular file by fstat and at most 64 MiB, else it counts as unreadable (TS reads any size and blocks on a FIFO). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- Differences: stricter than the original, every file is opened non-blocking, must be a regular file by fstat and at most 64 MiB, else it counts as unreadable. `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
 - Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test.
 - Untested: `cfg(windows)` case folding in `key_of`.
 

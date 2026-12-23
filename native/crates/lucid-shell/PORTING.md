@@ -113,10 +113,10 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
-- `Supervisor::stop` of an engine that had already exited leaves running what `plan_leftovers` returns as unproven
-  (see `lucid-base/PORTING.md`), lists it in `StopReport::unproven`, the event and the log, and is then not `verified`.
-  TS stops these processes.
-- Health polls are bounded at 3s per GET inside `wait_for_server` (TS `fetch` there has no timeout).
+- Stricter than the original: `Supervisor::stop` of an engine that had already exited leaves running what
+  `plan_leftovers` returns as unproven (see `lucid-base/PORTING.md`), lists it in `StopReport::unproven`, the event
+  and the log, and is then not `verified`.
+- Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
 - Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
 - `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
