@@ -146,19 +146,25 @@ fn harness(shell: Shell, size: Vec2) -> Harness<'static, App> {
         root: egui::Id::NULL,
     };
     // `size` is the window in screen pixels; at a UI scale the app lays out in fewer points.
-    let scale = env::var("LUCID_VISUAL_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0_f32);
-    Harness::builder().with_size(size / scale).with_pixels_per_point(scale).build_ui_state(
-        |ui, app: &mut App| {
-            // The harness draws inside an 8 px margin; the window has none.
-            let window = ui.ctx().content_rect();
-            ui.scope_builder(egui::UiBuilder::new().max_rect(window), |ui| {
-                ui.set_clip_rect(window);
-                app.root = ui.scope_id();
-                app.shell.ui(ui);
-            });
-        },
-        app,
-    )
+    let scale = env::var("LUCID_VISUAL_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0_f32);
+    Harness::builder()
+        .with_size(size / scale)
+        .with_pixels_per_point(scale)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                // The harness draws inside an 8 px margin; the window has none.
+                let window = ui.ctx().content_rect();
+                ui.scope_builder(egui::UiBuilder::new().max_rect(window), |ui| {
+                    ui.set_clip_rect(window);
+                    app.root = ui.scope_id();
+                    app.shell.ui(ui);
+                });
+            },
+            app,
+        )
 }
 
 /// The painted shapes in paint order, each with its clip rect.
@@ -538,7 +544,7 @@ fn measures_a_known_shift_and_colour_step() {
     assert_eq!(moved["x"], 26.0);
     assert_eq!(base["background"], json!([48, 96, 192, 1.0]));
     assert_eq!(moved["background"], json!([72, 120, 216, 1.0]));
-    assert_eq!(base["radius"], 8);
+    assert_eq!(base["radius"], 8.0);
     assert_eq!(base["text"]["sample"], "Send");
     assert_eq!(base["text"]["family"], "Ubuntu-Light");
     assert_eq!(base["text"]["weight"], 300);
