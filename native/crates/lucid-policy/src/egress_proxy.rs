@@ -506,14 +506,8 @@ fn write_resolv_conf(host: IpAddr) -> io::Result<PathBuf> {
         std::process::id(),
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
     // Fails when the folder is there already: nobody else's folder is written into.
-    builder.create(&folder)?;
+    private_folder().create(&folder)?;
     let path = folder.join("resolv.conf");
     // A stub resolver reads only `nameserver`; the port is 53 in the child's namespace.
     fs::write(
@@ -523,6 +517,20 @@ fn write_resolv_conf(host: IpAddr) -> io::Result<PathBuf> {
         ),
     )?;
     Ok(path)
+}
+
+#[cfg(unix)]
+fn private_folder() -> fs::DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder
+}
+
+/// A temp folder of a Windows user is that user's own.
+#[cfg(not(unix))]
+fn private_folder() -> fs::DirBuilder {
+    fs::DirBuilder::new()
 }
 
 // ---- HTTP --------------------------------------------------------------------------------------
