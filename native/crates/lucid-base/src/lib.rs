@@ -12,6 +12,7 @@ pub mod exe_path;
 pub mod git_url;
 pub mod health_watch;
 mod jsnode;
+pub mod mcp_catalog;
 pub mod origin_guard;
 pub mod parent_watch;
 pub mod path_guard;
