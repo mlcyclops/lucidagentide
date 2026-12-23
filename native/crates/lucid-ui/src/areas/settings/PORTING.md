@@ -2,6 +2,40 @@
 
 Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/renderer/app.ts` (`settingsShell`, `setCard`, `openSettings`, `openSettingsTo`, `closeSettings`, `showSettingsCat`, `renderSetNav`, `applySettingsLayout`, `initSettingsChrome`, the `sec*` card builders), the `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*` modules, and `styles.css` (`#settings`, `.set-*`). Inventory: `origin/parity/inventory` `docs/parity/inventory.md` (PR #921), areas SETTINGS and SECURITY.
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/browser_relay_host.ts` | not ported: engine side; the card calls its routes | |
+| `desktop/chat_bg.ts` | `3317c9d23c48cf9245fb0d50496ba176b75886cb` | `2fde8987a5` |
+| `desktop/dev.ts` | not ported: named for the routes the screens call | |
+| `desktop/fs_browse.ts` | not ported: engine side; the browser shows its listing | |
+| `desktop/network_whitelist.ts` | not ported: engine side; the card shows its verdict | |
+| `desktop/renderer/app.ts` | `7d0a8c5473e169a95b33b977cb4687b8280a4bac` | `951503efe6` |
+| `desktop/renderer/browser_relay_settings.ts` | `6aff87e2f94712a9dd14ae2a45c9fd858c8f2588` | `2fde8987a5` |
+| `desktop/renderer/budget_gate.ts` | `b15c1016299ad98830d328cf7599e5c0fbb96bf6` | `d60a8d5f15` |
+| `desktop/renderer/config_warm.ts` | `a24e72ac864a0fb20f5e1203e77bcce9551b3f8e` | `d60a8d5f15` |
+| `desktop/renderer/gov_onboarding.ts` | `409d14354d0dd563f3884c6ffa9741fe4f1b3747` | `d60a8d5f15` |
+| `desktop/renderer/gpu_probe.ts` | `53297cf9d9feb87d0ddad6f0042f9c2e584c5e25` | `d60a8d5f15` |
+| `desktop/renderer/lucid_suggest.ts` | `0f405f35f23a0646e85593ec71e40b50c9d11fd8` | `2fde8987a5` |
+| `desktop/renderer/mini_lucid.ts` | `b05fe15b8fd2fe12ec1105ff76659c291bf39218` | `2fde8987a5` |
+| `desktop/renderer/net_monitor.ts` | `2699ca117a7bc903fb92aa2e682fcdcd7e16c264` | `d60a8d5f15` |
+| `desktop/renderer/net_status.ts` | `5b06789c80707fa2701172ee503ee69ea1e44f89` | `d60a8d5f15` |
+| `desktop/renderer/perf_tier.ts` | `1f49ad19c064d13c81fb82b0248d299fa0785a94` | `d60a8d5f15` |
+| `desktop/renderer/personal_stats.ts` | `68b1d35d413978c055f5de13a3a62332561b94ec` | `2fde8987a5` |
+| `desktop/renderer/sandbox_panel.ts` | `dd6a35a8263af06c411f45028eefb2a678ddc69e` | `d60a8d5f15` |
+| `desktop/renderer/sec_review.ts` | `9ccf68efcbd1d668d91ef945c69617dc6cdf0711` | `d60a8d5f15` |
+| `desktop/renderer/settings_nav.ts` | `0fe86af889edffbe11b609e3d4b0654440d7bb0d` | `91d18abea6` |
+| `desktop/renderer/system_guard.ts` | `fcd1f1fb204c7fe423f403077ca12dd0ed34e04e` | `d60a8d5f15` |
+| `desktop/renderer/token_meter.ts` | `13a6ee9d79e2be583339b39d7e9f86c137c9eb2d` | `d60a8d5f15` |
+| `desktop/renderer/usage_meter_seg.ts` | `d5bb2f1c3a954c3ae897d4f206fd499562bd0780` | `d60a8d5f15` |
+| `desktop/settings_store.ts` | not ported: engine side; holds the flag the card calls for | |
+| `desktop/usage_meter.ts` | not ported: the module header says it is not part of this port | |
+| `desktop/vault_routes.ts` | not ported: engine side; the card calls its routes | |
+
 ## How rows were assigned
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
