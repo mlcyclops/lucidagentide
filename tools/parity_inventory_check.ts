@@ -40,7 +40,7 @@ function checkArea(text: string, root: string, counts: Counts): { errors: string
     const s = STATUS.exec(status)?.[1] as keyof Counts | undefined;
     if (!s) errors.push(`${at}: status "${status}"`); else counts[s]++;
     if (s === "partial" && !/^partial: \S/.test(status)) errors.push(`${at}: partial must say what is missing`);
-    if (s === "deferred" && !/^deferred \(\S[^)]*\)$/.test(status)) errors.push(`${at}: deferred must name the decision, as deferred (ADR-R00N)`);
+    if (s === "deferred" && !/^deferred \([^)]*ADR-R\d[^)]*\)$/i.test(status)) errors.push(`${at}: deferred needs a numbered ADR-R reference`);
     if (s === "missing" ? rust !== "" : s && s !== "retired" && s !== "deferred" && rust === "") errors.push(`${at}: Rust equivalent is empty for missing rows and filled for parity and partial rows`);
     for (const o of os) if (!OS.has(o)) errors.push(`${at}: OS value "${o}"`);
     if (s === "missing" && os.some((o) => o === "yes")) errors.push(`${at}: a missing row cannot be yes on an OS`);
