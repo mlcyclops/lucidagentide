@@ -26546,6 +26546,8 @@ Every change tightens: nothing that was refused or parked before runs now. Proof
 
 **Status:** Accepted -- BUILT with P-HOLDER.1 (ADR-0534). The owner asked for it: "lets implement and build the source in rust if needed".
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** decision point 2, "Nothing in the harness moves to Rust".
+
 **Context.** Invariant 2 fixes the harness as TypeScript and `scanner-sidecar/` as the only Python. A lane holder (ADR-0534) must be a process that outlives the engine, owns an agent's whole process tree (a Windows job object, a POSIX process group) and serves a named pipe or Unix socket, per lane, for as long as the agent runs. A compiled Bun binary would do it at about 60 MB on disk and 30 MB of memory per running lane, and needs FFI for job objects. A Rust binary does it in 0.3 MB on disk and a few MB per lane with the OS APIs directly. herdr-core (Apache-2.0), the design this follows, is Rust for the same reason.
 
 **Decision.**
@@ -30155,6 +30157,8 @@ Three shipped binaries start with an agent-writable working folder:
 
 **Status:** Proposed. Becomes Accepted when the owner approves PR `staging/rust-integration` into `master`. The owner asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the scope that keeps the engine in TypeScript (item 1, and the consequence that Bun ships inside the product).
+
 **Numbering.** ADRs written on `staging/rust-integration` use the series `ADR-R001`, `ADR-R002` and so on, as the managed-config decisions use `ADR-A0..`. Master allocates plain numbers every day (0837 and 0838 are in open PRs today), so a plain number picked on a long-lived branch would collide. `harness/adr_numbering.test.ts` is extended to check the R series in the workspace scaffold PR.
 
 **Context.** Measured on `staging/rust-integration` at 83896e85:
@@ -30292,6 +30296,8 @@ Relates to ADR-R001.
 
 **Status:** Proposed, with ADR-R001. Answers the review of PR #914 (comments 5010938957 and 5010938966). ADR-R001's text is unchanged; where this amendment and ADR-R001 disagree, this amendment holds.
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the rule that some modules stay in TypeScript. The import rules now only pick the modules that move last.
+
 **Context.** ADR-R001 item 1 keeps in TypeScript "every engine module that imports `@oh-my-pi/*` or the harness". `docs/parity/modules.md` (PR #913) maps many harness importers to crates, and `docs/parity/inventory.md` and `docs/parity/engine-behaviors.md` (PR #921) give a third set. Measured with `tools/parity_engine_boundary.ts` on `staging/rust-integration` at 4875bcd8, over the 342 source modules of `desktop/` (tests, `renderer/`, `build/` and `scripts/` left out):
 
 | Reading | Modules |
@@ -30334,6 +30340,32 @@ The `lucid-api` chain (#929, #930, #937 to #951), `lucid-shell` (#935), `lucid-u
 **Consequences.** The rule is checked by script, so a module that gains an omp or gate import moves to "Stays in TypeScript" on the next `--write` and the check fails until `modules.md` says so. Rule (d) is the one part a script cannot see; a reviewer adds a module to `GATE_DECIDERS` when it starts acting on a verdict. Rule (a) keeps modules that use omp only for an id or a constant; loosening that for named pure omp exports would be its own amendment.
 
 Relates to ADR-R001, ADR-R002 and ADR-R003.
+
+### ADR-R001 amendment 3 -- The engine moves to Rust too (2026-12-23)
+
+**Status:** Accepted (owner, 2026-12-23).
+
+**Context.** The owner: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
+
+**Decision.**
+1. **Target.** The whole app is Rust, the engine included: `desktop/dev.ts`, the desktop modules and `harness/` (hooks, custom tools, the gate, prompt assembly, the event log).
+2. **The crates are the engine.** The Rust crates that port engine modules are not a side track next to a TypeScript engine that stays.
+3. **The count.** Engine-only rows are open work: the 1,300 rows of `engine-behaviors.md` count beside the rows of `inventory.md`. A row with nothing on screen is proven by a test, not a picture.
+4. **Owners.** Every `desktop/` module and `harness/` source file (QA scripts and tests aside) has a crate, or is in the list "Moves last" of `docs/parity/modules.md`: the sources that depend on omp, the gate or prompt assembly. `bun tools/parity_engine_boundary.ts --check` and `bun tools/parity_owners.ts` fail otherwise.
+5. **Until the cutover ships** the TypeScript engine keeps running in the app, and the Rust app stays a client of its loopback API.
+
+**Supersedes.**
+- ADR-R001, as far as its scope keeps the engine in TypeScript.
+- Amendment 1: the rule that some modules stay. Its import rules now only pick the sources that move last, and its point 3 no longer bars porting code that decides on a verdict or a trust label.
+- ADR-0533 decision point 2: "Nothing in the harness moves to Rust". A sidecar still holds no policy.
+
+**Unchanged.** Every invariant of `AGENTS.md` holds for both engines: fail closed; the gate decides in our own process, never behind a network call; the frozen prompt prefix is byte-stable; trust labels are a closed set; events use their exact names; the Python scanner stays the only Python. ADR-R001 item 8 stays: UI and shell crates hold no security policy.
+
+**Not decided.**
+- How the Rust engine works with omp, which is TypeScript and third-party. Invariant 1 rules out a fork, invariant 4 puts the gate in a `pre` hook inside omp's runtime, and ADR-R001 records that a Rust process cannot host omp. A design that cannot keep an invariant as written has to amend it in its own ADR.
+- The order of the cutover: which area the running app switches to Rust first, and when.
+
+Both come from a design note and the owner.
 
 ## ADR-R005: UI views are egui native views, no embedded browser
 
