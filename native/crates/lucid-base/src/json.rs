@@ -183,6 +183,17 @@ mod tests {
     }
 
     #[test]
+    fn a_decimal_reads_as_the_same_double_as_in_javascript() {
+        // Needs serde_json's `float_roundtrip`: without it each of these is one step off.
+        for text in [
+            "2.2250738585072011e-308",
+            "215594516343.15417711468287542918E170",
+        ] {
+            assert_eq!(ok(text).as_f64(), text.parse().ok(), "{text}");
+        }
+    }
+
+    #[test]
     fn a_typed_decode_reads_the_same_way() {
         let v: Vec<String> = from_slice(br#"["\udc00"]"#).expect("typed");
         assert_eq!(v, ["\u{fffd}"]);
