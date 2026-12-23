@@ -1,16 +1,28 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Rust port of seven desktop TS modules. See PORTING.md.
+//! Rust ports of desktop TS modules. See PORTING.md.
 
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
 pub mod design_doc;
+/// The Fleet window's boards (port of `desktop/fleet_boards.ts`).
+pub mod fleet_boards;
+/// Sustained-pressure lane admission (port of `desktop/fleet_resources.ts`).
+pub mod fleet_resources;
+/// Bounded file reads.
+mod fsread;
 /// Git broker port.
 pub mod git_broker;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
+/// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
+pub mod lane_runtime;
+/// A repo's identity read from its files (port of `desktop/repo_fs.ts`).
+pub mod repo_fs;
+/// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).
+pub mod repo_identity;
 /// Symbol-level code graph (pure part of `desktop/symbol_graph.ts`).
 pub mod symbol_graph;
 /// Update progress port.

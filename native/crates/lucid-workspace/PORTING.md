@@ -1,6 +1,6 @@
 # Porting notes: lucid-workspace
 
-Port of seven `desktop/*.ts` modules. All seven are implemented; this file records the Rust API, the test mapping, preserved quirks and deliberate deviations.
+Ports of `desktop/*.ts` modules: a first batch of seven, then six more under "Second batch". This file records the Rust API, the test mapping, preserved quirks and deliberate deviations.
 
 Layout is location independent: `diff/gen.ts` finds the repo root by walking up to `desktop/git_broker.ts` and writes next to
 itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
@@ -125,7 +125,7 @@ Not differentially checkable:
 ## Not ported
 
 - git_broker: `hold`/`Held` (Win32 `CreateFileW` via bun:ffi), `kernel32`, `wide`, `pathKind`, `realish` (realpath of the host), `run` (process spawn with output caps and a timeout), `serialize` (promise queue), `emptyHooksDir`, `runBrokeredGit` and `BrokerDeps`. They need Win32 FFI or the Bun runtime, and `runBrokeredGit` interleaves them with the pure policy at every step (held file handles, spawn, platform check), so there is no separable pure part beyond what is ported (`plan_git_call`, `find_repo`, `broker_scope`, `forced_config`, `broker_env`, `push_upstream_calls`, `refused_git_call`).
-- **SECURITY REQUIREMENT (git_broker runner)**: the pure policy ported here is not the whole boundary. Any Rust runner that replaces `runBrokeredGit` MUST re-implement real-path / junction confinement (resolve symlinks and Windows junctions of the repo and every path argument and re-check workspace containment on the resolved path), the config hold (the held `CreateFileW` handles that keep `.git/config` and hooks from changing between check and spawn) and `sweepGate` (the post-run sweep that rejects config, hooks or worktree escapes). Skipping any of them reopens a TOCTOU / escape that `plan_git_call` alone does not close.
+- **Requirement for the git_broker runner**: `plan_git_call` decides on text alone. A Rust runner confines the resolved real paths of the repo and of every path argument to the workspace, holds git's configuration and hooks unchanged from the check to the end of the run, and sweeps the repo afterwards, as `runBrokeredGit` does.
 - symbol_graph: `loadTs`, `parseFile`, `refsOf` (the npm `typescript` compiler has no Rust equivalent). Ported: graph assembly from a parsed table, ingest/load persistence, the empty-graph fallback.
 
 ## Preserved quirks (tests pin them; keep them)
@@ -137,7 +137,7 @@ Not differentially checkable:
 
 ## Deliberate deviations
 
-- git_broker: stricter than the original, `plan_git_call` refuses JS prototype names (`constructor`, `__proto__`, `toString`) as unknown subcommands. Pinned by `char_git_broker_prototype_names_are_refused`; the diff fixtures do not include such names.
+- git_broker: `plan_git_call` takes the subcommands of its table and refuses every other word (`char_git_broker_only_the_listed_subcommands_are_taken`).
 
 - `Number(string)` (`js::js_number`): a second sign (`--2`, `-+1`) is NaN as in JS. Hex/octal/binary literals accumulate exactly in u128 and round once; beyond u128 (~38 hex digits) per-digit f64 accumulation can differ from JS by an ulp.
 - update_schedule: `Math.sign` keeps NaN. TS `compareVersions` can return NaN (digit-only prerelease ids overflowing to Infinity); `compare_versions` maps that to 0 (its `i32` cannot hold NaN) while `offer_pending` sees the raw NaN, so `NaN <= 0` is false and the pending version is replaced, as in TS.
@@ -145,14 +145,10 @@ Not differentially checkable:
 - `load_code_graph` / symbol_graph load: TS ingests any parsed JSON (`{}` gives `ingested: true`); Rust returns `None` / `ingested: false` for JSON that is not the graph shape. Saner, kept on purpose.
 - workspace_setup: `today` must be the UTC date `YYYY-MM-DD` (TS `toISOString`). A failed scaffold's `error` text is Rust io text, not Node's `EACCES: ...`; consumers must not match on it.
 
-## Kept as in the original
-
-- git_broker option matching and the `is_engine_worktree` checks; how workspace_setup writes `package.json` script names into the generated AGENTS.md.
-- git_broker `within()`: a relative path starting with `..` (`C:\ws\..foo`) is refused although inside the workspace.
-- symbol_graph `refsOf`: class member names count as references to same-named imports; default imports resolve by local name.
-
 ## Behavior notes
 
+- symbol_graph `refsOf`: class member names count as references to same-named imports; default imports resolve by local name.
+- git_broker `within()` refuses a relative path that starts with `..`, whatever follows.
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
 - design_doc: `design_doc_path` joins with the host's rules, as node:path does: win32 (the git_broker port) on Windows, POSIX elsewhere. The POSIX fixture and normalization tests run off Windows only.
 - design_doc: `is_design_doc_path` is hand-matched on UTF-16 units, kept as in the original: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
@@ -161,3 +157,50 @@ Not differentially checkable:
 - update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).
 - update_schedule: version parts use `Number(x) || 0` (hex, octal, binary, exponent, `Infinity` forms; `d` of NaN counts as equal); prerelease strings compare by UTF-16 unit order.
 - workspace_setup: `package.json` that is a JSON array is accepted with no deps or scripts (TS `typeof [] === "object"`); a BOM makes it unreadable (JSON.parse rejects it). `scripts` keep JS own-key order (integer-like keys first). Directory entries are sorted by name, so the "first 200 entries of src/lib/app" cut is deterministic. The 6 scaffold files use `create_new`; the first non-EEXIST error wins, `ok` false keeps `created`/`skipped`.
+
+## Second batch
+
+Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_` test per TS test, plus `char_` tests) and, where the module has pure functions, `diff/cases_<module>.ts` writing `tests/fixtures/diff_<module>.json`, replayed by `tests/diff_<module>.rs`. Regenerate with `bun native/crates/lucid-workspace/diff/cases_<module>.ts` (no `node_modules` needed). Added dependency: `lucid-base` (workspace crate), for `git_url` and the other `desktop/*.ts` helpers already ported there.
+
+### repo_identity (desktop/repo_identity.ts)
+
+- 15 of 15 TS tests. `char_` tests: 6.
+- API: `parse_git_config_z`, `push_target`, `web_url_for`, `push_from`, `push_slug`, `push_label`, `repo_chip`, `hosted_repo`, `repo_tooltip` (returns `RepoTooltip`), `clean_tool_path`, `command_dir`, `tool_call_touches(&serde_json::Value)`, `PUSH_CONFIG_REGEXP`; records `RepoPush`, `RepoView`, `RepoContext`, `PushConfig` serialize to the TS JSON shape.
+- The label functions also exist in `lucid-ui/src/repo_chip.rs` (the UI crate this one may not depend on, nor the reverse).
+- A remote is named by its URL when that has a path, else by its own name (`char_repo_identity_a_url_without_a_path_is_named_by_the_remote`). `clean_tool_path` returns "" for a `file://` URL with a broken percent escape. `PushConfig` and its sections print no URL in `Debug`. Config maps are `BTreeMap` (order is not observable in TS).
+
+### repo_fs (desktop/repo_fs.ts)
+
+- 23 of 23 TS tests. `char_` tests: 6.
+- Added dependency: `libc` on unix, for `O_NONBLOCK` only.
+- API: `key_of`, `find_repo_root(&Path)`, `parse_git_config`, `push_config_z`, `push_url_of`, `global_config_paths(env)`, `read_repo_view(root, global_configs)`. Synchronous; callers run it off the UI thread. `GitConfigEntry` prints neither subsection nor value in `Debug`.
+- Differences: a git file is read only when it is a regular file of at most 64 MiB, and opened without blocking (`char_` tests). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
+- Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test. `key_of` folds case on Windows.
+
+### leftover_reaper (desktop/leftover_reaper.ts)
+
+Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTING.md`.
+
+### fleet_resources (desktop/fleet_resources.ts)
+
+- 13 of 13 TS tests; differential cases for `push_sample` + `lane_admission` and `mem_pct_of`.
+- API: `mem_pct_of`, `pressure_of`, `push_sample(&mut Vec, sample)`, `hot_ms(history, metric)`, `lane_admission(history)`. Snapshots are `lucid_base::system_profile::SystemSnapshot`.
+- Differences: the optional window, line and sustain parameters are not exposed (every TS caller passes the constants). `push_sample` trims the caller's buffer instead of returning a copy. Times are `i64` ms. Free memory above the total reads as 0% used, where TS gives a negative percent; both admit the lane.
+
+### fleet_boards (desktop/fleet_boards.ts)
+
+- 19 of 19 TS tests. `char_` tests: 5. Differential cases: 50 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
+- API: pure `create_board`, `rename_board`, `remove_board`, `move_board`, `add_agents`, `drop_agents`, `set_layout`, `prune_boards` returning `Result<Boards, BoardsError>` (`Display` is the TS refusal text); `parse_agents_body`, `parse_prune_body`, `parse_boards`, `is_agent_key`; `BoardsStore::{open, read, update}`. `Boards::default()` stands in for `emptyBoards()`. `isBoardLayout` has no public counterpart: no TS caller outside the module uses it, and `parse_boards` checks layouts itself.
+- Writes use `lucid_base::atomic_file` (temp file, fsync, rename, 0600).
+- The wire types of the same data for clients are in `lucid-api/src/fleet.rs`; the renderer rules in `lucid-ui/src/areas/fleet/model/boards.rs`. Neither is the engine store.
+- Differences: one update runs at a time in the process, across all stores (TS relies on its single thread), so `change` must not call `update`. Read and write failures are `BoardsError::Io` where TS throws. The file is read non-blocking, regular files only, at most 16 MiB. A lone surrogate in the file becomes U+FFFD (TS keeps it).
+
+### lane_runtime (desktop/lane_runtime.ts)
+
+- 9 of 11 TS tests (one of them runs on Windows only). Not ported: `without the overlay omp would pick no LUCID interpreter at all` (asserts omp's own settings loader, a TypeScript library) and `one holder record that cannot be read...` (`HolderPool` of `desktop/lane_holder.ts`, not ported). Tests that loaded omp's settings check the overlay text and the interpreter it names. `char_` tests: 6.
+- Added dependency: `sha2` (already in the workspace through `lucid-relay-client`), for the build key.
+- API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
+- The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
+- **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
+- Differences: stricter than the original, on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
+- The Windows CI row runs the mapping tests and the `icacls` grant test.

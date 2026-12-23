@@ -2371,6 +2371,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "lucid-api",
+ "lucid-base",
  "lucid-shell",
  "lucid-ui",
  "lucid-ui-kit",
@@ -2404,6 +2405,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2611,9 +2613,12 @@ dependencies = [
 name = "lucid-workspace"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "lucid-base",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
