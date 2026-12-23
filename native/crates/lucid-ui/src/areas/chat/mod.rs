@@ -52,9 +52,11 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
+use super::jobs::recovery::machine::Trigger;
+use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
-    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
-    StreamItem,
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
+    StreamCall, StreamItem,
 };
 
 /// Status checks after a refused send, one a second.
