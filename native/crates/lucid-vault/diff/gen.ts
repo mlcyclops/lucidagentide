@@ -4,7 +4,8 @@
 // Differential fixture generator for native/crates/lucid-vault: runs the TypeScript originals in desktop/ on a fixed
 // case list and writes inputs + outputs to tests/fixtures/differential.json. tests/differential.rs replays
 // the same inputs through the Rust port and compares. Run from the repo root: bun native/crates/lucid-vault/diff/gen.ts
-// Deterministic: no clock, no network, no randomness (fetch and the clock are stubbed).
+// Deterministic: no clock, no network, no randomness (fetch and the clock are stubbed). The auth_vault cases write
+// throwaway SQLite files under the temp folder.
 
 import { writeFileSync } from "node:fs";
 import { DEVICE_LOGIN_ALIASES, DeviceCodeScanner, deviceUrlAllowed, extractDeviceCode, isShowCodeLogin, stripAnsi, vaultProviderFor } from "../../../../desktop/device_code.ts";
@@ -17,6 +18,7 @@ import { SECRET_MANAGER_LABELS } from "../../../../desktop/secret_intake_view.ts
 import credVaultCases from "./cases_cred_vault.ts";
 import meetingsHubCases from "./cases_meetings_hub.ts";
 import credEnvCases from "./cases_cred_env.ts";
+import authVaultCases from "./cases_auth_vault.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};
@@ -242,6 +244,9 @@ meetingsHubCases(add);
 
 // ---- cred_env ----
 credEnvCases(add);
+
+// ---- auth_vault ----
+authVaultCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

@@ -1,0 +1,556 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Narrow helpers over omp's credential vault, `~/.omp/agent/agent.db`, table `auth_credentials` (port of
+//! `auth_vault.ts`): which OAuth account of a provider is active.
+//!
+//! omp's active selection is `disabled_cause IS NULL`, so parking a row under LUCID's cause is stable,
+//! reversible and lossless. A row omp disabled for its own reason is only resurrected by the explicit repair
+//! ([`clear_disabled_credential`]) or a login to that identity ([`activate_landed_identity`]).
+//!
+//! **This module does not read SQLite.** Every decision is made here over [`AuthStore`]; the adapter that
+//! implements it over the database file is not written (no workspace dependency reads SQLite).
+//!
+//! Best effort, as in TS: any failure is reported as nothing done, never a panic. It is a convenience repair,
+//! not a security gate.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use lucid_policy::account_policy::{ActiveRow, LUCID_INACTIVE_CAUSE, one_active_keep};
+
+pub use lucid_policy::account_policy::OauthRowLite;
+
+/// The default profile vault, or an explicit path.
+pub fn vault_path(explicit: Option<&Path>, home: &Path) -> PathBuf {
+    explicit.map_or_else(
+        || home.join(".omp").join("agent").join("agent.db"),
+        Path::to_path_buf,
+    )
+}
+
+/// One `auth_credentials` row. `data` is the token blob, which `Debug` never prints.
+#[derive(Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "the columns the adapter fills")]
+pub struct AuthRow {
+    /// Primary key.
+    pub id: i64,
+    /// Provider id.
+    pub provider: String,
+    /// `oauth` or an API key kind.
+    pub credential_type: String,
+    /// Account identity.
+    pub identity_key: Option<String>,
+    /// Why the row is disabled; `None` is active.
+    pub disabled_cause: Option<String>,
+    /// Last write, seconds since the epoch; 0 when NULL.
+    pub updated_at: f64,
+    /// The token blob.
+    pub data: Option<String>,
+}
+
+impl AuthRow {
+    fn is_oauth(&self, provider: &str) -> bool {
+        self.provider == provider && self.credential_type == "oauth"
+    }
+}
+
+impl fmt::Debug for AuthRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthRow")
+            .field("id", &self.id)
+            .field("provider", &self.provider)
+            .field("credential_type", &self.credential_type)
+            .field("disabled_cause", &self.disabled_cause)
+            .field("updated_at", &self.updated_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One write. The token blob is never written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two writes auth_vault.ts makes"
+)]
+pub enum RowChange {
+    /// `set disabled_cause = ?` on one row.
+    SetDisabledCause {
+        /// The row.
+        id: i64,
+        /// The new value.
+        cause: Option<String>,
+    },
+    /// Delete one row, token blob included.
+    Delete {
+        /// The row.
+        id: i64,
+    },
+}
+
+/// Why the vault could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StoreError {
+    /// There is no vault file.
+    NotFound,
+    /// Locked, corrupt, unexpected schema: the adapter's message, which must hold no row content.
+    Failed(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StoreError::NotFound => f.write_str("vault not found"),
+            StoreError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+/// The rows of one vault file. A SQLite implementation must not create a missing file, and waits up to 2 s
+/// for another writer (TS `PRAGMA busy_timeout = 2000`).
+pub trait AuthStore {
+    /// Every row, ascending by `id`, without taking the write lock.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the vault cannot be read.
+    fn rows(&self) -> Result<Vec<AuthRow>, StoreError>;
+    /// Under one write lock (`BEGIN IMMEDIATE`): reads every row as [`AuthStore::rows`] does, asks `plan`
+    /// what to change, applies all of it and commits. Any failure applies nothing.
+    ///
+    /// # Errors
+    /// [`StoreError`] when nothing was changed.
+    fn update(&self, plan: &mut dyn FnMut(&[AuthRow]) -> Vec<RowChange>) -> Result<(), StoreError>;
+}
+
+/// The result of [`clear_disabled_credential`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct ReenableResult {
+    /// Rows re-enabled.
+    pub cleared: usize,
+    /// The first row's identity.
+    pub identity: Option<String>,
+    /// Why nothing was done.
+    pub reason: Option<String>,
+}
+
+/// The result of a disconnect.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct DisconnectResult {
+    /// Rows deleted.
+    pub removed: usize,
+    /// Why nothing was done.
+    pub reason: Option<String>,
+}
+
+/// The result of switching accounts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct AccountApplyResult {
+    /// Rows parked under LUCID's cause.
+    pub parked: usize,
+    /// Rows re-enabled.
+    pub unparked: usize,
+    /// Why nothing was done.
+    pub reason: Option<String>,
+}
+
+const NO_PROVIDER: &str = "no provider";
+
+/// Clears a stale `disabled_cause` for `provider` (a login after omp's `logout` leaves it set). Judged on the
+/// provider's first row; when that one is disabled, every disabled row of the provider is cleared.
+pub fn clear_disabled_credential(provider: &str, store: &dyn AuthStore) -> ReenableResult {
+    let nothing = |identity: Option<String>, reason: &str| ReenableResult {
+        cleared: 0,
+        identity,
+        reason: Some(reason.to_owned()),
+    };
+    if provider.is_empty() {
+        return nothing(None, NO_PROVIDER);
+    }
+    let rows = match store.rows() {
+        Ok(rows) => rows,
+        Err(e) => return nothing(None, &e.to_string()),
+    };
+    let Some(first) = rows.iter().find(|r| r.provider == provider) else {
+        return nothing(None, "no credential for provider");
+    };
+    let identity = first.identity_key.clone();
+    if first.disabled_cause.as_deref().is_none_or(str::is_empty) {
+        return nothing(identity, "already active");
+    }
+    let mut cleared = 0;
+    let written = store.update(&mut |rows| {
+        let changes: Vec<RowChange> = rows
+            .iter()
+            .filter(|r| r.provider == provider && r.disabled_cause.is_some())
+            .map(|r| RowChange::SetDisabledCause {
+                id: r.id,
+                cause: None,
+            })
+            .collect();
+        cleared = changes.len();
+        changes
+    });
+    match written {
+        Ok(()) => ReenableResult {
+            cleared,
+            identity,
+            reason: None,
+        },
+        Err(e) => nothing(None, &e.to_string()),
+    }
+}
+
+/// Deletes the rows `doomed` picks.
+fn delete_where(store: &dyn AuthStore, doomed: impl Fn(&AuthRow) -> bool) -> DisconnectResult {
+    let mut removed = 0;
+    let written = store.update(&mut |rows| {
+        let changes: Vec<RowChange> = rows
+            .iter()
+            .filter(|r| doomed(r))
+            .map(|r| RowChange::Delete { id: r.id })
+            .collect();
+        removed = changes.len();
+        changes
+    });
+    match written {
+        Ok(()) => DisconnectResult {
+            removed,
+            reason: None,
+        },
+        Err(e) => DisconnectResult {
+            removed: 0,
+            reason: Some(e.to_string()),
+        },
+    }
+}
+
+fn not_disconnected() -> DisconnectResult {
+    DisconnectResult {
+        removed: 0,
+        reason: Some(NO_PROVIDER.into()),
+    }
+}
+
+/// Disconnects a provider's OAuth logins: DELETES the rows (a soft disable would keep the token). API-key
+/// rows are never touched.
+pub fn disconnect_credential(provider: &str, store: &dyn AuthStore) -> DisconnectResult {
+    if provider.is_empty() {
+        return not_disconnected();
+    }
+    delete_where(store, |r| r.is_oauth(provider))
+}
+
+/// Deletes every OAuth row, orphans included; API keys stay.
+pub fn clear_all_oauth_credentials(store: &dyn AuthStore) -> DisconnectResult {
+    delete_where(store, |r| r.credential_type == "oauth")
+}
+
+/// Deletes one identity's OAuth rows; `None` is the row without an identity.
+pub fn disconnect_oauth_identity(
+    provider: &str,
+    identity_key: Option<&str>,
+    store: &dyn AuthStore,
+) -> DisconnectResult {
+    if provider.is_empty() {
+        return not_disconnected();
+    }
+    delete_where(store, |r| {
+        r.is_oauth(provider) && r.identity_key.as_deref() == identity_key
+    })
+}
+
+/// The OAuth rows accounts are derived from: active and LUCID-parked only.
+pub fn list_oauth_rows(provider: &str, store: &dyn AuthStore) -> Vec<OauthRowLite> {
+    if provider.is_empty() {
+        return Vec::new();
+    }
+    store
+        .rows()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            r.is_oauth(provider)
+                && r.disabled_cause
+                    .as_deref()
+                    .is_none_or(|c| c == LUCID_INACTIVE_CAUSE)
+        })
+        .map(|r| OauthRowLite {
+            identity_key: r.identity_key,
+            disabled_cause: r.disabled_cause,
+        })
+        .collect()
+}
+
+/// Parks every active OAuth row of `provider` whose identity is not `keep`. Only `disabled_cause` moves.
+fn park_others(rows: &[AuthRow], provider: &str, keep: Option<&str>) -> Vec<RowChange> {
+    rows.iter()
+        .filter(|r| {
+            r.is_oauth(provider) && r.disabled_cause.is_none() && r.identity_key.as_deref() != keep
+        })
+        .map(|r| RowChange::SetDisabledCause {
+            id: r.id,
+            cause: Some(LUCID_INACTIVE_CAUSE.to_owned()),
+        })
+        .collect()
+}
+
+/// In one transaction: re-enables the rows of `identity_key` that `wake` accepts and parks every other active
+/// OAuth row of the provider.
+fn switch_to(
+    provider: &str,
+    identity_key: Option<&str>,
+    store: &dyn AuthStore,
+    wake: impl Fn(&str) -> bool,
+) -> AccountApplyResult {
+    let nothing = |reason: String| AccountApplyResult {
+        reason: Some(reason),
+        ..AccountApplyResult::default()
+    };
+    if provider.is_empty() {
+        return nothing(NO_PROVIDER.into());
+    }
+    let (mut parked, mut unparked) = (0, 0);
+    let written = store.update(&mut |rows| {
+        let mut changes: Vec<RowChange> = rows
+            .iter()
+            .filter(|r| {
+                r.is_oauth(provider)
+                    && r.identity_key.as_deref() == identity_key
+                    && r.disabled_cause.as_deref().is_some_and(&wake)
+            })
+            .map(|r| RowChange::SetDisabledCause {
+                id: r.id,
+                cause: None,
+            })
+            .collect();
+        unparked = changes.len();
+        let others = park_others(rows, provider, identity_key);
+        parked = others.len();
+        changes.extend(others);
+        changes
+    });
+    match written {
+        Ok(()) => AccountApplyResult {
+            parked,
+            unparked,
+            reason: None,
+        },
+        Err(e) => nothing(e.to_string()),
+    }
+}
+
+/// Makes one OAuth identity the provider's active credential. Only LUCID's own parking is undone.
+pub fn activate_oauth_identity(
+    provider: &str,
+    identity_key: Option<&str>,
+    store: &dyn AuthStore,
+) -> AccountApplyResult {
+    switch_to(provider, identity_key, store, |cause| {
+        cause == LUCID_INACTIVE_CAUSE
+    })
+}
+
+/// The user just signed in to `identity_key`: its rows lose ANY disabled cause and every other active OAuth
+/// row is parked.
+pub fn activate_landed_identity(
+    provider: &str,
+    identity_key: Option<&str>,
+    store: &dyn AuthStore,
+) -> AccountApplyResult {
+    switch_to(provider, identity_key, store, |_| true)
+}
+
+/// Parks every active OAuth row of `provider`, so an env API key becomes the credential omp resolves.
+pub fn park_all_oauth(provider: &str, store: &dyn AuthStore) -> AccountApplyResult {
+    let nothing = |reason: String| AccountApplyResult {
+        reason: Some(reason),
+        ..AccountApplyResult::default()
+    };
+    if provider.is_empty() {
+        return nothing(NO_PROVIDER.into());
+    }
+    let mut parked = 0;
+    let written = store.update(&mut |rows| {
+        let changes: Vec<RowChange> = rows
+            .iter()
+            .filter(|r| r.is_oauth(provider) && r.disabled_cause.is_none())
+            .map(|r| RowChange::SetDisabledCause {
+                id: r.id,
+                cause: Some(LUCID_INACTIVE_CAUSE.to_owned()),
+            })
+            .collect();
+        parked = changes.len();
+        changes
+    });
+    match written {
+        Ok(()) => AccountApplyResult {
+            parked,
+            ..AccountApplyResult::default()
+        },
+        Err(e) => nothing(e.to_string()),
+    }
+}
+
+/// What [`enforce_one_active_oauth`] did for one provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS object")]
+pub struct Enforced {
+    /// The provider.
+    pub provider: String,
+    /// The identity left active.
+    pub kept: Option<String>,
+    /// Rows parked.
+    pub parked: usize,
+}
+
+/// The providers with more than one active identity, in first-row order, with the identity to keep.
+fn plans(
+    rows: &[AuthRow],
+    active_id_for: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, Option<String>)> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut active: HashMap<&str, Vec<ActiveRow>> = HashMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r.credential_type == "oauth" && r.disabled_cause.is_none())
+    {
+        let list = active.entry(&r.provider).or_default();
+        if list.is_empty() {
+            order.push(&r.provider);
+        }
+        list.push(ActiveRow {
+            identity_key: r.identity_key.clone(),
+            updated_at: r.updated_at,
+        });
+    }
+    order
+        .into_iter()
+        .filter_map(|provider| {
+            let keep = one_active_keep(&active[provider], active_id_for(provider).as_deref())?;
+            Some((provider.to_owned(), keep.identity_key))
+        })
+        .collect()
+}
+
+/// "One active OAuth account per provider", enforced at engine start and before every omp spawn. For each
+/// provider with several active identities, keeps the one `active_id_for` names (else the newest) and parks
+/// the rest. The common case is a read; the write lock is taken only when a provider needs it.
+pub fn enforce_one_active_oauth(
+    active_id_for: &dyn Fn(&str) -> Option<String>,
+    store: &dyn AuthStore,
+) -> Vec<Enforced> {
+    match store.rows() {
+        Ok(rows) if !plans(&rows, active_id_for).is_empty() => {}
+        _ => return Vec::new(),
+    }
+    let mut out = Vec::new();
+    let written = store.update(&mut |rows| {
+        out.clear();
+        let mut changes = Vec::new();
+        for (provider, kept) in plans(rows, active_id_for) {
+            let others = park_others(rows, &provider, kept.as_deref());
+            out.push(Enforced {
+                provider,
+                kept,
+                parked: others.len(),
+            });
+            changes.extend(others);
+        }
+        changes
+    });
+    if written.is_ok() { out } else { Vec::new() }
+}
+
+/// Enough of one OAuth row to tell which identity a later login wrote. No token, only a hash of it.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
+pub struct OauthRowPrint {
+    /// Primary key.
+    pub id: i64,
+    /// Account identity.
+    pub identity_key: Option<String>,
+    /// Last write.
+    pub updated_at: f64,
+    /// Non-cryptographic hash of the token blob, for change detection within this process only.
+    pub data_hash: u64,
+    /// `disabled_cause` is null.
+    pub active: bool,
+}
+
+/// Every OAuth row of a provider, disabled or not. Empty on any failure.
+pub fn credential_snapshot(provider: &str, store: &dyn AuthStore) -> Vec<OauthRowPrint> {
+    if provider.is_empty() {
+        return Vec::new();
+    }
+    store
+        .rows()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.is_oauth(provider))
+        .map(|r| {
+            let mut hasher = DefaultHasher::new();
+            r.data.as_deref().unwrap_or("").hash(&mut hasher);
+            OauthRowPrint {
+                id: r.id,
+                identity_key: r.identity_key,
+                updated_at: r.updated_at,
+                data_hash: hasher.finish(),
+                active: r.disabled_cause.is_none(),
+            }
+        })
+        .collect()
+}
+
+/// How `auth-broker login` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "TS `exitedOk`")]
+pub enum BrokerExit {
+    /// Exit code 0.
+    Clean,
+    /// Any other end.
+    Failed,
+}
+
+/// The identity a login landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS object")]
+pub struct Landed {
+    /// Account identity.
+    pub identity_key: Option<String>,
+}
+
+/// The newest of `rows`; the later one wins a tie.
+fn newest<'a>(rows: impl Iterator<Item = &'a OauthRowPrint>) -> Option<&'a OauthRowPrint> {
+    rows.reduce(|a, r| if r.updated_at >= a.updated_at { r } else { a })
+}
+
+/// The identity a login attempt landed, `None` when no fresh token was written. A NEW row wins over a
+/// rewritten one. A rewritten row that was ACTIVE counts only when the broker exited 0, since the running omp
+/// refreshes that token on its own.
+pub fn landed_identity(
+    before: &[OauthRowPrint],
+    after: &[OauthRowPrint],
+    exit: BrokerExit,
+) -> Option<Landed> {
+    let old: HashMap<i64, &OauthRowPrint> = before.iter().map(|r| (r.id, r)).collect();
+    let added = newest(after.iter().filter(|r| !old.contains_key(&r.id)));
+    let landed = added.or_else(|| {
+        newest(after.iter().filter(|r| {
+            old.get(&r.id).is_some_and(|o| {
+                !(o.active && exit == BrokerExit::Failed)
+                    && (r.data_hash != o.data_hash || r.updated_at > o.updated_at)
+            })
+        }))
+    })?;
+    Some(Landed {
+        identity_key: landed.identity_key.clone(),
+    })
+}

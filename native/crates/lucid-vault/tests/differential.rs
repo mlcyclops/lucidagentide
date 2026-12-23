@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 
+use lucid_vault::auth_vault::{self, AuthRow, AuthStore, RowChange, StoreError};
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
@@ -633,5 +634,204 @@ fn diff_cred_env_plan() {
 fn diff_creator_target_env_name() {
     check("creator_target_env_name", |i| {
         json!(cred_env::creator_target_env_name(s(i)))
+    });
+}
+
+// ---- auth_vault ----
+
+/// The case's rows as the TS side inserted them: ids from 1 in order.
+struct Rows(RefCell<Vec<AuthRow>>);
+
+fn auth_row(id: usize, r: &Value) -> AuthRow {
+    AuthRow {
+        id: i64::try_from(id).expect("small") + 1,
+        provider: s(&r["provider"]).to_owned(),
+        credential_type: s(&r["type"]).to_owned(),
+        identity_key: r["identity"].as_str().map(str::to_owned),
+        disabled_cause: r["cause"].as_str().map(str::to_owned),
+        updated_at: r["updatedAt"].as_f64().expect("updatedAt"),
+        data: Some(s(&r["data"]).to_owned()),
+    }
+}
+
+fn array(v: &Value) -> &[Value] {
+    v.as_array().expect("array")
+}
+
+impl Rows {
+    fn of(i: &Value) -> Rows {
+        let rows = array(&i["rows"]).iter().enumerate();
+        Rows(RefCell::new(rows.map(|(n, r)| auth_row(n, r)).collect()))
+    }
+    /// `{result, causes}` as the TS generator records them.
+    fn outcome(&self, result: &Value) -> Value {
+        let causes: Vec<Value> = self
+            .0
+            .borrow()
+            .iter()
+            .map(|r| json!([r.id, r.disabled_cause]))
+            .collect();
+        json!({"result": result, "causes": causes})
+    }
+}
+
+impl AuthStore for Rows {
+    fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
+        Ok(self.0.borrow().clone())
+    }
+    fn update(&self, plan: &mut dyn FnMut(&[AuthRow]) -> Vec<RowChange>) -> Result<(), StoreError> {
+        let changes = plan(&self.rows()?);
+        let mut rows = self.0.borrow_mut();
+        for change in changes {
+            match change {
+                RowChange::SetDisabledCause { id, cause } => rows
+                    .iter_mut()
+                    .filter(|r| r.id == id)
+                    .for_each(|r| r.disabled_cause.clone_from(&cause)),
+                RowChange::Delete { id } => rows.retain(|r| r.id != id),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Replays a write: build the store, run `f`, record the result and the final causes.
+fn check_auth(func: &str, f: impl Fn(&Value, &Rows) -> Value) {
+    check(func, |i| {
+        let store = Rows::of(i);
+        let result = f(i, &store);
+        store.outcome(&result)
+    });
+}
+
+fn disconnected(r: auth_vault::DisconnectResult) -> Value {
+    object(vec![
+        ("removed", Some(json!(r.removed))),
+        ("reason", r.reason.map(Value::String)),
+    ])
+}
+
+fn applied(r: auth_vault::AccountApplyResult) -> Value {
+    object(vec![
+        ("parked", Some(json!(r.parked))),
+        ("unparked", Some(json!(r.unparked))),
+        ("reason", r.reason.map(Value::String)),
+    ])
+}
+
+#[test]
+fn diff_clear_disabled_credential() {
+    check_auth("clear_disabled_credential", |i, store| {
+        let r = auth_vault::clear_disabled_credential(s(&i["provider"]), store);
+        object(vec![
+            ("cleared", Some(json!(r.cleared))),
+            ("identity", r.identity.map(Value::String)),
+            ("reason", r.reason.map(Value::String)),
+        ])
+    });
+}
+
+#[test]
+fn diff_disconnect_credential() {
+    check_auth("disconnect_credential", |i, store| {
+        disconnected(auth_vault::disconnect_credential(s(&i["provider"]), store))
+    });
+}
+
+#[test]
+fn diff_clear_all_oauth_credentials() {
+    check_auth("clear_all_oauth_credentials", |_, store| {
+        disconnected(auth_vault::clear_all_oauth_credentials(store))
+    });
+}
+
+#[test]
+fn diff_disconnect_oauth_identity() {
+    check_auth("disconnect_oauth_identity", |i, store| {
+        disconnected(auth_vault::disconnect_oauth_identity(
+            s(&i["provider"]),
+            i["identity"].as_str(),
+            store,
+        ))
+    });
+}
+
+#[test]
+fn diff_list_oauth_rows() {
+    check_auth("list_oauth_rows", |i, store| {
+        auth_vault::list_oauth_rows(s(&i["provider"]), store)
+            .iter()
+            .map(|r| json!({"identityKey": r.identity_key, "disabledCause": r.disabled_cause}))
+            .collect()
+    });
+}
+
+#[test]
+fn diff_activate_oauth_identity() {
+    check_auth("activate_oauth_identity", |i, store| {
+        applied(auth_vault::activate_oauth_identity(
+            s(&i["provider"]),
+            i["identity"].as_str(),
+            store,
+        ))
+    });
+}
+
+#[test]
+fn diff_activate_landed_identity() {
+    check_auth("activate_landed_identity", |i, store| {
+        applied(auth_vault::activate_landed_identity(
+            s(&i["provider"]),
+            i["identity"].as_str(),
+            store,
+        ))
+    });
+}
+
+#[test]
+fn diff_park_all_oauth() {
+    check_auth("park_all_oauth", |i, store| {
+        applied(auth_vault::park_all_oauth(s(&i["provider"]), store))
+    });
+}
+
+#[test]
+fn diff_enforce_one_active_oauth() {
+    check_auth("enforce_one_active_oauth", |i, store| {
+        let active = |p: &str| i["activeIds"][p].as_str().map(str::to_owned);
+        auth_vault::enforce_one_active_oauth(&active, store)
+            .into_iter()
+            .map(|e| json!({"provider": e.provider, "kept": e.kept, "parked": e.parked}))
+            .collect()
+    });
+}
+
+#[test]
+fn diff_landed_identity() {
+    check("landed_identity", |i| {
+        let store = Rows::of(i);
+        let before = auth_vault::credential_snapshot("p1", &store);
+        {
+            let mut rows = store.0.borrow_mut();
+            for e in array(&i["edits"]) {
+                let id = e["id"].as_i64().expect("id");
+                for r in rows.iter_mut().filter(|r| r.id == id) {
+                    r.data = Some(s(&e["data"]).to_owned());
+                    r.updated_at = e["updatedAt"].as_f64().expect("updatedAt");
+                }
+            }
+            for added in array(&i["added"]) {
+                let n = rows.len();
+                rows.push(auth_row(n, added));
+            }
+        }
+        let after = auth_vault::credential_snapshot("p1", &store);
+        let exit = if i["exitedOk"] == json!(true) {
+            auth_vault::BrokerExit::Clean
+        } else {
+            auth_vault::BrokerExit::Failed
+        };
+        auth_vault::landed_identity(&before, &after, exit)
+            .map_or(Value::Null, |l| json!({"identityKey": l.identity_key}))
     });
 }

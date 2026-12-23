@@ -1,12 +1,12 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `auth_vault` (decisions only, see below), `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
-| `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. |
+| `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
 | `url` | `meetings_hub`: `new URL` for the operator's Hub URL, and `URLSearchParams` encoding. |
@@ -63,9 +63,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 11 `char_secret_fallback_*`. No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
 | meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 6 `char_meetings_hub_*` |
 | (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 6 `char_cred_env_*`, one per branch |
+| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` over an in-memory store (TS uses SQLite), 8 `char_auth_vault_*` |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 33 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -127,6 +128,18 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
 - When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
+
+## auth_vault
+
+**Not finished: nothing here opens `agent.db`.** No workspace dependency reads SQLite, so the SQLite adapter is not written and adding a crate is an owner or lead decision. What is ported is every decision the TS makes, over the `AuthStore` trait (`rows`, and `update` under one write lock).
+
+- The SQL `WHERE` clauses are Rust predicates. `diff/cases_auth_vault.ts` runs the TS against real SQLite files and the port against the same rows, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
+- The adapter must: not create a missing file (`StoreError::NotFound`, message `vault not found`), set `busy_timeout = 2000`, read `order by id`, run `update` inside `BEGIN IMMEDIATE` with rollback on any failure, map a NULL `updated_at` to 0, and keep row content out of `StoreError::Failed`.
+- `rows()` returns every row, token blobs included, where TS selects only the columns and provider it needs. `AuthRow`'s `Debug` omits the blob and identity.
+- `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
+- `exitedOk: boolean` is `BrokerExit`.
+- Quirk kept: `clear_disabled_credential` judges the provider's first row, then clears every disabled row of that provider, LUCID-parked ones included.
+- `vault_path` takes the home directory from the caller.
 
 ## Gitignore trap
 
