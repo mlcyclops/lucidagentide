@@ -327,6 +327,8 @@ pub enum HostFrame {
         /// Its recent turns.
         transcript: Vec<TranscriptTurn>,
     },
+    /// The host has a new relay connection and knows nobody on it: every guest says hello again.
+    Rejoin,
 }
 
 /// Frames a guest sends.
@@ -445,6 +447,7 @@ impl HostFrame {
             Self::Bye { .. } => "bye",
             Self::Error { .. } => "error",
             Self::LaneSync { .. } => "lane-sync",
+            Self::Rejoin => "rejoin",
         }
     }
 }
@@ -814,6 +817,7 @@ impl Frame {
                 HostFrame::LaneSync { lane, transcript } => obj
                     .set("lane", lane.as_str())
                     .set("transcript", turns_json(transcript)),
+                HostFrame::Rejoin => obj,
             },
             Self::Guest(f) => match f {
                 GuestFrame::Hello {
@@ -868,8 +872,7 @@ impl Frame {
         .done()
     }
 
-    /// Reads a peer's object. `None` for an unknown `t` or a frame whose required part is missing: the TS
-    /// ignores the former and fails inside its handler on the latter.
+    /// Reads a peer's object. `None` for an unknown `t` or a frame whose required part is missing.
     #[must_use]
     pub fn from_json(v: &Value) -> Option<Self> {
         let t = text(v, "t")?;
@@ -969,6 +972,7 @@ impl Frame {
                 lane: owned(v, "lane"),
                 transcript: list(v, "transcript", turn),
             }),
+            "rejoin" => host(HostFrame::Rejoin),
             _ => None,
         }
     }

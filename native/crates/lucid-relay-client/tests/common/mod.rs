@@ -129,3 +129,14 @@ pub(crate) fn unseal(key: &RoomKey, wire: &[u8]) -> Frame {
     let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     Frame::from_json(&json).expect("a frame")
 }
+
+/// Any text, sealed as a frame is: `seal` itself writes frames only.
+pub(crate) fn seal_text(raw_key: &[u8; 32], text: &str) -> Vec<u8> {
+    use aes_gcm::aead::{Aead, KeyInit};
+    let mut out = vec![0; 12];
+    getrandom::getrandom(&mut out).expect("rng");
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(raw_key).expect("key");
+    let sealed = cipher.encrypt(aes_gcm::Nonce::from_slice(&out), text.as_bytes());
+    out.extend(sealed.expect("seal"));
+    out
+}

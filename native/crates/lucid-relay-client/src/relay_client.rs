@@ -17,9 +17,10 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::crypto::{RoomKey, open, pack_envelope, seal, unpack_envelope};
+use crate::crypto::{RoomKey, pack_envelope, unpack_envelope};
 use crate::fanout_host::RelayControlMessage;
-use crate::frames::{Frame, read_frame};
+use crate::frames::{Frame, HostFrame};
+use crate::intake::{Intake, MAX_SEEN_MESSAGES, Notice};
 use crate::relay_policy::RelayUrl;
 use crate::support::{Clock, LogSink, system_clock, utf16_prefix};
 
@@ -31,6 +32,9 @@ pub const MAX_PENDING_SENDS: usize = 256;
 
 /// Most bytes those envelopes may hold together.
 pub const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
+
+/// Bytes one [`CollabSocket::pump`] reads before it stops, the message that passes the limit included.
+pub const MAX_BYTES_PER_PUMP: usize = 8 * 1024 * 1024;
 
 /// Largest inbound envelope read. A voice clip is the biggest legitimate frame.
 pub const MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
@@ -170,6 +174,8 @@ pub struct CollabSocketOptions {
     pub rotate_timeout_ms: Option<u64>,
     /// How long a resume probe waits.
     pub probe_ms: Option<u64>,
+    /// How many messages to remember; at most [`MAX_SEEN_MESSAGES`], the default.
+    pub max_seen: Option<usize>,
 }
 
 impl std::fmt::Debug for CollabSocketOptions {
@@ -198,6 +204,7 @@ impl CollabSocketOptions {
             clock: None,
             rotate_timeout_ms: None,
             probe_ms: None,
+            max_seen: None,
         }
     }
 }
@@ -259,6 +266,11 @@ impl State {
             .map(|c| Rc::clone(&c.ws))
     }
 
+    /// The replacement is ready and waits for the old socket to be drained.
+    fn swap_due(&self) -> bool {
+        self.rotation.as_ref().is_some_and(|r| r.conn.ready)
+    }
+
     fn stop_timers(&mut self) {
         self.keepalive = None;
         self.rotation_at = None;
@@ -280,8 +292,11 @@ struct Inner {
     opts: CollabSocketOptions,
     started: Instant,
     wall: Clock,
+    intake: Intake,
     state: RefCell<State>,
     pumping: Cell<bool>,
+    /// A socket has been ready before.
+    opened: Cell<bool>,
     on_open: RefCell<Option<OpenSink>>,
     on_frame: RefCell<Option<FrameSink>>,
     on_control: RefCell<Option<ControlSink>>,
@@ -347,19 +362,33 @@ impl CollabSocket {
     #[must_use]
     pub fn new(opts: CollabSocketOptions) -> Self {
         let wall = opts.clock.clone().unwrap_or_else(system_clock);
+        let intake = Intake::with_max_seen(
+            opts.role,
+            opts.key.clone(),
+            Clock::clone(&wall),
+            opts.max_seen.unwrap_or(MAX_SEEN_MESSAGES),
+        );
         Self {
             inner: Rc::new(Inner {
                 opts,
+                intake,
                 started: Instant::now(),
                 wall,
                 state: RefCell::new(State::default()),
                 pumping: Cell::new(false),
+                opened: Cell::new(false),
                 on_open: RefCell::new(None),
                 on_frame: RefCell::new(None),
                 on_control: RefCell::new(None),
                 on_close: RefCell::new(None),
             }),
         }
+    }
+
+    /// What every message of this share passes through, on whatever path it comes.
+    #[must_use]
+    pub fn intake(&self) -> Intake {
+        self.inner.intake.clone()
     }
 
     /// A handle that does not keep the socket alive.
@@ -456,7 +485,7 @@ impl CollabSocket {
         if self.is_closed() {
             return;
         }
-        let Ok(sealed) = seal(&self.inner.opts.key, frame) else {
+        let Ok(sealed) = self.inner.intake.seal(frame) else {
             self.log("collab: send failed");
             return;
         };
@@ -508,20 +537,23 @@ impl CollabSocket {
         }
     }
 
-    /// Delivers pending socket events and fires due timers. A call from inside a handler does nothing.
+    /// Delivers pending socket events and fires due timers, up to [`MAX_BYTES_PER_PUMP`]: what is left waits for
+    /// the next call. A call from inside a handler does nothing.
     pub fn pump(&self) {
         if self.inner.pumping.replace(true) {
             return;
         }
-        let mut budget = MAX_EVENTS_PER_PUMP;
-        while budget > 0 {
+        let (mut events, mut bytes) = (0, 0);
+        // A replacement that was ready before this call has given the old socket a whole budget to drain.
+        let overdue = self.inner.state.borrow().swap_due();
+        while events < MAX_EVENTS_PER_PUMP && bytes < MAX_BYTES_PER_PUMP {
             let mut idle = true;
             // One event per socket per turn, so a busy live socket cannot starve its replacement.
             for replacement in [false, true] {
                 let next = {
                     let s = self.inner.state.borrow();
                     let conn = if replacement {
-                        s.rotation.as_ref().map(|r| &r.conn)
+                        s.rotation.as_ref().map(|r| &r.conn).filter(|c| !c.ready)
                     } else {
                         s.ws.as_ref()
                     };
@@ -531,14 +563,25 @@ impl CollabSocket {
                     && let Some(event) = ws.poll()
                 {
                     idle = false;
-                    budget = budget.saturating_sub(1);
+                    events += 1;
+                    bytes += match &event {
+                        SocketEvent::Text(text) => text.len(),
+                        SocketEvent::Binary(envelope) => envelope.len(),
+                        SocketEvent::Open | SocketEvent::Close { .. } => 0,
+                    };
                     self.on_event(id, event);
                 }
             }
-            if idle {
+            if idle && self.inner.state.borrow().swap_due() {
+                self.finish_rotation();
+            } else if idle {
                 break;
             }
         }
+        if overdue && self.inner.state.borrow().swap_due() {
+            self.finish_rotation();
+        }
+        self.run_notices();
         self.run_timers();
         self.inner.pumping.set(false);
     }
@@ -662,10 +705,9 @@ impl CollabSocket {
             c.ready = true;
             s.is_live(id)
         };
+        // A ready replacement waits until `pump` has drained the socket it replaces.
         if live {
             self.become_open(id);
-        } else {
-            self.finish_rotation();
         }
     }
 
@@ -708,16 +750,16 @@ impl CollabSocket {
             s.ready = true;
             s.rotate_retry = None;
             s.last_inbound = now;
-            // Stricter than the original: nothing addressed to one guest is carried to a new socket.
-            if self.inner.opts.role == Role::Host {
-                s.pending
-                    .retain(|e| unpack_envelope(e).is_some_and(|(peer, _)| peer == 0));
-                s.pending_bytes = s.pending.iter().map(Vec::len).sum();
+            // Stricter than the original: a host carries nothing to a new relay connection. Guests join again
+            // and get what they missed with the welcome.
+            if self.inner.opened.replace(true) && self.inner.opts.role == Role::Host {
+                s.drop_pending();
             }
             s.conn(id)
                 .map(|c| std::mem::take(&mut c.early))
                 .unwrap_or_default()
         };
+        self.inner.intake.reconnected();
         self.start_keepalive(id);
         self.arm_rotation(id);
         let handler = self.inner.on_open.borrow().clone();
@@ -932,6 +974,19 @@ impl CollabSocket {
     }
 
     fn emit_control(&self, control: RelayControlMessage) {
+        if self.inner.opts.role == Role::Host {
+            match control {
+                // No guest has the number 0.
+                RelayControlMessage::PeerJoined { peer: 0 }
+                | RelayControlMessage::PeerLeft { peer: 0 } => return,
+                RelayControlMessage::PeerLeft { peer } => self.inner.intake.left(peer),
+                _ => {}
+            }
+        }
+        self.pass_control(control);
+    }
+
+    fn pass_control(&self, control: RelayControlMessage) {
         let handler = self.inner.on_control.borrow().clone();
         if let Some(handler) = handler {
             handler(control);
@@ -953,24 +1008,60 @@ impl CollabSocket {
 
     fn on_binary(&self, bytes: &[u8]) {
         self.note_inbound();
-        if bytes.len() > MAX_ENVELOPE_BYTES {
-            self.log("collab: dropping an oversized message");
-            return;
-        }
         let Some((peer, sealed)) = unpack_envelope(bytes) else {
             return;
         };
         if self.is_closed() {
             return;
         }
-        let read = open(&self.inner.opts.key, sealed).map(|plain| read_frame(&plain));
-        let Ok(Ok(frame)) = read else {
+        let Ok(frame) = self.inner.intake.open(peer, sealed) else {
             self.fail_fatal("bad key or corrupted frame");
             return;
         };
+        self.run_notices();
         let handler = self.inner.on_frame.borrow().clone();
         if let (Some(handler), Some(frame)) = (handler, frame) {
             handler(frame, peer);
+        }
+    }
+
+    /// Does what the intake asked for.
+    fn run_notices(&self) {
+        for notice in self.inner.intake.take_notices() {
+            match notice {
+                Notice::TooMany { peer, joined } => {
+                    let message = if joined {
+                        "too many messages, slow down"
+                    } else {
+                        "too many messages for someone who has not joined: slow down, then join again"
+                    };
+                    let frame = Frame::Host(HostFrame::Error {
+                        message: message.to_owned(),
+                    });
+                    self.send(&frame, peer);
+                }
+                Notice::Left { peer } => {
+                    self.log("collab: a guest's messages do not decrypt, treating it as left");
+                    self.pass_control(RelayControlMessage::PeerLeft { peer });
+                }
+            }
+        }
+    }
+
+    /// A guest that can remember no more messages leaves the room and joins it again.
+    fn join_again(&self) {
+        let old = {
+            let mut s = self.inner.state.borrow_mut();
+            if !s.ready || s.rotation.is_some() {
+                return;
+            }
+            s.stop_timers();
+            s.ready = false;
+            s.ws.take()
+        };
+        if let Some(old) = old {
+            old.ws.close(1000);
+            self.handle_close(1000, "message limit reached, joining again");
         }
     }
 
@@ -1041,6 +1132,9 @@ impl CollabSocket {
     }
 
     fn run_timers(&self) {
+        if self.inner.opts.role == Role::Guest && self.inner.intake.is_full() {
+            self.join_again();
+        }
         let now = self.timer_now();
         let due = |at: &(u64, i64)| at.1 <= now;
         let retry = {
@@ -1095,7 +1189,7 @@ impl CollabSocket {
             .borrow()
             .rotation
             .as_ref()
-            .is_some_and(|r| r.deadline <= now);
+            .is_some_and(|r| !r.conn.ready && r.deadline <= now);
         if late {
             self.fail_rotation("timed out");
         }

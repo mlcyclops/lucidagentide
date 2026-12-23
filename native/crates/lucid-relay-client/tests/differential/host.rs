@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use lucid_relay_client::crypto::RoomKey;
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{
     Access, AnswerScope, Frame, HostFrame, Participant, Posture, SessionHeader, SttSource,
@@ -13,6 +14,8 @@ use lucid_relay_client::frames::{
 use lucid_relay_client::host::{
     CollabHost, GuestPrompt, HostHooks, HostStartOpts, HostTransport, ParticipantChange,
 };
+use lucid_relay_client::intake::Intake;
+use lucid_relay_client::relay_client::Role;
 use lucid_relay_client::support::{ControlHandler, FrameHandler, OpenHandler};
 use lucid_relay_client::turn_journal::TranscriptTurn;
 use serde_json::{Value, json};
@@ -23,6 +26,7 @@ struct Wire {
     on_frame: RefCell<Option<Rc<FrameHandler>>>,
     on_control: RefCell<Option<Rc<ControlHandler>>>,
     posture: Cell<Option<Posture>>,
+    now: Arc<AtomicI64>,
 }
 
 impl Wire {
@@ -34,6 +38,15 @@ impl Wire {
 struct Mock(Rc<Wire>);
 
 impl HostTransport for Mock {
+    fn intake(&self) -> Intake {
+        let key = RoomKey::import(&[1; 32]).expect("key");
+        let now = Arc::clone(&self.0.now);
+        Intake::new(
+            Role::Host,
+            key,
+            Arc::new(move || now.load(Ordering::SeqCst)),
+        )
+    }
     fn set_on_frame(&self, sink: FrameHandler) {
         *self.0.on_frame.borrow_mut() = Some(Rc::new(sink));
     }
@@ -138,6 +151,18 @@ fn posture(v: &Value) -> Option<Posture> {
     })
 }
 
+/// A number that has not joined gets a text of its own.
+fn ask_to_join(output: &mut Value) {
+    const VIEWER: &str = "you are watching read-only - the host shared a view link";
+    for entry in output.as_array_mut().expect("log") {
+        if entry[0] == "send" && entry[2]["message"] == VIEWER {
+            entry[2]["message"] = json!(
+                "the host does not know you on this connection: you are read-only until you join again"
+            );
+        }
+    }
+}
+
 pub(super) fn run(cases: &[Value]) {
     for (script, case) in cases.iter().enumerate() {
         let wire = Rc::new(Wire::default());
@@ -153,16 +178,17 @@ pub(super) fn run(cases: &[Value]) {
         opts.transcript_limit = case["limit"].as_u64().and_then(|n| usize::try_from(n).ok());
         opts.options = options(&case["options"]);
         opts.hooks = Rc::new(Hooks(Rc::clone(&wire)));
-        // Time moves on every op, so the rate limit (not in the original) never engages.
-        let now = Arc::new(AtomicI64::new(0));
-        let time = Arc::clone(&now);
-        opts.clock = Some(Arc::new(move || time.load(Ordering::SeqCst)));
         let host = CollabHost::new(Mock(Rc::clone(&wire)), opts);
         host.start();
         for (i, op) in case["ops"].as_array().expect("ops").iter().enumerate() {
             wire.log.borrow_mut().clear();
-            now.fetch_add(10_000, Ordering::SeqCst);
+            // Time moves on every op, so the rate limit never engages.
+            wire.now.fetch_add(10_000, Ordering::SeqCst);
             let peer = || u32::try_from(op["peer"].as_u64().expect("peer")).expect("u32");
+            let mut want = case["output"][i].clone();
+            if op["op"] == "guest" && !host.participants().iter().any(|p| p.peer_id == peer()) {
+                ask_to_join(&mut want);
+            }
             match op["op"].as_str().expect("op") {
                 "userTurn" => {
                     host.push_user_turn(op["text"].as_str().expect("text"), op["from"].as_str());
@@ -189,7 +215,7 @@ pub(super) fn run(cases: &[Value]) {
                 host.lane_watched("lane-1")
             ]));
             let got = Value::Array(wire.log.borrow().clone());
-            assert_eq!(got, case["output"][i], "script {script} op {i}: {op}");
+            assert_eq!(got, want, "script {script} op {i}: {op}");
         }
     }
 }

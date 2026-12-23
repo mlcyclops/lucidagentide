@@ -21,18 +21,21 @@ use lucid_relay_client::frames::{
     Access, COLLAB_PROTOCOL_VERSION, CollabOptions, Frame, GuestFrame, SessionHeader,
 };
 use lucid_relay_client::host::{HostHooks, HostTransport};
+use lucid_relay_client::intake::Intake;
 use lucid_relay_client::link::parse_share_link;
 use lucid_relay_client::manager::{
     CollabManager, RoomSetup, ShareApp, ShareStatus, ShareTransport, StartError,
 };
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions, Role};
 use lucid_relay_client::relay_policy::{HostingPolicy, RelayTarget};
-use lucid_relay_client::support::{CloseHandler, ControlHandler, FrameHandler, OpenHandler};
+use lucid_relay_client::support::{
+    CloseHandler, ControlHandler, FrameHandler, OpenHandler, system_clock,
+};
 use serde_json::json;
 
-#[derive(Default)]
 struct Wire {
     url: String,
+    intake: Intake,
     sent: RefCell<Vec<Frame>>,
     closed: Cell<bool>,
     on_open: RefCell<Option<Rc<OpenHandler>>>,
@@ -70,6 +73,9 @@ impl Wire {
 }
 
 impl HostTransport for Wire {
+    fn intake(&self) -> Intake {
+        self.intake.clone()
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         *self.on_open.borrow_mut() = Some(Rc::new(sink));
     }
@@ -155,7 +161,13 @@ impl ShareApp for App {
         }
         let wire = Rc::new(Wire {
             url: room.url.as_str().to_owned(),
-            ..Wire::default()
+            intake: Intake::new(Role::Host, room.key, system_clock()),
+            sent: RefCell::default(),
+            closed: Cell::new(false),
+            on_open: RefCell::default(),
+            on_frame: RefCell::default(),
+            on_control: RefCell::default(),
+            on_close: RefCell::default(),
         });
         self.wires.borrow_mut().push(Rc::clone(&wire));
         Ok(wire)

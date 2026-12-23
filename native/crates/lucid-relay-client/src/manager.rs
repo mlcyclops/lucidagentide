@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::crypto::{CryptoError, RoomKey, generate_room_key, generate_write_token};
 use crate::frames::{Access, CollabOptions, Frame, Participant, SessionHeader};
 use crate::host::{CollabHost, HostHooks, HostStartOpts, HostTransport};
+use crate::intake::Intake;
 use crate::link::{LinkError, RelayBases, RoomLinks, generate_room_id, mint_room_links};
 use crate::relay_client::CollabSocket;
 use crate::relay_policy::{ApprovedRelay, HostingPolicy, RelayTarget, RelayUrl};
@@ -411,6 +412,9 @@ struct Watched {
 }
 
 impl HostTransport for Watched {
+    fn intake(&self) -> Intake {
+        self.transport.intake()
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         let (watch, opened) = (Rc::clone(&self.watch), Cell::new(false));
         self.transport.set_on_open(Box::new(move || {

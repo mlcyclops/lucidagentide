@@ -4,6 +4,8 @@
 //! One Rust end and one TypeScript end of a share, both directions, over the in-memory relay. The TS end is
 //! `diff/interop_peer.ts` under `bun` (on PATH, as in CI), with its socket bridged over stdio.
 
+mod memory_relay;
+
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -13,14 +15,14 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use lucid_relay_client::crypto::{RoomKey, generate_room_key, generate_write_token};
-use lucid_relay_client::frames::{Participant, Posture, SessionHeader, Welcome};
+use lucid_relay_client::frames::{Frame, HostFrame, Participant, Posture, SessionHeader, Welcome};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::host::{CollabHost, GuestPrompt, HostHooks, HostStartOpts};
-use lucid_relay_client::memory_relay::MemoryRelay;
 use lucid_relay_client::relay_client::{
     CollabSocket, CollabSocketOptions, Role, SocketEvent, WebSocket,
 };
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl};
+use memory_relay::MemoryRelay;
 use serde_json::{Value, json};
 
 const MAX_LINE: u64 = 4 * 1024 * 1024;
@@ -219,6 +221,8 @@ fn a_rust_host_serves_a_typescript_guest() {
     assert_eq!(welcome["transcript"][1]["text"], WORDS);
     assert_eq!(welcome["transcript"][1]["tools"][0]["add"], 1);
 
+    // A guest that does not know this frame goes on as before.
+    host_socket.send(&Frame::Host(HostFrame::Rejoin), 0);
     ts.write(&json!({ "cmd": "prompt", "text": WORDS }));
     ts.write(&json!({ "cmd": "interject", "text": "steer" }));
     run_until(&mut ts, &host_socket, "the prompt and note", |_| {

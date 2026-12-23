@@ -47,8 +47,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
-`Number(string)`, `toISOString`). `src/memory_relay.rs` has no TS original either: the room rules of an anonymous
-relay, in process, so both ends of a share run in one test.
+`Number(string)`, `toISOString`). `src/intake.rs` has none either: where a share's sealed messages come in.
 
 ## Dependencies
 
@@ -106,7 +105,7 @@ relay, in process, so both ends of a share run in one test.
   `is_headed_omp_browser`, `windows_to_reveal` and the constants are ported.
 - `@oh-my-pi/pi-wire`: the key, token and envelope header sizes (32, 16, 4) are mirrored, and
   `RelayControlMessage`.
-- A network socket: `relay_client::WebSocket` is a trait; only test doubles and `memory_relay` implement it.
+- A network socket: `relay_client::WebSocket` is a trait; only test doubles and `tests/memory_relay` implement it.
 - `collab/webrtc_transport.ts` and `webrtc_session.ts`: the browser `RTCPeerConnection`. The coordinator takes a
   `WebRtcPeer` in its place; only a test double implements it.
 - `renderer/collab_p2p.ts`: the guest half (`webrtc_coordinator` has the guest coordinator) and `hostedAnswerToKeep`,
@@ -705,8 +704,7 @@ Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_e
   and returns only an `https://` URL, each with a host; any `error` member refuses; a reply over 64 KiB is
   refused; the request has a 30 s timeout. Tests `stricter_than_the_original_*` in
   tests/ts_remote_entitlement.rs.
-- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at. No
-  implementation exists yet, and the other callers of the seam set no limit.
+- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at.
 - A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
 
 Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
@@ -724,9 +722,8 @@ handler, a broadcast cut short, `reconcile` and a torn-down pipe).
   A broadcast goes to the pipes that existed when it started and are still up.
 - `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
 
-- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)`, which the TS does not
-  have, sets the pipes to the live guests after a relay reconnect. The coordinator port must call it: with the
-  guests that were there before and still are, or with none for a room the relay made anew.
+- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)` sets the pipes to the live
+  guests after a relay reconnect. The coordinator calls it with none.
 - Kept as in the original: a unicast to a peer without a pipe builds one.
 
 Differential (diff/fanout_host.ts): 30 op scripts; the log of pipe calls and callbacks is compared.
@@ -765,7 +762,7 @@ Differential (diff/prefer_p2p.ts): 30 op scripts, the log of every call and call
 # relay_client mapping
 
 Source: desktop/collab/relay_client.test.ts (18 `it`) and relay_client_auth.test.ts (6 `it`) ->
-tests/ts_relay_client.rs (24 tests plus close, backoff, buffer bound, dropped input, `Debug`, pre-admission
+tests/ts_relay_client.rs (24 tests plus close, backoff, buffer and pump bounds, draining, dropped input, `Debug`, pre-admission
 control messages and held unicasts). The TS sleeps on real timers; the port has a manual clock.
 
 - Nothing runs by itself: `pump()` delivers socket events and fires timers. `seal` is synchronous, so there are no
@@ -773,9 +770,14 @@ control messages and held unicasts). The TS sleeps on real timers; the port has 
 - The socket factory cannot fail: a failed dial is a close event. The token provider is synchronous.
 - A control message that arrives before `auth-ok` is kept and delivered after `on_open`. Both relays list the
   room's guests there; the original drops those messages.
-- A host carries no held unicast to a new socket (stricter than the original).
-- Stricter than the original: an inbound message over 8 MiB or a control message over 64 KiB is dropped, held
-  envelopes are capped at 16 MiB as well as 256, and a relay's close reason is cut to 200 units.
+- Before a replacement takes over, `pump` drains the old socket: until it has nothing more, or for the rest of the
+  call and one whole further call.
+- Stricter than the original: a host carries nothing held to a new relay connection; an inbound message over 8 MiB
+  or a control message over 64 KiB is dropped; at most 128 control messages are kept before `auth-ok`; held
+  envelopes are capped at 16 MiB as well as 256; one `pump` reads 8 MiB or 256 events; a relay's close reason is cut
+  to 200 units.
+- Every binary message goes through `intake` (below). A guest stops at one that does not decrypt, kept as in the
+  original; a host drops it.
 - The default clock is monotonic for timers and wall time for liveness.
 
 Differential (diff/relay_client.ts): 28 close cases (14 codes, with and without a reason).
@@ -841,13 +843,13 @@ Source at commit `76ab623ff`: desktop/renderer/collab_p2p_relay_check.test.ts, 9
 
 Source: desktop/collab/host.test.ts (20 `it`) plus the `CollabHost` tests of user_turn.test.ts (4),
 model_folder_select.test.ts (4) and fleet_remote.test.ts (3) -> tests/ts_host.rs (31 tests plus lane watch,
-posture and cloud speech, size bounds, roster bound, rate limit and reopen).
+posture and cloud speech, size bounds, roster bound and reopen; the rate limits are under intake).
 
 - The callbacks are one trait, `HostHooks`. `posture` returning `None` stands for a missing or throwing callback.
-- Stricter than the original: the roster is emptied every time the transport (re)opens; at most 64 guests; a
-  rate limit per guest (burst 40, 5 a second, a `hello` or `watch` costing 5) and a shared one; a prompt or note
-  is cut to 20000 units, at most 6 images pass, a lane id over 256 units is ignored, and an echoed protocol
-  string is cut to 32 units.
+- Stricter than the original: every time the transport (re)opens the host forgets its guests and broadcasts
+  `{"t":"rejoin"}`; a number that has not joined is told to join again; at most 64 guests; a prompt or note is cut
+  to 20000 units, at most 6 images pass, a lane id over 256 units is ignored, and an echoed protocol string is cut
+  to 32 units.
 - Kept as in the original: `transcriptLimit` 0 replays everything retained.
 
 Differential (diff/host.ts): 24 op scripts (prompts, events, every guest frame, leaves, options, posture, stop);
@@ -862,23 +864,48 @@ model_folder_select.test.ts (3), fleet_remote.test.ts (2) and prompt_audio.test.
 
 - The callbacks are one trait, `GuestHooks`; `view_changed` carries no view, `view()` copies it when asked.
 - Stricter than the original: only `readOnly: false` in a welcome gives edit access.
+- `rejoin` is answered with the normal hello (name, token, `since`), and the lane being watched.
 
 Differential (diff/guest.ts): 20 op scripts; sent frames, return value, view, cursor and posture per op.
 
 # webrtc_coordinator mapping
 
-No TS test file. tests/ts_webrtc_coordinator.rs (9 tests): a session over the relay and over a signaled data
+No TS test file. tests/ts_webrtc_coordinator.rs (10 tests): a session over the relay and over a signaled data
 channel double, the raw socket pair, a refused second host, demux bounds, reconnect of either side, and drop of
 the handles.
 
 - `WebRtcPeer` stands for `WebRtcTransport`. STUN and TURN settings belong to the factory.
-- On every (re)open of the host's socket the fan-out drops all pipes (`reconcile(&[])`).
-- A guest whose socket is replaced gets a new channel and says hello again, and says hello when its channel
-  drops; the original's guest coordinator says hello once.
-- The demux takes 64 peers at once and 100 signals in a burst (20 a second) from each.
+- On every (re)open of the host's socket the fan-out drops all pipes (`reconcile(&[])`) and `rejoin` goes to the
+  whole room over the relay.
+- A guest whose socket is replaced, or that is asked to rejoin, gets a new channel and says hello again. It also
+  says hello when its channel drops.
+- A channel gets a `PeerSeal` in place of the room key, so its messages pass the same `intake` as the relay's.
+- The demux takes 64 peers at once.
 - Kept as in the original: a transient relay close is not reported to the guest.
+
+# intake
+
+No TS original. `diff/share_cases.json` holds its cases and bounds as data, for the TypeScript end too;
+tests/share_cases.rs runs them over the bare relay socket and over the coordinators. Stricter than the original:
+
+- Each message is taken once. Each end remembers the 12-byte IV of every message it opened, in one set for the whole
+  share, over both paths and across reconnects. The set holds 1835008 (40 a second for 12 hours are 1728000). In
+  Rust a place takes 13 bytes and the table has 2^21 of them when full: 26 MiB.
+- Nothing leaves a full set. The host then takes no more writes and goes on for viewers; a guest joins again on a new
+  connection.
+- A host drops a message that does not decrypt or is not JSON, and treats a number as left at its 8th.
+- A host drops frames, joins and leaves of number 0.
+- Frames and bytes are counted for each number before decryption:
+
+| | frames | a second | bytes | a second |
+|---|---|---|---|---|
+| a number that has not joined, or views | 20 | 5 | 256 KiB | 32 KiB |
+| an edit guest | 40 | 5 | 16 MiB | 1 MiB |
+| all but edit guests together, and repeats | 400 | 100 | 4 MiB | 1 MiB |
+
+  A `hello` or `watch` costs 5 frames. At most 128 numbers have limits at once.
 
 # Both ends against the original
 
 tests/interop_ts.rs runs a Rust host with a TypeScript guest and a TypeScript host with a Rust guest
-(`bun diff/interop_peer.ts`, stdio in place of the socket, `memory_relay` as the relay). It needs `bun` on PATH.
+(`bun diff/interop_peer.ts`, stdio in place of the socket, `tests/memory_relay` as the relay). It needs `bun` on PATH.

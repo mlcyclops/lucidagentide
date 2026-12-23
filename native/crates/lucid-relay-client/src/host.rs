@@ -5,8 +5,8 @@
 //! every chat event, keeps the roster and a journal of turns, and lets only an edit guest drive anything,
 //! through [`HostHooks`].
 //!
-//! A guest is untrusted: [`MAX_GUESTS`] in the roster, each frame paid for from a per-guest and a shared rate
-//! limit, and every text, id and image list it hands to a hook is bounded.
+//! A guest is untrusted: [`MAX_GUESTS`] in the roster, each frame paid for at the transport's [`Intake`], and
+//! every text, id and image list it hands to a hook is bounded.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -14,16 +14,16 @@ use std::rc::{Rc, Weak};
 use base64::Engine as _;
 use serde_json::Value;
 
-use crate::fanout_host::{FanoutHostTransport, GuestLink, RelayControlMessage};
+use crate::fanout_host::RelayControlMessage;
 use crate::frames::{
     Access, AnswerScope, COLLAB_PROTOCOL_VERSION, CollabOptions, Frame, GuestFrame, HostFrame,
     Participant, PeerRole, Posture, PromptAudio, SessionHeader, SttSource, Welcome,
 };
+use crate::intake::Intake;
 use crate::lane_transcript::LaneToolCode;
 use crate::relay_client::CollabSocket;
 use crate::support::{
-    Bucket, Clock, ControlHandler, FrameHandler, OpenHandler, Take, collapse_ws, js_trim,
-    system_clock, utf16_len, utf16_prefix,
+    ControlHandler, FrameHandler, OpenHandler, collapse_ws, js_trim, utf16_len, utf16_prefix,
 };
 use crate::turn_journal::{
     DEFAULT_REPLAY_BUDGET_BYTES, JournalEvent, TRANSCRIPT_CLIP, ToolStart, TranscriptTurn,
@@ -44,17 +44,10 @@ pub const MAX_GUEST_IMAGES: usize = 6;
 
 const MAX_NAME_UNITS: usize = 48;
 const MAX_ID_UNITS: usize = 256;
-/// Peers with a rate limit of their own; a frame from one more is dropped.
-const MAX_BUCKETS: usize = 2 * MAX_GUESTS;
-const PEER_BURST: f64 = 40.0;
-const PEER_PER_SECOND: f64 = 5.0;
-const SHARED_BURST: f64 = 400.0;
-const SHARED_PER_SECOND: f64 = 100.0;
-/// What a frame that makes the host send a replay costs; any other costs 1.
-const REPLAY_COST: f64 = 5.0;
-
 /// The slice of a transport the host drives.
 pub trait HostTransport {
+    /// What every message a guest sends passes through before it gets here.
+    fn intake(&self) -> Intake;
     /// Sets the handler for every (re)connect.
     fn set_on_open(&self, sink: OpenHandler);
     /// Sets the handler for inbound frames.
@@ -70,6 +63,9 @@ pub trait HostTransport {
 }
 
 impl HostTransport for CollabSocket {
+    fn intake(&self) -> Intake {
+        Self::intake(self)
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         Self::set_on_open(self, sink);
     }
@@ -87,25 +83,6 @@ impl HostTransport for CollabSocket {
     }
     fn close(&self) {
         Self::close(self);
-    }
-}
-
-impl<L: GuestLink<Frame> + 'static> HostTransport for Rc<FanoutHostTransport<Frame, L>> {
-    /// The fan-out has no connection of its own: whoever owns the socket calls
-    /// [`FanoutHostTransport::reconcile`], which reports each dropped guest as gone.
-    fn set_on_open(&self, _: OpenHandler) {}
-    fn set_on_frame(&self, sink: FrameHandler) {
-        FanoutHostTransport::set_on_frame(self, sink);
-    }
-    fn set_on_control(&self, sink: ControlHandler) {
-        FanoutHostTransport::set_on_control(self, sink);
-    }
-    fn connect(&self) {}
-    fn send(&self, frame: &Frame, target_peer: u32) {
-        FanoutHostTransport::send(self, frame, target_peer);
-    }
-    fn close(&self) {
-        FanoutHostTransport::close(self);
     }
 }
 
@@ -204,8 +181,6 @@ pub struct HostStartOpts {
     pub options: Option<CollabOptions>,
     /// The app's side.
     pub hooks: Rc<dyn HostHooks>,
-    /// Milliseconds for the rate limit.
-    pub clock: Option<Clock>,
 }
 
 impl std::fmt::Debug for HostStartOpts {
@@ -227,7 +202,6 @@ impl HostStartOpts {
             transcript_limit: None,
             options: None,
             hooks: Rc::new(NoHooks),
-            clock: None,
         }
     }
 }
@@ -242,8 +216,6 @@ struct State {
     /// (peer, lane it watches); the master session is not listed.
     watching: Vec<(u32, String)>,
     journal: TurnJournal,
-    buckets: Vec<(u32, Bucket)>,
-    shared: Bucket,
     stopped: bool,
 }
 
@@ -253,7 +225,7 @@ struct Inner {
     write_token: Option<String>,
     allow_guest_write: bool,
     transcript_limit: usize,
-    clock: Clock,
+    intake: Intake,
     state: RefCell<State>,
 }
 
@@ -276,11 +248,10 @@ impl std::fmt::Debug for CollabHost {
 impl CollabHost {
     /// A share over `transport`, not yet started.
     pub fn new(transport: impl HostTransport + 'static, opts: HostStartOpts) -> Self {
-        let clock = opts.clock.unwrap_or_else(system_clock);
         let limit = opts.transcript_limit.unwrap_or(DEFAULT_TRANSCRIPT_LIMIT);
-        let now = clock();
         Self {
             inner: Rc::new(Inner {
+                intake: transport.intake(),
                 transport: Box::new(transport),
                 hooks: opts.hooks,
                 write_token: opts
@@ -289,7 +260,6 @@ impl CollabHost {
                     .map(|t| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(t)),
                 allow_guest_write: opts.allow_guest_write,
                 transcript_limit: limit,
-                clock,
                 state: RefCell::new(State {
                     model: opts.header.model.clone(),
                     header: opts.header,
@@ -298,8 +268,6 @@ impl CollabHost {
                     participants: Vec::new(),
                     watching: Vec::new(),
                     journal: TurnJournal::with_max_turns(limit.saturating_mul(2)),
-                    buckets: Vec::new(),
-                    shared: Bucket::new(SHARED_BURST, SHARED_PER_SECOND, now),
                     stopped: false,
                 }),
             }),
@@ -313,7 +281,7 @@ impl CollabHost {
         let w = Weak::clone(&weak);
         self.inner.transport.set_on_open(Box::new(move || {
             if let Some(host) = upgrade(&w) {
-                host.drop_roster();
+                host.start_over();
             }
         }));
         let w = Weak::clone(&weak);
@@ -483,31 +451,6 @@ impl CollabHost {
         );
     }
 
-    /// Charges `cost` to the guest's and the shared limit.
-    fn admit(&self, peer: u32, cost: f64) -> bool {
-        let now = (self.inner.clock)();
-        let take = {
-            let mut s = self.inner.state.borrow_mut();
-            let index = match s.buckets.iter().position(|(p, _)| *p == peer) {
-                Some(index) => index,
-                None if s.buckets.len() < MAX_BUCKETS => {
-                    let bucket = Bucket::new(PEER_BURST, PEER_PER_SECOND, now);
-                    s.buckets.push((peer, bucket));
-                    s.buckets.len() - 1
-                }
-                None => return false,
-            };
-            match s.buckets[index].1.take(cost, now) {
-                Take::Granted => s.shared.take(cost, now),
-                refused @ Take::Refused { .. } => refused,
-            }
-        };
-        if take == (Take::Refused { first: true }) {
-            self.refuse("too many messages, slow down", peer);
-        }
-        take == Take::Granted
-    }
-
     fn on_frame(&self, frame: Frame, from: u32) {
         let Frame::Guest(frame) = frame else {
             return;
@@ -515,11 +458,8 @@ impl CollabHost {
         if self.inner.state.borrow().stopped {
             return;
         }
-        let cost = match frame {
-            GuestFrame::Hello { .. } | GuestFrame::Watch { .. } => REPLAY_COST,
-            _ => 1.0,
-        };
-        if !self.admit(from, cost) {
+        let replays = matches!(frame, GuestFrame::Hello { .. } | GuestFrame::Watch { .. });
+        if replays && !self.inner.intake.admit_replay(from) {
             return;
         }
         match frame {
@@ -535,20 +475,34 @@ impl CollabHost {
         }
     }
 
-    fn on_guest_write(&self, frame: GuestFrame, from: u32) {
+    /// The guest `peer` is, if it may write now; if not it is told why.
+    fn writer(&self, peer: u32) -> Option<Participant> {
         let guest = self
             .inner
             .state
             .borrow()
             .participants
             .iter()
-            .find(|p| p.peer_id == from && p.access == Access::Edit)
+            .find(|p| p.peer_id == peer)
             .cloned();
-        let Some(guest) = guest else {
-            self.refuse(
-                "you are watching read-only - the host shared a view link",
-                from,
-            );
+        let why = match &guest {
+            None => {
+                "the host does not know you on this connection: you are read-only until you join again"
+            }
+            Some(g) if g.access != Access::Edit => {
+                "you are watching read-only - the host shared a view link"
+            }
+            Some(_) if self.inner.intake.is_full() => {
+                "this share has reached its message limit and is read-only now: the host can start a new one"
+            }
+            Some(_) => return guest,
+        };
+        self.refuse(why, peer);
+        None
+    }
+
+    fn on_guest_write(&self, frame: GuestFrame, from: u32) {
+        let Some(guest) = self.writer(from) else {
             return;
         };
         let hooks = &self.inner.hooks;
@@ -662,7 +616,9 @@ impl CollabHost {
             );
             return;
         }
-        let can_write = self.inner.allow_guest_write && self.token_matches(write_token);
+        let can_write = self.inner.allow_guest_write
+            && self.token_matches(write_token)
+            && !self.inner.intake.is_full();
         let cleaned = clean_name(name);
         let guest = Participant {
             peer_id: from,
@@ -694,6 +650,7 @@ impl CollabHost {
             self.refuse("this share is full", from);
             return;
         }
+        self.inner.intake.joined(from, guest.access);
         self.inner
             .hooks
             .participant(ParticipantChange::Join, &guest);
@@ -755,7 +712,6 @@ impl CollabHost {
                 return;
             }
             s.watching.retain(|(p, _)| *p != peer);
-            s.buckets.retain(|(p, _)| *p != peer);
             let index = s.participants.iter().position(|p| p.peer_id == peer);
             index.map(|i| s.participants.remove(i))
         };
@@ -767,24 +723,23 @@ impl CollabHost {
         }
     }
 
-    /// Stricter than the original: a (re)opened transport starts with an empty roster, and a guest says hello,
-    /// with its token, again.
-    fn drop_roster(&self) {
+    /// Stricter than the original: a (re)opened transport starts with an empty roster, and every guest is asked
+    /// to say hello, with its token, again.
+    fn start_over(&self) {
         let gone = {
             let mut s = self.inner.state.borrow_mut();
             s.watching.clear();
-            s.buckets.clear();
             std::mem::take(&mut s.participants)
         };
-        if gone.is_empty() {
-            return;
+        if !gone.is_empty() {
+            for guest in gone {
+                self.inner
+                    .hooks
+                    .participant(ParticipantChange::Leave, &guest);
+            }
+            self.broadcast_state();
         }
-        for guest in gone {
-            self.inner
-                .hooks
-                .participant(ParticipantChange::Leave, &guest);
-        }
-        self.broadcast_state();
+        self.send(HostFrame::Rejoin, 0);
     }
 
     fn token_matches(&self, presented: Option<&str>) -> bool {
