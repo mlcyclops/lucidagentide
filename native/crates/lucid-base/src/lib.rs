@@ -14,6 +14,7 @@ pub mod health_watch;
 pub mod image_data_url;
 mod jsnode;
 pub mod model_families;
+pub mod native_dialog;
 pub mod net_status;
 pub mod origin_guard;
 pub mod parent_watch;

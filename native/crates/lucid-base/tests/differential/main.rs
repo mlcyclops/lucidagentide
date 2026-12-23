@@ -13,6 +13,7 @@ mod git_url;
 mod health_watch;
 mod image_data_url;
 mod model_families;
+mod native_dialog;
 mod net_status;
 mod origin_guard;
 mod parent_watch;

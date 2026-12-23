@@ -33783,5 +33783,1128 @@
     "http://h:99999/"
    ]
   ]
+ },
+ "native_dialog": {
+  "marks": [
+   "LUCID_PICKED::",
+   "LUCID_CANCELLED::"
+  ],
+  "script": "$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\nusing System;\nusing System.Runtime.InteropServices;\n\n[ComImport, Guid(\"42f85136-db7e-439c-85f1-e4075d135fc8\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\npublic interface IFileDialog\n{\n    [PreserveSig] uint Show(IntPtr hwndParent);\n    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);\n    void SetFileTypeIndex(uint iFileType);\n    void GetFileTypeIndex(out uint piFileType);\n    void Advise(IntPtr pfde, out uint pdwCookie);\n    void Unadvise(uint dwCookie);\n    void SetOptions(uint fos);\n    void GetOptions(out uint pfos);\n    void SetDefaultFolder(IntPtr psi);\n    void SetFolder(IntPtr psi);\n    void GetFolder(out IntPtr ppsi);\n    void GetCurrentSelection(out IntPtr ppsi);\n    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n    void GetFileName(out IntPtr pszName);\n    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);\n    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);\n    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);\n    void GetResult(out IShellItem ppsi);\n    void AddPlace(IntPtr psi, uint fdap);\n    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);\n    void Close(uint hr);\n    void SetClientGuid(ref Guid guid);\n    void ClearClientData();\n    void SetFilter(IntPtr pFilter);\n}\n\n[ComImport, Guid(\"43826d1e-e718-42ee-bc55-a1e261c37bfe\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\npublic interface IShellItem\n{\n    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);\n    void GetParent(out IShellItem ppsi);\n    void GetDisplayName(uint sigdnName, out IntPtr ppszName);\n    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);\n    void Compare(IShellItem psi, uint hint, out int piOrder);\n}\n\n[ComImport, Guid(\"DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7\")]\npublic class FileOpenDialogRCW { }\n\npublic static class LucidFolderPicker\n{\n    [DllImport(\"user32.dll\")] private static extern IntPtr GetForegroundWindow();\n    public static string Pick(string title, string okLabel)\n    {\n        IFileDialog dlg = (IFileDialog)(object)new FileOpenDialogRCW();\n        uint opts;\n        dlg.GetOptions(out opts);\n        // FOS_PICKFOLDERS (0x20) | FOS_FORCEFILESYSTEM (0x40) | FOS_NOCHANGEDIR (0x8)\n        dlg.SetOptions(opts | 0x20u | 0x40u | 0x8u);\n        if (!String.IsNullOrEmpty(title)) dlg.SetTitle(title);\n        if (!String.IsNullOrEmpty(okLabel)) dlg.SetOkButtonLabel(okLabel);\n        // Owner = whatever is foreground (the user's browser), so the dialog lands on top of it.\n        if (dlg.Show(GetForegroundWindow()) != 0) return null; // canceled (or failed): both read as cancel\n        IShellItem item;\n        dlg.GetResult(out item);\n        IntPtr ptr;\n        item.GetDisplayName(0x80058000u, out ptr); // SIGDN_FILESYSPATH\n        try { return Marshal.PtrToStringUni(ptr); }\n        finally { Marshal.FreeCoTaskMem(ptr); }\n    }\n}\n'@\n$picked = [LucidFolderPicker]::Pick([string]$env:LUCID_PICK_TITLE, [string]$env:LUCID_PICK_OK)\nif ($picked) { [Console]::Out.Write('LUCID_PICKED::' + $picked) } else { [Console]::Out.Write('LUCID_CANCELLED::') }\n",
+  "parse": [
+   [
+    "",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "\n",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "noise",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_PICKED::",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_CANCELLED::",
+    {
+     "status": "cancelled"
+    }
+   ],
+   [
+    "LUCID_PICKED::C:\\x",
+    {
+     "status": "picked",
+     "path": "C:\\x"
+    }
+   ],
+   [
+    "LUCID_PICKED::C:\\x\r\nmore",
+    {
+     "status": "picked",
+     "path": "C:\\x"
+    }
+   ],
+   [
+    "LUCID_PICKED::\nC:\\x",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_PICKED::   ",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_PICKED::  /a b  \n",
+    {
+     "status": "picked",
+     "path": "/a b"
+    }
+   ],
+   [
+    "LUCID_PICKED::a\rb",
+    {
+     "status": "picked",
+     "path": "a\rb"
+    }
+   ],
+   [
+    "LUCID_PICKED::aLUCID_PICKED::b",
+    {
+     "status": "picked",
+     "path": "b"
+    }
+   ],
+   [
+    "LUCID_PICKED::aLUCID_CANCELLED::",
+    {
+     "status": "picked",
+     "path": "aLUCID_CANCELLED::"
+    }
+   ],
+   [
+    "LUCID_CANCELLED::LUCID_PICKED::",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "xLUCID_CANCELLED::y",
+    {
+     "status": "cancelled"
+    }
+   ],
+   [
+    "lucid_picked::x",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_PICKED:x",
+    {
+     "status": "error"
+    }
+   ],
+   [
+    "LUCID_PICKED::﻿ q ",
+    {
+     "status": "picked",
+     "path": "q"
+    }
+   ]
+  ],
+  "reason": [
+   [
+    "",
+    "the folder dialog script produced no result"
+   ],
+   [
+    "\n\r\n",
+    "the folder dialog script produced no result"
+   ],
+   [
+    "  \t ",
+    "the folder dialog script produced no result"
+   ],
+   [
+    "boom",
+    "the folder dialog script failed: boom"
+   ],
+   [
+    "\r\n  first  \r\nsecond",
+    "the folder dialog script failed: first"
+   ],
+   [
+    "Definition of new types is not supported in this LANGUAGE MODE.",
+    "PowerShell is in Constrained Language Mode (Smart App Control or WDAC), which blocks the folder dialog script"
+   ],
+   [
+    "language\nmode",
+    "the folder dialog script failed: language"
+   ],
+   [
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee😀x",
+    "the folder dialog script failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee😀"
+   ],
+   [
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "the folder dialog script failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+   ],
+   [
+    "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€",
+    "the folder dialog script failed: €€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€"
+   ],
+   [
+    "﻿\n x",
+    "the folder dialog script failed: x"
+   ],
+   [
+    "a\rb",
+    "the folder dialog script failed: a\rb"
+   ]
+  ],
+  "mac": [
+   [
+    "",
+    "",
+    "POSIX path of (choose folder with prompt \"\")"
+   ],
+   [
+    "Choose a folder",
+    "Choose a folder",
+    "POSIX path of (choose folder with prompt \"Choose a folder\")"
+   ],
+   [
+    "say \"hi\"",
+    "say \\\"hi\\\"",
+    "POSIX path of (choose folder with prompt \"say \\\"hi\\\"\")"
+   ],
+   [
+    "a \\ b",
+    "a \\\\ b",
+    "POSIX path of (choose folder with prompt \"a \\\\ b\")"
+   ],
+   [
+    "\\\"",
+    "\\\\\\\"",
+    "POSIX path of (choose folder with prompt \"\\\\\\\"\")"
+   ],
+   [
+    "My title; rm -rf /",
+    "My title; rm -rf /",
+    "POSIX path of (choose folder with prompt \"My title; rm -rf /\")"
+   ],
+   [
+    "line\nbreak",
+    "line\nbreak",
+    "POSIX path of (choose folder with prompt \"line\nbreak\")"
+   ],
+   [
+    "$(x) `y` 'z'",
+    "$(x) `y` 'z'",
+    "POSIX path of (choose folder with prompt \"$(x) `y` 'z'\")"
+   ],
+   [
+    "😀",
+    "😀",
+    "POSIX path of (choose folder with prompt \"😀\")"
+   ]
+  ],
+  "linux": [
+   [
+    "",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      ""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      ""
+     ]
+    ]
+   ],
+   [
+    "",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      ""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      ""
+     ]
+    ]
+   ],
+   [
+    "",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      ""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      ""
+     ]
+    ]
+   ],
+   [
+    "",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      ""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      ""
+     ]
+    ]
+   ],
+   [
+    "",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      ""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      ""
+     ]
+    ]
+   ],
+   [
+    "Choose a folder",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "Choose a folder"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "Choose a folder"
+     ]
+    ]
+   ],
+   [
+    "Choose a folder",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "Choose a folder"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "Choose a folder"
+     ]
+    ]
+   ],
+   [
+    "Choose a folder",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "Choose a folder"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "Choose a folder"
+     ]
+    ]
+   ],
+   [
+    "Choose a folder",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "Choose a folder"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "Choose a folder"
+     ]
+    ]
+   ],
+   [
+    "Choose a folder",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "Choose a folder"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "Choose a folder"
+     ]
+    ]
+   ],
+   [
+    "say \"hi\"",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "say \"hi\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "say \"hi\""
+     ]
+    ]
+   ],
+   [
+    "say \"hi\"",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "say \"hi\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "say \"hi\""
+     ]
+    ]
+   ],
+   [
+    "say \"hi\"",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "say \"hi\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "say \"hi\""
+     ]
+    ]
+   ],
+   [
+    "say \"hi\"",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "say \"hi\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "say \"hi\""
+     ]
+    ]
+   ],
+   [
+    "say \"hi\"",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "say \"hi\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "say \"hi\""
+     ]
+    ]
+   ],
+   [
+    "a \\ b",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "a \\ b"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "a \\ b"
+     ]
+    ]
+   ],
+   [
+    "a \\ b",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "a \\ b"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "a \\ b"
+     ]
+    ]
+   ],
+   [
+    "a \\ b",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "a \\ b"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "a \\ b"
+     ]
+    ]
+   ],
+   [
+    "a \\ b",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "a \\ b"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "a \\ b"
+     ]
+    ]
+   ],
+   [
+    "a \\ b",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "a \\ b"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "a \\ b"
+     ]
+    ]
+   ],
+   [
+    "\\\"",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "\\\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "\\\""
+     ]
+    ]
+   ],
+   [
+    "\\\"",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "\\\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "\\\""
+     ]
+    ]
+   ],
+   [
+    "\\\"",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "\\\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "\\\""
+     ]
+    ]
+   ],
+   [
+    "\\\"",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "\\\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "\\\""
+     ]
+    ]
+   ],
+   [
+    "\\\"",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "\\\""
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "\\\""
+     ]
+    ]
+   ],
+   [
+    "My title; rm -rf /",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "My title; rm -rf /"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "My title; rm -rf /"
+     ]
+    ]
+   ],
+   [
+    "My title; rm -rf /",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "My title; rm -rf /"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "My title; rm -rf /"
+     ]
+    ]
+   ],
+   [
+    "My title; rm -rf /",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "My title; rm -rf /"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "My title; rm -rf /"
+     ]
+    ]
+   ],
+   [
+    "My title; rm -rf /",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "My title; rm -rf /"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "My title; rm -rf /"
+     ]
+    ]
+   ],
+   [
+    "My title; rm -rf /",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "My title; rm -rf /"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "My title; rm -rf /"
+     ]
+    ]
+   ],
+   [
+    "line\nbreak",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "line\nbreak"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "line\nbreak"
+     ]
+    ]
+   ],
+   [
+    "line\nbreak",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "line\nbreak"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "line\nbreak"
+     ]
+    ]
+   ],
+   [
+    "line\nbreak",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "line\nbreak"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "line\nbreak"
+     ]
+    ]
+   ],
+   [
+    "line\nbreak",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "line\nbreak"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "line\nbreak"
+     ]
+    ]
+   ],
+   [
+    "line\nbreak",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "line\nbreak"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "line\nbreak"
+     ]
+    ]
+   ],
+   [
+    "$(x) `y` 'z'",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "$(x) `y` 'z'"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "$(x) `y` 'z'"
+     ]
+    ]
+   ],
+   [
+    "$(x) `y` 'z'",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "$(x) `y` 'z'"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "$(x) `y` 'z'"
+     ]
+    ]
+   ],
+   [
+    "$(x) `y` 'z'",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "$(x) `y` 'z'"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "$(x) `y` 'z'"
+     ]
+    ]
+   ],
+   [
+    "$(x) `y` 'z'",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "$(x) `y` 'z'"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "$(x) `y` 'z'"
+     ]
+    ]
+   ],
+   [
+    "$(x) `y` 'z'",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "$(x) `y` 'z'"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "$(x) `y` 'z'"
+     ]
+    ]
+   ],
+   [
+    "😀",
+    null,
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "😀"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "😀"
+     ]
+    ]
+   ],
+   [
+    "😀",
+    "",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "😀"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "😀"
+     ]
+    ]
+   ],
+   [
+    "😀",
+    "/home/me",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "😀"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/home/me",
+      "--title",
+      "😀"
+     ]
+    ]
+   ],
+   [
+    "😀",
+    "/h with space",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "😀"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "/h with space",
+      "--title",
+      "😀"
+     ]
+    ]
+   ],
+   [
+    "😀",
+    "~",
+    [
+     [
+      "zenity",
+      "--file-selection",
+      "--directory",
+      "--title",
+      "😀"
+     ],
+     [
+      "kdialog",
+      "--getexistingdirectory",
+      "~",
+      "--title",
+      "😀"
+     ]
+    ]
+   ]
+  ]
  }
 }

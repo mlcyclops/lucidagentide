@@ -1,6 +1,6 @@
 # Porting notes: lucid-base
 
-Rust port of 20 modules from `desktop/*.ts` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
+Rust port of 26 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
 ## Checks
 
@@ -920,6 +920,23 @@ Source: `desktop/renderer/net_status.ts` @ `d19c2619`. Tests: `tests/ts_net_stat
 - `ProbeOpts` URLs can carry credentials, so its `Debug` hides them.
 - `fmtLatency` rounds an exact tie up as `toFixed` does.
 - `lucid-ui` `areas/settings/security/net_status.rs` is a second port of the same file (the UI's copy), and `lucid-api` has its own `NetView` wire struct.
+
+### native_dialog
+
+Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.rs` carries the 5 tests of `native_dialog.test.ts`, then the pick flows of the three platforms with a scripted runner and `run_to_text` against a real `sh`; differential over the script text, stdout and stderr parsing, the AppleScript source and the linux argv.
+
+- `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
+- `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
+- `linuxPickCommands` takes `$HOME` as a parameter.
+
+**Intended differences**
+
+- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`), so a relative entry never picks up a program from the working folder.
+- A stream longer than 1 MiB fails the run (`exit_code` -1, streams empty) instead of growing without bound.
+- After the child exits, its pipes are read for one second more; the TS waits until every holder closes them.
+- A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
+
+**Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
 
 ## Security review notes (parity kept)
 
