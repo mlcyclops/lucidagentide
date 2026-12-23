@@ -104,6 +104,7 @@ mod meet_ownnet_vectors;
 mod codec;
 mod collab;
 mod collab_auth;
+mod collab_policy;
 mod collab_presence;
 mod connector;
 mod connector_a2a;
