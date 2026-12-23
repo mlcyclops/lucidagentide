@@ -56,6 +56,56 @@ pub(crate) fn number_value(n: f64) -> Value {
     }
 }
 
+/// `Buffer.from(s, "base64")` for text in the standard alphabet; `None` for any other character.
+/// Padding is optional and unused trailing bits are ignored, as in Node.
+pub(crate) fn from_base64(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    use base64::engine::DecodePaddingMode;
+    use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+    const LENIENT: GeneralPurpose = GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        GeneralPurposeConfig::new()
+            .with_decode_allow_trailing_bits(true)
+            .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    LENIENT.decode(s).ok()
+}
+
+/// `buffer.toString("base64")`.
+pub(crate) fn to_base64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// `buffer.toString("hex")`.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, b| {
+        // Writing to a String cannot fail.
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// `Date.now()`.
+pub(crate) fn now_ms() -> f64 {
+    epoch_ms(std::time::SystemTime::now())
+}
+
+/// Whole milliseconds since 1970, as a JS number.
+pub(crate) fn epoch_ms(at: std::time::SystemTime) -> f64 {
+    let ms = match at.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(e) => i64::try_from(e.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
+    };
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "a date in milliseconds is far below 2^53"
+    )]
+    let ms = ms as f64;
+    ms
+}
+
 /// JS `encodeURIComponent`.
 pub(crate) fn encode_uri_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

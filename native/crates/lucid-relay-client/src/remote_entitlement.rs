@@ -8,14 +8,14 @@
 //! interface, and every malformed or failed answer reads as no entitlement and no checkout URL.
 
 use lucid_policy::json::Value as Js;
+
+use crate::relay_client::RELAY_NOT_ENTITLED_REASON;
 use serde_json::json;
 
 use crate::support::{Fetch, HttpRequest, atob};
 
 /// The entitlement id of the hosted Remote Access subscription.
 pub const REMOTE_ACCESS_ID: &str = "remote-access";
-/// The close reason the relay client shows for a 4403 (`collab/relay_client.ts`, not ported).
-pub const RELAY_NOT_ENTITLED_REASON: &str = "signed in but not entitled to remote access";
 /// How long a checkout request may take.
 pub const CHECKOUT_TIMEOUT_MS: u64 = 30_000;
 /// Longest checkout reply that is read, in bytes.

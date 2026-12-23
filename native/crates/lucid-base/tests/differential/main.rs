@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Runs the Rust port against fixtures/differential.json (TS outputs).
+//! Runs the Rust port against the TS outputs in `fixtures/`.
 mod addon_seam;
 mod atomic_file;
 mod build_capabilities;
@@ -12,6 +12,7 @@ mod exe_path;
 mod git_url;
 mod health_watch;
 mod image_data_url;
+mod leftover_reaper;
 mod model_families;
 mod native_dialog;
 mod net_status;
