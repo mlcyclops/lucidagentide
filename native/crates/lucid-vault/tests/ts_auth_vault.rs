@@ -37,6 +37,14 @@ const SCHEMA: &str = "
     create index idx_auth_provider on auth_credentials(provider);
     create index idx_auth_provider_identity on auth_credentials(provider, identity_key)
         where identity_key is not null;
+    create table auth_change_revision (id integer primary key check (id = 1), revision integer not null);
+    insert into auth_change_revision (id, revision) values (1, 0);
+    create trigger auth_change_revision_auth_credentials_insert after insert on auth_credentials
+    begin update auth_change_revision set revision = revision + 1 where id = 1; end;
+    create trigger auth_change_revision_auth_credentials_update after update on auth_credentials
+    begin update auth_change_revision set revision = revision + 1 where id = 1; end;
+    create trigger auth_change_revision_auth_credentials_delete after delete on auth_credentials
+    begin update auth_change_revision set revision = revision + 1 where id = 1; end;
 ";
 
 /// What is at the vault's path.
@@ -48,8 +56,8 @@ enum File {
     NotADatabase,
     /// The schema the TS tests seed: no `updated_at` column.
     NoUpdatedAt,
-    /// An API-key row whose identity is not text, so reading every row fails.
-    UnreadableRow,
+    /// omp 13's columns: `disabled` where later versions have `disabled_cause`.
+    BeforeDisabledCause,
 }
 
 /// A folder of this test's own, removed afterwards.
@@ -108,19 +116,18 @@ impl Vault {
         match file {
             File::Missing => {}
             File::NotADatabase => fs::write(&path, "not a database ".repeat(20)).expect("garbage"),
-            File::Present | File::NoUpdatedAt | File::UnreadableRow => {
+            File::Present | File::NoUpdatedAt | File::BeforeDisabledCause => {
                 let db = Connection::open(&path).expect("create");
                 db.execute_batch(SCHEMA).expect("schema");
                 if file == File::NoUpdatedAt {
                     db.execute_batch("alter table auth_credentials drop column updated_at")
                         .expect("older schema");
                 }
-                if file == File::UnreadableRow {
+                if file == File::BeforeDisabledCause {
                     db.execute_batch(
-                        "insert into auth_credentials (provider, credential_type, data, identity_key)
-                         values ('other', 'api_key', 'sk-fake', x'00')",
+                        "alter table auth_credentials rename column disabled_cause to disabled",
                     )
-                    .expect("unreadable row");
+                    .expect("oldest schema");
                 }
             }
         }
@@ -132,6 +139,13 @@ impl Vault {
     /// Another program's connection to the same file.
     fn db(&self) -> Connection {
         Connection::open(self.path()).expect("open")
+    }
+    fn cause_column(&self) -> &'static str {
+        if self.file == File::BeforeDisabledCause {
+            "disabled"
+        } else {
+            "disabled_cause"
+        }
     }
     fn insert(
         &self,
@@ -145,7 +159,9 @@ impl Vault {
         let db = self.db();
         db.execute(
             "insert into auth_credentials (provider, credential_type, data, disabled_cause, identity_key)
-             values (?1, ?2, ?3, ?4, ?5)",
+             values (?1, ?2, ?3, ?4, ?5)"
+                .replace("disabled_cause", self.cause_column())
+                .as_str(),
             params![provider, kind, data, cause, identity],
         )
         .expect("insert");
@@ -226,8 +242,8 @@ impl Vault {
 
 /// The adapter, counting the calls that write.
 impl AuthStore for Vault {
-    fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        self.store.rows()
+    fn rows(&self, provider: &str) -> Result<Vec<AuthRow>, StoreError> {
+        self.store.rows(provider)
     }
     fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
         self.store.active_oauth()
@@ -237,9 +253,10 @@ impl AuthStore for Vault {
     }
     fn update(
         &self,
+        provider: &str,
         plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError> {
-        self.wrote().update(plan)
+        self.wrote().update(provider, plan)
     }
     fn update_active(
         &self,
@@ -776,7 +793,7 @@ fn char_auth_vault_debug_never_prints_a_token_hash_or_an_identity() {
     let s = one_login(None);
     let shown = format!(
         "{:?} {:?}",
-        s.rows().expect("rows"),
+        s.rows(P).expect("rows"),
         s.active_oauth().expect("active")
     );
     assert!(!shown.contains("a@example.com"), "{shown}");
@@ -819,10 +836,12 @@ fn char_auth_vault_a_vault_without_updated_at_still_disconnects_lists_and_parks(
 
 #[test]
 fn char_auth_vault_disconnecting_reads_no_row() {
-    let s = two_logins_in(File::UnreadableRow);
+    // On that schema no read works; the deletes name only columns that exist.
+    let s = two_logins_in(File::BeforeDisabledCause);
+    assert!(s.rows(P).is_err());
     assert_eq!(disconnect_oauth_identity(P, Some(A), &s).removed, 1);
     assert_eq!(disconnect_credential(P, &s).removed, 1);
-    let s = two_logins_in(File::UnreadableRow);
+    let s = two_logins_in(File::BeforeDisabledCause);
     assert_eq!(clear_all_oauth_credentials(&s).removed, 2);
 }
 
@@ -832,10 +851,10 @@ fn char_auth_vault_disconnecting_reads_no_row() {
 fn char_auth_vault_sqlite_a_missing_file_is_not_found_and_nothing_is_created() {
     let s = Vault::with(File::Missing);
     let nothing = |_: &[AuthRow]| Vec::new();
-    assert_eq!(s.rows(), Err(StoreError::NotFound));
+    assert_eq!(s.rows(P), Err(StoreError::NotFound));
     assert_eq!(s.active_oauth(), Err(StoreError::NotFound));
     assert_eq!(s.prints(P), Err(StoreError::NotFound));
-    assert_eq!(s.update(&mut { nothing }), Err(StoreError::NotFound));
+    assert_eq!(s.update(P, &mut { nothing }), Err(StoreError::NotFound));
     assert_eq!(
         s.update_active(&mut |_| Vec::new()),
         Err(StoreError::NotFound)
@@ -849,9 +868,9 @@ fn char_auth_vault_sqlite_a_file_that_is_not_a_database_is_refused_and_left_alon
     let s = Vault::with(File::NotADatabase);
     let before = fs::read(s.path()).expect("read");
     let why = Some(StoreError::Failed("file is not a database".into()));
-    assert_eq!(s.rows().err(), why);
+    assert_eq!(s.rows(P).err(), why);
     assert_eq!(s.prints(P).err(), why);
-    assert_eq!(s.update(&mut |_| Vec::new()).err(), why);
+    assert_eq!(s.update(P, &mut |_| Vec::new()).err(), why);
     assert_eq!(s.delete_oauth(OauthDelete::All).err(), why);
     assert_eq!(fs::read(s.path()).expect("read"), before);
     assert_eq!(s.dir.entries(), 1);
@@ -918,10 +937,10 @@ fn char_auth_vault_sqlite_every_call_waits_two_seconds_for_a_lock() {
         (call(), started.elapsed())
     };
     let calls: [&(dyn Fn() -> Option<StoreError> + Sync); 6] = [
-        &|| store.rows().err(),
+        &|| store.rows(P).err(),
         &|| store.active_oauth().err(),
         &|| store.prints(P).err(),
-        &|| store.update(&mut |_| Vec::new()).err(),
+        &|| store.update(P, &mut |_| Vec::new()).err(),
         &|| store.update_active(&mut |_| Vec::new()).err(),
         &|| store.delete_oauth(OauthDelete::All).err(),
     ];
@@ -955,7 +974,7 @@ fn char_auth_vault_sqlite_a_write_holds_the_lock_before_it_reads() {
         other.execute_batch("begin immediate").is_err()
     };
     let mut held = Vec::new();
-    s.update(&mut |_| {
+    s.update(P, &mut |_| {
         held.push(blocked(s.path()));
         Vec::new()
     })
@@ -993,4 +1012,166 @@ fn char_auth_vault_sqlite_an_identity_is_bound_as_a_value_never_as_sql() {
     assert_eq!(disconnect_oauth_identity(P, Some(hostile), &s).removed, 0);
     assert_eq!(disconnect_credential(hostile, &s).removed, 0);
     assert_eq!(s.blobs().len(), 2);
+}
+
+/// The bytes of the database and of its WAL file.
+fn on_disk(db: &Path) -> (Vec<u8>, Vec<u8>) {
+    let wal = db.with_file_name("agent.db-wal");
+    (fs::read(db).expect("database"), fs::read(wal).expect("wal"))
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_read_leaves_a_crashed_writers_wal_alone() {
+    let s = Vault::default();
+    let writer = s.db();
+    writer
+        .execute_batch("pragma journal_mode = wal; pragma wal_autocheckpoint = 0;")
+        .expect("wal");
+    writer
+        .execute(
+            "insert into auth_credentials (provider, credential_type, data, identity_key)
+             values (?1, 'oauth', 'TOKEN-A', ?2)",
+            params![P, A],
+        )
+        .expect("insert");
+    // The files as a killed writer leaves them: copied while it still holds them open.
+    let left = Scratch::new();
+    for name in ["agent.db", "agent.db-wal"] {
+        fs::copy(s.dir.0.join(name), left.0.join(name)).expect("copy");
+    }
+    let path = left.0.join("agent.db");
+    let before = on_disk(&path);
+    let store = SqliteAuthStore::new(&path);
+    assert_eq!(
+        list_oauth_rows(P, &store).len(),
+        1,
+        "the row in the WAL is read"
+    );
+    assert_eq!(credential_snapshot(P, &store).len(), 1);
+    assert_eq!(store.active_oauth().expect("active").len(), 1);
+    assert_eq!(on_disk(&path), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_auth_vault_sqlite_a_vault_that_cannot_be_opened_is_not_reported_as_missing() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let refused = Some("vault could not be opened");
+    let folder = Vault::with(File::Missing);
+    fs::create_dir(folder.path()).expect("a folder at the path");
+    assert_eq!(disconnect_credential(P, &folder).reason.as_deref(), refused);
+
+    let s = two_logins(None, None);
+    // Root opens any file.
+    if fs::metadata(s.path()).expect("metadata").uid() == 0 {
+        return;
+    }
+    let mode =
+        |bits| fs::set_permissions(s.path(), fs::Permissions::from_mode(bits)).expect("chmod");
+    mode(0o000);
+    let removed = disconnect_credential(P, &s);
+    let read = s.store.active_oauth();
+    mode(0o600);
+    assert_eq!((removed.removed, removed.reason.as_deref()), (0, refused));
+    assert_eq!(
+        read,
+        Err(StoreError::Failed("vault could not be opened".into()))
+    );
+    assert_eq!(s.blobs().len(), 2);
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_malformed_row_does_not_stop_the_other_rows() {
+    let bad_values = [
+        ("identity_key", "x'00ff'"),
+        ("disabled_cause", "cast(x'ff' as text)"),
+        ("updated_at", "'yesterday'"),
+    ];
+    for (column, value) in bad_values {
+        for provider in ["zzz", P] {
+            let s = two_logins(None, None);
+            s.db()
+                .execute_batch(&format!(
+                    "insert into auth_credentials (provider, credential_type, data) values ('{provider}', 'oauth', 'x');
+                     update auth_credentials set {column} = {value} where id = 3;"
+                ))
+                .expect("bad row");
+            let case = format!("{column} in {provider}");
+            // The third row is a login of P too: listed when active, never when omp disabled it.
+            let third = usize::from(provider == P);
+            let listed = if column == "disabled_cause" {
+                2
+            } else {
+                2 + third
+            };
+            assert_eq!(list_oauth_rows(P, &s).len(), listed, "{case}");
+            assert_eq!(credential_snapshot(P, &s).len(), 2 + third, "{case}");
+            let r = enforce_one_active_oauth(&on_record(P, A), &s);
+            assert_eq!(
+                r.first().map(|e| e.kept.as_deref()),
+                Some(Some(A)),
+                "{case}"
+            );
+            assert_eq!(
+                activate_oauth_identity(P, Some(B), &s).reason,
+                None,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn char_auth_vault_debug_never_prints_a_disabled_cause() {
+    let s = one_login(Some(r#"oauth refresh failed: {"body":"sk-fake-PRINTME"}"#));
+    s.login("tok-b", 1.0, Some(INACTIVE), B);
+    s.login("tok-c", 1.0, None, C);
+    let shown = format!("{:?}", s.rows(P).expect("rows"));
+    assert!(!shown.contains("PRINTME"), "{shown}");
+    for state in ["disabled by omp", "parked by LUCID", "active"] {
+        assert!(shown.contains(state), "{state}: {shown}");
+    }
+}
+
+#[test]
+fn char_auth_vault_a_disconnect_that_matches_nothing_says_so() {
+    let s = two_logins(None, None);
+    let nothing = |r: DisconnectResult| {
+        assert_eq!(
+            (r.removed, r.reason.as_deref()),
+            (0, Some("no matching sign-in"))
+        );
+    };
+    nothing(disconnect_oauth_identity(P, None, &s));
+    nothing(disconnect_credential("anthropic", &s));
+    assert_eq!(clear_all_oauth_credentials(&s).reason, None);
+    nothing(clear_all_oauth_credentials(&s));
+}
+
+#[test]
+fn char_auth_vault_sqlite_a_deleted_token_is_overwritten_in_the_file() {
+    let s = Vault::default();
+    s.login("sk-fake-DELETED-TOKEN", 1.0, None, A);
+    s.login("sk-fake-KEPT-TOKEN", 1.0, None, B);
+    assert_eq!(disconnect_oauth_identity(P, Some(A), &s).removed, 1);
+    let bytes = fs::read(s.path()).expect("database");
+    let holds = |token: &str| bytes.windows(token.len()).any(|w| w == token.as_bytes());
+    assert!(holds("sk-fake-KEPT-TOKEN"));
+    assert!(!holds("sk-fake-DELETED-TOKEN"));
+}
+
+#[test]
+fn char_auth_vault_sqlite_writes_move_omps_change_revision() {
+    let s = two_logins(None, None);
+    let revision = || {
+        s.select("select revision from auth_change_revision", |r| {
+            r.get::<_, i64>(0)
+        })[0]
+    };
+    let before = revision();
+    assert_eq!(park_all_oauth(P, &s).parked, 2);
+    assert_eq!(revision(), before + 2);
+    // Trigger writes are not counted as removed rows.
+    assert_eq!(disconnect_credential(P, &s).removed, 2);
+    assert_eq!(revision(), before + 4);
 }

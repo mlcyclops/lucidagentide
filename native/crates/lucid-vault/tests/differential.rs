@@ -728,9 +728,13 @@ fn check_auth(func: &str, f: impl Fn(&Value, &SqliteAuthStore) -> Value) {
 }
 
 fn disconnected(r: auth_vault::DisconnectResult) -> Value {
+    // TS gives no reason when nothing matched; this port says so on purpose.
+    let reason = r
+        .reason
+        .filter(|why| r.removed != 0 || why != "no matching sign-in");
     object(vec![
         ("removed", Some(json!(r.removed))),
-        ("reason", r.reason.map(Value::String)),
+        ("reason", reason.map(Value::String)),
     ])
 }
 

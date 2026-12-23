@@ -64,7 +64,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 17 `char_secret_fallback_*`, plus one unit test in `src/secret_fallback.rs` (the swap between the sweep's check and its open). No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
 | meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 16 `char_meetings_hub_*` |
 | (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 7 `char_cred_env_*` |
-| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` and 18 `char_auth_vault_*` over real temporary database files; `tests/auth_vault_bun.rs` shares one WAL database with Bun (needs `bun` on PATH) |
+| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` and 25 `char_auth_vault_*` over real temporary database files; `tests/auth_vault_bun.rs` shares one WAL database with Bun (needs `bun` on PATH) |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
@@ -147,20 +147,26 @@ Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth
 
 The adapter:
 
-- Opens one connection per call, `SQLITE_OPEN_READ_WRITE | SQLITE_OPEN_NO_MUTEX`: a missing file is never created and a path is never read as a `file:` URI. `busy_timeout` is 2000 ms on each.
-- `update` and `update_active` read, plan and write inside `BEGIN IMMEDIATE`; any failure rolls back. `delete_oauth` is one `delete` statement.
-- Errors are fixed texts: `vault not found`, `database is locked`, `file is not a database`, `vault could not be read or written`. SQLite's message can hold the path.
-- The token blob is read by `prints` only and hashed from SQLite's buffer. A NULL `updated_at` reads as 0.
+- Opens one connection per call with `SQLITE_OPEN_NO_MUTEX`: `rows`, `active_oauth` and `prints` read-only (closing then never checkpoints a WAL into `agent.db`), the writes read-write. Neither creates a missing file. `busy_timeout` is 2000 ms on each.
+- The bundled SQLite is built with `SQLITE_USE_URI`, so a path starting with `file:` is read as a URI. `vault_path` gives an absolute path.
+- `update` and `update_active` read, plan and write inside `BEGIN IMMEDIATE`; any failure rolls back. `delete_oauth` is one `delete` statement with `secure_delete` on.
+- Every function blocks (up to 2 s per lock wait, and two opens in `clear_disabled_credential` and `enforce_one_active_oauth`): a caller runs it off the UI thread. Check this when it is wired in.
+- Errors are fixed texts: `vault not found` (nothing is at the path), `vault could not be opened` (something is, asked only after the open failed), `database is locked`, `file is not a database`, `vault could not be read or written`. SQLite's message can hold the path.
+- The token blob is read by `prints` only and hashed from SQLite's buffer.
+- A column holding an unexpected type does not fail the statement: text columns read lossily, a NULL or non-numeric `updated_at` reads as 0.
+- `AuthRow`'s `Debug` prints neither the identity nor `disabled_cause` (omp stores a sign-in server's response there), only active, parked by LUCID or disabled by omp.
 
 Differences from TS:
 
-- `vault not found` covers every failure to open (a permission refused, a folder at the path), not only a missing file: there is no check by name before the open.
-- `list_oauth_rows` and `credential_snapshot` open read-write (TS opens them read-only).
 - Error texts other than `vault not found` differ from TS, which passes SQLite's message through.
-- The SQL `WHERE` clauses that pick rows for an update are Rust predicates. `rows` returns `id`, `provider`, `credential_type`, `identity_key`, `disabled_cause` for every provider (TS also filters by provider). Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
+- A disconnect that matches nothing answers the reason `no matching sign-in` (TS: `removed: 0` alone). A real case: omp fills in a missing `identity_key` later, so a row listed without identity no longer matches `None`. Re-read after a disconnect.
+- Every read is read-only; TS opens the reads of `clear_disabled_credential` and `enforce_one_active_oauth` read-write. A crashed writer's pending rollback journal (not WAL, which omp uses) then fails the read instead of being recovered.
+- `secure_delete` is on for deletes (off in Bun's SQLite): the deleted token is overwritten in the pages of `agent.db`; older WAL frames keep it until they are reused.
+- Foreign keys are on in the bundled SQLite (`SQLITE_DEFAULT_FOREIGN_KEYS=1`) and off in Bun's. omp declares none today; a future one would make the two delete differently.
+- `rows` returns `id`, `credential_type`, `identity_key`, `disabled_cause` of one provider; the rest of each TS `WHERE` clause is a Rust predicate. Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
 - `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
 - `exitedOk: boolean` is `BrokerExit`.
-- Quirk kept: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider, LUCID-parked ones included. TS takes the first row SQLite returns, without an `order by`.
+- Quirk kept: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider, API-key rows and accounts the user parked included. Do not use it after a login; `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
 - `vault_path` takes the home directory from the caller.
 
 `diff/cases_auth_vault.ts` runs the TS against real SQLite files and `tests/differential.rs` runs the adapter against files seeded the same way, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).

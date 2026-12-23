@@ -3,8 +3,8 @@
 
 //! [`AuthStore`] over omp's `agent.db`: the SQL of `auth_vault.ts`, through the SQLite compiled into this crate.
 //!
-//! A missing file is never created. No error carries SQLite's own message, which can name the path, and a token
-//! blob is only ever hashed, from SQLite's own buffer.
+//! A missing file is never created, and reads open the file read-only. No error carries SQLite's own message,
+//! which can name the path, and a token blob is only ever hashed, from SQLite's own buffer.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -34,31 +34,39 @@ impl SqliteAuthStore {
         SqliteAuthStore { path: path.into() }
     }
 
-    fn open(&self) -> Result<Connection, StoreError> {
-        // Without the create flag a missing file fails to open, so there is no check by name first. Without
-        // the URI flag the path is never read as a `file:` URI.
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let db =
-            Connection::open_with_flags(&self.path, flags).map_err(|_| StoreError::NotFound)?;
+    /// `access` is `SQLITE_OPEN_READ_ONLY` or `SQLITE_OPEN_READ_WRITE`.
+    fn open(&self, access: OpenFlags) -> Result<Connection, StoreError> {
+        // Neither creates the file. The bundled SQLite is built with `SQLITE_USE_URI`, so a path starting with
+        // `file:` is read as a URI whatever the flags; [`super::vault_path`] gives an absolute path.
+        let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(&self.path, flags).map_err(|_| {
+            // Asked only after the failure: a vault that is there must not be reported as absent, or a
+            // disconnect would read as "nothing to sign out of" while the token is on disk.
+            if matches!(self.path.try_exists(), Ok(false)) {
+                StoreError::NotFound
+            } else {
+                StoreError::Failed("vault could not be opened".to_owned())
+            }
+        })?;
         db.busy_timeout(BUSY_TIMEOUT).map_err(|e| failed(&e))?;
         Ok(db)
     }
 
-    /// One read, without the write lock.
+    /// One read, without the write lock. Read-only, so closing never checkpoints a WAL into the file.
     fn read<T>(
         &self,
         query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        query(&self.open()?).map_err(|e| failed(&e))
+        query(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?).map_err(|e| failed(&e))
     }
 
     /// Reads, plans and writes under `BEGIN IMMEDIATE`; dropping the transaction rolls it back.
     fn write<T>(
         &self,
-        read: fn(&Connection) -> rusqlite::Result<Vec<T>>,
+        read: impl Fn(&Connection) -> rusqlite::Result<Vec<T>>,
         plan: &mut dyn FnMut(&[T]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError> {
-        let mut db = self.open()?;
+        let mut db = self.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let mut apply = || -> rusqlite::Result<()> {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let changes = plan(&read(&tx)?);
@@ -93,23 +101,38 @@ fn collect<T>(
     db.prepare(sql)?.query_map(params, row)?.collect()
 }
 
-fn auth_rows(db: &Connection) -> rusqlite::Result<Vec<AuthRow>> {
-    let sql = "select id, provider, credential_type, identity_key, disabled_cause from auth_credentials \
-               order by id";
-    collect(db, sql, [], |r| {
-        Ok(AuthRow {
-            id: r.get(0)?,
-            provider: r.get(1)?,
-            credential_type: r.get(2)?,
-            identity_key: r.get(3)?,
-            disabled_cause: r.get(4)?,
-        })
+/// SQLite stores any type in any column. Whatever is not NULL reads as text, so one odd row (another tool,
+/// damage) cannot fail the statement and with it every other row.
+fn text(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
+    Ok(match r.get_ref(column)? {
+        ValueRef::Null => None,
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+        ValueRef::Integer(i) => Some(i.to_string()),
+        ValueRef::Real(f) => Some(f.to_string()),
     })
 }
 
-/// A NULL `updated_at` reads as 0 (TS `Number(null)`).
+/// A NULL (TS `Number(null)`) or non-numeric `updated_at` reads as 0.
 fn updated_at(r: &Row<'_>, column: usize) -> rusqlite::Result<f64> {
-    Ok(r.get::<_, Option<f64>>(column)?.unwrap_or(0.0))
+    match r.get_ref(column)? {
+        ValueRef::Integer(_) | ValueRef::Real(_) => r.get(column),
+        ValueRef::Null | ValueRef::Text(_) | ValueRef::Blob(_) => Ok(0.0),
+    }
+}
+
+fn auth_rows(db: &Connection, provider: &str) -> rusqlite::Result<Vec<AuthRow>> {
+    let sql = "select id, credential_type, identity_key, disabled_cause from auth_credentials \
+               where provider = ?1 order by id";
+    collect(db, sql, [provider], |r| {
+        Ok(AuthRow {
+            id: r.get(0)?,
+            credential_type: text(r, 1)?.unwrap_or_default(),
+            identity_key: text(r, 2)?,
+            disabled_cause: text(r, 3)?,
+        })
+    })
 }
 
 fn active_rows(db: &Connection) -> rusqlite::Result<Vec<ActiveOauth>> {
@@ -118,8 +141,8 @@ fn active_rows(db: &Connection) -> rusqlite::Result<Vec<ActiveOauth>> {
     collect(db, sql, [], |r| {
         Ok(ActiveOauth {
             id: r.get(0)?,
-            provider: r.get(1)?,
-            identity_key: r.get(2)?,
+            provider: text(r, 1)?.unwrap_or_default(),
+            identity_key: text(r, 2)?,
             updated_at: updated_at(r, 3)?,
         })
     })
@@ -137,8 +160,8 @@ fn data_hash(data: ValueRef<'_>) -> u64 {
 }
 
 impl AuthStore for SqliteAuthStore {
-    fn rows(&self) -> Result<Vec<AuthRow>, StoreError> {
-        self.read(auth_rows)
+    fn rows(&self, provider: &str) -> Result<Vec<AuthRow>, StoreError> {
+        self.read(|db| auth_rows(db, provider))
     }
 
     fn active_oauth(&self) -> Result<Vec<ActiveOauth>, StoreError> {
@@ -152,7 +175,7 @@ impl AuthStore for SqliteAuthStore {
             collect(db, sql, [provider], |r| {
                 Ok(OauthRowPrint {
                     id: r.get(0)?,
-                    identity_key: r.get(1)?,
+                    identity_key: text(r, 1)?,
                     data_hash: data_hash(r.get_ref(2)?),
                     updated_at: updated_at(r, 3)?,
                     active: r.get(4)?,
@@ -163,9 +186,10 @@ impl AuthStore for SqliteAuthStore {
 
     fn update(
         &self,
+        provider: &str,
         plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError> {
-        self.write(auth_rows, plan)
+        self.write(|db| auth_rows(db, provider), plan)
     }
 
     fn update_active(
@@ -176,7 +200,10 @@ impl AuthStore for SqliteAuthStore {
     }
 
     fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
-        let db = self.open()?;
+        let db = self.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // Overwrites the deleted token in the pages it frees; older WAL frames keep it until reused.
+        db.pragma_update(None, "secure_delete", "on")
+            .map_err(|e| failed(&e))?;
         let removed = match which {
             OauthDelete::All => db.execute(
                 "delete from auth_credentials where credential_type = 'oauth'",

@@ -20,7 +20,13 @@ if (mode === "seed") {
     credential_type text not null, data text not null, salt text default null, disabled_cause text default null,
     identity_key text default null, created_at integer not null default 0, updated_at integer not null default 0);
     create index idx_auth_provider on auth_credentials(provider);
-    create index idx_auth_provider_identity on auth_credentials(provider, identity_key) where identity_key is not null;`);
+    create index idx_auth_provider_identity on auth_credentials(provider, identity_key) where identity_key is not null;
+    create table auth_change_revision (id integer primary key check (id = 1), revision integer not null);
+    insert into auth_change_revision (id, revision) values (1, 0);`);
+  for (const op of ["insert", "update", "delete"]) {
+    db.exec(`create trigger auth_change_revision_auth_credentials_${op} after ${op} on auth_credentials
+      begin update auth_change_revision set revision = revision + 1 where id = 1; end;`);
+  }
   const insert = db.query("insert into auth_credentials (provider, credential_type, data, disabled_cause, identity_key, updated_at) values (?,?,?,?,?,?)");
   insert.run(P, "oauth", "TOKEN-A", null, "email:a@example.com", 1_700_000_000);
   insert.run(P, "oauth", "TOKEN-B", null, "email:b@example.com", 1_700_000_005);
@@ -29,7 +35,7 @@ if (mode === "seed") {
   db.close();
 } else if (mode === "read") {
   const db = new Database(path, { readonly: true });
-  const rows = db.query("select id, provider, credential_type, identity_key, disabled_cause from auth_credentials order by id").all();
+  const rows = db.query("select id, credential_type, identity_key, disabled_cause from auth_credentials where provider = ? order by id").all(P);
   db.close();
   const snapshot = vault.credentialSnapshot(P, path).map((r) => ({ id: r.id, identityKey: r.identityKey, updatedAt: r.updatedAt, active: r.active }));
   console.log(JSON.stringify({ rows, list: vault.listOauthRows(P, path), snapshot }));

@@ -14,6 +14,9 @@
 //!
 //! Best effort, as in TS: any failure is reported as nothing done, never a panic. It is a convenience repair,
 //! not a security gate.
+//!
+//! **Every function blocks**: it opens the database and waits up to 2 s for each lock, and
+//! [`clear_disabled_credential`] and [`enforce_one_active_oauth`] open it twice. Call them off the UI thread.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -39,8 +42,6 @@ pub fn vault_path(explicit: Option<&Path>, home: &Path) -> PathBuf {
 pub struct AuthRow {
     /// Primary key.
     pub id: i64,
-    /// Provider id.
-    pub provider: String,
     /// `oauth` or an API key kind.
     pub credential_type: String,
     /// Account identity.
@@ -50,19 +51,23 @@ pub struct AuthRow {
 }
 
 impl AuthRow {
-    fn is_oauth(&self, provider: &str) -> bool {
-        self.provider == provider && self.credential_type == "oauth"
+    fn is_oauth(&self) -> bool {
+        self.credential_type == "oauth"
     }
 }
 
 impl fmt::Debug for AuthRow {
-    /// The identity is an e-mail address.
+    /// The identity is an e-mail address, and omp writes a sign-in server's raw response into `disabled_cause`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = match self.disabled_cause.as_deref() {
+            None => "active",
+            Some(LUCID_INACTIVE_CAUSE) => "parked by LUCID",
+            Some(_) => "disabled by omp",
+        };
         f.debug_struct("AuthRow")
             .field("id", &self.id)
-            .field("provider", &self.provider)
             .field("credential_type", &self.credential_type)
-            .field("disabled_cause", &self.disabled_cause)
+            .field("state", &state)
             .finish_non_exhaustive()
     }
 }
@@ -150,11 +155,11 @@ impl std::error::Error for StoreError {}
 /// up to 2 s for another writer (TS `PRAGMA busy_timeout = 2000`), reads only the columns a method returns,
 /// and orders rows by ascending `id`.
 pub trait AuthStore {
-    /// Every row, without its token blob or date; no write lock.
+    /// Every row of `provider`, without its token blob or date; no write lock.
     ///
     /// # Errors
     /// [`StoreError`] when the vault cannot be read.
-    fn rows(&self) -> Result<Vec<AuthRow>, StoreError>;
+    fn rows(&self, provider: &str) -> Result<Vec<AuthRow>, StoreError>;
     /// Every active OAuth row; no write lock.
     ///
     /// # Errors
@@ -173,6 +178,7 @@ pub trait AuthStore {
     /// [`StoreError`] when nothing was changed.
     fn update(
         &self,
+        provider: &str,
         plan: &mut dyn FnMut(&[AuthRow]) -> Vec<SetDisabledCause>,
     ) -> Result<(), StoreError>;
     /// [`AuthStore::update`], reading as [`AuthStore::active_oauth`] does.
@@ -225,6 +231,7 @@ pub struct AccountApplyResult {
 }
 
 const NO_PROVIDER: &str = "no provider";
+const NOTHING_MATCHED: &str = "no matching sign-in";
 
 /// Clears a stale `disabled_cause` for `provider` (a login after omp's `logout` leaves it set). Judged on the
 /// provider's first row; when that one is disabled, every disabled row of the provider is cleared.
@@ -237,11 +244,11 @@ pub fn clear_disabled_credential(provider: &str, store: &dyn AuthStore) -> Reena
     if provider.is_empty() {
         return nothing(None, NO_PROVIDER);
     }
-    let rows = match store.rows() {
+    let rows = match store.rows(provider) {
         Ok(rows) => rows,
         Err(e) => return nothing(None, &e.to_string()),
     };
-    let Some(first) = rows.iter().find(|r| r.provider == provider) else {
+    let Some(first) = rows.first() else {
         return nothing(None, "no credential for provider");
     };
     let identity = first.identity_key.clone();
@@ -249,10 +256,10 @@ pub fn clear_disabled_credential(provider: &str, store: &dyn AuthStore) -> Reena
         return nothing(identity, "already active");
     }
     let mut cleared = 0;
-    let written = store.update(&mut |rows| {
+    let written = store.update(provider, &mut |rows| {
         let changes: Vec<SetDisabledCause> = rows
             .iter()
-            .filter(|r| r.provider == provider && r.disabled_cause.is_some())
+            .filter(|r| r.disabled_cause.is_some())
             .map(|r| SetDisabledCause {
                 id: r.id,
                 cause: None,
@@ -275,7 +282,7 @@ fn delete(store: &dyn AuthStore, which: OauthDelete<'_>) -> DisconnectResult {
     match store.delete_oauth(which) {
         Ok(removed) => DisconnectResult {
             removed,
-            reason: None,
+            reason: (removed == 0).then(|| NOTHING_MATCHED.to_owned()),
         },
         Err(e) => DisconnectResult {
             removed: 0,
@@ -329,11 +336,11 @@ pub fn list_oauth_rows(provider: &str, store: &dyn AuthStore) -> Vec<OauthRowLit
         return Vec::new();
     }
     store
-        .rows()
+        .rows(provider)
         .unwrap_or_default()
         .into_iter()
         .filter(|r| {
-            r.is_oauth(provider)
+            r.is_oauth()
                 && r.disabled_cause
                     .as_deref()
                     .is_none_or(|c| c == LUCID_INACTIVE_CAUSE)
@@ -369,11 +376,11 @@ fn switch_to(
         return nothing(NO_PROVIDER.into());
     }
     let (mut parked, mut unparked) = (0, 0);
-    let written = store.update(&mut |rows| {
+    let written = store.update(provider, &mut |rows| {
         let mut changes: Vec<SetDisabledCause> = rows
             .iter()
             .filter(|r| {
-                r.is_oauth(provider)
+                r.is_oauth()
                     && r.identity_key.as_deref() == identity_key
                     && r.disabled_cause.as_deref().is_some_and(&wake)
             })
@@ -386,7 +393,7 @@ fn switch_to(
         let others: Vec<SetDisabledCause> = rows
             .iter()
             .filter(|r| {
-                r.is_oauth(provider)
+                r.is_oauth()
                     && r.disabled_cause.is_none()
                     && r.identity_key.as_deref() != identity_key
             })
@@ -437,10 +444,10 @@ pub fn park_all_oauth(provider: &str, store: &dyn AuthStore) -> AccountApplyResu
         return nothing(NO_PROVIDER.into());
     }
     let mut parked = 0;
-    let written = store.update(&mut |rows| {
+    let written = store.update(provider, &mut |rows| {
         let changes: Vec<SetDisabledCause> = rows
             .iter()
-            .filter(|r| r.is_oauth(provider) && r.disabled_cause.is_none())
+            .filter(|r| r.is_oauth() && r.disabled_cause.is_none())
             .map(|r| park(r.id))
             .collect();
         parked = changes.len();

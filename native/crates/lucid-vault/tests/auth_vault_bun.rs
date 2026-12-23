@@ -45,11 +45,11 @@ fn run(mut command: Command) -> String {
 /// What the adapter reads, in the shape the Bun side prints.
 fn seen_by_rust(store: &SqliteAuthStore) -> Value {
     let rows: Vec<Value> = store
-        .rows()
+        .rows(P)
         .expect("rows")
         .into_iter()
         .map(|r| {
-            json!({"id": r.id, "provider": r.provider, "credential_type": r.credential_type,
+            json!({"id": r.id, "credential_type": r.credential_type,
                 "identity_key": r.identity_key, "disabled_cause": r.disabled_cause})
         })
         .collect();
@@ -75,7 +75,7 @@ fn seen_by_bun(db: &Path) -> Value {
 /// `identity_key` and `disabled_cause` of the three logins.
 fn causes(store: &SqliteAuthStore) -> Vec<(String, Option<String>)> {
     store
-        .rows()
+        .rows(P)
         .expect("rows")
         .into_iter()
         .filter(|r| r.credential_type == "oauth")
