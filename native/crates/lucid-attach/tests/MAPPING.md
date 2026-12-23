@@ -1,7 +1,7 @@
 # Test mapping (TS test name to Rust test name)
 
-31 TS tests across 4 files, all passing on base (`bun test`, 31 pass, 0 fail). One Rust test each, plus
-characterization and differential tests. Rust totals: 31 ported, 23 characterization, 12 differential.
+47 TS tests across 5 files, all passing on base (`bun test`). One Rust test each, plus characterization and
+differential tests. Rust totals: 47 ported, 38 characterization, 15 differential.
 
 ## desktop/fs_browse.test.ts -> tests/ts_fs_browse.rs (9)
 
@@ -67,6 +67,32 @@ Adaptations: the host samples (`renderer/viz_sample_games.ts`) are not ported; `
 boundaries. `validSample` (renderer) is not ported, so its `toBe(html)` assert is dropped. Malformed verdicts
 (`{}`, `{block:"no"}`, `"pass"`) are unrepresentable in `Result<Option<ArtifactScanVerdict>, ()>`; only
 `Ok(None)` and `Err(())` remain. Non-string shape inputs (`42`) collapse into `None`.
+
+## desktop/ooxml_text.test.ts -> tests/ts_ooxml_text.rs (16)
+
+| TS test | Rust test |
+| --- | --- |
+| paragraphs, runs, tabs, breaks and entities | ts_ooxml_text_docx_paragraphs_runs_tabs_breaks_and_entities_tab_stops_are_not_characters |
+| a package without word/document.xml throws | ts_ooxml_text_docx_a_package_without_word_document_xml_throws |
+| broken XML and unknown entities throw | ts_ooxml_text_docx_broken_xml_and_unknown_entities_throw |
+| a DOCTYPE (entity definitions) is refused | ts_ooxml_text_docx_a_doctype_is_refused_a_gt_inside_an_attribute_value_is_not_the_end_of_the_tag |
+| not a ZIP throws | ts_ooxml_text_docx_not_a_zip_throws |
+| sheets in workbook order | ts_ooxml_text_xlsx_sheets_in_workbook_order_shared_and_inline_strings_numbers_booleans_and_gaps |
+| without a workbook the sheets are read in numeric order | ts_ooxml_text_xlsx_without_a_workbook_the_sheets_are_read_in_numeric_order |
+| a cell that names a missing shared string throws | ts_ooxml_text_xlsx_a_cell_that_names_a_missing_shared_string_throws |
+| slides in presentation order | ts_ooxml_text_pptx_slides_in_presentation_order_one_line_per_paragraph |
+| a ZIP bomb throws before it is inflated | ts_ooxml_text_guards_a_zip_bomb_throws_before_it_is_inflated |
+| entry count, per-entry size, total size and character budgets | ts_ooxml_text_guards_entry_count_per_entry_size_total_size_and_character_budgets |
+| a part whose declared size lies is refused | ts_ooxml_text_guards_a_part_whose_declared_size_lies_is_refused |
+| encrypted entries are refused | ts_ooxml_text_guards_encrypted_entries_are_refused |
+| decodeXmlEntities | ts_ooxml_text_helpers_decode_xml_entities |
+| columnIndex | ts_ooxml_text_helpers_column_index |
+| resolvePartPath stays inside the package | ts_ooxml_text_helpers_resolve_part_path_stays_inside_the_package |
+
+`tests/char_ooxml_text.rs` (15) covers the hostile cases the TS tests do not: every truncation of an archive,
+a cut deflate stream, lying sizes and offsets, ZIP64 and split archives, duplicate names, the total budget, BOM
+and non-UTF-8 parts, unterminated markup, and a shared string repeated across a row. `tests/differential_ooxml_text.rs`
+(3) replays `diff/cases_ooxml_text.ts`: 400 fuzzed documents, 900 damaged archives and the helper inputs.
 
 ## Not in TS: tests/char_attach_kinds.rs (23) and tests/differential.rs (12)
 

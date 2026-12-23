@@ -1,7 +1,7 @@
 # Porting notes: lucid-attach
 
-Rust port of five pure TypeScript modules from `desktop/`. Library only; std plus `getrandom` (viz store ids),
-dev-dependency `serde_json` (fixtures). TS originals are unchanged and read-only.
+Rust port of pure TypeScript modules from `desktop/`. Library only; std plus `getrandom` (viz store ids) and
+`flate2` (Office files), dev-dependency `serde_json` (fixtures). TS originals are unchanged and read-only.
 
 ## Modules
 
@@ -9,6 +9,7 @@ dev-dependency `serde_json` (fixtures). TS originals are unchanged and read-only
 | --- | --- | --- |
 | `src/attach_kinds.rs` | `desktop/attach_kinds.ts` | cfd639ebe8e151ec4901f2168cd467c6b1d4fec8 |
 | `src/fs_browse.rs` | `desktop/fs_browse.ts` | 1a10df7db6a2c374898191493fffd996abfe06b3 |
+| `src/ooxml_text.rs` | `desktop/ooxml_text.ts` | 1025490c03d8d5a379f0e169983ddf594dfc10e5 |
 | `src/preview_activity.rs` | `desktop/preview_activity.ts` | 187fed9d1754f3f0f2073752842901c2d84167f5 |
 | `src/preview_inspect_relay.rs` | `desktop/preview_inspect_relay.ts` | 2c72bff7c4765304a857b9da8b93a581b2b80255 |
 | `src/viz_artifact_gate.rs` | `desktop/viz_artifact_gate.ts` | 2a5222599df404c136f7f7d6e70bd377777ea5fb |
@@ -17,11 +18,12 @@ dev-dependency `serde_json` (fixtures). TS originals are unchanged and read-only
 
 - `getrandom`: the UUID v4 ids of `VizArtifactStore::with_system_clock` (`crypto.randomUUID` in TS). No uuid crate for 16 bytes.
 - `serde_json` (dev only): reads the differential fixtures.
+- `flate2` (already in the lock file, pure Rust `miniz_oxide` backend): raw DEFLATE; std has none. Tests use its encoder and CRC to build packages.
 - No regex crate (the patterns are short, hand-matched), no path crate (Node `path.posix`/`path.win32` semantics must run on any host, so a minimal copy lives in `fs_browse.rs`), no async runtime (the relay promise is an `mpsc` channel).
 
 ## Ported
 
-All exported functions, classes and constants of the five modules, with the frozen signatures. Promise becomes
+All exported functions, classes and constants of these modules, with the frozen signatures. Promise becomes
 `mpsc::Receiver`; `FsDeps` closures become `&dyn Fn`; async `gateVizArtifact` becomes a sync `FnOnce` scan.
 
 ## Not ported
@@ -124,6 +126,14 @@ frame doc 15 inputs.
 
 Known divergences kept out of the fixtures, covered by their own `diff_*` test: lone-surrogate truncation
 (cut before the pair) and a BOM-only artifact (JS `trim` strips U+FEFF, Rust does not).
+
+## ooxml_text: differences
+
+- `inflateRawSync(maxOutputLength)` is one `Decompress` call into a buffer of the declared size; the stream must reach its end inside it. The words after `could not be inflated:` are flate2's, not zlib's.
+- `BoundedZip::read` borrows a stored entry instead of copying it; `names()` is an iterator.
+- A row is built as cells arrive: tabs only ahead of a value (same text as `join` plus the trailing-tab trim, and empty cells cost nothing), and the row is refused as soon as its values pass `max_chars`. The TS builds the whole row first, so one huge shared string repeated across a row dies with `Invalid string length` there; here it is the ordinary character-budget error, also for a row that is never closed.
+- Like the TS: CRCs are not checked, and a `<c t="s">` without a value names shared string 0 (`Number("") === 0`).
+- Callers today: nothing yet (`attachments.ts` and `kgw_groom_job.ts` are not ported).
 
 ## Review notes (round 1, no blocking findings)
 

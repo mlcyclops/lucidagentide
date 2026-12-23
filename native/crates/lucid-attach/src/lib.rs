@@ -7,6 +7,8 @@
 
 pub mod attach_kinds;
 pub mod fs_browse;
+mod js;
+pub mod ooxml_text;
 pub mod preview_activity;
 pub mod preview_inspect_relay;
 pub mod viz_artifact_gate;
