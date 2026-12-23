@@ -247,6 +247,245 @@
    "replies": []
   }
  },
+ "pieces that are no text are left out": {
+  "case": {
+   "name": "pieces that are no text are left out",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "a"
+     },
+     {
+      "line": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"image\",\"text\":\"no\"}}}}"
+     },
+     {
+      "chunk": "b"
+     }
+    ]
+   },
+   "run": [
+    {
+     "ask": "Q",
+     "text_only": true
+    }
+   ]
+  },
+  "ts": {
+   "answers": [
+    {
+     "text": "ab",
+     "phases": [
+      "starting",
+      {
+       "model": null
+      },
+      "writing"
+     ]
+    }
+   ],
+   "starts": [
+    {
+     "args": [
+      "acp",
+      "-e",
+      "<repo>/harness/omp/security_extension.ts",
+      "-e",
+      "<repo>/harness/omp/asksage_extension.ts",
+      "-e",
+      "<repo>/harness/omp/azure_entra_extension.ts",
+      "-e",
+      "<repo>/harness/omp/preview_extension.ts",
+      "-e",
+      "<repo>/harness/omp/vault_redact_extension.ts",
+      "--config",
+      "<repo>/harness/omp/acp_config.yml",
+      "--config",
+      "<root>/home/.omp/lucid-judgment.yml",
+      "--config",
+      "<root>/home/.omp/lucid-model-roles.yml",
+      "--config",
+      "<root>/home/.omp/lucid-result-window.yml",
+      "--config",
+      "<root>/home/.omp/lucid-per-call-model.yml",
+      "--config",
+      "<root>/home/.omp/lucid-shopping.json"
+     ],
+     "cwd": "<root>/ws",
+     "env": {
+      "LUCID_MODEL": "p/chat",
+      "LUCID_IDENTITY": "<host>",
+      "LUCID_IDENTITY_SOURCE": "workstation",
+      "LUCID_REPO": "<root>/ws",
+      "LUCID_JUDGE_LOCAL_PROVIDERS": "",
+      "LUCID_JUDGE_BANS": "",
+      "LUCID_VAULT_REDACT_NAMES": ""
+     }
+    }
+   ],
+   "sent": [
+    {
+     "process": 0,
+     "method": "initialize",
+     "params": {
+      "protocolVersion": 1,
+      "clientCapabilities": {
+       "fs": {
+        "readTextFile": false,
+        "writeTextFile": false
+       }
+      }
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/new",
+     "params": {
+      "cwd": "<root>/ws",
+      "mcpServers": []
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/prompt",
+     "params": {
+      "sessionId": "s1",
+      "prompt": [
+       {
+        "type": "text",
+        "text": "SYSTEM\n\nQ"
+       }
+      ]
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/close",
+     "params": {
+      "sessionId": "s1"
+     }
+    }
+   ],
+   "replies": []
+  }
+ },
+ "a session named by id alone": {
+  "case": {
+   "name": "a session named by id alone",
+   "agent": {
+    "new": "as_id"
+   },
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "ok"
+     }
+    ]
+   },
+   "run": [
+    {
+     "ask": "Q",
+     "text_only": true
+    }
+   ]
+  },
+  "ts": {
+   "answers": [
+    {
+     "text": "ok",
+     "phases": [
+      "starting",
+      {
+       "model": null
+      },
+      "writing"
+     ]
+    }
+   ],
+   "starts": [
+    {
+     "args": [
+      "acp",
+      "-e",
+      "<repo>/harness/omp/security_extension.ts",
+      "-e",
+      "<repo>/harness/omp/asksage_extension.ts",
+      "-e",
+      "<repo>/harness/omp/azure_entra_extension.ts",
+      "-e",
+      "<repo>/harness/omp/preview_extension.ts",
+      "-e",
+      "<repo>/harness/omp/vault_redact_extension.ts",
+      "--config",
+      "<repo>/harness/omp/acp_config.yml",
+      "--config",
+      "<root>/home/.omp/lucid-judgment.yml",
+      "--config",
+      "<root>/home/.omp/lucid-model-roles.yml",
+      "--config",
+      "<root>/home/.omp/lucid-result-window.yml",
+      "--config",
+      "<root>/home/.omp/lucid-per-call-model.yml",
+      "--config",
+      "<root>/home/.omp/lucid-shopping.json"
+     ],
+     "cwd": "<root>/ws",
+     "env": {
+      "LUCID_MODEL": "p/chat",
+      "LUCID_IDENTITY": "<host>",
+      "LUCID_IDENTITY_SOURCE": "workstation",
+      "LUCID_REPO": "<root>/ws",
+      "LUCID_JUDGE_LOCAL_PROVIDERS": "",
+      "LUCID_JUDGE_BANS": "",
+      "LUCID_VAULT_REDACT_NAMES": ""
+     }
+    }
+   ],
+   "sent": [
+    {
+     "process": 0,
+     "method": "initialize",
+     "params": {
+      "protocolVersion": 1,
+      "clientCapabilities": {
+       "fs": {
+        "readTextFile": false,
+        "writeTextFile": false
+       }
+      }
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/new",
+     "params": {
+      "cwd": "<root>/ws",
+      "mcpServers": []
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/prompt",
+     "params": {
+      "sessionId": "s1",
+      "prompt": [
+       {
+        "type": "text",
+        "text": "SYSTEM\n\nQ"
+       }
+      ]
+     }
+    },
+    {
+     "process": 0,
+     "method": "session/close",
+     "params": {
+      "sessionId": "s1"
+     }
+    }
+   ],
+   "replies": []
+  }
+ },
  "an empty answer": {
   "case": {
    "name": "an empty answer",
@@ -3789,9 +4028,9 @@
    "replies": []
   }
  },
- "omp refuses both models, no lock: omp's own model": {
+ "omp refuses both models": {
   "case": {
-   "name": "omp refuses both models, no lock: omp's own model",
+   "name": "omp refuses both models",
    "agent": {
     "refuse": [
      "p/new",
