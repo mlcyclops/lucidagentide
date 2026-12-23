@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The rule of the chat for a tool omp asks about (ADR-0854): what runs by itself, what a person
+//! The rule of the chat for a tool omp asks about: what runs by itself, what a person
 //! decides, and what is refused when nobody is there. No omp runs here; `tests/agent_turn.rs` puts
 //! the same rule in front of one.
 
@@ -355,6 +355,7 @@ fn an_address_is_opened_without_a_question_only_where_the_network_rules_allow_it
         json!({}),
         page("  "),
         page("file:///etc/hosts"),
+        page("file://docs.example.com/x"),
         page("/etc/hosts"),
         page("https://"),
         json!({ "url": 7 }),

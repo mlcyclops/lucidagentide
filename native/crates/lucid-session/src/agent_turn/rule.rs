@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Who may say yes to a tool: the [`Judge`] of the chat (ADR-0854).
+//! Who may say yes to a tool: the [`Judge`] of the chat.
 //!
 //! One decision for every question omp sends, whichever way it asks. The exact name of the tool
 //! decides, its kind only where omp names none, a title never. A command is rated by
@@ -24,7 +24,7 @@ use lucid_policy::exec_policy::{
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::lockdown_egress_exempt;
 use lucid_policy::managed_config::{ManagedEgressPolicy, RiskTier};
-use lucid_policy::network_whitelist::{WhitelistContext, WhitelistStore, managed_host_problem};
+use lucid_policy::network_whitelist::{WhitelistContext, WhitelistStore};
 use serde_json::Value;
 
 use super::places::{self, Address};
@@ -285,7 +285,8 @@ impl<P: Policy> Rules<P> {
                 let told = !class.programs.iter().any(|p| p == UNKNOWN_PROGRAM);
                 let always_ask = class.always_prompt || denied.is_some() || request.tool.is_none();
                 Verdict::AskCommand(Command {
-                    program: class.key.filter(|_| !class.starts_program),
+                    // No name stands for a command that cannot be allowed by name.
+                    program: class.key.filter(|_| !class.starts_program && !always_ask),
                     reason: denied.unwrap_or(class.reason),
                     always_ask,
                     programs: if told { class.programs } else { Vec::new() },
@@ -295,7 +296,8 @@ impl<P: Policy> Rules<P> {
         }
     }
 
-    /// Whether the network rules allow `address` without a person.
+    /// Whether the network rules allow `address` without a person. The organization's host lists
+    /// are read by the same decision.
     fn open(network: &Network, address: &Address) -> bool {
         let Address::Site(address) = address else {
             return false;
@@ -303,7 +305,6 @@ impl<P: Policy> Rules<P> {
         let site = places::site(address);
         let managed = network.managed.as_ref();
         !is_local_file_target(&site)
-            && managed_host_problem(managed, &site).is_none()
             && decide_egress(
                 &site,
                 &network.context,
@@ -380,10 +381,6 @@ impl<P: Policy> Rules<P> {
     fn decide(&self, request: &Request<'_>) -> Verdict {
         let class = class_of(request.tool, request.kind);
         let ask = || self.person(request, Verdict::Ask);
-        if class == Class::FolderGrant {
-            // A standing grant changes the machine: never without a person.
-            return ask();
-        }
         let has = |key: &str| request.arguments.is_some_and(|a| a[key].is_string());
         let carries_a_command = ["command", "cmd", "script"].into_iter().any(has);
         if class == Class::Command || (request.tool.is_none() && carries_a_command) {
@@ -399,7 +396,13 @@ impl<P: Policy> Rules<P> {
             Class::Change => {
                 request.tool == Some("edit") && matches!(request.kind, Some("delete" | "move"))
             }
-            _ => false,
+            // A standing folder grant changes the machine, and a tool no rule knows may do
+            // anything: never without a person. The others were settled above.
+            Class::FolderGrant
+            | Class::Unknown
+            | Class::Command
+            | Class::Search
+            | Class::Network => false,
         };
         // What has no name is not allowed by a rule, and a folder set to ask every time asks.
         let allowed = request.tool.is_some()

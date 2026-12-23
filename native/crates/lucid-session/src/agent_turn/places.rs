@@ -303,7 +303,7 @@ mod tests {
             "~/x",
             "mailto:a@b",
         ] {
-            assert_eq!(sites(file), [] as [&str; 0], "{file}");
+            assert!(sites(file).is_empty(), "{file}");
         }
         assert_eq!(sites("https://a.example/x"), ["https://a.example/x"]);
         assert_eq!(sites("HTTPS:/a.example"), ["HTTPS:/a.example"]);
@@ -323,7 +323,7 @@ mod tests {
             "file://localhost/x",
             "mcp://s/r",
         ] {
-            assert_eq!(sites(local), [] as [&str; 0], "{local}");
+            assert!(sites(local).is_empty(), "{local}");
         }
         assert_eq!(sites("file://other.example/x"), ["file://other.example/x"]);
         assert_eq!(sites("skill://a https://b.example"), ["https://b.example"]);
@@ -333,7 +333,7 @@ mod tests {
     fn a_name_that_stands_for_a_secret_cannot_be_read() {
         assert_eq!(sites("https://$$TOKEN$$/x"), ["?https://$$TOKEN$$/x"]);
         assert_eq!(sites("$$HOST:u$$"), ["?$$HOST:u$$"]);
-        assert_eq!(sites("a $$ b $$ c"), [] as [&str; 0]);
+        assert!(sites("a $$ b $$ c").is_empty(), "no name");
     }
 
     #[test]
