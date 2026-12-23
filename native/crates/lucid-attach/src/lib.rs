@@ -11,4 +11,5 @@ mod js;
 pub mod ooxml_text;
 pub mod preview_activity;
 pub mod preview_inspect_relay;
+pub mod preview_pick;
 pub mod viz_artifact_gate;

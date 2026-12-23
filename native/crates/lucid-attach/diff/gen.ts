@@ -276,3 +276,4 @@ console.log("wrote fixtures to", OUT);
 
 // ---------- modules with their own case file ----------
 await import("./cases_ooxml_text.ts");
+await import("./cases_preview_pick.ts");

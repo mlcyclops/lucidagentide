@@ -17,3 +17,17 @@ pub(crate) fn trim(s: &str) -> &str {
 pub(crate) fn len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
+
+/// JS `slice(0, n)` in UTF-16 units; a cut inside a surrogate pair drops the whole pair (a Rust string
+/// cannot hold the lone half).
+pub(crate) fn clip(s: &str, n: usize) -> &str {
+    let mut units = 0;
+    let end = s
+        .char_indices()
+        .find(|(_, c)| {
+            units += c.len_utf16();
+            units > n
+        })
+        .map_or(s.len(), |(i, _)| i);
+    &s[..end]
+}

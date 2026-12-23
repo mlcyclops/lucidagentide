@@ -1,7 +1,7 @@
 # Test mapping (TS test name to Rust test name)
 
-47 TS tests across 5 files, all passing on base (`bun test`). One Rust test each, plus characterization and
-differential tests. Rust totals: 47 ported, 38 characterization, 15 differential.
+71 TS tests across 6 files, all passing on base (`bun test`). One Rust test each, plus characterization and
+differential tests. Rust totals: 71 ported, 41 characterization, 18 differential.
 
 ## desktop/fs_browse.test.ts -> tests/ts_fs_browse.rs (9)
 
@@ -93,6 +93,41 @@ boundaries. `validSample` (renderer) is not ported, so its `toBe(html)` assert i
 a cut deflate stream, lying sizes and offsets, ZIP64 and split archives, duplicate names, the total budget, BOM
 and non-UTF-8 parts, unterminated markup, and a shared string repeated across a row. `tests/differential_ooxml_text.rs`
 (3) replays `diff/cases_ooxml_text.ts`: 400 fuzzed documents, 900 damaged archives and the helper inputs.
+
+## desktop/preview_pick.test.ts -> tests/ts_preview_pick.rs (24)
+
+The in-frame tests run the embedded JavaScript with `bun` on `tests/support/pick_dom.js`.
+
+| TS test | Rust test |
+| --- | --- |
+| every element of "pricing" gets a selector that matches it and nothing else | ts_preview_pick_selector_every_element_of_pricing_gets_a_selector_that_matches_it_and_nothing_else |
+| every element of "duplicate ids and repeated cards" ... | ts_preview_pick_selector_every_element_of_duplicate_ids_and_repeated_cards_is_unique |
+| every element of "a table of identical rows" ... | ts_preview_pick_selector_every_element_of_a_table_of_identical_rows_is_unique |
+| every element of "awkward ids, test ids and generated classes" ... | ts_preview_pick_selector_every_element_of_awkward_ids_test_ids_and_generated_classes_is_unique |
+| prefers a unique id, then a test id, ... | ts_preview_pick_selector_prefers_a_unique_id_then_a_test_id_then_a_unique_class_then_the_shortest_path |
+| a duplicated id is never used bare | ts_preview_pick_selector_a_duplicated_id_is_never_used_bare_and_an_ancestors_unique_id_anchors |
+| generated class names are not used as anchors | ts_preview_pick_selector_generated_class_names_are_not_used_as_anchors |
+| identifiers are CSS-escaped | ts_preview_pick_selector_identifiers_are_css_escaped |
+| the hover label is tag, id and two classes, clipped | ts_preview_pick_selector_the_hover_label_is_tag_id_and_two_classes_clipped |
+| short HTML passes through untouched | ts_preview_pick_html_cap_short_html_passes_through_untouched |
+| long HTML is cut at the cap, never inside a tag | ts_preview_pick_html_cap_long_html_is_cut_at_the_cap_never_inside_a_tag |
+| a surrogate pair at the cut is not split | ts_preview_pick_html_cap_a_surrogate_pair_at_the_cut_is_not_split |
+| keeps layout, box model, typography and colors | ts_preview_pick_styles_keeps_layout_box_typography_and_colors_drops_defaults_collapses_sides |
+| a visible border reports its color | ts_preview_pick_styles_a_visible_border_reports_its_color_long_values_clip_empty_groups_are_left_out |
+| off by default | ts_preview_pick_mode_off_by_default_the_pages_own_clicks_and_hovers_pass_untouched |
+| armed: hover reports box and label ... | ts_preview_pick_mode_armed_hover_reports_a_click_is_swallowed_and_picked_esc_reports_exit |
+| keyboard: arrows move the highlight ... | ts_preview_pick_mode_keyboard_arrows_move_the_highlight_enter_picks_move_and_choose_do_the_same |
+| the bridge carries pick mode, routes it first, and still parses | ts_preview_pick_mode_the_frame_script_parses_as_one_script_and_is_read_only |
+| parsePickResult narrows what the frame sends | ts_preview_pick_renderer_parse_pick_result_narrows_what_the_frame_sends |
+| the context document carries every part | ts_preview_pick_renderer_the_context_document_carries_every_part_with_a_fence_html_cannot_close |
+| file names are LUCID's own words | ts_preview_pick_renderer_file_names_are_lucids_own_words_never_page_text |
+| frame rects map through the preview's scale and border | ts_preview_pick_renderer_frame_rects_map_through_scale_and_border_and_clip_to_what_is_visible |
+| window rects convert into a CSS-zoomed overlay layer | ts_preview_pick_renderer_window_rects_convert_into_a_css_zoomed_overlay_layers_own_px |
+| Ctrl+Shift+C or Cmd+Shift+C toggles Pick | ts_preview_pick_renderer_ctrl_or_cmd_shift_c_toggles_pick_plain_ctrl_c_does_not |
+
+`tests/char_preview_pick.rs` (3) covers lone surrogates through the real frame script, UTF-16 caps and `Debug`.
+`tests/differential_preview_pick.rs` (3) replays `diff/cases_preview_pick.ts`: 300 frame messages with their
+context documents, the geometry and key helpers, and the in-frame strings.
 
 ## Not in TS: tests/char_attach_kinds.rs (23) and tests/differential.rs (12)
 
