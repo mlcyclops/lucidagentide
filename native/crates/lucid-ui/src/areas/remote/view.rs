@@ -158,11 +158,12 @@ fn live(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share) {
             "Couldn't reach the engine; the share may still be live.",
         );
     }
-    if header(ui, palette, status, share.busy) {
-        share.stop(ctx);
-    }
+    let stop = header(ui, palette, status, share.busy);
     invite(ui, ctx, status);
     roster(ui, &status.participants);
+    if stop {
+        share.stop(ctx);
+    }
 }
 
 /// The live line, with Stop at its end so no QR code or roster can push it out of view. True when

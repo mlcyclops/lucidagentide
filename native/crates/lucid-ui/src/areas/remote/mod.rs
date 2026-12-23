@@ -36,12 +36,6 @@ impl RemoteArea {
             }
         }
         self.share.land(ctx);
-    }
-}
-
-impl RemoteArea {
-    fn land(&mut self, ctx: &AreaCtx<'_>) {
-        self.share.land(ctx);
         if !ctx.engine().is_running() {
             self.share.forget();
             self.host.forget();

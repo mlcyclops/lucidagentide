@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::{Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Requests};
 use lucid_ui_kit::audit::audit_harness;
@@ -44,6 +44,10 @@ enum Policy {
 }
 
 /// What the fake engine holds.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of a fake"
+)]
 #[derive(Debug, Default)]
 struct World {
     /// The engine is not running.

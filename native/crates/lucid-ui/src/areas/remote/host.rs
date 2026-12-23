@@ -315,6 +315,8 @@ impl Host {
                 .width(320.0)
                 .selected_text(shown);
             let picked = combo.show_ui(ui, |ui| {
+                // The popup rows would otherwise sit closer than boxes may (ADR-0633).
+                ui.spacing_mut().item_spacing.y = 6.0;
                 for a in addresses {
                     let listed = Choice::Listed(a.ip.clone());
                     ui.selectable_value(&mut self.choice, listed, &a.label);
