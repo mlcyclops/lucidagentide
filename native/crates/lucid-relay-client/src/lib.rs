@@ -13,6 +13,7 @@ pub mod drive_relay_codes;
 pub mod fanout_host;
 pub mod fleet_status;
 pub mod frames;
+pub mod guest;
 pub mod headed_browser_reveal;
 pub mod host;
 pub mod lane_transcript;
