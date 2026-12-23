@@ -59,7 +59,22 @@ export function discoveryDir(env: Readonly<Record<string, string | undefined>>):
   return env.LUCID_DATA_ROOT || join(homedir(), ".omp");
 }
 
-/** One file per bound port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
+/** The port the engine gives out when a program in front of it listens there and passes requests on to the engine's
+ *  own (private) port: LUCID_PUBLIC_PORT, or null when it is unset or empty. A value that is no port throws: an
+ *  engine that went on would hand its private port to every client and child.
+ *  When it is set, `env` changes so that children see what they see without it: the variable goes (an engine started
+ *  from an agent's shell must not give out this one's port) and PORT names the public port. */
+export function takePublicPort(env: Record<string, string | undefined>): number | null {
+  const raw = env.LUCID_PUBLIC_PORT;
+  delete env.LUCID_PUBLIC_PORT;
+  if (!raw) return null;
+  const port = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || port < 1 || port > 65535) throw new Error(`[engine] LUCID_PUBLIC_PORT is not a port: ${JSON.stringify(raw)}`);
+  env.PORT = String(port);
+  return port;
+}
+
+/** One file per given-out port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
 export function discoveryPath(dir: string, port: number): string {
   return join(dir, `engine-discovery-${port}.json`);
 }
@@ -70,7 +85,7 @@ export function nonceDir(env: Readonly<Record<string, string | undefined>>): str
   return env.LUCID_DISCOVERY_NONCE_DIR || discoveryDir(env);
 }
 
-/** One nonce record per bound port, named apart from the token file so no reader can confuse the two. */
+/** One nonce record per given-out port, named apart from the token file so no reader can confuse the two. */
 export function noncePath(dir: string, port: number): string {
   return join(dir, `engine-nonce-${port}.json`);
 }

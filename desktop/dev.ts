@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, takePublicPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -1799,6 +1799,10 @@ const ROOT = join(DESKTOP_DIR, "renderer");
 // PORT overrides it, so both products can run side by side with no launcher gymnastics.
 const BUILD = flavorInfo(resolveBuildFlavor(process.env));
 const PORT = Number(process.env.PORT ?? BUILD.defaultPort);
+// The port clients and child programs reach this engine on when another program listens there and passes requests
+// through (LUCID_PUBLIC_PORT). PORT is then the private port only that program connects to, and every address the
+// engine gives out names this one. null (the default): PORT is the only port.
+const PUBLIC_PORT = takePublicPort(process.env);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
@@ -2326,7 +2330,7 @@ setInterval(() => {
 // default port still resumes the session the same install recorded last time. Honored only from the
 // Electron main that spawned THIS engine: an engine started from an agent shell inherits that shell's LUCID
 // env and must not write another instance's resume file.
-const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || PORT : PORT;
+const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Number(process.env.LUCID_IDENTITY_PORT) || (PUBLIC_PORT ?? PORT) : PUBLIC_PORT ?? PORT;
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
 const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
@@ -3085,7 +3089,9 @@ return Bun.serve({
     // H2 (ADR-0022): reject anything a web page or DNS-rebind could forge against
     // the fixed local port (foreign Host/Origin, or a non-JSON state-changing body).
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
-    if (!isAllowedRequest(reqShape(req), srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    // Behind a public port only that one counts: the program in front passes Host on unchanged, and its own calls name
+    // the public port too, so a request naming the private port did not come through it.
+    if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -4941,7 +4947,7 @@ return Bun.serve({
           personalDir: personalBaseDir(),
           platform: process.platform,
           capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
-          ...(IDENTITY_PORT !== PORT ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
+          ...(IDENTITY_PORT !== (PUBLIC_PORT ?? PORT) ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
         }) });
       }
       // CREATOR-0 (ADR-0283): normalized CPU/GPU/memory telemetry for the odometer rail. Creator builds
@@ -8472,14 +8478,14 @@ return Bun.serve({
 }
 
 // P-TUI.0 (ADR-0419): publish this launch's coordinates for terminal clients (Herd, `lucid herd`).
-// One 0600 file per bound port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
+// One 0600 file per given-out port under userData (or ~/.omp standalone): port, per-launch nonce, UI token,
 // pid, version, flavor. A client must still win the ADR-0305 health handshake against the file's nonce
 // before trusting anything, so a stale or squatted-over file is inert. Standalone runs (no Electron main)
 // mint the nonce here - /api/health reads process.env each request, and the nonce is deliberately
 // non-secret (it proves launch identity, gates nothing else). Removed on every exit path the whisper/fleet
 // handlers already cover (SIGINT/SIGTERM re-enter process.exit, which fires "exit").
 if (!process.env.LUCID_ENGINE_NONCE) process.env.LUCID_ENGINE_NONCE = randomBytes(16).toString("hex");
-const ENGINE_PORT: number = server.port ?? PORT; // Bun types port as optional (unix-socket servers); a TCP bind always has one
+const ENGINE_PORT: number = PUBLIC_PORT ?? server.port ?? PORT; // the port given out; Bun types port as optional (unix-socket servers), a TCP bind always has one
 const DISCOVERY_PATH = discoveryPath(discoveryDir(process.env), ENGINE_PORT);
 // ADR-0503: the nonce-only record (no UI token) for controller clients, owner-only by default; shared with
 // LUCID_DISCOVERY_NONCE_GROUP (0640) in LUCID_DISCOVERY_NONCE_DIR when the operator names them.
@@ -8509,25 +8515,25 @@ try {
 process.on("exit", () => { removeDiscovery(DISCOVERY_PATH); removeDiscovery(NONCE_PATH); });
 publishLocalAgentManifest(ENGINE_PORT);
 
-// P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (real bound port + token) for the
+// P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (the given-out port + token) for the
 // agent's preview_screenshot tool to fetch the cached shot. omp is spawned later (lazily, by acp_backend in
 // THIS process) and inherits process.env, so setting it here — after the server binds — is enough; no
 // ACPClient env plumbing needed. 127.0.0.1 (not localhost) matches the loopback bind.
-process.env.LUCID_PREVIEW_SHOT_URL = `http://127.0.0.1:${server.port}/api/preview/shot?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_SHOT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/shot?t=${AGENT_TOKEN}`;
 // P-PREVIEW.6b (ADR-0153): the agent's preview_inspect tool GETs this (with ?selector=&what=) to read the DOM.
-process.env.LUCID_PREVIEW_INSPECT_URL = `http://127.0.0.1:${server.port}/api/preview/inspect?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_INSPECT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/inspect?t=${AGENT_TOKEN}`;
 // P-PREVIEW.6c (ADR-0153): preview_click / preview_type GET this (with ?action=&selector=&value=) to act.
-process.env.LUCID_PREVIEW_ACT_URL = `http://127.0.0.1:${server.port}/api/preview/act?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_ACT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/act?t=${AGENT_TOKEN}`;
 // P-PREVIEW.11 (ADR-0308): preview_open POSTs {path} here so the panel opens from the TOOL's own call.
 // The old path (acp_backend matching "preview_open: <path>" in the ACP title) is dead under intent
 // tracing, which rewrites that title to the model's intent prose; it stays only as a fallback.
-process.env.LUCID_PREVIEW_OPEN_URL = `http://127.0.0.1:${server.port}/api/preview/open?t=${AGENT_TOKEN}`;
+process.env.LUCID_PREVIEW_OPEN_URL = `http://127.0.0.1:${ENGINE_PORT}/api/preview/open?t=${AGENT_TOKEN}`;
 // ADR-0220: the `knowledge_search` tool (omp subprocess) POSTs the user's query here to ground on the local
 // compiled knowledge base. Token'd URL, same pattern as the preview tools; retrieval returns delimited untrusted DATA.
-process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${server.port}/api/kb/retrieve?t=${AGENT_TOKEN}`;
+process.env.LUCID_KB_RETRIEVE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kb/retrieve?t=${AGENT_TOKEN}`;
 // P-FLEET.L1: the master agent's fleet_status tool (omp subprocess) GETs this to see local lane status -
 // metadata only (lane replies render in the fleet dashboard, never through this URL).
-process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${server.port}/api/fleet/status?t=${AGENT_TOKEN}`;
+process.env.LUCID_FLEET_STATUS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/fleet/status?t=${AGENT_TOKEN}`;
 startLiveHeartbeat(); // P-SESS-ARCHIVE.1 (ADR-0517): tell other engines which sessions must not be archived
 scheduleAutoArchive(); // P-SESS-ARCHIVE.1: only does anything while the rule is on
 scheduleAskLucidSweep(); // P-ASKLUCID.5 (ADR-0586): Ask Lucid's throwaway sessions do not pile up on disk
@@ -8535,45 +8541,45 @@ scheduleAttachmentSweep(); // P-ATTACH.1 (ADR-0598): staged attachment copies ar
 // P-SANDBOX.8: the sandbox_grant_dir tool (omp subprocess) POSTs its user-approved {path,mode,reason}
 // claim here. Same token'd convention as LUCID_FLEET_STATUS_URL; the endpoint applies NOTHING without a
 // fresh matching approval parked by the desktop's grant dialog (fail-closed, defense in depth).
-process.env.LUCID_SANDBOX_GRANT_URL = `http://127.0.0.1:${server.port}/api/sandbox/grant?t=${AGENT_TOKEN}`;
+process.env.LUCID_SANDBOX_GRANT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/sandbox/grant?t=${AGENT_TOKEN}`;
 // P-SECRET-INTAKE.1 (ADR-0476): request_secret. Not in process.env (security review SECRET-INTAKE-REQUESTER-SPOOF):
 // only the master spawn gets the URL and its own token (acp_backend.ts, secret_routes.masterSecretRequestEnv).
-configureSecretRequestEndpoint(`http://127.0.0.1:${server.port}`);
+configureSecretRequestEndpoint(`http://127.0.0.1:${ENGINE_PORT}`);
 // P-SANDBOX.17 (ADR-0399): tools/git-broker/git_shim.ts POSTs the contained agent's git calls here.
-process.env.LUCID_GIT_URL = `http://127.0.0.1:${server.port}/api/git/exec?t=${AGENT_TOKEN}`;
+process.env.LUCID_GIT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/git/exec?t=${AGENT_TOKEN}`;
 // P-EVAL.4 (ADR-0318): the tool_meta extension POSTs {id,name,ok?} here for every tool call, because the
 // real tool name exists ONLY inside omp's hook API - the ACP update carries a coarse `kind` and an
 // intent-shadowed title. Unset means the extension self-skips, and reports fall back to the coarse kind.
-process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta?t=${AGENT_TOKEN}`;
+process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${ENGINE_PORT}/api/tool/meta?t=${AGENT_TOKEN}`;
 // P-JEV.2 (ADR-0377): the judgment extension POSTs every typed judgment (question, answers, backend,
 // latency, error) here, because omp records none of them and has no hook for them. Unset means the
 // extension self-skips and the chat draws no judgment row.
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
-process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
+process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
-process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
-process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
+process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/usage/limits/report?t=${AGENT_TOKEN}`;
+process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
 // through these. Both fail closed when the vault is locked: recall returns no hits and retain refuses,
 // so a locked vault can never be mistaken for an empty one (which would teach the model it has no memory)
 // nor silently swallow a write (which would teach it that it does).
-process.env.LUCID_KG_RECALL_URL = `http://127.0.0.1:${server.port}/api/kg/recall?t=${AGENT_TOKEN}`;
-process.env.LUCID_KG_RETAIN_URL = `http://127.0.0.1:${server.port}/api/kg/retain?t=${AGENT_TOKEN}`;
+process.env.LUCID_KG_RECALL_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kg/recall?t=${AGENT_TOKEN}`;
+process.env.LUCID_KG_RETAIN_URL = `http://127.0.0.1:${ENGINE_PORT}/api/kg/retain?t=${AGENT_TOKEN}`;
 // Design suite: design_read / design_apply / design_request (harness/omp/design_extension.ts). Creator builds
 // only: without LUCID_DESIGN_OPS_URL the extension registers nothing, so other flavors never see the tools.
 if (BUILD.creatorBuild) {
-  process.env.LUCID_DESIGN_MANIFEST_URL = `http://127.0.0.1:${server.port}/api/creator/design/manifest?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DESIGN_OPS_URL = `http://127.0.0.1:${server.port}/api/creator/design/ops?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DESIGN_RESULT_URL = `http://127.0.0.1:${server.port}/api/creator/design/ops/result?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_MANIFEST_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/manifest?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_OPS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/ops?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DESIGN_RESULT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/design/ops/result?t=${AGENT_TOKEN}`;
   // CREATOR-DRIFT: drift_status / drift_read / drift_apply / drift_export (harness/omp/drift_extension.ts).
-  process.env.LUCID_DRIFT_STATUS_URL = `http://127.0.0.1:${server.port}/api/creator/drift/status?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DRIFT_CALL_URL = `http://127.0.0.1:${server.port}/api/creator/drift/call?t=${AGENT_TOKEN}`;
-  process.env.LUCID_DRIFT_LIBRARY_URL = `http://127.0.0.1:${server.port}/api/creator/drift/library?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_STATUS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/status?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_CALL_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/call?t=${AGENT_TOKEN}`;
+  process.env.LUCID_DRIFT_LIBRARY_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/drift/library?t=${AGENT_TOKEN}`;
   // CREATOR-OPENFILM (ADR-0457): openfilm_look / openfilm_render / openfilm_job (harness/omp/openfilm_extension.ts).
   // The job URL already carries ?t=; callers append &jobId=<encoded id>.
-  process.env.LUCID_OPENFILM_LOOK_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/look?t=${AGENT_TOKEN}`;
-  process.env.LUCID_OPENFILM_RENDER_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/render?t=${AGENT_TOKEN}`;
-  process.env.LUCID_OPENFILM_JOB_URL = `http://127.0.0.1:${server.port}/api/creator/openfilm/job?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_LOOK_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/look?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_RENDER_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/render?t=${AGENT_TOKEN}`;
+  process.env.LUCID_OPENFILM_JOB_URL = `http://127.0.0.1:${ENGINE_PORT}/api/creator/openfilm/job?t=${AGENT_TOKEN}`;
   // CREATOR-IMG2THREEJS (ADR-0562): img2threejs_* (harness/omp/img2threejs_extension.ts). A flag, not a URL: the
   // tools are pure and in-process, so there is no engine route for them to call. Unset outside Creator builds.
   process.env.LUCID_IMG2THREEJS = "1";
@@ -8583,20 +8589,20 @@ if (BUILD.creatorBuild) {
 // token'd drain endpoint (same pattern as LUCID_FLEET_STATUS_URL - /api requires the per-launch token,
 // which a child can only carry as ?t=). Per-child LUCID_INTERJECT_TARGET rides the spawn env overlay
 // (interjectChildEnv in acp_backend.ts for the master, the fleet env dep above for lanes).
-process.env.LUCID_DEV_URL = `http://127.0.0.1:${server.port}`;
-process.env.LUCID_INTERJECT_URL = `http://127.0.0.1:${server.port}/api/interject/pending?t=${AGENT_TOKEN}`;
+process.env.LUCID_DEV_URL = `http://127.0.0.1:${ENGINE_PORT}`;
+process.env.LUCID_INTERJECT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/interject/pending?t=${AGENT_TOKEN}`;
 // P-OWN.1: the checkin_* tools and the commit gate, one complete token'd URL each (the child appends
 // `&target=...` and the rest). Per-child identity is LUCID_INTERJECT_TARGET, as for the notes.
-process.env.LUCID_CHECKIN_PEERS_URL = `http://127.0.0.1:${server.port}/api/checkout/peers?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKIN_SEND_URL = `http://127.0.0.1:${server.port}/api/checkin?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKIN_REPLY_URL = `http://127.0.0.1:${server.port}/api/checkin/reply?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKOUT_GATE_URL = `http://127.0.0.1:${server.port}/api/checkout/gate?t=${AGENT_TOKEN}`;
-process.env.LUCID_CHECKOUT_WRITE_URL = `http://127.0.0.1:${server.port}/api/checkout/write?t=${AGENT_TOKEN}`; // P-WAIT.1
+process.env.LUCID_CHECKIN_PEERS_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/peers?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKIN_SEND_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkin?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKIN_REPLY_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkin/reply?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKOUT_GATE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/gate?t=${AGENT_TOKEN}`;
+process.env.LUCID_CHECKOUT_WRITE_URL = `http://127.0.0.1:${ENGINE_PORT}/api/checkout/write?t=${AGENT_TOKEN}`; // P-WAIT.1
 // P-BROWSER.1 (wave 2): the omp child's browser_* tools reach the agent-browser routes through this
 // token'd BASE (the extension appends /open, /capture, /scroll, /close, /shot and keeps the ?t=).
 // Gated on LUCID_MAIN_TOKEN: without the Electron main there is no window executor, so the env stays
 // unset and browser_extension.ts skips registration entirely (bun-only / plain-browser dev runs).
-if (HAS_MAIN) process.env.LUCID_BROWSER_URL = `http://127.0.0.1:${server.port}/api/browser?t=${AGENT_TOKEN}`;
+if (HAS_MAIN) process.env.LUCID_BROWSER_URL = `http://127.0.0.1:${ENGINE_PORT}/api/browser?t=${AGENT_TOKEN}`;
 
 // Build recall once at startup — the FIRST session is created lazily on the first /api/chat (never
 // via /api/newSession), so this is what carries prior-session facts into it. Best-effort; the omp
@@ -8664,7 +8670,8 @@ void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
-console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${server.port}\n`);
+console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${ENGINE_PORT}\n`);
+if (PUBLIC_PORT !== null) console.log(`[engine] listening on private port ${server.port}, given out as ${PUBLIC_PORT}`);
 
 /** P-SANDBOX.12 (ADR-0390): the facts the panel's sandbox switch is drawn from (see sandbox_control.ts). */
 function sandboxControlNow(): SandboxControlView {

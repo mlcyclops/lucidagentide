@@ -13,7 +13,7 @@ import { join } from "node:path";
 import {
   discoveryDir, discoveryPath, listDiscoveries, listNonceRecords, nonceDir, noncePath, parseDiscovery,
   parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery,
-  resolveNonceGroup, verifyDiscovery, writeDiscovery, writeNonceRecord,
+  resolveNonceGroup, takePublicPort, verifyDiscovery, writeDiscovery, writeNonceRecord,
 } from "./engine_discovery.ts";
 import type { EngineDiscovery } from "./engine_discovery.ts";
 
@@ -217,5 +217,25 @@ describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.
       expect(listNonceRecords(dir).map((e) => e.record.port)).toEqual([5319]);
       expect(listDiscoveries(dir)).toEqual([]);
     } finally { chmodSync(dir, 0o700); }
+  });
+});
+
+describe("the port an engine behind another program gives out", () => {
+  test("unset or empty: none, and PORT is left alone", () => {
+    for (const raw of [undefined, ""]) {
+      const env: Record<string, string | undefined> = { PORT: "41000", LUCID_PUBLIC_PORT: raw };
+      expect(takePublicPort(env)).toBeNull();
+      expect(env.PORT).toBe("41000");
+    }
+  });
+
+  test("set: children get it as PORT, and never the setting itself", () => {
+    const env: Record<string, string | undefined> = { PORT: "41000", LUCID_PUBLIC_PORT: "5319" };
+    expect(takePublicPort(env)).toBe(5319);
+    expect(env).toEqual({ PORT: "5319" });
+  });
+
+  test("anything that is no port stops the start instead of giving out the private one", () => {
+    for (const raw of ["0", "65536", "-1", "5319.5", "0x14c7", " 5319", "port"]) expect(() => takePublicPort({ LUCID_PUBLIC_PORT: raw })).toThrow("LUCID_PUBLIC_PORT is not a port");
   });
 });
