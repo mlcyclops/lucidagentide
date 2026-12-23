@@ -15,7 +15,7 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, takePublicPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takePublicPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -696,6 +696,9 @@ import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
+// Read before anything is started: with it, PORT in this process's environment becomes the public port.
+const BEHIND = takePublicPort(process.env);
+const PUBLIC_PORT = BEHIND?.publicPort ?? null;
 vaultStartupCleanup(); // security review: re-blank a `.env` and wipe secret temp folders a killed or crashed engine left, before anything else
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
@@ -763,7 +766,7 @@ if (parentWatch) {
   const watchdog = setInterval(() => {
     if (parentAlive(parentWatch.pid, (pid) => process.kill(pid, 0))) return;
     clearInterval(watchdog);
-    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so port ${PORT} and the managed children are released`);
+    console.error(`[engine] parent process ${parentWatch.pid} is gone - exiting so port ${server.port ?? PORT} and the managed children are released`);
     process.exit(0);
   }, parentWatch.intervalMs);
   watchdog.unref?.(); // diagnostic, never a reason to keep the loop alive
@@ -1798,11 +1801,9 @@ const ROOT = join(DESKTOP_DIR, "renderer");
 // CREATOR-0 (ADR-0279): the engine serves on its FLAVOR's native port (Agent 5319, Creator 5320) unless
 // PORT overrides it, so both products can run side by side with no launcher gymnastics.
 const BUILD = flavorInfo(resolveBuildFlavor(process.env));
-const PORT = Number(process.env.PORT ?? BUILD.defaultPort);
-// The port clients and child programs reach this engine on when another program listens there and passes requests
-// through (LUCID_PUBLIC_PORT). PORT is then the private port only that program connects to, and every address the
-// engine gives out names this one. null (the default): PORT is the only port.
-const PUBLIC_PORT = takePublicPort(process.env);
+// With LUCID_PUBLIC_PORT, another program listens on PUBLIC_PORT and passes requests through: PORT here is the private
+// port it connects to, and the addresses the engine hands out name the public one. null (the default): PORT only.
+const PORT = BEHIND?.privatePort ?? Number(process.env.PORT ?? BUILD.defaultPort);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
@@ -3089,8 +3090,7 @@ return Bun.serve({
     // H2 (ADR-0022): reject anything a web page or DNS-rebind could forge against
     // the fixed local port (foreign Host/Origin, or a non-JSON state-changing body).
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
-    // Behind a public port only that one counts: the program in front passes Host on unchanged, and its own calls name
-    // the public port too, so a request naming the private port did not come through it.
+    // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
@@ -8471,7 +8471,7 @@ return Bun.serve({
   console.error(
     `[engine] FATAL: cannot start - port ${PORT} is already in use (EADDRINUSE). Another process is ` +
     `listening on 127.0.0.1:${PORT}; most often that is a leftover ${basename(process.execPath)} from a ` +
-    `previous session. End it and relaunch, or set LUCID_PORT to a free port for a separate instance.`,
+    `previous session. End it and relaunch, or set ${PUBLIC_PORT === null ? "LUCID_PORT to a free port for a separate instance" : "PORT, the engine's own port, to a free one (0 picks one)"}.`,
   );
   process.exit(ENGINE_EXIT_PORT_BUSY);
 }
@@ -8512,7 +8512,7 @@ try {
   // Fail-closed: an unknown group or a refused chown publishes no record, never a wrongly shared one.
   console.error(`[discovery] could not publish ${NONCE_PATH}: ${String(err)}`);
 }
-process.on("exit", () => { removeDiscovery(DISCOVERY_PATH); removeDiscovery(NONCE_PATH); });
+process.on("exit", () => { removeOwnDiscovery(DISCOVERY_PATH); removeOwnDiscovery(NONCE_PATH); });
 publishLocalAgentManifest(ENGINE_PORT);
 
 // P-PREVIEW.3a-shot (ADR-0096): hand the omp subprocess a ready-to-use URL (the given-out port + token) for the

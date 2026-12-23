@@ -60,18 +60,27 @@ export function discoveryDir(env: Readonly<Record<string, string | undefined>>):
 }
 
 /** The port the engine gives out when a program in front of it listens there and passes requests on to the engine's
- *  own (private) port: LUCID_PUBLIC_PORT, or null when it is unset or empty. A value that is no port throws: an
- *  engine that went on would hand its private port to every client and child.
- *  When it is set, `env` changes so that children see what they see without it: the variable goes (an engine started
- *  from an agent's shell must not give out this one's port) and PORT names the public port. */
-export function takePublicPort(env: Record<string, string | undefined>): number | null {
-  const raw = env.LUCID_PUBLIC_PORT;
+ *  own (private) port, or null when nothing names one. The value is `handed` (given to the engine some other way),
+ *  else LUCID_PUBLIC_PORT. With one, PORT must name a different port, the private one. A value that is no port and a
+ *  PORT that does not fit throw. `env` loses the variable and its PORT names the public port. */
+export function takePublicPort(env: Record<string, string | undefined>, handed?: string): { publicPort: number; privatePort: number } | null {
+  const raw = handed ?? env.LUCID_PUBLIC_PORT;
   delete env.LUCID_PUBLIC_PORT;
   if (!raw) return null;
-  const port = Number(raw);
-  if (!/^[0-9]+$/.test(raw) || port < 1 || port > 65535) throw new Error(`[engine] LUCID_PUBLIC_PORT is not a port: ${JSON.stringify(raw)}`);
-  env.PORT = String(port);
-  return port;
+  const publicPort = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || publicPort < 1 || publicPort > 65535) throw new Error(`[engine] LUCID_PUBLIC_PORT is not a port: ${JSON.stringify(raw)}`);
+  if (!env.PORT) throw new Error("[engine] LUCID_PUBLIC_PORT needs PORT, the engine's own port");
+  const privatePort = Number(env.PORT);
+  if (privatePort === publicPort) throw new Error(`[engine] PORT and LUCID_PUBLIC_PORT are both ${publicPort}; the engine's own port must differ`);
+  env.PORT = String(publicPort);
+  return { publicPort, privatePort };
+}
+
+/** The environment for an engine a launcher starts. The public port belongs to the program in front, which sets it
+ *  itself, so a launcher does not pass one on. */
+export function engineStartEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  const { LUCID_PUBLIC_PORT: _, ...rest } = env;
+  return rest;
 }
 
 /** One file per given-out port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
@@ -241,6 +250,13 @@ export async function verifyDiscovery(
  *  or a dir that vanished, is fine - a leftover file fails verifyDiscovery anyway. */
 export function removeDiscovery(path: string): void {
   try { rmSync(path, { force: true }); } catch { /* verification catches leftovers */ }
+}
+
+/** The exit-time removal of a discovery or nonce file: only while it still names this process. Another engine that
+ *  started since under the same given-out port owns the file now. */
+export function removeOwnDiscovery(path: string, pid: number = process.pid): void {
+  try { if (parseObject(readFileSync(path, "utf8"))?.pid !== pid) return; } catch { return; }
+  removeDiscovery(path);
 }
 
 /** Whether a process with this pid exists: signal 0 probes without signaling, and EPERM means it

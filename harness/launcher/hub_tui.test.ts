@@ -6,9 +6,10 @@
 // keystones (no lost or duplicated leaf, stable ids) live in hub_spaces.test.ts (P-TUI.3).
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, fitHint, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
+import { agentTableLines, attachOrSpawnEngine, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, fitHint, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
 import { Spaces } from "./hub_spaces.ts";
 
 describe("fitBlock", () => {
@@ -495,3 +496,16 @@ describe("fitHint (#811)", () => {
     });
   }
 });
+
+test("an engine the hub starts is not handed the caller's public port", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-hub-start-"));
+  try {
+    const out = join(dir, "env.json");
+    const cmd = [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`];
+    // A data root of its own: no engine is found there, so one is started. This stand-in records and ends.
+    expect(await attachOrSpawnEngine({ ...process.env, LUCID_DATA_ROOT: dir, LUCID_PUBLIC_PORT: "5319" }, dir, { cmd, cwd: dir })).toBeNull();
+    const seen = JSON.parse(readFileSync(out, "utf8")) as Record<string, string>;
+    expect(seen.LUCID_DATA_ROOT).toBe(dir);
+    expect(seen.LUCID_PUBLIC_PORT).toBeUndefined();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);

@@ -8,7 +8,7 @@
 // temporary folders. The held-lane test needs lucid-holder (`bun run build-holder` in desktop/).
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
@@ -17,6 +17,7 @@ import { delimiter, dirname, join } from "node:path";
 import { readEnginePort } from "../harness/omp/engine_endpoint.ts";
 import { readDiscovery, readNonceRecord } from "./engine_discovery.ts";
 import { holderBinary, type HeldLaneRecord } from "./lane_holder.ts";
+import { serverManifest } from "./plugins/fixtures.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -56,17 +57,23 @@ async function forwarder(): Promise<Forwarder> {
   return f;
 }
 
+const holderFiles = (h: Home): string => join(h.data, "lane-holders");
+
 interface Home { root: string; data: string; home: string; ws: string; env: Record<string, string> }
-function newHome(): Home {
+/** Code that leaves the name, arguments and environment of a started child in a file of its own. */
+const record = (root: string): string => `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify({ program: require("node:path").basename(process.argv[1]), argv: process.argv.slice(2), env: process.env }));`;
+interface Child { program: string; argv: string[]; env: Record<string, string> }
+function children(h: Home): Child[] {
+  return readdirSync(h.root).filter((f) => f.startsWith("child-")).flatMap((f) => { try { return [JSON.parse(readFileSync(join(h.root, f), "utf8")) as Child]; } catch { return []; } /* still being written */ });
+}
+function newHome(settingsExtra: Record<string, unknown> = {}): Home {
   const root = mkdtempSync(join(tmpdir(), "lucid-public-port-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const [data, home, ws] = ["data", "home", "ws"].map((d) => { const p = join(root, d); mkdirSync(p); return p; }) as [string, string, string];
   const settings = join(data, "gui.json");
-  writeFileSync(settings, JSON.stringify({ workspace: ws }));
-  // Each start of the fake omp leaves the environment it was given in a file of its own.
-  const omp = buildFakeOmp(join(root, "shim"), REPO, `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify({ argv: process.argv.slice(2), env: process.env }));`);
-  // A bwrap that never works: the agent then runs uncontained on every host, as on a Linux without bwrap. Inside one
-  // the fake omp would not see this checkout or bun.
+  writeFileSync(settings, JSON.stringify({ workspace: ws, ...settingsExtra }));
+  const omp = buildFakeOmp(join(root, "shim"), REPO, record(root));
+  // A stand-in for bwrap, so the fake omp can read this checkout and bun.
   const bin = join(root, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
@@ -76,14 +83,16 @@ function newHome(): Home {
     LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
     // As the app starts it, and as LUCID Creator: every address the engine can hand to an agent is there.
     LUCID_BUILD_FLAVOR: "creator", LUCID_MAIN_TOKEN: randomBytes(32).toString("hex"), LUCID_MAIN_PID: String(process.pid),
-    ...(HOLDER ? { LUCID_HOLDER_BIN: HOLDER } : {}),
+    // Without a built holder any file will do: the engine then writes the lane endpoint file, and no test without one
+    // starts a lane.
+    LUCID_HOLDER_BIN: HOLDER ?? join(bin, "bwrap"),
   });
   const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   env[path] = [bin, dirname(process.execPath), env[path]].join(delimiter);
   return { root, data, home, ws, env };
 }
 
-interface Engine { proc: Bun.Subprocess<"ignore", "pipe", "pipe">; bound: number; given: number; token: string }
+interface Engine { proc: Bun.Subprocess<"ignore", "pipe", "pipe">; bound: number; given: number; token: string; err: () => string }
 /** Start an engine on a port the OS picks and wait for the line it prints once it is up. */
 async function boot(h: Home, publicPort: number | null): Promise<Engine> {
   const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: { ...h.env, PORT: "0", ...(publicPort === null ? {} : { LUCID_PUBLIC_PORT: String(publicPort) }) }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -99,7 +108,7 @@ async function boot(h: Home, publicPort: number | null): Promise<Engine> {
   if (publicPort !== null) expect(out).toContain(`→ http://localhost:${given}\n`);
   const token = readDiscovery(join(h.data, `engine-discovery-${given}.json`))?.token;
   if (!token) throw new Error(`no discovery file for port ${given}`);
-  return { proc, bound, given, token };
+  return { proc, bound, given, token, err: () => err };
 }
 
 async function api(e: Engine, path: string, body?: unknown): Promise<any> {
@@ -117,8 +126,7 @@ async function chat(e: Engine, text: string): Promise<string> {
 
 /** The environment of the omp the engine started for the chat. */
 function agentEnv(h: Home): Record<string, string> {
-  const runs = readdirSync(h.root).filter((f) => f.startsWith("child-")).map((f) => JSON.parse(readFileSync(join(h.root, f), "utf8")) as { env: Record<string, string> });
-  const hit = runs.find((r) => r.env.LUCID_INTERJECT_TARGET);
+  const hit = children(h).find((r) => r.env.LUCID_INTERJECT_TARGET);
   if (!hit) throw new Error("no agent was started");
   return hit.env;
 }
@@ -142,6 +150,7 @@ function expectEverythingNames(h: Home, port: number): void {
   expect(env.LUCID_PUBLIC_PORT).toBeUndefined();
   expect(readDiscovery(join(h.data, `engine-discovery-${port}.json`))?.port).toBe(port);
   expect(readNonceRecord(join(h.data, `engine-nonce-${port}.json`))?.port).toBe(port);
+  expect(readEnginePort(join(holderFiles(h), "engine-endpoint.json"))).toBe(port);
   const manifests = files(h.data).filter((f) => f.text.includes('"controlPlane"'));
   expect(manifests.map((f) => JSON.parse(f.text).controlPlane.port)).toEqual([port]);
 }
@@ -166,7 +175,9 @@ describe("an engine behind a public port", () => {
     expect(agentEnv(h).PORT).toBe(String(f.port));
     expect(Object.values(agentEnv(h)).flatMap(loopbackPorts)).not.toContain(e.bound);
     expect(existsSync(join(h.home, ".omp", `lucid-last-session-${f.port}.json`))).toBe(true);
-    expect((await api(e, "/api/build-info")).port).toBe(f.port);
+    const build = await api(e, "/api/build-info");
+    expect(build.port).toBe(f.port);
+    expect(build.portRolledFrom ?? null).toBeNull();
 
     const left = [...files(h.data), ...files(h.home)];
     expect(left.filter((x) => x.path.includes(`-${e.bound}.`) || new RegExp(`"port":\\s*${e.bound}\\b`).test(x.text) || loopbackPorts(x.text).includes(e.bound)).map((x) => x.path)).toEqual([]);
@@ -194,7 +205,7 @@ describe("an engine behind a public port", () => {
   test.skipIf(!HOLDER)("a held lane comes back after a restart on another private port, and its signed calls still arrive", async () => {
     const h = newHome();
     const f = await forwarder();
-    const holders = join(h.data, "lane-holders");
+    const holders = holderFiles(h);
     const record = (): HeldLaneRecord | null => {
       try { const n = readdirSync(holders).find((x) => x.endsWith(".lane.json")); return n ? JSON.parse(readFileSync(join(holders, n), "utf8")) as HeldLaneRecord : null; } catch { return null; }
     };
@@ -234,6 +245,141 @@ describe("an engine behind a public port", () => {
     await until("the holder and its agent to end", () => !alive(held.pid) && !alive(held.childPid));
   }, 180_000);
 });
+
+/** A home with the headroom setting on and a fake `headroom` that records how each start of it was called. */
+function headroomHome(): Home {
+  const h = newHome({ headroomEnabled: true });
+  const bin = join(h.home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "headroom"), `#!${process.execPath}\n${record(h.root)}\nconsole.log("fake-headroom 0.0.0");\n`, { mode: 0o755 });
+  return h;
+}
+
+const headroom = (c: Child): boolean => c.program === "headroom";
+const proxy = (c: Child): boolean => headroom(c) && c.argv[0] === "proxy";
+const version = (c: Child): boolean => !headroom(c) && c.argv[0] === "--version";
+const signIn = (c: Child): boolean => c.argv.includes("auth-broker");
+const agent = (c: Child): boolean => !!c.env.LUCID_INTERJECT_TARGET;
+
+/** Start an engine that has headroom on, chat once and start a sign-in; the children recorded on the way. */
+async function everyChild(): Promise<{ port: number; seen: Child[] }> {
+  const h = headroomHome();
+  const f = await forwarder();
+  const e = await boot(h, f.port);
+  f.target = e.bound;
+  await chat(e, "hello");
+  expect((await api(e, "/api/auth/oauth", { oauthId: "anthropic" })).started).toBe(true);
+  await until("the headroom proxy", () => children(h).some(proxy));
+  return { port: f.port, seen: children(h) };
+}
+
+// A script stands in for headroom here, which Windows cannot start under the name headroom.exe.
+describe.skipIf(process.platform === "win32")("the children of an engine behind a public port", () => {
+  const expectPublic = (port: number, list: Child[]): void => {
+    const of = (c: Child) => ({ program: c.program, argv: c.argv, PORT: c.env.PORT, setting: c.env.LUCID_PUBLIC_PORT });
+    expect(list.map(of)).toEqual(list.map((c) => ({ ...of(c), PORT: String(port), setting: undefined })));
+  };
+
+  test("headroom, started with the engine, and the agent get the public port as PORT, never the setting", async () => {
+    const { port, seen } = await everyChild();
+    for (const kind of [headroom, proxy, agent]) expect(seen.some(kind)).toBe(true);
+    expectPublic(port, seen.filter((c) => headroom(c) || agent(c)));
+  }, 120_000);
+
+  test.skip("every recorded child gets the public port as PORT, never the setting (waits for the shared spawn change)", async () => {
+    const { port, seen } = await everyChild();
+    for (const kind of [headroom, proxy, version, signIn, agent]) expect(seen.some(kind)).toBe(true);
+    expectPublic(port, seen);
+  }, 120_000);
+});
+
+describe("two engines given out as one port", () => {
+  // Windows ends a process without its exit handlers, so there is nothing to observe there.
+  test.skipIf(process.platform === "win32")("the one that exits leaves the other one's discovery and nonce files", async () => {
+    const h = newHome();
+    const f = await forwarder();
+    const first = await boot(h, f.port);
+    const second = await boot(h, f.port);
+    const found = join(h.data, `engine-discovery-${f.port}.json`);
+    const nonce = join(h.data, `engine-nonce-${f.port}.json`);
+    await until("the second engine's files", () => readDiscovery(found)?.pid === second.proc.pid && readNonceRecord(nonce)?.pid === second.proc.pid);
+
+    first.proc.kill("SIGTERM");
+    await first.proc.exited;
+    expect(readDiscovery(found)?.pid).toBe(second.proc.pid);
+    expect(readNonceRecord(nonce)?.pid).toBe(second.proc.pid);
+
+    second.proc.kill("SIGTERM");
+    await second.proc.exited;
+    expect([existsSync(found), existsSync(nonce)]).toEqual([false, false]);
+  }, 180_000);
+});
+
+test("an engine whose watched parent did not start it uses the public port for the last session, and names its own port when the parent goes", async () => {
+  const h = newHome();
+  const parent = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  cleanup.push(() => parent.kill("SIGKILL"));
+  h.env.LUCID_MAIN_PID = String(parent.pid);
+  const f = await forwarder();
+  const e = await boot(h, f.port);
+  f.target = e.bound;
+  await chat(e, "hello");
+  expect(readdirSync(join(h.home, ".omp")).filter((n) => n.startsWith("lucid-last-session-"))).toEqual([`lucid-last-session-${f.port}.json`]);
+  parent.kill("SIGKILL");
+  await e.proc.exited;
+  await until("the engine's last words", () => e.err().includes("is gone"));
+  expect(e.err()).toContain(`exiting so port ${e.bound} and`);
+}, 120_000);
+
+test("with its own port taken the engine exits and names the variable that moves it", async () => {
+  const h = newHome();
+  const taken = createServer();
+  await new Promise<void>((done) => taken.listen(0, "127.0.0.1", done));
+  cleanup.push(() => { taken.close(); });
+  const own = (taken.address() as AddressInfo).port;
+  const f = await forwarder();
+  const proc = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: REPO, env: { ...h.env, PORT: String(own), LUCID_PUBLIC_PORT: String(f.port) }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  cleanup.push(() => proc.kill("SIGKILL"));
+  const err = await new Response(proc.stderr).text();
+  expect(await proc.exited).toBe(48);
+  expect(err).toContain(`port ${own} is already in use`);
+  expect(err).toContain("set PORT, the engine's own port,");
+  expect(err).not.toContain("LUCID_PORT");
+}, 120_000);
+
+test("the Remote Agents panel is opened for the public port", async () => {
+  const h = newHome();
+  // A stand-in for the plugin, installed by hand: it answers its health check and notes the origin it is asked for.
+  const root = join(h.data, "plugins", "remote-spokes");
+  const app = join(root, "0.1.0", "app");
+  mkdirSync(app, { recursive: true });
+  const seen = join(h.root, "panel.json");
+  const server = `const fs = require("fs");
+require("http").createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => { body += d; });
+  req.on("end", () => {
+    if (req.url === "/host/panel/bootstrap") fs.writeFileSync(${JSON.stringify(seen)}, body);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ secret: "a".repeat(64) }));
+  });
+}).listen(Number(process.env.PORT), process.env.HOST);
+`;
+  const payload = { "LICENSE": "test fixture\n", "app/server.cjs": server, "app/mcp.cjs": "process.stdin.resume();\n" };
+  for (const [rel, body] of Object.entries(payload)) writeFileSync(join(root, "0.1.0", rel), body);
+  const listed = Object.fromEntries(Object.entries(payload).map(([rel, body]) => [rel, createHash("sha256").update(body).digest("hex")]));
+  writeFileSync(join(root, "0.1.0", "lucid-plugin.json"), JSON.stringify(serverManifest({ id: "remote-spokes", files: listed })));
+  writeFileSync(join(root, "current.json"), JSON.stringify({ id: "remote-spokes", version: "0.1.0", installedAt: "2026-01-01T00:00:00.000Z", signed: false }));
+  h.env.LUCID_ELECTRON_EXE = process.execPath;
+  const f = await forwarder();
+  const e = await boot(h, f.port);
+  f.target = e.bound;
+  // The engine is killed at the end without its exit handlers, so the plugin is stopped through it first.
+  cleanup.push(() => api(e, "/api/plugins/stop", { id: "remote-spokes" }).then(() => {}, () => {}));
+  const opened = await api(e, "/api/plugins/start", { id: "remote-spokes" });
+  expect(opened.url).toContain("#bootstrap=");
+  expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({ origin: `http://127.0.0.1:${f.port}` });
+}, 120_000);
 
 test("without a public port the engine gives out the port it is bound to", async () => {
   const h = newHome();
