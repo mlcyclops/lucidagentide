@@ -36,6 +36,7 @@ use lucid_base::exe_path::{is_executable, program_path};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::agent_folder::is_id;
 use crate::git_broker::w;
 use crate::js::{js_number, js_number_to_string, js_trim, parse_json_lenient};
 use crate::repo_activity::{
@@ -295,6 +296,20 @@ fn is_dropped_var(name: &OsStr) -> bool {
     name.starts_with("GIT_") && !KEPT_GIT_VARS.contains(&name.as_str())
 }
 
+/// Takes out of `command`'s environment what would point its git elsewhere.
+fn drop_git_vars(command: &mut Command) {
+    for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
+        command.env_remove(name);
+    }
+}
+
+/// gh, which runs git itself.
+fn gh_command(gh: &Path) -> Command {
+    let mut command = Command::new(gh);
+    drop_git_vars(&mut command);
+    command
+}
+
 /// git for `place` with everything a repo's settings could start on their own turned off. It answers
 /// for that repository only, never for one a parent folder holds.
 fn git_command(git: &Path, place: Place<'_>) -> Command {
@@ -314,9 +329,7 @@ fn git_command(git: &Path, place: Place<'_>) -> Command {
         command.args(["-c", setting]);
     }
     command.arg("--no-pager");
-    for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
-        command.env_remove(name);
-    }
+    drop_git_vars(&mut command);
     command
         // No helper program a URL names. Git reads no `protocol.*` setting, the user's included, once
         // this is set.
@@ -410,12 +423,8 @@ fn remove_leftovers(within: &Path) {
                 && m.modified()
                     .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > FETCH_LEFTOVER))
         });
-        if old
-            && entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(FETCH_PREFIX)
-        {
+        let ours = |name: &str| name.strip_prefix(FETCH_PREFIX).is_some_and(is_id);
+        if old && entry.file_name().to_str().is_some_and(ours) {
             // The next report tries again.
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -844,7 +853,7 @@ impl ReportCollector {
         }
         let asked = Instant::now();
         let ok = host.gh().filter(|gh| gh.is_absolute()).is_some_and(|gh| {
-            let mut command = Command::new(gh);
+            let mut command = gh_command(&gh);
             command.args(["auth", "status"]);
             run_bounded(command, GH_AUTH_TIMEOUT, MAX_OUTPUT).is_ok_and(|done| done.code == Some(0))
         });
@@ -873,7 +882,7 @@ impl ReportCollector {
             return (None, PrStatus::SkippedUnauthed);
         };
         let list = |args: &[&str]| {
-            let mut command = Command::new(&gh);
+            let mut command = gh_command(&gh);
             command
                 .current_dir(repo)
                 .args(["pr", "list"])

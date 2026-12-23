@@ -918,7 +918,45 @@ fn char_repo_collect_inherited_git_variables_do_not_reach_git() {
     let activity = collect(&Fake::default(), &work, Want::Fetch);
     assert_eq!(activity.remote_url, "");
     assert_eq!(activity.totals.commits, 1);
+    #[cfg(unix)]
+    {
+        clean(&["remote", "add", "origin", "https://github.com/acme/x.git"]);
+        let seen = s(&t.path().join("gh-env"));
+        let host = Fake {
+            gh: Some(fake_gh(&t, &format!("env >> {seen}\n{GH_LISTS}"))),
+            ..Fake::default()
+        };
+        assert_eq!(collect(&host, &work, Want::Prs).pr_status, PrStatus::Ok);
+        let env = std::fs::read_to_string(&seen).unwrap();
+        assert!(!env.contains("GIT_CONFIG_COUNT"), "gh got them");
+        assert!(!env.contains("GIT_OBJECT_DIRECTORY"), "gh got them");
+    }
 }
+
+/// Every git of a report is told not to fetch what a partial clone lacks.
+#[cfg(unix)]
+#[test]
+fn char_repo_collect_no_git_fetches_missing_objects_on_its_own() {
+    let t = Tmp::new("lazy");
+    let work = with_origin(&t);
+    let seen = s(&t.path().join("lazy"));
+    let path = s(&t.path().join("git-wrapper"));
+    script(
+        &path,
+        &format!("echo \"=$GIT_NO_LAZY_FETCH\" >> {seen}\nexec git \"$@\""),
+    );
+    let host = Fake {
+        git: Some(PathBuf::from(path)),
+        ..Fake::default()
+    };
+    assert!(collect(&host, &work, Want::Fetch).fetch.ok);
+    let all = std::fs::read_to_string(&seen).unwrap();
+    assert!(all.lines().count() > 3, "{all}");
+    assert!(all.lines().all(|l| l == "=1"), "{all}");
+}
+
+const OLD: &str = "fetch-00000000000000aa";
+const NOW: &str = "fetch-00000000000000bb";
 
 #[test]
 fn char_repo_collect_lucids_own_repository_is_private_and_gone_after_the_report() {
@@ -926,10 +964,10 @@ fn char_repo_collect_lucids_own_repository_is_private_and_gone_after_the_report(
     let work = with_origin(&t);
     let fetch_dir = t.path().join("fetches");
     // One a killed engine left long ago, one another engine uses now, and something else.
-    for name in ["fetch-old", "fetch-now", "mine"] {
+    for name in [OLD, NOW, "fetch-notes", "mine"] {
         std::fs::create_dir_all(fetch_dir.join(name)).unwrap();
     }
-    for name in ["fetch-old", "mine"] {
+    for name in [OLD, "fetch-notes", "mine"] {
         let long_ago = SystemTime::now() - Duration::from_hours(2);
         let folder = std::fs::File::open(fetch_dir.join(name)).unwrap();
         folder.set_modified(long_ago).unwrap();
@@ -955,7 +993,7 @@ fn char_repo_collect_lucids_own_repository_is_private_and_gone_after_the_report(
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left, ["fetch-now", "mine"]);
+    assert_eq!(left, [NOW, "fetch-notes", "mine"]);
 }
 
 #[cfg(unix)]

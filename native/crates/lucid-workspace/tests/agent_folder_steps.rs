@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +21,10 @@ use lucid_workspace::agent_folder::*;
 
 fn s(p: &Path) -> String {
     p.to_str().unwrap().to_owned()
+}
+/// The system's temp folder may be behind a link (macOS); git answers with real paths.
+fn real(p: &Path) -> String {
+    s(&fs::canonicalize(p).unwrap())
 }
 fn put(root: &str, rel: &str, text: &str) {
     let p = Path::new(root).join(rel);
@@ -92,6 +96,8 @@ struct Engine {
     /// The new folder is on another volume.
     across: bool,
     state_fails: bool,
+    /// The file all engines of the user lock; `None`: this engine is alone.
+    lock: Option<PathBuf>,
 }
 
 impl Engine {
@@ -192,6 +198,17 @@ impl FolderHost for Engine {
             Ok(())
         })
     }
+    fn places(&self) -> Option<Places> {
+        let mut places = Places::host()?;
+        places.temp = real(&std::env::temp_dir());
+        Some(places)
+    }
+    fn lock(&self) -> io::Result<Option<fs::File>> {
+        match &self.lock {
+            Some(file) => lock_folder_changes(file),
+            None => fs::File::open("/dev/null").map(Some),
+        }
+    }
     fn audit(&self, _: &FolderAudit) {}
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let own = [from, to].iter().any(|p| s(p).contains(".lucid-"));
@@ -264,10 +281,10 @@ fn steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at() {
         let mut stops = 0;
         for stop in 0.. {
             let t = Tmp::new("steps");
-            let root = s(t.path());
+            let root = real(t.path());
             let _unlock = Unlock(root.clone());
             let (from, wt) = project(&root);
-            let new = s(&t.path().join("new"));
+            let new = format!("{root}/new");
             let to = format!("{new}/app");
             let count = AtomicUsize::new(0);
             let last = Arc::new(Mutex::new(String::new()));
@@ -298,7 +315,7 @@ fn steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at() {
             }));
             let _ = catch_unwind(AssertUnwindSafe(|| recover_folder_change(&engine)));
             engine.on = None;
-            let recovered = recover_folder_change(&engine);
+            let recovered = restart(&engine);
             let uses = engine.workspace();
             assert!(uses == from || uses == to, "{step}: {uses}");
             assert!(whole(&uses), "{step}: {uses} is not whole");
@@ -342,12 +359,12 @@ fn steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at() {
 #[test]
 fn steps_a_stop_during_the_copy_removes_the_partial_copy_read_only_folders_included() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/app2");
     let mut engine = Engine::in_folder(&from).on(|_, name| {
-        assert!(name != "journal landing done", "killed here");
+        assert!(name != "rename", "killed here");
     });
     let ran = catch_unwind(AssertUnwindSafe(|| {
         change(&from, &to, FolderMode::Copy, &engine)
@@ -356,7 +373,7 @@ fn steps_a_stop_during_the_copy_removes_the_partial_copy_read_only_folders_inclu
     engine.on = None;
     fs::remove_file(format!("{}/folder/AGENTS.md", stage_for(&to))).unwrap();
     engine.journal.lock().unwrap().as_mut().unwrap().phase = JournalPhase::Copying;
-    let done = recover_folder_change(&engine).unwrap().done;
+    let done = restart(&engine).unwrap().done;
     assert!(done.contains("copy was removed"), "{done}");
     assert!(!there(&stage_for(&to)) && !there(&to));
     assert!(whole(&from));
@@ -365,7 +382,7 @@ fn steps_a_stop_during_the_copy_removes_the_partial_copy_read_only_folders_inclu
 #[test]
 fn steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/app2");
@@ -378,7 +395,7 @@ fn steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at() {
     assert!(ran.is_err());
     engine.on = None;
     put(&from, "later.txt", "work done after the stop");
-    let done = recover_folder_change(&engine).unwrap().done;
+    let done = restart(&engine).unwrap().done;
     assert!(done.contains(&to), "{done}");
     assert_eq!(engine.workspace(), from);
     assert_eq!(engine.journal(), None);
@@ -388,7 +405,7 @@ fn steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at() {
 #[test]
 fn steps_a_change_waits_for_the_recovery_of_an_earlier_one() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let mut engine =
@@ -412,7 +429,7 @@ fn steps_a_change_waits_for_the_recovery_of_an_earlier_one() {
 #[test]
 fn steps_recovery_keeps_a_stage_folder_lucid_did_not_make() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/app2");
@@ -426,7 +443,7 @@ fn steps_recovery_keeps_a_stage_folder_lucid_did_not_make() {
     }));
     assert!(ran.is_err());
     engine.on = None;
-    let done = recover_folder_change(&engine).unwrap().done;
+    let done = restart(&engine).unwrap().done;
     assert_eq!(read(&stage, "mine.txt"), "mine");
     assert!(done.contains(&stage), "{done}");
     assert_eq!(engine.journal(), None);
@@ -437,7 +454,7 @@ fn steps_recovery_keeps_a_stage_folder_lucid_did_not_make() {
 #[test]
 fn steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, wt) = project(&root);
     let to = format!("{root}/deep/app2");
@@ -445,7 +462,7 @@ fn steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original() {
     let error = change(&from, &to, FolderMode::Move, &engine).unwrap_err();
     assert!(error.contains("Nothing changed"), "{error}");
     engine.state_fails = false;
-    recover_folder_change(&engine);
+    restart(&engine);
     assert_eq!(engine.workspace(), from);
     assert_eq!(engine.journal(), None);
     assert!(whole(&from));
@@ -456,7 +473,7 @@ fn steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original() {
 #[test]
 fn steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/app2");
@@ -477,7 +494,7 @@ fn steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used() {
     assert!(error.contains("still uses"), "{error}");
     assert_eq!(read(&stage, "folder/theirs.txt"), "theirs");
     engine.state_fails = false;
-    recover_folder_change(&engine);
+    restart(&engine);
     assert_eq!(engine.workspace(), from);
     assert!(whole(&from));
 }
@@ -485,7 +502,7 @@ fn steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used() {
 #[test]
 fn steps_a_copy_that_cannot_land_is_removed_read_only_folders_included() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/chosen");
@@ -508,7 +525,7 @@ fn steps_a_copy_that_cannot_land_is_removed_read_only_folders_included() {
 #[test]
 fn steps_a_second_change_of_other_folders_waits_its_turn() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let (a, b) = (format!("{root}/a"), format!("{root}/b"));
     put(&a, "x", "a");
     put(&b, "x", "b");
@@ -543,7 +560,7 @@ fn steps_a_second_change_of_other_folders_waits_its_turn() {
 #[test]
 fn steps_a_settings_write_of_another_part_of_the_engine_is_kept() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let a = format!("{root}/a");
     put(&a, "x", "a");
     let engine = Engine::in_folder(&a).on(|engine, name| {
@@ -563,7 +580,7 @@ fn steps_a_settings_write_of_another_part_of_the_engine_is_kept() {
 #[test]
 fn steps_a_worktree_record_that_names_another_folder_writes_nothing_there() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, wt) = project(&root);
     let planted = format!("{root}/planted");
@@ -600,7 +617,7 @@ fn steps_a_worktree_record_that_names_another_folder_writes_nothing_there() {
 #[test]
 fn steps_a_moved_worktree_changes_only_a_record_that_names_it() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (_, wt) = project(&root);
     let (other, _) = project(&format!("{root}/two"));
@@ -621,7 +638,7 @@ fn steps_a_moved_worktree_changes_only_a_record_that_names_it() {
 fn steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired() {
     for across in [false, true] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let _unlock = Unlock(root.clone());
         let (from, wt) = project(&root);
         let inside = format!("{from}/wt/inner");
@@ -658,7 +675,7 @@ fn steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired() {
 #[test]
 fn steps_a_link_is_not_moved_in_place_of_its_folder() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     put(&format!("{root}/real"), "x", "x");
     let link = format!("{root}/link");
     symlink("real", &link).unwrap();
@@ -678,7 +695,7 @@ fn kept_when(
     meanwhile: impl Fn(&Engine, &str) + Send + Sync + 'static,
 ) -> String {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     symlink("src", format!("{from}/link")).unwrap();
@@ -744,7 +761,7 @@ fn steps_the_old_folder_is_kept_when_anything_in_it_changed() {
 #[test]
 fn steps_a_move_by_copy_removes_read_only_folders_too() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     let to = format!("{root}/app2");
@@ -766,7 +783,7 @@ fn steps_a_move_by_copy_removes_read_only_folders_too() {
 #[test]
 fn steps_the_folder_a_copy_is_built_in_is_private() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, _) = project(&root);
     set_mode(&from, 0o755);
@@ -775,7 +792,7 @@ fn steps_the_folder_a_copy_is_built_in_is_private() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let modes = Arc::clone(&seen);
     let engine = Engine::in_folder(&from).on(move |_, name| {
-        if name == "journal landing" {
+        if name == "rename" {
             modes.lock().unwrap().push(mode(&stage));
         }
     });
@@ -823,15 +840,24 @@ fn is_root() -> bool {
     id.stdout == b"0\n"
 }
 
+/// The next start, whose answer the user sees.
+fn restart(engine: &Engine) -> Option<Recovered> {
+    let answer = recover_folder_change(engine);
+    if let Some(answer) = &answer {
+        recovery_shown(engine, answer).unwrap();
+    }
+    answer
+}
+
 fn recover(engine: &Engine) -> String {
-    recover_folder_change(engine).unwrap().done
+    restart(engine).unwrap().done
 }
 
 #[test]
 fn steps_a_worktree_made_in_the_new_folder_survives_recovery() {
     for (at, finished) in [("journal clear", true), ("journal commit done", false)] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let _unlock = Unlock(root.clone());
         let (from, _) = project(&root);
         let to = format!("{root}/new");
@@ -868,14 +894,14 @@ fn steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away() {
             false,
             "vol",
         ),
-        (FolderMode::Copy, ("journal landing", 1), false, "vol/new"),
+        (FolderMode::Copy, ("rename", 1), false, "vol/new"),
         (
             FolderMode::Copy,
             ("journal copying done", 1),
             false,
             "vol/new",
         ),
-        (FolderMode::Copy, ("journal landing", 1), false, "vol/old"),
+        (FolderMode::Copy, ("rename", 1), false, "vol/old"),
         (
             FolderMode::Move,
             ("journal commit done", 1),
@@ -897,7 +923,7 @@ fn steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away() {
     ];
     for (mode, at, across, drive) in cases {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let from = format!("{root}/vol/old/app");
         let to = format!("{root}/vol/new/app");
         repo(&from);
@@ -928,7 +954,7 @@ fn steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away() {
 #[test]
 fn steps_a_folder_that_is_gone_for_good_does_not_block_changes_forever() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
     let engine = killed(
@@ -951,7 +977,7 @@ fn steps_an_interrupted_undo_does_not_wait_for_folders_it_removed() {
     // The state write fails, the copy is taken back, and the engine dies as it forgets the change.
     for across in [false, true] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let (from, to) = (format!("{root}/old"), format!("{root}/deep/er/new"));
         repo(&from);
         let mut engine = Engine::in_folder(&from).state_fails();
@@ -968,7 +994,7 @@ fn steps_an_interrupted_undo_does_not_wait_for_folders_it_removed() {
 #[test]
 fn steps_a_stage_without_its_mark_is_named_whatever_the_step() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
     // Killed after the copy went back into the stage; the mark is gone.
@@ -991,7 +1017,7 @@ fn steps_a_stage_without_its_mark_is_named_whatever_the_step() {
 #[test]
 fn steps_a_stage_folder_that_cannot_be_removed_is_named() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
@@ -1028,7 +1054,7 @@ fn steps_a_stage_folder_that_cannot_be_removed_is_named() {
 #[test]
 fn steps_recovery_names_the_worktrees_and_files_it_could_not_change() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let _unlock = Unlock(root.clone());
     let (from, wt) = project(&root);
     put(&from, "locked/AGENTS.md", &format!("Work in {from}\n"));
@@ -1055,7 +1081,7 @@ fn steps_a_drive_with_coarse_times_still_holds_the_same_copy() {
     // The seconds a file of the copy is off by, beyond the lost fraction.
     for (off, same) in [(0, true), (3, false)] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let (from, to) = (format!("{root}/old"), format!("{root}/new"));
         repo(&from);
         let engine = killed(
@@ -1086,7 +1112,7 @@ fn steps_a_drive_with_coarse_times_still_holds_the_same_copy() {
 #[test]
 fn steps_a_copy_that_would_share_a_worktree_is_refused() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
     let inner = format!("{from}/trees/y");
@@ -1130,7 +1156,7 @@ fn with_submodule(root: &str, folder: &str) {
 #[test]
 fn steps_a_submodule_moves_and_copies_with_its_repository_but_not_alone() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let from = format!("{root}/super");
     with_submodule(&root, &from);
     let sub = format!("{from}/sub");
@@ -1168,7 +1194,7 @@ fn steps_a_submodule_moves_and_copies_with_its_repository_but_not_alone() {
 #[test]
 fn steps_a_worktree_that_is_away_during_a_move_is_named() {
     let t = Tmp::new("steps");
-    let root = s(t.path());
+    let root = real(t.path());
     let (from, to) = (format!("{root}/old"), format!("{root}/new"));
     repo(&from);
     let (usb, away) = (format!("{root}/usb"), format!("{root}/away"));
@@ -1195,7 +1221,7 @@ fn steps_a_worktree_that_is_away_during_a_move_is_named() {
 fn steps_worktrees_deeper_in_a_moved_folder_are_repaired() {
     for across in [false, true] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let main = format!("{root}/main");
         repo(&main);
         // A worktree in a worktree, a repository beside its worktree, a bare one with its worktrees
@@ -1241,7 +1267,7 @@ fn steps_worktrees_deeper_in_a_moved_folder_are_repaired() {
 fn steps_a_worktree_with_an_odd_name_is_repaired() {
     for name in ["with space", "tail ", "uni-ü", r"we\ird", "quo\"te"] {
         let t = Tmp::new("steps");
-        let root = s(t.path());
+        let root = real(t.path());
         let (from, to) = (format!("{root}/old"), format!("{root}/{name}2/new"));
         repo(&from);
         let inside = format!("{from}/{name}");
@@ -1252,6 +1278,542 @@ fn steps_a_worktree_with_an_odd_name_is_repaired() {
         assert_eq!(done.worktrees_left, [""; 0], "{name}");
         for tree in [format!("{to}/{name}"), beside] {
             assert!(git(&tree, &["status"]).is_ok(), "{tree}");
+        }
+    }
+}
+
+// ── other engines ─────────────────────────────────────────────────────────
+
+#[test]
+fn steps_the_lock_is_held_from_the_first_step_to_the_last_and_during_recovery() {
+    for (mode, across) in [
+        (FolderMode::Move, false),
+        (FolderMode::Move, true),
+        (FolderMode::Copy, false),
+    ] {
+        let t = Tmp::new("steps");
+        let root = real(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+        repo(&from);
+        let file = folder_lock_path(t.path());
+        let held = file.clone();
+        let started = AtomicUsize::new(0);
+        let on = move |_: &Engine, name: &str| {
+            if name.starts_with("journal") {
+                started.store(1, Ordering::SeqCst);
+            }
+            if started.load(Ordering::SeqCst) == 1 {
+                let free = lock_folder_changes(&held).unwrap().is_some();
+                assert!(!free, "{name}: the lock is free");
+            }
+        };
+        let mut engine = Engine::in_folder(&from).on(on);
+        engine.across = across;
+        engine.lock = Some(file.clone());
+        change(&from, &to, mode, &engine).unwrap();
+        assert!(lock_folder_changes(&file).unwrap().is_some(), "freed");
+    }
+}
+
+/// While an engine moves a folder, every other one starts and takes the journal for its own.
+#[test]
+fn steps_an_engine_that_starts_during_a_change_leaves_it_alone() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let file = folder_lock_path(t.path());
+    let other = file.clone();
+    let (elsewhere, busy) = (format!("{root}/b"), Arc::new(AtomicUsize::new(0)));
+    repo(&elsewhere);
+    let seen = Arc::clone(&busy);
+    let mut engine = Engine::in_folder(&from).across().on(move |engine, name| {
+        let Some(journal) = engine.journal() else {
+            return;
+        };
+        let mut second = Engine::in_folder(&elsewhere);
+        second.lock = Some(other.clone());
+        // Its own data root: it sees no journal, and must still wait.
+        let error = change(
+            &elsewhere,
+            &format!("{elsewhere}2"),
+            FolderMode::Copy,
+            &second,
+        )
+        .unwrap_err();
+        assert!(error.contains("Another LUCID"), "{name}: {error}");
+        *second.journal.lock().unwrap() = Some(journal.clone());
+        let answer = recover_folder_change(&second).unwrap();
+        assert!(
+            answer.done.contains("Nothing was changed"),
+            "{name}: {answer:?}"
+        );
+        recovery_shown(&second, &answer).unwrap();
+        assert_eq!(second.journal(), Some(journal), "{name}");
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    engine.lock = Some(file);
+    let done = change(&from, &to, FolderMode::Move, &engine).unwrap();
+    assert!(done.removed_old, "{done:?}");
+    assert_eq!(read(&to, "a.txt"), "a\n");
+    assert!(busy.load(Ordering::SeqCst) > 8, "too few looks");
+}
+
+/// Real threads: recoveries start all the time while folders are moved.
+#[test]
+fn steps_recoveries_that_race_a_move_lose_no_file() {
+    const FILES: usize = 200;
+    for _ in 0..10 {
+        let t = Tmp::new("steps");
+        let root = real(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+        for n in 0..FILES {
+            put(&from, &format!("d{}/f{n}", n % 7), "work");
+        }
+        let file = folder_lock_path(t.path());
+        let journal = t.path().join("journal.json");
+        let stored = journal.clone();
+        // Both engines have the journal in one file.
+        let mut a = Engine::in_folder(&from).across().on(move |engine, _| {
+            write_folder_journal(engine.journal().as_ref(), &stored).unwrap();
+        });
+        a.lock = Some(file.clone());
+        let over = AtomicUsize::new(0);
+        let done = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while over.load(Ordering::SeqCst) == 0 {
+                    let mut b = Engine::in_folder(&from);
+                    b.lock = Some(file.clone());
+                    // Read under no lock, as late as can be.
+                    *b.journal.lock().unwrap() = read_folder_journal(&journal).unwrap();
+                    if a.journal().is_some() {
+                        recover_folder_change(&b);
+                    }
+                }
+            });
+            let done = change(&from, &to, FolderMode::Move, &a);
+            over.store(1, Ordering::SeqCst);
+            done
+        });
+        // The two may only have refused each other.
+        let whole = if done.is_ok() { &to } else { &from };
+        let count: usize = names_in(whole)
+            .iter()
+            .map(|d| names_in(&format!("{whole}/{d}")).len())
+            .sum();
+        assert_eq!(count, FILES, "{done:?}");
+    }
+}
+
+/// Something removes files from the new folder after the copy has landed, at any moment.
+#[test]
+fn steps_the_old_folder_stays_while_the_new_one_is_not_whole() {
+    let mut kept = 0;
+    for nth in 0.. {
+        let t = Tmp::new("steps");
+        let root = real(t.path());
+        let _unlock = Unlock(root.clone());
+        let (from, _) = project(&root);
+        let to = format!("{root}/app2");
+        let landed = to.clone();
+        let count = AtomicUsize::new(0);
+        let at = Arc::new(Mutex::new(String::new()));
+        let when = Arc::clone(&at);
+        let engine = Engine::in_folder(&from).across().on(move |_, name| {
+            if there(&landed) && count.fetch_add(1, Ordering::SeqCst) == nth {
+                name.clone_into(&mut when.lock().unwrap());
+                fs::remove_file(format!("{landed}/src/main.rs")).unwrap();
+            }
+        });
+        let done = change(&from, &to, FolderMode::Move, &engine).unwrap();
+        let at = at.lock().unwrap().clone();
+        if at == "journal clear" {
+            break; // the old folder went before
+        }
+        kept += 1;
+        assert!(whole(&from), "{at}: {done:?}");
+        assert!(!done.removed_old, "{at}");
+        let why = done.leftover.unwrap();
+        assert!(
+            why.contains("not whole") && why.contains(&from),
+            "{at}: {why}"
+        );
+        assert!(!why.contains("delete it yourself"), "{at}: {why}");
+        assert_eq!(names_in(&format!("{root}/old")), ["app"], "{at}");
+    }
+    assert!(kept >= 10, "only {kept} moments");
+}
+
+#[test]
+fn steps_a_file_written_into_the_old_folder_after_its_check_is_kept() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old/app"), format!("{root}/new"));
+    repo(&from);
+    put(&from, "sub/b.txt", "b");
+    let old = format!("{root}/old");
+    let asked = AtomicUsize::new(0);
+    let engine = Engine::in_folder(&from).across().on(move |_, name| {
+        let aside = names_in(&old).into_iter().find(|n| n.contains("moved"));
+        // The last question before the delete.
+        if let ("lanes done", Some(aside)) = (name, aside) {
+            asked.fetch_add(1, Ordering::SeqCst);
+            put(&format!("{old}/{aside}"), "sub/late.txt", "late");
+        }
+    });
+    let why = change(&from, &to, FolderMode::Move, &engine)
+        .unwrap()
+        .leftover
+        .unwrap();
+    let aside = names_in(&format!("{root}/old")).remove(0);
+    assert!(why.contains(&aside), "{why}");
+    let late = format!("{root}/old/{aside}/sub/late.txt");
+    assert_eq!(fs::read_to_string(late).unwrap(), "late");
+}
+
+#[test]
+fn steps_the_change_of_a_process_that_still_runs_is_left_alone() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Copy,
+        Engine::in_folder(&from),
+        ("rename", 1),
+    );
+    let ours = engine.journal().unwrap();
+    assert_eq!(ours.pid, Some(std::process::id()));
+    assert!(ours.pid_started_at.is_some());
+    let mut maker = Command::new("sleep").arg("600").spawn().unwrap();
+    let mut theirs = ours;
+    theirs.pid = Some(maker.id());
+    theirs.pid_started_at = None;
+    *engine.journal.lock().unwrap() = Some(theirs.clone());
+    let said = recover(&engine);
+    assert!(said.contains("Another LUCID"), "{said}");
+    let refused = change(&from, &to, FolderMode::Copy, &engine).unwrap_err();
+    assert!(refused.contains("Another LUCID"), "{refused}");
+    assert_eq!(engine.journal(), Some(theirs.clone()));
+    assert!(there(&stage_for(&to)));
+    // No process can be asked about: it cannot be told.
+    theirs.pid = Some(0);
+    *engine.journal.lock().unwrap() = Some(theirs.clone());
+    let said = recover(&engine);
+    assert!(said.contains("could not tell"), "{said}");
+    assert_eq!(engine.journal(), Some(theirs.clone()));
+    assert!(there(&stage_for(&to)));
+    // Another process has the number now.
+    theirs.pid = Some(maker.id());
+    theirs.pid_started_at = Some(1_000_000);
+    *engine.journal.lock().unwrap() = Some(theirs);
+    let said = recover(&engine);
+    maker.kill().unwrap();
+    maker.wait().unwrap();
+    assert!(said.contains("undone"), "{said}");
+    assert!(!there(&stage_for(&to)));
+    assert_eq!(engine.journal(), None);
+}
+
+#[test]
+fn steps_a_journal_of_another_change_is_not_overwritten() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let engine = Engine::in_folder(&from).on(|engine, name| {
+        if name == "rename" {
+            engine.journal.lock().unwrap().as_mut().unwrap().id = Some("00000000000000ff".into());
+        }
+    });
+    change(&from, &to, FolderMode::Copy, &engine).unwrap();
+    let left = engine.journal().unwrap();
+    assert_eq!(left.id.as_deref(), Some("00000000000000ff"));
+    assert_eq!(left.phase, JournalPhase::Copying);
+}
+
+// ── recovery can be stopped, and its answer is not lost ───────────────────
+
+#[test]
+fn steps_recovery_can_run_again_until_its_answer_was_shown() {
+    for at in [("journal commit done", 1), ("rename done", 1)] {
+        let t = Tmp::new("steps");
+        let root = real(t.path());
+        let _unlock = Unlock(root.clone());
+        let (from, wt) = project(&root);
+        let to = format!("{root}/new");
+        let engine = killed(
+            &from,
+            &to,
+            FolderMode::Move,
+            Engine::in_folder(&from).across(),
+            at,
+        );
+        let first = recover_folder_change(&engine).unwrap();
+        assert_eq!(engine.workspace(), to, "{at:?}: {first:?}");
+        assert!(first.done.contains(&from), "{first:?}");
+        let common = git(&wt, &["rev-parse", "--git-common-dir"]);
+        assert_eq!(common, Ok(format!("{to}/.git")), "{at:?}");
+        // The engine dies before the user has seen it.
+        let again = recover_folder_change(&engine).unwrap();
+        assert_eq!(again.done, first.done, "{at:?}");
+        recovery_shown(&engine, &again).unwrap();
+        assert_eq!(recover_folder_change(&engine), None);
+    }
+}
+
+#[test]
+fn steps_a_move_that_may_have_happened_names_both_folders() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from),
+        ("rename done", 1),
+    );
+    put(&from, ".vscode/settings.json", "{}");
+    let said = recover(&engine);
+    assert!(said.contains(&from) && said.contains(&to), "{said}");
+    assert!(!said.contains("as it was"), "{said}");
+    assert_eq!(read(&to, "a.txt"), "a\n");
+    assert_eq!(engine.workspace(), from);
+
+    // Before the rename there is at most the empty folder the user chose.
+    let (from, to) = (to, format!("{root}/empty"));
+    fs::create_dir(&to).unwrap();
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from),
+        ("rename", 1),
+    );
+    let away = format!("{root}/away");
+    fs::rename(&from, &away).unwrap();
+    let said = recover(&engine);
+    assert!(said.contains("cannot find"), "{said}");
+    assert_eq!(engine.workspace(), from);
+    fs::rename(&away, &from).unwrap();
+    let said = recover(&engine);
+    assert!(said.contains("had not started"), "{said}");
+}
+
+#[test]
+fn steps_a_stopped_recovery_asks_for_no_folder_to_be_deleted() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    put(&from, "b.txt", "b");
+    for (phase, gone) in [
+        ("journal commit done", "b.txt"),
+        ("journal committed done", "b.txt"),
+    ] {
+        let engine = killed(
+            &from,
+            &to,
+            FolderMode::Move,
+            Engine::in_folder(&from).across(),
+            (phase, 1),
+        );
+        fs::remove_file(format!("{to}/{gone}")).unwrap();
+        let said = recover(&engine);
+        assert!(said.contains(&from) && said.contains(&to), "{said}");
+        assert!(!said.contains("delete it yourself"), "{phase}: {said}");
+        fs::remove_dir_all(&to).unwrap();
+    }
+}
+
+#[test]
+fn steps_recovery_deletes_nothing_the_user_put_beside_or_into_the_copy() {
+    // (killed at, what the user writes, below the stage folder)
+    let cases = [
+        ("journal commit done", "mine/notes.txt"),
+        ("journal commit done", "notes.txt"),
+        ("rename", "folder/notes.txt"),
+        ("rename", "folder/a.txt"),
+    ];
+    for (at, rel) in cases {
+        let t = Tmp::new("steps");
+        let root = real(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+        repo(&from);
+        let engine = killed(
+            &from,
+            &to,
+            FolderMode::Copy,
+            Engine::in_folder(&from),
+            (at, 1),
+        );
+        let stage = stage_for(&to);
+        put(&stage, rel, "mine, and longer than the original");
+        let said = recover(&engine);
+        assert!(said.contains(&stage), "{rel}: {said}");
+        assert_eq!(read(&stage, rel), "mine, and longer than the original");
+        assert_eq!(read(&from, "a.txt"), "a\n");
+    }
+}
+
+#[test]
+fn steps_recovery_removes_the_temp_files_of_a_stopped_rewrite() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let _unlock = Unlock(root.clone());
+    let (from, wt) = project(&root);
+    let to = format!("{root}/new");
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from),
+        ("journal committed done", 1),
+    );
+    let id = engine.journal().unwrap().id.unwrap();
+    let tmp = |file: String| format!("{file}.lucid-repoint-{id}");
+    let left = [tmp(format!("{to}/AGENTS.md")), tmp(format!("{wt}/.git"))];
+    for file in &left {
+        fs::write(file, "half").unwrap();
+    }
+    recover(&engine);
+    for file in &left {
+        assert!(!there(file), "{file}");
+    }
+    assert!(read(&to, "AGENTS.md").contains(&to));
+    assert_eq!(git(&wt, &["status", "--porcelain"]).as_deref(), Ok(""));
+}
+
+// ── what may be copied and moved ──────────────────────────────────────────
+
+#[test]
+fn steps_a_copy_whose_git_would_work_elsewhere_is_refused() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let from = format!("{root}/old");
+    repo(&from);
+    repo(&format!("{from}/nested"));
+    let settings = [
+        (from.clone(), "config", from.clone()),
+        (from.clone(), "config", "../../elsewhere".to_owned()),
+        (format!("{from}/nested"), "config", format!("{from}/nested")),
+        (from.clone(), "config.worktree", from.clone()),
+    ];
+    for (n, (repo, file, value)) in settings.iter().enumerate() {
+        let path = format!("{repo}/.git/{file}");
+        let before = fs::read_to_string(&path).ok();
+        let set = ["config", "-f", &path, "core.worktree", value];
+        git(&root, &set).unwrap();
+        let to = format!("{root}/new{n}");
+        let engine = Engine::in_folder(&from);
+        let error = change(&from, &to, FolderMode::Copy, &engine).unwrap_err();
+        assert!(error.contains("core.worktree"), "{n}: {error}");
+        assert!(!there(&to) && !there(&stage_for(&to)), "{n}");
+        match before {
+            Some(text) => fs::write(&path, text).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+    }
+    // One that stays in the folder is the copy's own there.
+    git(&from, &["config", "core.worktree", ".."]).unwrap();
+    let to = format!("{root}/new");
+    change(&from, &to, FolderMode::Copy, &Engine::in_folder(&from)).unwrap();
+    put(&from, "a.txt", "unsaved");
+    git(&to, &["reset", "-q", "--hard"]).unwrap();
+    assert_eq!(read(&from, "a.txt"), "unsaved");
+}
+
+#[test]
+fn steps_a_link_is_not_taken_as_the_new_folder() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let (from, real) = (format!("{root}/old"), format!("{root}/real"));
+    repo(&from);
+    fs::create_dir(&real).unwrap();
+    let link = format!("{root}/link");
+    symlink(&real, &link).unwrap();
+    for (mode, across) in [
+        (FolderMode::Move, false),
+        (FolderMode::Move, true),
+        (FolderMode::Copy, false),
+    ] {
+        let mut engine = Engine::in_folder(&from);
+        engine.across = across;
+        let error = change(&from, &link, mode, &engine).unwrap_err();
+        assert!(
+            error.contains("is a link") && error.contains("real"),
+            "{error}"
+        );
+    }
+    // One that appears after the checks.
+    let late = format!("{root}/late");
+    let (target, name) = (real.clone(), late.clone());
+    let engine = Engine::in_folder(&from).on(move |_, call| {
+        if call == "journal copying done" {
+            symlink(&target, &name).unwrap();
+        }
+    });
+    let error = change(&from, &late, FolderMode::Copy, &engine).unwrap_err();
+    assert!(error.contains("is a link"), "{error}");
+    assert_eq!(names_in(&real), [""; 0]);
+    assert!(there(&link) && there(&late));
+}
+
+#[test]
+fn steps_a_folder_that_may_not_be_moved_says_which_rights_are_missing() {
+    if is_root() {
+        return;
+    }
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    let _unlock = Unlock(root.clone());
+    let from = format!("{root}/shut/old");
+    repo(&from);
+    set_mode(&format!("{root}/shut"), 0o555);
+    let to = format!("{root}/new");
+    let error = change(&from, &to, FolderMode::Move, &Engine::in_folder(&from)).unwrap_err();
+    assert!(error.contains("the right to write"), "{error}");
+    assert!(!error.contains("Windows"), "{error}");
+    assert_eq!(read(&from, "a.txt"), "a\n");
+}
+
+/// The journal holds real paths and the names the user gave; state under either follows.
+#[test]
+fn steps_recovery_follows_the_folder_under_both_of_its_names() {
+    let t = Tmp::new("steps");
+    let root = real(t.path());
+    fs::create_dir(format!("{root}/real")).unwrap();
+    symlink("real", format!("{root}/link")).unwrap();
+    let (from, to) = (format!("{root}/link/old"), format!("{root}/link/new"));
+    repo(&from);
+    let real = format!("{root}/real/old");
+    put(&from, "AGENTS.md", &format!("{from} and {real}\n"));
+    for relinked in [false, true] {
+        let engine = Engine::in_folder(&from);
+        engine.state.lock().unwrap().0.recent_workspaces = Some(vec![from.clone(), real.clone()]);
+        let engine = killed(&from, &to, FolderMode::Move, engine, ("rename done", 1));
+        let journal = engine.journal().unwrap();
+        assert_eq!(journal.from, real);
+        assert_eq!(journal.typed.as_ref(), Some(&from));
+        assert_eq!(journal.typed_to.as_ref(), Some(&to));
+        if relinked {
+            // The name leads somewhere else by now; the folder is where it was.
+            fs::remove_file(format!("{root}/link")).unwrap();
+            fs::create_dir_all(format!("{root}/other/new/precious")).unwrap();
+            symlink("other", format!("{root}/link")).unwrap();
+        }
+        recover(&engine);
+        let now = format!("{root}/real/new");
+        assert_eq!(engine.workspace(), to);
+        assert_eq!(engine.recents(), [to.clone(), now.clone()]);
+        assert_eq!(read(&now, "AGENTS.md"), format!("{to} and {now}\n"));
+        if !relinked {
+            fs::rename(&now, &real).unwrap();
+            put(&from, "AGENTS.md", &format!("{from} and {real}\n"));
         }
     }
 }

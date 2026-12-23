@@ -15,10 +15,13 @@ use std::io;
 use std::path::Path;
 
 use crate::agent_folder::{real_path, rebase, replace_file, resolved_key, same_path_key, within};
-use crate::fsread::{open_itself, read_open};
+use crate::fsread::{open_itself, read_open, read_text};
 use crate::path_rules::{PathRules, is_absolute, resolve};
+use crate::repo_fs::parse_git_config;
 
 const MAX_LINE: u64 = 64 * 1024;
+/// The largest git settings file that is looked at.
+const MAX_CONFIG: u64 = 16 * 1024 * 1024;
 const HOST: PathRules = PathRules::HOST;
 /// What a worktree's `.git` file starts with.
 const GITDIR: &str = "gitdir: ";
@@ -102,7 +105,7 @@ fn leads_to(folder: &str, path: &str, target: &str) -> bool {
 }
 
 /// Makes `file` name `target`, unless `line`, what is there, leads there already.
-fn point(file: &str, line: Line, prefix: &str, target: &str) -> io::Result<()> {
+fn point(file: &str, line: Line, prefix: &str, target: &str, mark: &str) -> io::Result<()> {
     if leads_to(&parent(file), &line.path, target) {
         return Ok(());
     }
@@ -113,7 +116,7 @@ fn point(file: &str, line: Line, prefix: &str, target: &str) -> io::Result<()> {
         target.to_owned()
     };
     let text = format!("{prefix}{target}\n");
-    replace_file(Path::new(file), line.permissions, text.as_bytes())
+    replace_file(Path::new(file), line.permissions, text.as_bytes(), mark)
 }
 
 /// How a `.git` file fares after a move.
@@ -130,6 +133,8 @@ struct Moved<'a> {
     /// The old folder with links resolved, as git writes it, and as it was written.
     from: [String; 2],
     to: &'a str,
+    /// The change's id.
+    mark: &'a str,
 }
 
 impl Moved<'_> {
@@ -162,8 +167,8 @@ impl Moved<'_> {
         if !same(&self.follow(&target), record) {
             return Ok(false);
         }
-        point(tree, link, GITDIR, record)?;
-        point(&format!("{record}/gitdir"), named, "", tree)?;
+        point(tree, link, GITDIR, record, self.mark)?;
+        point(&format!("{record}/gitdir"), named, "", tree, self.mark)?;
         Ok(true)
     }
 
@@ -245,14 +250,15 @@ impl Moved<'_> {
 }
 
 /// `from` is now at `to`: ties every linked worktree in it, and every one of a repository in it, to
-/// where the two are now.
-pub(crate) fn repair(from: &str, to: &str) -> Repair {
+/// where the two are now. `mark` is the change's id.
+pub(crate) fn repair(from: &str, to: &str, mark: &str) -> Repair {
     let moved = Moved {
         from: [
             real_path(from).unwrap_or_else(|_| from.to_owned()),
             from.to_owned(),
         ],
         to,
+        mark,
     };
     let mut repair = Repair::default();
     moved.visit(Path::new(to), &mut repair);
@@ -284,6 +290,27 @@ pub(crate) fn is_shared_by_a_copy(root: &str, rel: &str) -> io::Result<bool> {
         return Ok(true);
     }
     Ok(is_there(&target)? && (is_absolute(&path, HOST) || is_record(&target)?))
+}
+
+/// Whether the settings file of a repository at `rel` in `root` names a work folder (`core.worktree`) by
+/// a full path or outside `root`: a copy's git would work there, not in the copy.
+pub(crate) fn works_elsewhere(root: &str, rel: &str) -> io::Result<bool> {
+    let root = real_path(root)?;
+    let file = format!("{root}/{rel}");
+    let text = match read_text(Path::new(&file), MAX_CONFIG) {
+        // A link to nothing.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        text => text?,
+    };
+    Ok(parse_git_config(&text).iter().any(|e| {
+        e.section.eq_ignore_ascii_case("core")
+            && e.sub.is_none()
+            && e.name == "worktree"
+            && e.value.as_deref().is_some_and(|path| {
+                is_absolute(path, HOST)
+                    || replant(&resolve(&parent(&file), path, HOST), &root, "").is_none()
+            })
+    }))
 }
 
 /// Whether `folder` is a submodule: its `.git` file leads, by a relative path, to a git folder outside

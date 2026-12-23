@@ -8,20 +8,23 @@
 //! paths the Agent's own instruction files name are then repointed, and LUCID's state follows.
 //!
 //! Every walk, copy, check and delete blocks the calling thread; `FolderChanges` is shared so another
-//! thread can read the progress and ask for a stop. One change at a time in the whole app: there is
-//! one journal.
+//! thread can read the progress and ask for a stop. One change at a time for one user: a lock the
+//! operating system holds covers the whole change and the whole recovery, in every engine that uses it
+//! ([`lock_folder_changes`]). Engines may keep their journals in different places.
 //!
 //! # Steps
 //!
-//! The journal names the step under way; `recover_folder_change` reads it at the next start. LUCID's
-//! state is one update of the host, all or nothing. `stage` is `<new>.lucid-copying`: a private folder
-//! with LUCID's marker (the change's id, also in the journal) and the copy in it.
+//! The journal names the step under way; `recover_folder_change` reads it at the next start. It also
+//! names the process that makes the change: recovery leaves the change of one that still runs alone,
+//! and so it does when it cannot tell. LUCID's state is one update of the host, all or nothing. `stage`
+//! is `<new>.lucid-copying`: a private folder with LUCID's marker (the change's id, also in the
+//! journal) and the copy in it.
 //!
 //! A move on one volume:
 //!
 //! | Journal | Step | On disk after it | Recovery |
 //! | --- | --- | --- | --- |
-//! | `renaming` | rename old to new | new only | old is there: nothing had started. Else: finish |
+//! | `renaming` | rename old to new | new only | old is there: nothing had started, or both are named when new has files too. Else: finish |
 //! | `commit` | write the state | new only | finish |
 //! | `committed` | tie git's worktrees to the new folder, repoint files | new only | finish |
 //! | none | | new only | |
@@ -31,21 +34,25 @@
 //! | Journal | Step | On disk after it | Recovery |
 //! | --- | --- | --- | --- |
 //! | `copying` | make the stage and its marker, copy into it, check it, take git's worktree records out of a copy | old, stage | remove the stage |
-//! | `landing` | rename the copy out of the stage to new | old, new, a stage with only the marker | the copy is still in the stage: remove it. Else: as `commit` |
-//! | `commit` | write the state, remove the stage | old, new | new still matches old: finish. Else: the state stays as it is, both folders stay |
-//! | `committed` | tie git's worktrees to the new folder of a move, repoint files | old, new | finish; name the old folder |
-//! | `committed` (move) | put new on disk, rename old to `<old>.lucid-moved-<id>`, check it, delete it | new | finish; name what is left of the old folder |
+//! | `copying` | rename the copy out of the stage to new | old, new, a stage with only the marker | as `commit` |
+//! | `commit` | write the state | old, new | new still matches old: finish. Else: the state stays as it is, both folders stay |
+//! | `committed` | remove the stage, tie git's worktrees to the new folder of a move, repoint files | old, new | finish; name the old folder |
+//! | `committed` (move) | put new on disk, rename old to `<old>.lucid-moved-<id>`, check it and new, delete each entry whose copy is there | new | finish; name what is left of the old folder |
 //! | none | | new, and old after a copy | |
 //!
-//! "Finish" writes the state, ties git's worktrees of a move and repoints the files; each can run
-//! twice. A failed state write takes the disk change back: the rename is reversed, or the copy goes
-//! back into the stage and is removed there. Whatever fails, LUCID points at the user's original; only
-//! a one-volume move whose rename cannot be reversed has its original at the new folder, and its
-//! journal then stays so the next start writes the state.
+//! After recovery the journal stays until the host says that the user has seen the answer
+//! ([`recovery_shown`]): a stop before that brings the answer again.
 //!
-//! Only what carries the change's id is deleted: the stage by its marker, which goes last, and the old
-//! folder by the name it was given. Recovery never deletes an old folder, and nothing in a new folder
-//! once it has landed.
+//! "Finish" writes the state, notes `committed`, ties git's worktrees of a move and repoints the files;
+//! each can run twice. A failed state write takes the disk change back: the rename is reversed, or the
+//! copy goes back into the stage and is removed there. Whatever fails, LUCID points at the user's
+//! original; only a one-volume move whose rename cannot be reversed has its original at the new folder,
+//! and its journal then stays so the next start writes the state.
+//!
+//! Only what this change made is deleted: a stage with its marker, and of the copy in it only what still
+//! is a copy; temp files whose name holds the change's id; and the old folder of a move, by the name it
+//! was given, entry by entry while its copy is in the new one. Recovery never deletes an old folder, and
+//! nothing in a new folder once it has landed.
 //!
 //! What recovery cannot see may be on a drive that is not connected: when a folder it needs is not
 //! there, it changes nothing and keeps the journal for the next start. The folder a copy is built
@@ -55,23 +62,25 @@
 //! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and,
 //! stricter than the original, again with links resolved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, FileTimes, OpenOptions};
+use std::fs::{self, File, FileTimes, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read, Write};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lucid_base::atomic_file::{err_code, write_atomic};
+use lucid_base::atomic_file::{err_code, with_retry};
+use lucid_base::leftover_reaper::{ProcRow, ProcessOps, SystemProcesses};
 use regex::{Regex, RegexBuilder};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::fsread::{open_itself, read_open, read_text};
+use crate::fsread::{open_itself, read_open};
 use crate::git_broker::w;
 use crate::js::{js_cmp, js_trim, parse_json_lenient, posix_join};
 use crate::path_rules::{PathRules, is_absolute, resolve};
@@ -96,6 +105,12 @@ const MAX_DEPTH: usize = 12;
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024;
 const LOCKED_MSG: &str = "Windows would not move the folder: a program has it open (an editor, a terminal or File Explorer inside it). Close it and try again, or choose Copy.";
 const BUSY_MSG: &str = "Another folder change is running. Wait for it to finish.";
+const BUSY_ELSEWHERE_MSG: &str =
+    "Another LUCID is changing a folder. Wait for it to finish, or close it.";
+/// How long asking the system for one process may take.
+const PROCESS_QUERY: Duration = Duration::from_secs(10);
+/// How far apart two readings of one process's start may be.
+const SAME_START_MS: u64 = 2000;
 const UNKNOWN_PLACES_MSG: &str = "LUCID could not tell which folders it must not touch (your home folder or the system's folders are unknown). Nothing changed.";
 const MODE_MSG: &str = "Choose point, copy or move.";
 
@@ -683,6 +698,7 @@ fn check_folders(
     }
     match look(t)? {
         There::Nothing => {}
+        There::Folder if is_link(t) => return Ok(Some(link_in_the_way(t))),
         There::Folder if is_empty_dir(t)? => {}
         There::Folder | There::Other => return Ok(Some(has_files())),
     }
@@ -1011,15 +1027,19 @@ fn create_private(p: &Path) -> io::Result<File> {
 }
 
 /// Replaces the file at `path` with `bytes` (temp file and rename), on disk before it lands. The mode
-/// is `permissions` (unix).
+/// is `permissions` (unix). The temp file's name holds `mark`, the change's id: one that a stop left is
+/// replaced when recovery writes the same file.
 pub(crate) fn replace_file(
     path: &Path,
     permissions: fs::Permissions,
     bytes: &[u8],
+    mark: &str,
 ) -> io::Result<()> {
     let mut name = path.as_os_str().to_owned();
-    name.push(format!(".lucid-repoint-{}", std::process::id()));
+    name.push(format!(".lucid-repoint-{mark}"));
     let tmp = PathBuf::from(name);
+    // Not there, or `create_private` says so.
+    let _ = fs::remove_file(&tmp);
     let mut out = create_private(&tmp)?;
     let filled = out
         .write_all(bytes)
@@ -1040,13 +1060,15 @@ pub(crate) fn replace_file(
 }
 
 /// Repoints the old folder's paths in the Agent's files under `root`. Best effort per file. A file
-/// that is not UTF-8 text is left alone; a BOM, the line endings and the file's mode are kept.
+/// that is not UTF-8 text is left alone; a BOM, the line endings and the file's mode are kept. `mark` is
+/// the change's id.
 pub fn rewrite_agent_files(
     root: &Path,
     from: &str,
     to: &str,
     home: &str,
     rules: PathRules,
+    mark: &str,
 ) -> Rewritten {
     let spellings = path_spellings(from, to, home, rules);
     let repointer = Repointer::new(&spellings, rules);
@@ -1073,7 +1095,7 @@ pub fn rewrite_agent_files(
         if next == text {
             continue;
         }
-        match replace_file(&abs, permissions, next.as_bytes()) {
+        match replace_file(&abs, permissions, next.as_bytes(), mark) {
             Ok(()) => done.changed.push(rel),
             Err(_) => done.failed.push(rel),
         }
@@ -1241,6 +1263,72 @@ fn unchanged_since(listed: &[TreeEntry], folder: &Path, links: &Path) -> bool {
         .is_ok_and(|now| is_same_tree(listed, &now, folder, links, Duration::ZERO))
 }
 
+/// Whether every entry of `copy` is still what was copied from `from`, where `listed` was: a file is as
+/// it was copied, or the first part of the original when the copy stopped in it. An entry that cannot be
+/// read is not.
+fn holds_only_copies(copy: &Path, from: &Path, listed: &[TreeEntry]) -> bool {
+    let originals: HashMap<&str, &TreeEntry> = listed.iter().map(|e| (e.rel.as_str(), e)).collect();
+    let near = |a: SystemTime, b: SystemTime| {
+        a.duration_since(b).unwrap_or_else(|e| e.duration()) <= COARSE_TIME
+    };
+    let is_copy = |e: &TreeEntry, o: &TreeEntry| {
+        let (here, there) = (at(copy, &e.rel), at(from, &e.rel));
+        match e.kind {
+            _ if o.kind != e.kind => false,
+            EntryKind::Dir => true,
+            EntryKind::File => {
+                (o.size == e.size && near(o.modified, e.modified))
+                    || is_start_of(&here, &there).unwrap_or(false)
+            }
+            EntryKind::Link => matches!(
+                (fs::read_link(here), fs::read_link(there)),
+                (Ok(a), Ok(b)) if a == b
+            ),
+        }
+    };
+    walk_tree(copy, &|| false).is_ok_and(|now| {
+        now.iter()
+            .all(|e| originals.get(e.rel.as_str()).is_some_and(|o| is_copy(e, o)))
+    })
+}
+
+/// Whether the file at `whole` begins with everything in the file at `part`.
+fn is_start_of(part: &Path, whole: &Path) -> io::Result<bool> {
+    let (mut part, mut whole) = (open_itself(part)?, open_itself(whole)?);
+    let (mut a, mut b) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let n = part.read(&mut a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        let (a, b) = (a.split_at(n).0, b.split_at_mut(n).0);
+        whole.read_exact(b)?;
+        if a != b {
+            return Ok(false);
+        }
+    }
+}
+
+/// What the new folder lacks of the entries copied into it, or `None` when all are there: the same
+/// kinds, and the same sizes but for the files LUCID has `rewritten` since. What was added is fine.
+fn damage(to: &Path, copied: &[TreeEntry], rewritten: &dyn Fn(&str) -> bool) -> Option<String> {
+    let Ok(mut now) = walk_tree(to, &|| false) else {
+        return Some("it cannot be read".to_owned());
+    };
+    let sizes: HashMap<&str, u64> = copied.iter().map(|e| (e.rel.as_str(), e.size)).collect();
+    now.retain_mut(|e| {
+        let size = sizes.get(e.rel.as_str());
+        if let Some(&size) = size
+            && e.kind == EntryKind::File
+            && rewritten(&e.rel)
+        {
+            e.size = size;
+        }
+        size.is_some()
+    });
+    tree_diff(copied, &now)
+}
+
 /// Whether `rel` is a repository's folder of worktree records, or in one.
 fn in_worktree_records(rel: &str) -> bool {
     format!("/{rel}/").contains("/.git/worktrees/")
@@ -1273,6 +1361,28 @@ fn shared_git(from: &str, all: &[TreeEntry]) -> io::Result<Vec<String>> {
         }
     }
     Ok(shared)
+}
+
+/// The settings files of repositories in `from` that would send git in a copy to a folder outside the
+/// copy.
+fn work_folders_elsewhere(from: &str, all: &[TreeEntry]) -> io::Result<Vec<String>> {
+    let names: HashSet<&str> = all.iter().map(|e| e.rel.as_str()).collect();
+    let mut elsewhere = Vec::new();
+    for e in all.iter().filter(|e| e.kind != EntryKind::Dir) {
+        // With its slash; empty at the top.
+        let (dir, name) = e
+            .rel
+            .split_at(e.rel.rfind('/').map_or(0, |slash| slash + 1));
+        if matches!(name, "config" | "config.worktree")
+            && ["HEAD", "objects"]
+                .iter()
+                .all(|part| names.contains(format!("{dir}{part}").as_str()))
+            && worktree_links::works_elsewhere(from, &e.rel)?
+        {
+            elsewhere.push(e.rel.clone());
+        }
+    }
+    Ok(elsewhere)
 }
 
 /// Takes the original's worktree records out of the copy at `copy`: they name the original's
@@ -1317,7 +1427,7 @@ fn new_id() -> String {
     format!("{:016x}", RandomState::new().build_hasher().finish())
 }
 
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -1400,21 +1510,77 @@ fn remove_tree(p: impl AsRef<Path>) -> io::Result<()> {
     removed
 }
 
-/// Removes the stage folder of this change, the marker last: what a stop leaves still says whose it is.
-fn remove_stage(stage: &str) -> io::Result<()> {
+/// Deletes `old`, a folder this change has renamed: each entry only while its copy is in `to`, and
+/// nothing that was not `copied`. Stops at the first that has no copy or cannot be deleted.
+fn remove_originals(
+    old: &Path,
+    to: &Path,
+    copied: &[TreeEntry],
+    rewritten: &dyn Fn(&str) -> bool,
+) -> Result<(), Fail> {
+    // What a folder holds is listed after it.
+    for e in copied.iter().rev() {
+        let has_copy = fs::symlink_metadata(at(to, &e.rel)).is_ok_and(|m| match e.kind {
+            EntryKind::Dir => m.is_dir(),
+            EntryKind::Link => m.is_symlink(),
+            EntryKind::File => m.is_file() && (m.len() == e.size || rewritten(&e.rel)),
+        });
+        if !has_copy {
+            return Err(Fail::Said(format!("{} is missing", e.rel)));
+        }
+        let original = at(old, &e.rel);
+        patiently(|| remove_entry(old, &original, e.kind))?;
+    }
+    patiently(|| remove_entry(old, old, EntryKind::Dir))?;
+    Ok(())
+}
+
+/// Deletes one entry of the tree at `root`, out of a read-only folder too. A folder must be empty.
+fn remove_entry(root: &Path, p: &Path, kind: EntryKind) -> io::Result<()> {
+    let remove = || match kind {
+        EntryKind::Dir => fs::remove_dir(p),
+        // What it points at stays. Windows deletes a link to a folder as a folder.
+        EntryKind::Link if cfg!(windows) => fs::remove_file(p).or_else(|_| fs::remove_dir(p)),
+        EntryKind::File | EntryKind::Link => fs::remove_file(p),
+    };
+    let removed = remove();
+    #[cfg(unix)]
+    if matches!(&removed, Err(e) if e.kind() == io::ErrorKind::PermissionDenied) {
+        unlock(root);
+        return remove();
+    }
+    #[cfg(not(unix))]
+    let _ = root;
+    removed
+}
+
+/// Removes the copy in the stage folder of this change and the stage folder: only what still is a copy
+/// of what was `listed` in `from`. Anything else keeps the copy and is an error.
+fn remove_stage(stage: &str, from: &str, listed: &[TreeEntry]) -> io::Result<()> {
+    let copy = staged(stage);
+    if look(&copy)? != There::Nothing {
+        if !holds_only_copies(&copy, Path::new(from), listed) {
+            return Err(io::Error::other(
+                "it holds something that is not a copy of what is in the old folder",
+            ));
+        }
+        remove_tree(copy)?;
+    }
+    remove_empty_stage(stage)
+}
+
+/// Removes the stage folder of this change once there is no copy in it, the marker last: what a stop
+/// leaves still says whose it is. One that holds anything else stays.
+fn remove_empty_stage(stage: &str) -> io::Result<()> {
     let all = match fs::read_dir(stage) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         all => all?,
     };
     for entry in all {
-        let entry = entry?;
-        if entry.file_name() == STAGE_MARKER {
-            continue;
-        }
-        if entry.file_type()?.is_file() {
-            fs::remove_file(entry.path())?;
-        } else {
-            remove_tree(entry.path())?;
+        if entry?.file_name() != STAGE_MARKER {
+            return Err(io::Error::other(
+                "it holds something LUCID did not put there",
+            ));
         }
     }
     match fs::remove_file(Path::new(stage).join(STAGE_MARKER)) {
@@ -1608,9 +1774,20 @@ struct Landed {
 /// Makes way for a rename to `to`. Elsewhere than on Windows a rename replaces an empty folder itself.
 fn clear_target(to: &str, target: Target) -> io::Result<()> {
     if cfg!(windows) && target == Target::EmptyFolder {
-        fs::remove_dir(to)?; // the checks allowed only an empty folder here
+        fs::remove_dir(to)?; // an empty folder and no link: `may_land`
     }
     Ok(())
+}
+
+fn is_link(p: &str) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink())
+}
+
+fn link_in_the_way(to: &str) -> String {
+    let leads_to = real_path(to).unwrap_or_else(|_| "nowhere LUCID can find".to_owned());
+    format!(
+        "The new folder is a link to another folder ({leads_to}). Choose the folder it leads to, or a new one."
+    )
 }
 
 /// Gives back the empty folder the user chose, if it is gone.
@@ -1621,9 +1798,10 @@ fn give_back(to: &str, target: Target) {
     }
 }
 
-/// Only an empty folder or nothing may be replaced.
+/// Only an empty folder or nothing may be replaced, and no link.
 fn may_land(to: &str) -> Result<Target, Fail> {
     match look(to).map_err(|e| Fail::Said(unknown(&e)))? {
+        There::Folder if is_link(to) => Err(Fail::Said(link_in_the_way(to))),
         There::Nothing => Ok(Target::Absent),
         There::Folder => Ok(Target::EmptyFolder),
         There::Other => Err(Fail::Said(has_files())),
@@ -1642,16 +1820,14 @@ fn rename_into<H: FolderHost>(host: &H, from: &str, to: &str) -> Result<bool, Fa
     if e.kind() == io::ErrorKind::CrossesDevices || err_code(&e) == Some("EXDEV") {
         return Ok(false);
     }
-    Err(Fail::Said(
-        if matches!(err_code(&e), Some("EPERM" | "EBUSY" | "EACCES")) {
-            LOCKED_MSG.to_owned()
-        } else {
-            format!(
-                "The folder could not be moved ({}). Nothing changed.",
-                code_of(&e)
-            )
-        },
-    ))
+    let code = code_of(&e);
+    Err(Fail::Said(match err_code(&e) {
+        Some("EPERM" | "EBUSY" | "EACCES") if cfg!(windows) => LOCKED_MSG.to_owned(),
+        Some("EPERM" | "EACCES") => format!(
+            "LUCID may not move the folder ({code}): it needs the right to write in the folder, in the one around it and in the one it goes into. Nothing changed. Change the rights, or choose Copy."
+        ),
+        _ => format!("The folder could not be moved ({code}). Nothing changed."),
+    }))
 }
 
 /// Makes the folder the new one goes into.
@@ -1677,8 +1853,8 @@ fn patiently(op: impl Fn() -> io::Result<()>) -> io::Result<()> {
 
 /// Ties git's worktrees to the new folder of a move. With the folders of those that were left as they
 /// are.
-fn settle_worktrees(from: &str, to: &str) -> (Option<Worktrees>, Vec<String>) {
-    let done = worktree_links::repair(from, to);
+fn settle_worktrees(from: &str, to: &str, mark: &str) -> (Option<Worktrees>, Vec<String>) {
+    let done = worktree_links::repair(from, to, mark);
     (
         (done.repaired > 0).then_some(Worktrees::Repaired),
         done.left,
@@ -1810,14 +1986,12 @@ pub fn repoint_state<J: FolderJob>(
 /// The step a journaled change was in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-#[expect(clippy::exhaustive_enums, reason = "the TS phases and landing")]
+#[expect(clippy::exhaustive_enums, reason = "the TS phases")]
 pub enum JournalPhase {
     /// A one-volume move is under way.
     Renaming,
-    /// A copy is being built in the stage folder.
+    /// A copy is being built in the stage folder, then renamed into place.
     Copying,
-    /// The checked copy is being renamed into place.
-    Landing,
     /// The disk has changed and LUCID's state is being written.
     Commit,
     /// The state is written; only the files' paths and a move's old folder are left.
@@ -1830,7 +2004,6 @@ impl JournalPhase {
         match self {
             JournalPhase::Renaming => "renaming",
             JournalPhase::Copying => "copying",
-            JournalPhase::Landing => "landing",
             JournalPhase::Commit => "commit",
             JournalPhase::Committed => "committed",
         }
@@ -1848,13 +2021,15 @@ pub enum How {
     Copy,
 }
 
-/// The change in progress, on disk.
+/// The change in progress, on disk. The fields, and what they mean, are those of the original: engines
+/// with the same data root share the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
 pub struct FolderJournal {
-    /// The old folder.
+    /// The old folder, with links resolved.
     pub from: String,
-    /// The new folder.
+    /// The new folder, with links resolved.
     pub to: String,
     /// The mode.
     pub mode: FolderMode,
@@ -1871,13 +2046,78 @@ pub struct FolderJournal {
     /// The change's id: what the stage folder's marker holds. 16 lowercase hex digits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The process that makes the change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// When that process started, epoch ms: another one may have its number later. Without it the number
+    /// alone counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid_started_at: Option<u64>,
+    /// The old folder as the user named it, when either folder has another spelling: state under it
+    /// follows too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    /// The new folder as the user named it: where state under `typed` goes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typed_to: Option<String>,
     /// When, epoch ms.
     pub at: u64,
 }
 
-/// Where the engine keeps the journal.
-pub fn folder_journal_path(home: &Path) -> PathBuf {
-    home.join(".omp").join("lucid-folder-change.json")
+/// Where the engine keeps the journal, in its data root.
+pub fn folder_journal_path(data_root: &Path) -> PathBuf {
+    data_root.join("folder-change.json")
+}
+
+/// What the user is told about a record an earlier version left under the home folder, or `None`. LUCID
+/// never acts on it.
+pub fn old_journal_notice(home: &Path) -> Option<String> {
+    let file = home.join(".omp").join("lucid-folder-change.json");
+    fs::symlink_metadata(&file).ok()?;
+    Some(format!(
+        "An older folder change record is at {}. LUCID did not act on it: check the folders it names, then delete it.",
+        file.display()
+    ))
+}
+
+/// The file every engine of this user locks for a folder change ([`lock_folder_changes`]), wherever it
+/// keeps its journal.
+pub fn folder_lock_path(home: &Path) -> PathBuf {
+    home.join(".omp").join("lucid-folder-change.lock")
+}
+
+/// Takes the lock on `file` for as long as the answer lives; the operating system frees it when the
+/// process ends. `None`: another change or recovery has it. The file stays: a lock on a file that was
+/// deleted and made again would be two locks.
+///
+/// # Errors
+///
+/// The file cannot be made, or its drive knows no locks.
+pub fn lock_folder_changes(file: &Path) -> io::Result<Option<File>> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let lock = options.open(file)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// A JS time or a listing's, as whole ms.
+fn whole_ms(ms: f64) -> Option<u64> {
+    let time = Duration::try_from_secs_f64(ms / 1000.0).ok()?;
+    u64::try_from(time.as_millis()).ok()
 }
 
 fn parse_journal(text: &str) -> Option<FolderJournal> {
@@ -1892,6 +2132,11 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
     {
         return None;
     }
+    let folder = |k: &str| text(k).filter(|p| is_absolute(p, host)).map(str::to_owned);
+    let ms = |k: &str| {
+        v.get(k)
+            .and_then(|at| at.as_u64().or_else(|| at.as_f64().and_then(whole_ms)))
+    };
     Some(FolderJournal {
         from: from.to_owned(),
         to: to.to_owned(),
@@ -1900,7 +2145,6 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
         phase: match text("phase")? {
             "renaming" => JournalPhase::Renaming,
             "copying" => JournalPhase::Copying,
-            "landing" => JournalPhase::Landing,
             "commit" => JournalPhase::Commit,
             "committed" => JournalPhase::Committed,
             _ => return None,
@@ -1912,7 +2156,15 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
         },
         stage: text("stage").map(str::to_owned),
         id: text("id").filter(|id| is_id(id)).map(str::to_owned),
-        at: v.get("at").and_then(Value::as_u64).unwrap_or(0),
+        // One that is there and names no process is not a journal this version knows.
+        pid: match v.get("pid") {
+            None | Some(Value::Null) => None,
+            Some(pid) => Some(u32::try_from(pid.as_u64()?).ok()?),
+        },
+        pid_started_at: ms("pidStartedAt"),
+        typed: folder("typed"),
+        typed_to: folder("typedTo"),
+        at: ms("at").unwrap_or(0),
     })
 }
 
@@ -1923,19 +2175,21 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
 /// The file is there and cannot be read, or (stricter than the original) holds no journal this version
 /// knows: an interrupted change must not be forgotten.
 pub fn read_folder_journal(file: &Path) -> io::Result<Option<FolderJournal>> {
-    match read_text(file, MAX_JOURNAL_BYTES) {
-        Ok(text) => parse_journal(&text).map(Some).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{} is not a record this version of LUCID knows; if no folder change was interrupted, delete that file", file.display()),
-            )
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
+    let bytes = match open_itself(file).and_then(|open| read_open(open, MAX_JOURNAL_BYTES)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        bytes => bytes?,
+    };
+    let journal = std::str::from_utf8(&bytes).ok().and_then(parse_journal);
+    journal.map(Some).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a record this version of LUCID knows; if no folder change was interrupted, delete that file", file.display()),
+        )
+    })
 }
 
-/// Writes the journal (temp file and rename, owner only), or removes it (`None`).
+/// Writes the journal (temp file and rename, owner only), or removes it (`None`). Only the holder of the
+/// lock writes, so the temp file has one name, and one that a stop left goes with the next write.
 ///
 /// # Errors
 ///
@@ -1947,17 +2201,88 @@ pub fn write_folder_journal(journal: Option<&FolderJournal>, file: &Path) -> io:
         #[serde(flatten)]
         journal: &'a FolderJournal,
     }
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".lucid-tmp");
+    let tmp = PathBuf::from(tmp);
+    let remove = |p: &Path| match fs::remove_file(p) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
     let Some(journal) = journal else {
-        return match fs::remove_file(file) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
+        return remove(file).and(remove(&tmp));
     };
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
     let bytes = serde_json::to_vec(&Stored { v: 1, journal })?;
-    write_atomic(file, &bytes).map(|_| ())
+    remove(&tmp)?;
+    let mut out = create_private(&tmp)?;
+    let written = out
+        .write_all(&bytes)
+        .and_then(|()| out.sync_all())
+        .and_then(|()| {
+            drop(out);
+            with_retry(|| fs::rename(&tmp, file))
+        });
+    if written.is_err() {
+        // The next write removes it otherwise.
+        let _ = remove(&tmp);
+    }
+    written
+}
+
+/// The process `pid`, if there is one now.
+fn process(pid: u32) -> io::Result<Option<ProcRow>> {
+    let platform = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let pid = NonZeroU32::new(pid).ok_or(io::ErrorKind::InvalidInput)?;
+    let rows = SystemProcesses::new(platform).list(Some(pid), PROCESS_QUERY)?;
+    Ok(rows.into_iter().find(|row| row.pid == pid.get()))
+}
+
+/// When it started, epoch ms.
+fn start_of(row: &ProcRow) -> Option<u64> {
+    row.started_at.and_then(whole_ms)
+}
+
+/// When this process started; asked once.
+static OWN_START: LazyLock<Option<u64>> = LazyLock::new(|| {
+    process(std::process::id())
+        .ok()
+        .flatten()
+        .as_ref()
+        .and_then(start_of)
+});
+
+/// Whether the engine that made a change still runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Maker {
+    Gone,
+    Runs,
+    Unknown,
+}
+
+/// Asked with the lock held, so this process makes no change now.
+fn maker_of(j: &FolderJournal) -> Maker {
+    let Some(pid) = j.pid.filter(|&pid| pid != std::process::id()) else {
+        return Maker::Gone;
+    };
+    let row = match process(pid) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Maker::Gone,
+        Err(_) => return Maker::Unknown,
+    };
+    match (j.pid_started_at, start_of(&row)) {
+        (None, _) => Maker::Runs,
+        (Some(then), Some(now)) if now.abs_diff(then) <= SAME_START_MS => Maker::Runs,
+        (Some(_), Some(_)) => Maker::Gone,
+        (Some(_), None) => Maker::Unknown,
+    }
 }
 
 // ── the host ────────────────────────────────────────────────────────────────────────────────────────
@@ -2047,6 +2372,12 @@ pub trait FolderHost {
     /// # Errors
     /// It cannot be told.
     fn main_busy(&self) -> io::Result<Option<String>>;
+    /// Takes the one lock of this user's folder changes ([`lock_folder_changes`] on
+    /// [`folder_lock_path`]); it is held until the answer is dropped. `None`: it is taken.
+    ///
+    /// # Errors
+    /// It cannot be told whether it is taken. Nothing is changed then.
+    fn lock(&self) -> io::Result<Option<File>>;
     /// Stops Main's agents, confirms their exit, runs `work`, and lets Main start again only after.
     ///
     /// # Errors
@@ -2245,11 +2576,11 @@ struct Moved {
     sessions: usize,
 }
 
-/// Writes LUCID's state for a change whose disk part has happened. When it fails nothing is written.
-/// Sessions and the ledger are best effort. A copy leaves the state alone.
+/// Writes LUCID's state for a change whose disk part has happened: `names` are the old folder and the new
+/// one, in every spelling to follow. When it fails nothing is written. Sessions and the ledger are best
+/// effort. A copy leaves the state alone.
 fn commit_state<H: FolderHost>(
-    from: &str,
-    to: &str,
+    names: &[(&str, &str)],
     mode: FolderMode,
     host: &H,
 ) -> io::Result<Moved> {
@@ -2258,21 +2589,30 @@ fn commit_state<H: FolderHost>(
         jobs: 0,
         sessions: 0,
     };
-    if mode == FolderMode::Copy {
+    let Some((from, _)) = names.first().filter(|_| mode != FolderMode::Copy) else {
         return Ok(moved);
-    }
+    };
     let rules = PathRules::HOST;
     let origin = match look(from)? {
         There::Nothing => Origin::Gone,
         There::Folder | There::Other => Origin::Here,
     };
     host.update_state(&mut |settings, jobs| {
-        let next = repoint_state(settings, jobs, from, to, mode, origin, rules);
-        (moved.main, moved.jobs) = (next.main_moved, next.jobs_moved);
-        (*settings, *jobs) = (next.settings, next.jobs);
+        (moved.main, moved.jobs) = (false, 0);
+        for (from, to) in names {
+            let next = repoint_state(settings, jobs, from, to, mode, origin, rules);
+            moved.main |= next.main_moved;
+            moved.jobs += next.jobs_moved;
+            (*settings, *jobs) = (next.settings, next.jobs);
+        }
     })?;
     if mode == FolderMode::Move || origin == Origin::Gone {
-        let map = |p: &str| within(p, from, rules).then(|| rebase(p, from, to, rules));
+        let map = |p: &str| {
+            names
+                .iter()
+                .find(|(from, _)| within(p, from, rules))
+                .map(|(from, to)| rebase(p, from, to, rules))
+        };
         // A session left behind is still on disk, under the old folder.
         moved.sessions = host.rekey_sessions(&map).unwrap_or(0);
         // Fail-quiet, like every ledger write.
@@ -2358,6 +2698,8 @@ struct Change<'a, H> {
     rewrite: bool,
     from: &'a str,
     to: &'a str,
+    /// `from` and `to` with links resolved.
+    real: [String; 2],
     /// The highest folder this change makes on the way to `to`.
     top: Option<PathBuf>,
     host: &'a H,
@@ -2366,24 +2708,33 @@ struct Change<'a, H> {
 
 impl<H: FolderHost> Change<'_, H> {
     fn journal(&self, phase: JournalPhase, how: Option<How>) -> FolderJournal {
+        let [from, to] = &self.real;
+        let named = from != self.from || to != self.to;
         FolderJournal {
-            from: self.from.to_owned(),
-            to: self.to.to_owned(),
+            from: from.clone(),
+            to: to.clone(),
             mode: self.mode,
             rewrite: self.rewrite,
             phase,
             how,
-            stage: matches!(phase, JournalPhase::Copying | JournalPhase::Landing)
-                .then(|| stage_for(self.to)),
+            stage: (phase == JournalPhase::Copying).then(|| stage_for(to)),
             id: Some(self.id.clone()),
+            pid: Some(std::process::id()),
+            pid_started_at: *OWN_START,
+            typed: named.then(|| self.from.to_owned()),
+            typed_to: named.then(|| self.to.to_owned()),
             at: now_ms(),
         }
     }
 
     /// A journal write after the disk has changed (or after a failure) is best effort: failing it
-    /// must not leave the state behind.
+    /// must not leave the state behind. A journal of another change is not touched.
     fn note(&self, journal: Option<&FolderJournal>) {
-        let _ = self.host.write_journal(journal);
+        let theirs =
+            matches!(self.host.read_journal(), Ok(Some(j)) if j.id.as_ref() != Some(&self.id));
+        if !theirs {
+            let _ = self.host.write_journal(journal);
+        }
     }
 
     /// The move or the copy. `None`: a point changes nothing on disk.
@@ -2421,22 +2772,32 @@ impl<H: FolderHost> Change<'_, H> {
         prune_empty(Path::new(self.to).parent(), self.top.as_deref());
     }
 
+    /// `listed`: what the original holds, once `made_stage` is set.
     fn stage_and_land(
         &self,
         stage: &str,
         target: Target,
         made_stage: &mut bool,
+        listed: &mut Vec<TreeEntry>,
     ) -> Result<Landed, Fail> {
         let (from, to, live) = (Path::new(self.from), Path::new(self.to), self.live);
         let stopped = || live.stopped();
         live.update(|p| p.phase = FolderPhase::Counting);
-        let all = walk_tree(from, &stopped)?;
+        *listed = walk_tree(from, &stopped)?;
+        let all = &*listed;
         if self.mode == FolderMode::Copy {
-            let shared = shared_git(self.from, &all)?;
+            let shared = shared_git(self.from, all)?;
             if !shared.is_empty() {
                 return Err(Fail::Said(format!(
                     "This folder holds git worktrees or submodules that a copy would share with the original ({}), branch and staging area included. Choose Move or Point at, or remove them first. Nothing changed.",
                     shared.join(", ")
+                )));
+            }
+            let elsewhere = work_folders_elsewhere(self.from, all)?;
+            if !elsewhere.is_empty() {
+                return Err(Fail::Said(format!(
+                    "The git repository in this folder is set to work in a folder with a fixed place, so git in a copy would work there and not in the copy. Choose Point at, or take core.worktree out of its settings first ({}). Nothing changed.",
+                    elsewhere.join(", ")
                 )));
             }
         }
@@ -2449,19 +2810,17 @@ impl<H: FolderHost> Change<'_, H> {
         make_stage(stage, &self.id, made_stage)?;
         let copy = staged(stage);
         live.update(|p| p.phase = FolderPhase::Copying);
-        copy_entries(from, &copy, &all, self.mode, live)?;
+        copy_entries(from, &copy, all, self.mode, live)?;
         live.update(|p| p.phase = FolderPhase::Verifying);
         let copied = walk_tree(&copy, &stopped)?;
-        if let Some(diff) = tree_diff(&all, &copied) {
+        if let Some(diff) = tree_diff(all, &copied) {
             return Err(Fail::Said(format!(
                 "The copy does not match the original ({diff}). Nothing changed: the copy was removed."
             )));
         }
         live.seal(STOPPED_MSG)?;
         // Here, where all of it is still LUCID's: in the new folder they could be the user's own.
-        let dropped = self.mode == FolderMode::Copy && drop_worktree_records(&copy, &all)?;
-        self.host
-            .write_journal(Some(&self.journal(JournalPhase::Landing, None)))?;
+        let dropped = self.mode == FolderMode::Copy && drop_worktree_records(&copy, all)?;
         clear_target(self.to, target)?;
         self.host
             .rename(&copy, to)
@@ -2471,7 +2830,7 @@ impl<H: FolderHost> Change<'_, H> {
         let _ = keep_folder_mode(from, to);
         Ok(Landed {
             target,
-            original: all,
+            original: std::mem::take(listed),
             copy: copied,
             dropped,
         })
@@ -2487,12 +2846,13 @@ impl<H: FolderHost> Change<'_, H> {
         }
         let target = may_land(to)?;
         let mut made_stage = false;
-        self.stage_and_land(&stage, target, &mut made_stage)
+        let mut listed = Vec::new();
+        self.stage_and_land(&stage, target, &mut made_stage, &mut listed)
             .map_err(|e| {
-                let kept = made_stage && remove_stage(&stage).is_err();
+                let kept = made_stage && remove_stage(&stage, self.from, &listed).is_err();
                 Fail::Said(if kept {
                     format!(
-                        "The copy was not finished. The old folder is as it was, but the partial copy could not be removed: delete {stage} yourself."
+                        "The copy was not finished. The old folder is as it was, but the partial copy could not be removed: look at {stage} and delete it yourself."
                     )
                 } else if self.live.stopped() {
                     STOPPED_MSG.to_owned()
@@ -2521,15 +2881,17 @@ impl<H: FolderHost> Change<'_, H> {
         }
         if self.host.rename(to, &copy).is_err() {
             let _ = keep_folder_mode(from, to);
-            // Holds only the marker.
-            return Err(match remove_stage(&stage) {
+            return Err(match remove_empty_stage(&stage) {
                 Ok(()) => self.to.to_owned(),
                 Err(_) => format!("{} and {stage}", self.to),
             });
         }
         give_back(self.to, landed.target);
         // What somebody else put into the new folder meanwhile is not ours to delete.
-        if !unchanged_since(&landed.copy, &copy, from) || remove_stage(&stage).is_err() {
+        if !unchanged_since(&landed.copy, &copy, from)
+            || remove_tree(&copy).is_err()
+            || remove_empty_stage(&stage).is_err()
+        {
             return Err(stage);
         }
         Ok(())
@@ -2565,15 +2927,29 @@ impl<H: FolderHost> Change<'_, H> {
     }
 
     /// Deletes the old folder of a move by copy; why it is still there otherwise. It is first given a
-    /// name of ours, so nothing that knows its old one changes it between the check and the delete.
-    fn remove_copied(&self, copied: &[TreeEntry]) -> Option<String> {
+    /// name of ours, so nothing that knows its old one changes it between the check and the delete. The
+    /// new folder is checked last, right before the delete: once the old one goes it holds the only
+    /// copy. Nobody is asked to delete the old folder while the new one is not whole.
+    fn remove_copied(
+        &self,
+        copied: &[TreeEntry],
+        rewritten: &dyn Fn(&str) -> bool,
+    ) -> Option<String> {
         let (from, to) = (self.from, Path::new(self.to));
         let aside = aside_for(from, &self.id);
         self.live.update(|p| p.phase = FolderPhase::Removing);
-        let kept = |why: &str, place: &str| {
+        let broken = |what: &str, place: &str| {
             Some(format!(
-                "The Agent uses the new folder. {why}, so the old one was kept: look at {place} and delete it yourself."
+                "The Agent uses the new folder, but {} is not whole any more ({what}). The old files are at {place}: do not delete them. To use them again, choose Point at.",
+                self.to
             ))
+        };
+        let damage = || damage(to, copied, rewritten);
+        let kept = |why: &str, place: &str| match damage() {
+            Some(what) => broken(&what, place),
+            None => Some(format!(
+                "The Agent uses the new folder. {why}, so the old one was kept: look at {place} and delete it yourself."
+            )),
         };
         let lanes = || match lanes_busy(FolderMode::Move, from, self.host) {
             Ok(None) => None,
@@ -2589,26 +2965,35 @@ impl<H: FolderHost> Change<'_, H> {
         }
         let old = Path::new(&aside);
         if let Err(e) = patiently(|| self.host.rename(Path::new(from), old)) {
-            return Some(format!(
-                "The Agent uses the new folder; the old one could not be deleted ({}). Delete {from} yourself when nothing has it open.",
+            let why = format!(
+                "The old one could not be deleted ({}), perhaps because a program has it open",
                 code_of(&e)
-            ));
+            );
+            return kept(&why, from);
         }
+        let put_back = || {
+            let back = self.host.rename(old, Path::new(from)).is_ok();
+            if back { from } else { aside.as_str() }
+        };
         let why = if unchanged_since(copied, old, to) {
             lanes()
         } else {
             Some("The old one changed while it was copied")
         };
         if let Some(why) = why {
-            let back = self.host.rename(old, Path::new(from)).is_ok();
-            return kept(why, if back { from } else { &aside });
+            return kept(why, put_back());
         }
-        patiently(|| remove_tree(old)).err().map(|e| {
-            format!(
-                "The Agent uses the new folder; part of the old one could not be deleted ({}). Delete {aside} yourself when nothing has it open.",
+        if let Some(what) = damage() {
+            return broken(&what, put_back());
+        }
+        match remove_originals(old, to, copied, rewritten) {
+            Ok(()) => None,
+            Err(Fail::Said(what)) => broken(&what, &aside),
+            Err(Fail::Io(e)) => Some(format!(
+                "The Agent uses the new folder; part of the old one could not be deleted ({}). Look at {aside} and delete it yourself when nothing has it open.",
                 code_of(&e)
-            )
-        })
+            )),
+        }
     }
 
     /// The disk change, then the state, then the files.
@@ -2624,33 +3009,46 @@ impl<H: FolderHost> Change<'_, H> {
         if how.is_some() {
             self.note(Some(&self.journal(JournalPhase::Commit, how)));
         }
-        let moved = match commit_state(from, to, mode, self.host) {
+        let moved = match commit_state(&[(from, to)], mode, self.host) {
             Ok(moved) => moved,
             Err(e) => return Err(self.undo(change.as_ref(), &e)),
         };
-        // Holds only the marker.
-        let stage_left = Some(stage_for(to))
-            .filter(|stage| how == Some(How::Copy) && remove_stage(stage).is_err());
         if how.is_some() {
             self.note(Some(&self.journal(JournalPhase::Committed, how)));
         }
+        // Holds only the marker.
+        let stage_left = Some(stage_for(to))
+            .filter(|stage| how == Some(How::Copy) && remove_empty_stage(stage).is_err());
         // Nothing below fails: the change has happened and LUCID knows it.
         self.live.update(|p| p.phase = FolderPhase::Repointing);
         let (worktrees, worktrees_left) = match &change {
             Some(DiskChange::Copied(landed)) if mode == FolderMode::Copy => {
                 (landed.dropped.then_some(Worktrees::Dropped), Vec::new())
             }
-            Some(_) => settle_worktrees(from, to),
+            Some(_) => settle_worktrees(from, to, &self.id),
             None => (None, Vec::new()),
         };
         let files = if self.rewrite {
-            rewrite_agent_files(Path::new(to), from, to, &places.home, PathRules::HOST)
+            rewrite_agent_files(
+                Path::new(to),
+                from,
+                to,
+                &places.home,
+                PathRules::HOST,
+                &self.id,
+            )
         } else {
             Rewritten::default()
         };
         let leftover = match &change {
             Some(DiskChange::Copied(landed)) if mode == FolderMode::Move => {
-                self.remove_copied(&landed.original)
+                let changed: HashSet<&str> = files.changed.iter().map(String::as_str).collect();
+                self.remove_copied(&landed.original, &|rel| {
+                    changed.contains(rel)
+                        // What ties a worktree to its repository: `.git` and the record's `gitdir`.
+                        || (worktrees.is_some()
+                            && matches!(rel.rsplit('/').next(), Some(".git" | "gitdir")))
+                })
             }
             _ => None,
         };
@@ -2785,10 +3183,20 @@ impl FolderChanges {
             if let Some(why) = why_busy(req.mode, &from, host)? {
                 return Ok(Err(why));
             }
+            // Held until this change is over.
+            let Some(_lock) = host
+                .lock()
+                .map_err(|e| Fail::Said(format!("{} Nothing changed.", lock_unknown(&e))))?
+            else {
+                return Ok(Err(BUSY_ELSEWHERE_MSG.to_owned()));
+            };
             // Its journal is the only record of what it left. A point needs none.
             if req.mode != FolderMode::Point {
                 match host.read_journal() {
                     Ok(None) => {}
+                    Ok(Some(earlier)) if maker_of(&earlier) == Maker::Runs => {
+                        return Ok(Err(BUSY_ELSEWHERE_MSG.to_owned()));
+                    }
                     Ok(Some(earlier)) => return Ok(Err(unfinished(&earlier))),
                     Err(e) => return Err(Fail::Said(unreadable_journal(&e))),
                 }
@@ -2800,6 +3208,7 @@ impl FolderChanges {
             if live.stopped() {
                 return Ok(Err(STOPPED_EARLY_MSG.to_owned()));
             }
+            let real = [real_path(&from)?, real_path(&to)?];
             let work = || {
                 let parent = Path::new(&to).parent();
                 let change = Change {
@@ -2808,6 +3217,7 @@ impl FolderChanges {
                     rewrite: req.rewrite,
                     from: &from,
                     to: &to,
+                    real: real.clone(),
                     top: parent
                         .filter(|_| req.mode != FolderMode::Point)
                         .and_then(first_missing),
@@ -2908,25 +3318,74 @@ fn unreadable_journal(e: &io::Error) -> String {
     )
 }
 
+fn lock_unknown(e: &io::Error) -> String {
+    format!(
+        "LUCID could not tell whether another LUCID is changing a folder ({}).",
+        code_of(e)
+    )
+}
+
 /// What [`recover_folder_change`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+#[non_exhaustive]
 pub struct Recovered {
     /// What was done, and by name every folder and file that was left behind or could not be changed.
-    /// It must be shown to the user: nothing else tells them.
+    /// It must be shown to the user, and then [`recovery_shown`] called: nothing else tells them.
     pub done: String,
     /// Main's folder followed.
     pub main_moved: bool,
+    /// The change that is over, by the id and time in its journal. `None`: it is not, and its journal
+    /// stays.
+    over: Option<(Option<String>, u64)>,
 }
 
 impl Recovered {
-    /// An answer about a change that moved nothing of LUCID's.
+    /// An answer about a change that is not over.
     fn told(done: String) -> Recovered {
         Recovered {
             done,
             main_moved: false,
+            over: None,
         }
     }
+}
+
+/// The user has seen `answer`: a change that is over is forgotten, and new ones may run.
+///
+/// # Errors
+///
+/// The journal cannot be read or removed, or the lock not be asked for; the answer comes again at the
+/// next start.
+pub fn recovery_shown<H: FolderHost>(host: &H, answer: &Recovered) -> io::Result<()> {
+    let Some((id, at)) = &answer.over else {
+        return Ok(());
+    };
+    // Whoever has the lock now sees to the journal.
+    let Some(_lock) = host.lock()? else {
+        return Ok(());
+    };
+    match host.read_journal()? {
+        Some(j) if j.id == *id && j.at == *at => host.write_journal(None),
+        _ => Ok(()),
+    }
+}
+
+/// `j` with the two folders as the user named them, while those names lead to the same two; the real
+/// ones are then its other spelling.
+fn as_named(j: &FolderJournal) -> FolderJournal {
+    let mut named = j.clone();
+    if let Some(from) = &j.typed {
+        let to = j.typed_to.as_ref().unwrap_or(&j.to);
+        let leads_to = |name: &str, real: &str| {
+            let key = |p: &str| same_path_key(p, PathRules::HOST);
+            real_path(name).is_ok_and(|p| key(&p) == key(real))
+        };
+        if leads_to(from, &j.from) && leads_to(to, &j.to) {
+            (named.from, named.to) = (from.clone(), to.clone());
+            (named.typed, named.typed_to) = (Some(j.from.clone()), Some(j.to.clone()));
+        }
+    }
+    named
 }
 
 /// Whether the folder that holds `p` is not there. An error is "cannot tell".
@@ -2963,25 +3422,72 @@ struct Interrupted<'a, H> {
     /// The stage folder's path.
     stage: String,
     there: Stage,
+    /// The copy is at the new folder, though the journal still says `copying`.
+    landed: bool,
+    /// The journal as it is stored; `j` may use other spellings.
+    stored: &'a FolderJournal,
 }
 
 /// At engine start: finishes or undoes a change the last engine was killed in, as the table at the top
-/// of this module says. The answer is for the user ([`Recovered::done`]). `None`: there was no journal,
-/// or something could not be told and the journal stays for the next start.
+/// of this module says. The answer is for the user ([`Recovered::done`]) and comes again at every start
+/// until [`recovery_shown`]; what recovery does can run twice. `None`: there was no journal, or something
+/// could not be told and the journal stays for the next start.
 pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
-    let j = match host.read_journal() {
-        Ok(j) => j?,
+    // Held until recovery is over.
+    let lock = host.lock();
+    let stored = match host.read_journal() {
+        Ok(Some(j)) => j,
+        Ok(None) => {
+            if matches!(lock, Ok(Some(_))) {
+                // A stop in the first write leaves a temp file and no journal.
+                let _ = host.write_journal(None);
+            }
+            return None;
+        }
         Err(e) => return Some(Recovered::told(unreadable_journal(&e))),
     };
-    let places = host.places()?;
+    let j = as_named(&stored);
+    let running = || Recovered::told(format!("{BUSY_ELSEWHERE_MSG} Nothing was changed."));
+    match &lock {
+        Ok(Some(_)) => {}
+        Ok(None) => return Some(running()),
+        Err(e) => {
+            return Some(Recovered::told(format!(
+                "{} The change from {} to {} was left as it was.",
+                lock_unknown(e),
+                j.from,
+                j.to
+            )));
+        }
+    }
+    match maker_of(&j) {
+        Maker::Gone => {}
+        Maker::Runs => return Some(running()),
+        Maker::Unknown => {
+            return Some(Recovered::told(format!(
+                "LUCID could not tell whether the program that began a folder change from {} to {} still runs. Nothing was changed. Close every LUCID and start it again.",
+                j.from, j.to
+            )));
+        }
+    }
+    resume(host, &j, &stored, &host.places()?)
+}
+
+/// Finishes or undoes the change of `j`, whose maker is gone. `stored`: the same journal as it is on
+/// disk.
+fn resume<H: FolderHost>(
+    host: &H,
+    j: &FolderJournal,
+    stored: &FolderJournal,
+    places: &Places,
+) -> Option<Recovered> {
     let (from, to) = (&j.from, &j.to);
-    let by_copy = matches!(j.phase, JournalPhase::Copying | JournalPhase::Landing)
-        || j.how == Some(How::Copy);
+    let by_copy = j.phase == JournalPhase::Copying || j.how == Some(How::Copy);
     let stage = stage_for(to);
     let there = by_copy && look(&stage).ok()? != There::Nothing;
     // A path that cannot be resolved is refused below too, but that is "cannot tell".
     resolved_key(to).ok()?;
-    let bad = unsafe_folder(to, &places);
+    let bad = unsafe_folder(to, places);
     let there = if !there {
         Stage::Nothing
     } else if bad.is_some() || !is_ours(&stage, j.id.as_deref()).ok()? {
@@ -2991,74 +3497,98 @@ pub fn recover_folder_change<H: FolderHost>(host: &H) -> Option<Recovered> {
     } else {
         Stage::Copy
     };
+    let landed = j.phase == JournalPhase::Copying
+        && there == Stage::Marker
+        && look(to).ok()? == There::Folder
+        && !is_empty_dir(to).ok()?;
     let change = Interrupted {
         host,
-        j: &j,
+        j,
         by_copy,
         stage,
         there,
+        landed,
+        stored,
     };
     if let Some(bad) = bad {
-        change.clear(Err("an interrupted change was left as it was at start"));
-        return Some(Recovered::told(format!(
+        let done = format!(
             "An interrupted folder change was left as it is, because LUCID will not write into {bad}. Look at {from} and {to}.{}",
             change.foreign_stage()
-        )));
+        );
+        return Some(change.end(
+            Err("an interrupted change was left as it was at start"),
+            done,
+        ));
     }
     if let Some(missing) = change.missing_folder().ok()? {
         return Some(Recovered::told(change.waits_for(&missing)));
     }
     if change.is_undone() {
-        let done = match (change.drop_stage(), there) {
+        let done = match (change.drop_stage(), change.there) {
             (kept, _) if !kept.is_empty() => kept,
             (_, Stage::Nothing) => format!(" No partial copy was found at {}.", change.stage),
             (_, Stage::Foreign) => change.foreign_stage(),
             (_, Stage::Marker | Stage::Copy) => " The partial copy was removed.".to_owned(),
         };
-        change.clear(Err("an interrupted copy was undone at start"));
-        return Some(Recovered::told(format!(
-            "An interrupted folder change was undone, and {from} is as it was.{done}"
-        )));
+        return Some(change.end(
+            Err("an interrupted copy was undone at start"),
+            format!("An interrupted folder change was undone, and {from} is as it was.{done}"),
+        ));
     }
-    if j.phase == JournalPhase::Renaming && look(from).ok()? != There::Nothing {
-        change.clear(Err("an interrupted move had not started"));
-        return Some(Recovered::told(format!(
-            "An interrupted move had not started: {from} is as it was."
-        )));
-    }
-    let old_there = look(from).ok()? != There::Nothing;
-    let why = if look(to).ok()? != There::Folder {
-        Some(format!("there is no folder at {to}"))
-    } else if by_copy
-        && old_there
-        && j.phase != JournalPhase::Committed
-        && !still_matches(from, to, j.mode)
-    {
-        Some(format!(
-            "LUCID cannot tell that the copy at {to} still matches {from}"
-        ))
-    } else {
-        None
-    };
-    if let Some(why) = why {
-        let left = change.left_behind();
-        change.clear(Err("an interrupted change was stopped at start"));
-        return Some(Recovered::told(format!(
-            "An interrupted folder change was stopped: {why}, so LUCID's state was left as it is.{left}"
-        )));
-    }
-    if by_copy && old_there {
-        // Best effort, as in the change itself.
-        let _ = keep_folder_mode(Path::new(from), Path::new(to));
-    }
-    change.finish(&places)
+    change.go_on(places)
 }
 
 impl<H: FolderHost> Interrupted<'_, H> {
-    /// Forgets the change and records how it ended.
-    fn clear(&self, how: Result<&str, &str>) {
-        // The next start tries again.
-        let _ = self.host.write_journal(None);
+    /// Finishes a change whose copy, if it made one, has landed, or says why not.
+    fn go_on(&self, places: &Places) -> Option<Recovered> {
+        let (j, by_copy) = (self.j, self.by_copy);
+        let (from, to) = (&j.from, &j.to);
+        let old_there = look(from).ok()? != There::Nothing;
+        if j.phase == JournalPhase::Renaming && old_there {
+            if look(to).ok()? == There::Folder && !is_empty_dir(to).ok()? {
+                return Some(self.end(
+                Err("an interrupted move was stopped at start"),
+                format!(
+                    "A move from {from} to {to} was interrupted, and LUCID cannot tell whether it had happened, because both are there. Nothing was changed. Look at both: if your files are at {to}, choose Point at to use it."
+                ),
+            ));
+            }
+            return Some(self.end(
+                Err("an interrupted move had not started"),
+                format!("An interrupted move had not started: {from} is as it was."),
+            ));
+        }
+        let why = if look(to).ok()? != There::Folder {
+            Some(format!("there is no folder at {to}"))
+        } else if by_copy
+            && old_there
+            && j.phase != JournalPhase::Committed
+            && !still_matches(from, to, j.mode)
+        {
+            Some(format!(
+                "LUCID cannot tell that the copy at {to} still matches {from}"
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let left = [self.both_folders(), self.drop_stage(), self.foreign_stage()].concat();
+            return Some(self.end(
+            Err("an interrupted change was stopped at start"),
+            format!(
+                "An interrupted folder change was stopped: {why}, so LUCID's state was left as it is.{left}"
+            ),
+        ));
+        }
+        if by_copy && old_there {
+            // Best effort, as in the change itself.
+            let _ = keep_folder_mode(Path::new(from), Path::new(to));
+        }
+        self.finish(places)
+    }
+
+    /// Records how the change ended. Its journal stays until the user has seen `done`.
+    fn end(&self, how: Result<&str, &str>, done: String) -> Recovered {
         let mode = self.j.mode;
         let (Ok(reason) | Err(reason)) = how;
         self.host.audit(&FolderAudit {
@@ -3066,11 +3596,16 @@ impl<H: FolderHost> Interrupted<'_, H> {
             ok: how.is_ok(),
             reason: format!("{}: {reason}", mode.as_str()),
         });
+        Recovered {
+            done,
+            main_moved: false,
+            over: Some((self.stored.id.clone(), self.stored.at)),
+        }
     }
 
     /// The copy had not landed.
     fn is_undone(&self) -> bool {
-        self.j.phase == JournalPhase::Copying || self.there == Stage::Copy
+        (self.j.phase == JournalPhase::Copying && !self.landed) || self.there == Stage::Copy
     }
 
     /// The folder this change needs and does not find, though it may be on a drive that is not
@@ -3087,8 +3622,14 @@ impl<H: FolderHost> Interrupted<'_, H> {
                 stand_in: stand_in.to_owned(),
             }))
         };
+        // Before the rename: at the new place is the empty folder the user chose.
+        let not_moved = self.j.phase == JournalPhase::Renaming
+            && look(to)? == There::Folder
+            && is_empty_dir(to)?;
         if from_missing
-            && (self.is_undone() || (compares && !to_missing && is_parent_missing(from)?))
+            && (self.is_undone()
+                || not_moved
+                || (compares && !to_missing && is_parent_missing(from)?))
         {
             return missing(from.clone(), from);
         }
@@ -3122,9 +3663,16 @@ impl<H: FolderHost> Interrupted<'_, H> {
         if matches!(self.there, Stage::Nothing | Stage::Foreign) {
             return String::new();
         }
-        remove_stage(&self.stage).err().map_or_else(String::new, |e| {
+        let removed = if self.there == Stage::Marker {
+            remove_empty_stage(&self.stage)
+        } else {
+            walk_tree(&self.j.from, &|| false)
+                .map_err(|_| io::Error::other("the old folder cannot be read to compare them"))
+                .and_then(|listed| remove_stage(&self.stage, &self.j.from, &listed))
+        };
+        removed.err().map_or_else(String::new, |e| {
             format!(
-                " The folder {}, in which LUCID built the copy, could not be removed ({}): delete it yourself.",
+                " The folder {}, in which LUCID built the copy, could not be removed ({}): look at it and delete it yourself.",
                 self.stage,
                 code_of(&e)
             )
@@ -3146,37 +3694,83 @@ impl<H: FolderHost> Interrupted<'_, H> {
         [self.old_folder(), self.drop_stage(), self.foreign_stage()].concat()
     }
 
-    /// Says where a move by copy left its old folder.
-    fn old_folder(&self) -> String {
+    /// The places a move by copy may have left its old folder at.
+    fn old_places(&self) -> Vec<String> {
         let j = self.j;
-        if j.mode != FolderMode::Move || !self.by_copy {
-            return String::new();
-        }
         let aside = j.id.as_deref().map(|id| aside_for(&j.from, id));
         let mut all: Vec<String> = std::iter::once(j.from.clone()).chain(aside).collect();
-        if !matches!(is_parent_missing(&j.from), Ok(false)) {
-            return format!(
-                " LUCID cannot see where the old folder was. When its drive is connected, look for {} and delete what you do not need.",
-                all.join(" and ")
-            );
-        }
         all.retain(|p| !matches!(look(p), Ok(There::Nothing)));
-        if all.is_empty() {
+        all
+    }
+
+    /// Says where the files are when LUCID could not finish: any of the folders may be the whole one.
+    fn both_folders(&self) -> String {
+        let mut all = self.old_places();
+        if !matches!(look(&self.j.to), Ok(There::Nothing)) {
+            all.push(self.j.to.clone());
+        }
+        match all.as_slice() {
+            [] => String::new(),
+            [only] => format!(" What there is of the files is at {only}."),
+            _ => format!(
+                " Compare {} before you delete any of them.",
+                all.join(" and ")
+            ),
+        }
+    }
+
+    /// Says where a finished move left something at its old folder.
+    fn old_folder(&self) -> String {
+        let FolderJournal { from, to, mode, .. } = self.j;
+        if *mode != FolderMode::Move {
             return String::new();
         }
-        format!(
-            " What is left of the old folder is at {}: look at it and delete it yourself.",
-            all.join(" and ")
-        )
+        if !self.by_copy {
+            return match look(from) {
+                Ok(There::Nothing) => String::new(),
+                _ => format!(
+                    " Something is at {from} again: look at it, it is not the folder that was moved."
+                ),
+            };
+        }
+        if !matches!(is_parent_missing(from), Ok(false)) {
+            return format!(
+                " LUCID cannot see where the old folder was. When its drive is connected, look for {from} and compare it with {to} before you delete it."
+            );
+        }
+        self.old_places()
+            .iter()
+            .map(|old| match lacks(to, old) {
+                Some(what) => format!(
+                    " {to} may not be whole: {what}. The old folder is at {old}: do not delete it before you have what you need from it."
+                ),
+                None => format!(
+                    " What is left of the old folder is at {old}: look at it and delete it yourself."
+                ),
+            })
+            .collect()
     }
 
     /// The new folder is whole: LUCID's state, git's worktrees and the files follow it.
     fn finish(&self, places: &Places) -> Option<Recovered> {
         let FolderJournal { from, to, mode, .. } = self.j;
+        let mut names = vec![(from.as_str(), to.as_str())];
+        if let Some(typed) = &self.j.typed {
+            names.push((typed, self.j.typed_to.as_ref().unwrap_or(to)));
+        }
         let mut main_moved = false;
         if self.j.phase != JournalPhase::Committed {
-            main_moved = commit_state(from, to, *mode, self.host).ok()?.main;
+            main_moved = commit_state(&names, *mode, self.host).ok()?.main;
+            // From here on the new folder is changed: without this note a second recovery would take
+            // that for somebody else's work.
+            let mut journal = self.stored.clone();
+            journal.phase = JournalPhase::Committed;
+            journal.how = Some(if self.by_copy { How::Copy } else { How::Rename });
+            journal.stage = None;
+            self.host.write_journal(Some(&journal)).ok()?;
         }
+        let new = new_id();
+        let mark = self.j.id.as_deref().unwrap_or(&new);
         let mut done = if *mode == FolderMode::Copy {
             format!("An interrupted copy was finished: it is at {to}.")
         } else {
@@ -3190,21 +3784,40 @@ impl<H: FolderHost> Interrupted<'_, H> {
         if *mode == FolderMode::Move {
             name(
                 "These git worktrees or submodules may not work any more (`git worktree repair` mends a worktree)",
-                &settle_worktrees(from, to).1,
+                &settle_worktrees(from, to, mark).1,
             );
         }
         if self.j.rewrite {
-            let files = rewrite_agent_files(Path::new(to), from, to, &places.home, PathRules::HOST);
+            let mut failed = Vec::new();
+            for (from, to_name) in &names {
+                let root = Path::new(to);
+                let home = &places.home;
+                let files = rewrite_agent_files(root, from, to_name, home, PathRules::HOST, mark);
+                failed.extend(files.failed);
+            }
+            failed.sort();
+            failed.dedup();
             name(
                 "These files still name the old folder, because LUCID could not write them",
-                &files.failed,
+                &failed,
             );
         }
         done.push_str(&self.left_behind());
-        self.clear(Ok("an interrupted change was finished at start"));
+        let mut recovered = self.end(Ok("an interrupted change was finished at start"), done);
+        recovered.main_moved = main_moved;
         if main_moved {
             self.host.restart_main();
         }
-        Some(Recovered { done, main_moved })
+        Some(recovered)
     }
+}
+
+/// What of `old`, an old folder or the rest of one, is not in `to`.
+fn lacks(to: &str, old: &str) -> Option<String> {
+    let Ok(all) = walk_tree(old, &|| false) else {
+        return Some("the old folder cannot be read to compare them".to_owned());
+    };
+    all.iter()
+        .find(|e| fs::symlink_metadata(at(Path::new(to), &e.rel)).is_err())
+        .map(|e| format!("{} is missing", e.rel))
 }

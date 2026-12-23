@@ -201,6 +201,10 @@ impl FolderHost for Fake {
         }
         Ok(self.busy.clone())
     }
+    fn lock(&self) -> io::Result<Option<fs::File>> {
+        // Nobody else is there: any open file will do.
+        fs::File::open(std::env::current_exe()?).map(Some)
+    }
     fn hold_main(&self, work: &mut dyn FnMut()) -> io::Result<()> {
         self.seen().holds += 1;
         match self.hold {
@@ -480,7 +484,14 @@ fn ts_agent_folder_a_utf8_bom_the_line_endings_and_the_executable_bit_survive_a_
     put(&r, "skills/run/run.sh", "#!/bin/sh\ncd /old/app\n");
     #[cfg(unix)]
     set_mode(&join(&r, "skills/run/run.sh"), 0o755);
-    let res = rewrite_agent_files(t.path(), "/old/app", "/new/app", "/home/me", Posix);
+    let res = rewrite_agent_files(
+        t.path(),
+        "/old/app",
+        "/new/app",
+        "/home/me",
+        Posix,
+        "0123456789abcdef",
+    );
     assert_eq!(res.changed, ["AGENTS.md", "skills/run/run.sh"]);
     assert_eq!(res.failed, Vec::<String>::new());
     let bytes = fs::read(join(&r, "AGENTS.md")).unwrap();
@@ -500,8 +511,10 @@ fn mode(p: &str) -> u32 {
     fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
-fn block_rewrite_of(root: &str, rel: &str) {
-    let name = format!("{rel}.lucid-repoint-{}", std::process::id());
+const MARK: &str = "0123456789abcdef";
+
+fn block_rewrite_of(root: &str, rel: &str, mark: &str) {
+    let name = format!("{rel}.lucid-repoint-{mark}");
     fs::create_dir(join(root, &name)).unwrap(); // its temp name is taken: the write fails
 }
 
@@ -511,8 +524,8 @@ fn ts_agent_folder_a_file_that_cannot_be_written_is_reported_and_the_others_are_
     let r = s(t.path());
     put(&r, "AGENTS.md", "in /old/app");
     put(&r, "CLAUDE.md", "in /old/app");
-    block_rewrite_of(&r, "CLAUDE.md");
-    let res = rewrite_agent_files(t.path(), "/old/app", "/new/app", "/home/me", Posix);
+    block_rewrite_of(&r, "CLAUDE.md", MARK);
+    let res = rewrite_agent_files(t.path(), "/old/app", "/new/app", "/home/me", Posix, MARK);
     assert_eq!(res.changed, ["AGENTS.md"]);
     assert_eq!(res.failed, ["CLAUDE.md"]);
     assert_eq!(read(&r, "CLAUDE.md"), "in /old/app");
@@ -647,10 +660,7 @@ fn ts_agent_folder_copy_everything_lands_the_copys_agent_files_name_the_copy_the
     assert!(!exists(&stage_for(&to)));
     let seen = host.seen();
     assert_eq!(seen.journal, None);
-    assert_eq!(
-        seen.phases,
-        ["copying", "landing", "commit", "committed", "clear"]
-    );
+    assert_eq!(seen.phases, ["copying", "commit", "committed", "clear"]);
     assert_eq!(seen.audits.len(), 1);
     assert!(seen.audits[0].0);
 }
@@ -821,9 +831,17 @@ fn ts_agent_folder_an_instruction_file_that_cannot_be_rewritten_never_undoes_the
     let t = tmp();
     let r = s(t.path());
     let from = seed_agent(&r);
-    block_rewrite_of(&from, "AGENTS.md"); // moves with the folder and blocks AGENTS.md's write
     let to = join(&r, "moved/app");
-    let data = run(&from, &to, FolderMode::Move, &Fake::default()).unwrap();
+    let new = to.clone();
+    let host = Fake {
+        on_journal: Some(Box::new(move |j| {
+            if let Some(j) = j.filter(|j| j.phase == JournalPhase::Committed) {
+                block_rewrite_of(&new, "AGENTS.md", j.id.as_deref().unwrap());
+            }
+        })),
+        ..Fake::default()
+    };
+    let data = run(&from, &to, FolderMode::Move, &host).unwrap();
     assert_eq!(data.unchanged, ["AGENTS.md"]);
     let mut others = agent_files_seeded();
     others.pop();
@@ -1175,8 +1193,21 @@ fn journal(from: &str, to: &str, mode: FolderMode, phase: JournalPhase) -> Folde
         how: None,
         stage: None,
         id: None,
+        pid: None,
+        pid_started_at: None,
+        typed: None,
+        typed_to: None,
         at: 0,
     }
+}
+
+/// The next start, whose answer the user sees.
+fn restart(host: &Fake) -> Option<Recovered> {
+    let answer = recover_folder_change(host);
+    if let Some(answer) = &answer {
+        recovery_shown(host, answer).unwrap();
+    }
+    answer
 }
 
 #[test]
@@ -1186,13 +1217,15 @@ fn ts_agent_folder_a_copy_in_progress_only_the_stage_named_for_the_new_folder_is
     let from = seed_agent(&r);
     let to = join(&r, "copy");
     let stage = stage_for(&to);
-    put(&stage, "AGENTS.md", "half");
+    // The copy stopped in the middle of a file.
+    let half = read(&from, "AGENTS.md").split_at(8).0.to_owned();
+    put(&stage, "folder/AGENTS.md", half);
     let mut j = journal(&from, &to, FolderMode::Copy, JournalPhase::Copying);
     j.stage = Some(stage.clone());
     j.id = Some("0123456789abcdef".to_owned());
     put(&stage, ".lucid-folder-change", "0123456789abcdef");
     let host = Fake::default().journal(j.clone());
-    let done = recover_folder_change(&host).unwrap().done;
+    let done = restart(&host).unwrap().done;
     assert!(done.contains("copy was removed"), "{done}");
     assert!(!exists(&stage));
     assert_eq!(host.seen().journal, None);
@@ -1201,7 +1234,7 @@ fn ts_agent_folder_a_copy_in_progress_only_the_stage_named_for_the_new_folder_is
     put(&precious, "keep.txt", "mine");
     j.stage = Some(precious.clone());
     let host = Fake::default().journal(j);
-    recover_folder_change(&host);
+    restart(&host);
     assert_eq!(read(&precious, "keep.txt"), "mine");
 }
 
@@ -1221,7 +1254,7 @@ fn ts_agent_folder_a_move_whose_rename_happened_before_the_kill_gets_state_and_p
             JournalPhase::Renaming,
         ));
     fs::rename(&from, &to).unwrap(); // the rename the killed engine made
-    assert!(recover_folder_change(&host).unwrap().main_moved);
+    assert!(restart(&host).unwrap().main_moved);
     assert!(read(&to, "AGENTS.md").contains(&format!("Work in {} only.", fwd(&to))));
     let seen = host.seen();
     assert_eq!(fwd(seen.settings.workspace.as_deref().unwrap()), fwd(&to));
@@ -1242,7 +1275,7 @@ fn ts_agent_folder_a_move_killed_before_its_rename_changes_nothing() {
         FolderMode::Move,
         JournalPhase::Renaming,
     ));
-    recover_folder_change(&host);
+    restart(&host);
     let seen = host.seen();
     assert_eq!(seen.settings.workspace.as_deref(), Some(from.as_str()));
     assert_eq!(seen.journal, None);
@@ -1260,13 +1293,45 @@ fn ts_agent_folder_the_journal_round_trips_through_its_file() {
         JournalPhase::Commit,
     );
     j.how = Some(How::Copy);
+    j.stage = Some(join(&r, "b.lucid-copying"));
     j.id = Some("0123456789abcdef".to_owned());
+    j.pid = Some(4321);
+    j.pid_started_at = Some(1_766_500_000_123);
+    j.typed = Some(join(&r, "link/a"));
+    j.typed_to = Some(join(&r, "link/b"));
     j.at = 5;
     write_folder_journal(Some(&j), &file).unwrap();
     assert_eq!(read_folder_journal(&file).unwrap(), Some(j));
+    // The fields every engine knows, and no other.
+    let stored: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let mut keys: Vec<&str> = stored.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "at",
+            "from",
+            "how",
+            "id",
+            "mode",
+            "phase",
+            "pid",
+            "pidStartedAt",
+            "rewrite",
+            "stage",
+            "to",
+            "typed",
+            "typedTo",
+            "v"
+        ]
+    );
+    // What a stop in a write left goes with the next one.
+    fs::write(t.path().join("j.json.lucid-tmp"), "half").unwrap();
     write_folder_journal(None, &file).unwrap();
     assert!(!file.exists());
     assert_eq!(read_folder_journal(&file).unwrap(), None);
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), 0);
 }
 
 /// Stricter than the original: what is not a journal this version knows is "cannot tell".
@@ -1301,7 +1366,7 @@ fn char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told() {
         faults: vec![Fault::JournalUnreadable],
         ..Fake::default()
     };
-    let done = recover_folder_change(&host).unwrap().done;
+    let done = restart(&host).unwrap().done;
     assert!(done.contains("could not read its record"), "{done}");
     matches(
         run(&from, &join(&r, "new"), FolderMode::Move, &host).err(),
@@ -1672,14 +1737,14 @@ fn char_agent_folder_recovery_keeps_the_journal_when_it_cannot_tell() {
         ..Fake::default()
     }
     .journal(j.clone());
-    assert_eq!(recover_folder_change(&blind), None);
+    assert_eq!(restart(&blind), None);
     assert_eq!(blind.seen().journal, Some(j.clone()));
     let unreadable = Fake {
         faults: vec![Fault::SettingsUnreadable],
         ..Fake::default()
     }
     .journal(j.clone());
-    assert_eq!(recover_folder_change(&unreadable), None);
+    assert_eq!(restart(&unreadable), None);
     assert_eq!(unreadable.seen().journal, Some(j));
 
     #[cfg(unix)]
@@ -1696,7 +1761,7 @@ fn char_agent_folder_recovery_keeps_the_journal_when_it_cannot_tell() {
             JournalPhase::Renaming,
         );
         let host = Fake::default().journal(j.clone());
-        assert_eq!(recover_folder_change(&host), None);
+        assert_eq!(restart(&host), None);
         assert_eq!(host.seen().journal, Some(j));
         assert!(host.seen().settings.workspace.is_none());
     }
@@ -1853,7 +1918,7 @@ fn char_agent_folder_recovery_leaves_a_stage_beside_an_owned_folder_alone() {
         ..Fake::default()
     }
     .journal(j);
-    recover_folder_change(&host);
+    restart(&host);
     assert_eq!(read(&stage, "keep.txt"), "mine");
     assert_eq!(host.seen().journal, None);
 }
