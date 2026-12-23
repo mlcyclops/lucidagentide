@@ -8,6 +8,11 @@
 | src/goal_verdict.rs | desktop/goal_verdict.ts | b70f0b0039764371856de965c639e1a93aea8b65 |
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
+| src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/loop_preflight.rs | desktop/loop_preflight.ts | 385e9315fcb714e21c0092dc0e0a0c53bcb2a3ec |
+| src/goal_memory.rs | desktop/goal_memory.ts | 113bc357b1a01e37f1aafdc20fe44d23d2ddb4af |
+| src/loop_runlog.rs | desktop/loop_runlog.ts | 45245b3ff543f5766bf02b3e540f4c32680ed549 |
+| src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
 
 ## Test mapping
 
@@ -73,6 +78,29 @@ The TS DST tests guard on `tzHonored`; Rust uses the jiff bundled tzdb so the gu
 | estimateGoalCost: scales and clamps | `ts_loop_estimate_estimate_goal_cost_scales_with_iterations_and_clamps` |
 | formatUSD: whole cents | `ts_loop_estimate_format_usd_rounds_to_whole_cents` |
 
+### desktop/loop_report.test.ts -> tests/ts_loop_report.rs
+
+All 25 TS tests, `ts_loop_report_<describe>_<name>`. `char_` tests: redacting `Debug`, the spend row and cap, the
+"more" rows past 50, a UTF-16 cut through a surrogate pair. Differential cases: `diff/cases_loop_report.ts`
+(`report_*` sections: fixed edge inputs plus seeded random text for the URL, stall and tool-name scanners).
+
+### desktop/loop_runlog.test.ts -> tests/ts_loop_runlog.rs
+
+All 13 TS tests, `ts_loop_runlog_<describe>_<name>`. `char_` tests: a lone surrogate escape, redacting `Debug`.
+Differential cases: `diff/cases_loop_runlog.ts` (`runlog_parse`: coerced and malformed lines; `runlog_record`).
+
+### desktop/goal_memory.test.ts -> tests/ts_goal_memory.rs
+
+All 13 TS tests, `ts_goal_memory_<area>_<name>`. `char_` tests: the delete guard, traversal, the 1200-unit summary
+cut, listing order and limit, the run log (order, size cap), a relative workspace, FIFOs. Differential cases:
+`diff/cases_goal_memory.ts` (`goal_parse`, `goal_summary` on any platform; `goal_files`, `goal_ops` unix only).
+
+### desktop/loop_preflight.test.ts -> tests/ts_loop_preflight.rs
+
+All 21 TS tests, `ts_loop_preflight_<area>_<name>`. `char_` tests: redacting `Debug`, a model reply with a lone
+surrogate. Differential cases: `diff/cases_loop_preflight.ts` (`preflight_spec`, `preflight_system`,
+`preflight_history`, `preflight_reply`).
+
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
 Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
@@ -99,13 +127,33 @@ in JS (`"\u00e9passed"`), `-0` printing in `format_tokens`, `Math.max/min` NaN p
 `String()` of array, object and big-number reasons, `Number(" 2.5 ")` text coercion, nbsp in cron whitespace.
 Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin JS `toLowerCase` and `trim` behavior.
 
+### desktop/report_store.ts -> tests/report_store.rs
+
+The TS module has no tests. The `char_` tests cover the slug, the listing (title and file-name patterns, order, limit), traversal rejection, the size cap, a FIFO, and archive / restore / delete. Differential: `brief_save` (16), `brief_list` (24), `brief_ops` (15), unix only, over `diff_brief_save`, `diff_brief_list`, `diff_brief_ops`.
+
 ## Behavior notes
 
 - cron: time functions take `&jiff::Zoned`; its time zone stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `at` (jiff `compatible` disambiguation): a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
 - Parsing quirks kept: `part.split("/")` uses only the first two pieces (`1/2/3` is `1/2`); `5/15` runs 5..hi; `*/5/2` parses as `*/5`; `1-5/0` and `*/0` are rejected; numbers are f64 like JS `Number` (huge digit strings fail the range check, no overflow); JS `\s`/`trim` whitespace set (includes U+FEFF, excludes U+0085) via `js::is_ws`; `*/1` counts as unrestricted, `*/2` does not; `7` becomes `0`.
 - goal_verdict: the regex `\{[^{}]*"done"[\s\S]*?\}` is a hand-written equivalent (`find_json`, first `{` whose brace-free run holds `"done"`, ending at the first `}` after that run). `\b` is ASCII-word based like JS. `String(reason)` is emulated for null/missing (empty), bool, number (JS `Number#toString`), string, array (`join(",")`, null as empty), object (`[object Object]`).
 - loop_budget: `normalize_budget_str` accepts 0x/0o/0b integers like JS `Number()`. `normalize_budget` takes `f64`; the TS `unknown` coercion is a caller concern except strings, via `normalize_budget_str` (trim, empty is 0, decimal/exponent, 0x/0o/0b).
-- loop_estimate: `estimate_goal_tokens(max_iters: f64)` and `estimate_goal_cost` flatten the TS option objects into arguments. NaN `cache_rate` propagates like `Math.min/max`. `format_usd`/`format_tokens` use `js::to_fixed` (ties away from zero, as JS `toFixed`, not Rust's ties-to-even) and `js::round` (`Math.round`).
+- loop_estimate: `estimate_goal_tokens(max_iters: f64)` and `estimate_goal_cost` flatten the TS option objects into arguments. NaN `cache_rate` propagates like `Math.min/max`. `format_usd`/`format_tokens` use `to_fixed` (ties away from zero, as JS `toFixed`, not Rust's ties-to-even) and `js::round` (`Math.round`).
+
+- report_store: `BriefStore::under_home(home)` replaces the module constant built from `homedir()`; the caller resolves the home folder (`USERPROFILE` only on Windows). The `archived` boolean is the `Shelf` enum. Writes, moves and deletes return `io::Result` where the TS returns `null` / `false`.
+- report_store, stricter than TS: `save` writes a temp file and renames it (so the file is 0600 and a symlink at the target is replaced, not followed). `list` and `read` take regular files of at most `MAX_BRIEF_BYTES` (8 MiB) only, opened `O_NONBLOCK` on Linux and macOS so a FIFO cannot block them; Windows relies on the type check. Equal modification times list by name (TS: filesystem order). A non-UTF-8 file name is skipped (TS skips it too: the decoded name does not open).
+- report_store, stricter than TS: stores refuse links. The home folder and `~/.omp` may be links (dotfiles setups); `lucid-briefs`, `archived` and any folder below them must not be, and files are not opened through one (`O_NOFOLLOW` on Linux and macOS, a look before the open elsewhere). Archive and restore never replace a file: a taken name is `AlreadyExists` (hard link then unlink, or a claimed name then rename where the filesystem has no hard links). `BriefRecord` `Debug` leaves out the title.
+- report_store: root containment is kept as in the original; links are refused separately. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
+
+- loop_report: the regexes are written out by hand (`.?` in `web.?search` takes one UTF-16 unit, `\b` after `rm` is ASCII). `render_blocks`, `bar` and the Mermaid helpers take typed values; TS default arguments (`cap` 50, `width` 20, `yTitle` "Count") are passed by the caller. Counts are `u32` (saturating in `parse_numstat`, where JS adds doubles). Tool tallies are a `Vec<(String, u32)>` in first-seen order; JS would list an integer-like tool name ("7") first among equal counts. `LoopBlock`, `LoopError`, `IterStat` and `LoopMetrics` have hand-written `Debug` that leaves out free text. Report text is handled as in the original.
+
+- loop_runlog: lines are read with `lucid_policy::json::Value` (a lone surrogate becomes U+FFFD; `serde_json` would drop the line). `run_record_line` writes what `JSON.stringify` writes, except that JS lists integer-like `toolsByType` keys first. A parsed record holds `toolsByType` values already coerced with `Number(v) || 0` (the TS keeps them raw and coerces in `aggregateRuns`), so it merges in first-seen order where JS moves index keys (an array `toolsByType`) first. An object with its own `toString` key as `outcomeReason` skips the line in JS; here it prints `[object Object]`. `normalize_budget_str` now shares the `Number()` emulation (`js::string_to_number`).
+
+- goal_memory: `GoalStore::new(workspace)` replaces the `workspace` argument (a relative path is made absolute once). Where the TS returns `null` / `false` the store returns `io::Result`; the two memory appends stay best effort and take a `GoalVerdict`. `archived` is the `Shelf` enum.
+- goal_memory, stricter than TS: `delete_report` also requires the resolved path to be inside the archive (`char_goal_memory_delete_takes_only_a_report_in_the_archive_stricter_than_the_original`). Memory and reports are written by temp file and rename (0600, a symlink at the target is replaced); appends create 0600 and refuse anything but a regular file. Reads take regular files of at most 8 MiB (`MAX_BRIEF_BYTES`), opened `O_NONBLOCK` on Linux and macOS. `read_run_log` reads the newest `MAX_RUN_LOG_BYTES` (8 MiB) and drops the cut first line.
+- goal_memory, stricter than TS: stores refuse links. `.omp`, `loops`, `archived` and any folder below them must not be a link, and files are not opened through one; the workspace itself may be one. The check is not atomic: a folder replaced by a link after it (for the two memory appends, after `start_memory` or `resume`) is followed. Archive, restore and delete take `.report.md` files only. Archive and restore never replace another file: a taken name is `AlreadyExists`; a report moved onto itself stays and succeeds, as in the TS. The lists hold one file's text at a time. `GoalMemory` `Debug` leaves out both paths, which hold the goal. `diff/cases_goal_memory.ts` archives a report where it archived a memory file, since the two differ there.
+- goal_memory: root containment is kept as in the original; links are refused separately. A report's id is the file name up to its first `-`. A move creates the target folder before the rename.
+
+- loop_preflight: `scopeOk` is "scope is not blank" (both branches of the TS conditional say that). `relevant_prior_runs` returns borrowed records; the TS default limit (3) is the caller's. `parse_preflight_json` uses `lucid_policy::json::Value` (lone surrogates become U+FFFD; nesting past 512 is refused). `PreflightSpec` and `MaturedFields` have hand-written `Debug` without any text. The suggested command is model output; nothing here runs it.
 
 ## Preserved quirks
 

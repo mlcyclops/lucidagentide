@@ -8,6 +8,7 @@ pub mod ailoc_read;
 pub mod chat_bg;
 pub mod chat_gate;
 pub mod chat_stream;
+pub mod interject_store;
 pub mod preamble;
 pub mod session_owner;
 pub mod session_steps;

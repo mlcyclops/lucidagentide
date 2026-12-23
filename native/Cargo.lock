@@ -2420,6 +2420,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "lucid-base",
+ "lucid-policy",
  "serde_json",
 ]
 
@@ -2481,6 +2482,7 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde_json",
 ]
 
