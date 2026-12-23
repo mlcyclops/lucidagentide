@@ -6,7 +6,8 @@
 use serde::Serializer;
 use serde_json::Value;
 
-/// Serializes a number as `JSON.stringify` writes it: no `.0` on an integer, `null` when not finite.
+/// Serializes a number with no `.0` on an integer and `null` when not finite, as `JSON.stringify` does.
+/// Below 1e-5 and from 1e16 up the spelling differs (`5e-6` for `0.000005`); it reads back equal.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde `serialize_with` passes a reference"
@@ -26,7 +27,8 @@ pub(crate) fn number<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::
 }
 
 /// `Number.prototype.toFixed` for |x| < 1e21: the exact binary value rounded half up on its magnitude
-/// (`{:.N}` breaks exact ties to even). `lucid-jobs` and `lucid-ui-kit` hold private copies.
+/// (`{:.N}` breaks exact ties to even). `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (twice)
+/// hold private copies.
 pub(crate) fn to_fixed(x: f64, digits: usize) -> String {
     if !x.is_finite() || x.abs() >= 1e21 {
         return lucid_session::util::js_num(x);
@@ -56,8 +58,8 @@ pub(crate) fn to_fixed(x: f64, digits: usize) -> String {
 
 /// `JSON.parse`, lenient about half emoji the way it is: an unpaired `\uD800`-`\uDFFF` escape, which
 /// `serde_json` rejects, reads as U+FFFD. The rewrite runs only after a failed parse.
-/// `lucid-api` and `lucid-jobs` hold private copies of the same fix-up; neither is a dependency that
-/// exports it.
+/// `lucid-jobs` holds a private copy of the same fix-up and `lucid-api` exports one (`parse_json`); this
+/// crate does not depend on `lucid-api`.
 pub(crate) fn parse_json(s: &str) -> Option<Value> {
     serde_json::from_str(s)
         .ok()
@@ -113,6 +115,9 @@ mod tests {
         assert_eq!(text(-0.0), "0");
         assert_eq!(text(1.5), "1.5");
         assert_eq!(text(f64::NAN), "null");
+        assert_eq!(text(5e-6), "5e-6");
+        assert_eq!(text(7.1e-6), "7.1e-6");
+        assert_eq!(text(1e16), "1e+16");
         for (x, want) in [
             (1.005, "1.00"),
             (1.125, "1.13"),

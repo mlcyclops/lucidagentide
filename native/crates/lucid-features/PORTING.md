@@ -6,7 +6,8 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 
 ## Shared
 
-- `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api/src/json.rs` and `lucid-jobs/src/goal_verdict.rs` hold private copies of the same fix-up; a public one in `lucid-base` would replace all three.
+- `src/js.rs` `parse_json`: `JSON.parse` for untrusted text. `serde_json` rejects an unpaired surrogate escape that JavaScript keeps, so a failed parse is retried with each one read as U+FFFD. `lucid-api` exports the same fix-up (`parse_json`, `from_json_slice`), which this crate does not depend on, and `lucid-jobs/src/goal_verdict.rs` holds a private copy; a public one in `lucid-base` would replace all three.
+- `to_fixed` also has copies in `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (two); one in `lucid-base` would replace them.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 128: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
 
@@ -37,20 +38,20 @@ Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "
 
 - Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
 - `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
-- Numbers serialize as `JSON.stringify` writes them (no `.0`), so the goal file has the same bytes as the TS one.
+- Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
 - `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types (TS coerces `"5" > 0` and `String(["active"])`), unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
 - A task depending on a task that is not there (hand edit) is cancelled; TS throws inside the tick and counts a heartbeat error forever.
-- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check: the TS scan is quadratic on unmatched braces. A verdict object that `serde_json` cannot read (nesting over 128, a number beyond f64) is skipped like invalid JSON.
+- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check: the TS scan is quadratic on unmatched braces. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it. TS reads it, and takes its `checks` or goes on.
 - A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
-- `Debug` of tasks, checks and dispatches prints ids and lengths, not prompts, commands or results.
+- `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
 - `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
 
 Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of up to 36 operations each, compared step by step including the goal file text.
 
 ## fleet_goal (`desktop/fleet_goal.ts`)
 
-- No timer and no promises: the engine that owns a `FleetGoal` calls `beat()` at start and every `AOS_INTERVAL_S`, `dispatch` starts a turn and returns at once with a `DispatchTicket`, and the engine reports the end with `turn_ended` (as `chat_stream` leaves `tick` to its caller).
-- `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors`).
+- No timer and no promises: the engine that owns a `FleetGoal` calls `beat()` at start and every `AOS_INTERVAL_S`, `dispatch` starts a turn and returns at once with a `DispatchTicket`, and the engine reports the end with `turn_ended` (as `chat_stream` leaves `tick` to its caller). `turn_ended` takes the ticket, which is not `Clone`, so a turn is reported once.
+- `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
 - The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
 - The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
 - Dismissing reports a failed delete other than "not found"; TS ignores it and the goal returns at the next start.
@@ -64,6 +65,7 @@ Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
 - The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
 - `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
 - `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- `BrowserFreshness::from_value` reads an `act` body's `fresh`; it keeps `guard: null` apart from a missing guard and drops fields the type does not name.
 - Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
 - `Debug` of actions, pages and freshness prints no label, value, address or text.
 
@@ -83,6 +85,7 @@ Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Deb
 
 - `bun:ffi` becomes `extern "system"` declarations of the same kernel32 and user32 calls under `cfg(windows)` (no new dependency); the reasons "FFI unavailable" and "probe threw" cannot happen.
 - The Windows sequence runs against a `Console` trait, so its branches are tested on any platform. `ConsoleEvidence` carries `windows` for TS `platform`, and the terminal flag of `shouldAllocateConsole`.
+- On Windows, Rust `is_terminal` is also true for an MSYS or Cygwin pseudo-terminal (judged by pipe name). TS `isTTY` is likely false there (not checked), so a windowless engine started from Git Bash would report a terminal here and allocate no console. Development runs only.
 - Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
 
 Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.
