@@ -15,7 +15,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::repo_git::RepoGitArea;
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, FakeDialogs, FileDialogs, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, FakeDialogs, FileDialogs,
+    Requests, ShellEvent,
 };
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::ToastStack;
@@ -136,6 +137,20 @@ pub(crate) struct State {
     pub(crate) hidden: bool,
     /// The area asked for the shell's dialog slot on the last frame.
     pub(crate) floated: bool,
+}
+
+impl State {
+    /// Tells the area what the shell does after another folder was opened.
+    pub(crate) fn folder_opened(&mut self, path: &str) {
+        let ctx = AreaCtx::new(self.palette, &self.requests, &self.engine);
+        self.area
+            .on_event(&ShellEvent::WorkspaceOpened(path.into()), &ctx);
+    }
+
+    /// The accessible name of the dialog in the slot, and whether it blocks the window.
+    pub(crate) fn dialog_name(&mut self) -> Option<(String, bool)> {
+        self.area.floating_dialog().map(|d| (d.title, d.modal))
+    }
 }
 
 pub(crate) type Screen = Harness<'static, State>;

@@ -254,6 +254,13 @@ pub trait Area: fmt::Debug {
         false
     }
 
+    /// What the shell tells assistive technology about [`Area::floating_ui`] when it draws a
+    /// dialog, and whether that dialog blocks the window behind it. `None` (the default) for a
+    /// float that is not a dialog.
+    fn floating_dialog(&mut self) -> Option<FloatingDialog> {
+        None
+    }
+
     /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
     /// calls it for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
     fn titlebar_chip_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
@@ -273,6 +280,15 @@ pub trait Area: fmt::Debug {
     /// Observes a [`ShellEvent`]. Every area gets every event, drawn or not, at the start of
     /// the frame after it was raised.
     fn on_event(&mut self, _event: &ShellEvent, _ctx: &AreaCtx<'_>) {}
+}
+
+/// A floated dialog ([`Area::floating_dialog`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloatingDialog {
+    /// Its accessible name: the heading it draws.
+    pub title: String,
+    /// Draws a backdrop, and nothing behind it takes input (`.modal-ov`).
+    pub modal: bool,
 }
 
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).

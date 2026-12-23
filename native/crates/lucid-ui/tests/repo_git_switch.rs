@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
@@ -372,13 +373,13 @@ fn no_answer_blocks_send_until_reconnect_confirms() {
     let fake = Fake::with(|w| w.load = None);
     let mut h = window(&fake);
     open(&mut h, "Review the release notes");
-    h.get_by_label(UNCONFIRMED);
+    h.get_by_role_and_label(Role::Dialog, UNCONFIRMED);
     assert_eq!(fake.calls("/api/session?id=").len(), 0);
     h.get_by_label("Conversation").click();
     settle(&mut h);
     h.key_press(Key::Escape);
     settle(&mut h);
-    h.get_by_label(UNCONFIRMED);
+    h.get_by_role_and_label(Role::Dialog, UNCONFIRMED);
     let send = h.get_by_label("Send");
     assert!(
         egui_kittest::kittest::NodeT::accesskit_node(&send).is_disabled(),
