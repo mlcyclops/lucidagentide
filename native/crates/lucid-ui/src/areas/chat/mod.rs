@@ -1109,7 +1109,9 @@ impl Area for ChatArea {
                         PROSE.label(ui, text, l.txt);
                     }
                     if let Some((head, body)) = &v.no_response {
-                        turn_end::no_response_ui(ui, head, body);
+                        if turn_end::no_response_ui(ui, head, body, v.hud.restarting()) {
+                            v.hud.restart(ctx, now);
+                        }
                     }
                 }
                 Slot::AfterAnswer(i, t) => {
@@ -1118,8 +1120,19 @@ impl Area for ChatArea {
                     }
                     let Some(v) = turns.get_mut(&i) else { return };
                     ui.add_space(9.0);
-                    if v.hud.ui(ui, staged) == Some(HudAction::AskStatus) {
-                        ask = true;
+                    let startup = v
+                        .no_response
+                        .as_ref()
+                        .is_some_and(|(head, _)| head == turn_end::STARTUP_HEAD);
+                    v.hud.poll(
+                        ctx,
+                        now,
+                        startup.then_some("Send your message again when you are ready."),
+                    );
+                    match v.hud.ui(ui, staged) {
+                        Some(HudAction::AskStatus) => ask = true,
+                        Some(a) => v.hud.run(&a, ctx, now),
+                        None => {}
                     }
                     if !t.is_live() && !t.tools().is_empty() {
                         let run = report::Run {
