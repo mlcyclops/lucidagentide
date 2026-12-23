@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! What the skill and command routes need from the engine around them: the gate, omp's skill discovery and
-//! the engine's logs. None of these is this crate's to decide.
+//! What the skill and command routes need from the engine around them: the gate, omp's skill discovery
+//! (`discoverRaw` of `desktop/skills_data.ts`) and the engine's logs. None of these is this crate's to decide.
 
 use std::path::{Path, PathBuf};
 

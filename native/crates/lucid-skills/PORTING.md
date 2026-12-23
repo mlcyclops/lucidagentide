@@ -13,6 +13,7 @@ commit in the last column, the one that brought the port in.
 | `desktop/guides_manifest.ts` | `3d1353b3b17b0ba3e54b950933da22ea6ac3e866` | recorded above |
 | `desktop/kgw_url_fetch.ts` | `44a6a0af48ce0e4b4bb03843ec8db1a7a9c15e13` | recorded above |
 | `desktop/plugins/mcp.ts` | `6290f7ee317324e3298c77f4eb3d2f75dcd85b63` | recorded above |
+| `desktop/dev.ts` | `5fb01384c0d24c1e6666a501659524c8b92f6e40` | the handlers of the `skills` routes only |
 | `desktop/kgw_assets.ts` | `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07` | recorded above |
 | `desktop/skill_publish.ts` | `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5` | recorded above |
 | `desktop/skills_registry.ts` | `9e0e8feab1f6bcfc6814ad06aa6425e3b4927403` | recorded above |
