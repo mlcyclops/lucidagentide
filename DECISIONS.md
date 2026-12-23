@@ -30349,3 +30349,27 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 - **Views are egui native views, not embedded browser views.**
 - **`lucid-vault` is a pure Rust module, no UI.**
+
+## ADR-R007 -- The Rust app draws no price lines; a price is read on the store (2026-12-23)
+
+**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops.
+
+**Context.** The Electron Plugins drawer prints a price on every sold card (`desktop/renderer/plugins_flyout.ts:120`, `premiumFootHtml`), and the Premium intro says "Each is priced on its card, one-time or monthly" (`:569`). The Rust drawer prints neither (`native/crates/lucid-ui/src/areas/skills_plugins/plugins/view.rs:437`), and a test holds it to that. `skills_plugins/PORTING.md` calls this an owner rule. The written rule is narrower. `AGENTS.md:65` says no marketing page shows an add-on price and that prices live only behind **Show price** on the store's Stripe sales pages. `docs/RELEASING.md:12` then says "The app's own Plugins drawer may show prices." So no written rule makes the Rust app drop them, and the parity rule accepts the difference only when an ADR in the R series does. Accepting this one narrows that sentence of `docs/RELEASING.md` to the Electron app.
+
+**Decision.**
+1. The Rust app draws no price line: none on a card, none in the Premium intro.
+2. A sold card links to the store's sales page (`store.lucid-agents.com/buy`) in the system browser, where the price is behind **Show price**. This link is not built. Today "Sign in to buy" and "Buy" only show a toast that sends the user to the Electron app (`plugins/mod.rs:578`).
+3. Rows covered: PLUGINS-030, 147, 148, 149, 150, 151, 152, 153, 227 and 228. The price is the one gap each of them records. Their status does not change while this is Proposed. When it is accepted, the change that adds the store link moves them to `parity` and names ADR-R007.
+4. The Electron app keeps its price lines.
+
+**Cost.** A Rust app user no longer sees in the app what anything costs: `$29.99` one-time for an app, `$9.99/mo` for Tactical GenAI Trainer, `$9.99/mo per license` for LUCID Meeting Hub. Cards also stop telling a subscription apart from a one-time purchase. A user must leave the app to compare prices, and until the link in item 2 exists the Rust app gives no way to a price at all.
+
+**Rejected.**
+- Draw the price lines, as `docs/RELEASING.md` allows. This is the cheaper way to parity: `price_label` is already ported and golden-tested. This ADR rejects it on the premise that prices are read on the store alone. If the owner does not hold that premise, this is the better choice and the ADR should be closed.
+- A **Show price** control inside the app. It is new interface that the Electron app does not have, and the price would then live in two places again.
+
+**Consequences.** Once the link exists and the rows move, `docs/RELEASING.md:12` is edited in the same change, and `PORTING.md` cites ADR-R007 in place of "owner rule". Posters, owned-pack text, "License terms" and "Request a quote" stay as they are.
+
+**Open for the owner.** PLUGINS-059 is the price line itself and reads `missing`. Retiring it under this ADR, for the Rust app only, would fit, but it was not in the set proposed. World pack and world cards (PLUGINS-154 to 225) are deferred by ADR-R004; the same rule would apply to them when they are ported. The buy sheets also state prices (`plugins_flyout.ts:256`) and are not ported.
+
+Relates to ADR-R001 and ADR-R004.
