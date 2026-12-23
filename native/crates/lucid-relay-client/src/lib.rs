@@ -3,6 +3,7 @@
 
 //! `lucid-relay-client`: the relay client, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001). Porting notes: PORTING.md.
 
+pub mod answer_chips;
 pub mod browser_keys;
 pub mod cli_forwarder;
 pub mod device_stt_policy;

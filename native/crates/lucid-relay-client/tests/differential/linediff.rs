@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Differential check for `linediff`: runs the Rust port on every fixture input.
 use lucid_relay_client::linediff::{DiffStat, diff_stat, line_diff, patch_line_type, patch_stat};
 use serde_json::{Value, json};

@@ -69301,5 +69301,2733 @@
         "del": 1
       }
     }
+  ],
+  "answer_chips": [
+    {
+      "fn": "classifyTool",
+      "input": "",
+      "output": "other"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "edit",
+      "output": "edit"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "AST_EDIT",
+      "output": "edit"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "apply_patch",
+      "output": "edit"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "write",
+      "output": "write"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "notebook",
+      "output": "write"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "create_file",
+      "output": "write"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "read",
+      "output": "read"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "read_list",
+      "output": "read"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "grep",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "glob",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "find",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "ls",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "lsp",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "tools",
+      "output": "other"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "list_dir",
+      "output": "search"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "bash",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "shell",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "run",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "exec",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "command",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "eval",
+      "output": "run"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "fetch",
+      "output": "fetch"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "web",
+      "output": "fetch"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "http",
+      "output": "fetch"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "browse",
+      "output": "fetch"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "task",
+      "output": "task"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "agent",
+      "output": "task"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "subagent",
+      "output": "task"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "delegate",
+      "output": "task"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "todo",
+      "output": "other"
+    },
+    {
+      "fn": "classifyTool",
+      "input": "İditor",
+      "output": "other"
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "bash",
+        "detail": "",
+        "code": null,
+        "failed": true
+      },
+      "output": {
+        "kind": "run",
+        "k": "bash",
+        "detail": "",
+        "diffstat": null,
+        "failed": true
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "",
+        "detail": "  a \t b \n c  ",
+        "code": {},
+        "failed": false
+      },
+      "output": {
+        "kind": "other",
+        "k": "tool",
+        "detail": "a b c",
+        "diffstat": null,
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "  ",
+        "detail": " ﻿x yz",
+        "code": {
+          "content": ""
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "other",
+        "k": "",
+        "detail": "x yz",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": " Edit ",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "code": {
+          "content": "\n"
+        },
+        "failed": true
+      },
+      "output": {
+        "kind": "edit",
+        "k": "Edit",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": true
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "bash",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "code": {
+          "content": "\n\n"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "run",
+        "k": "bash",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+        "diffstat": {
+          "add": 2,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yz",
+        "code": {
+          "content": "a\nb\n"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "other",
+        "k": "tool",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+        "diffstat": {
+          "add": 2,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "  ",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyy",
+        "code": {
+          "patch": ""
+        },
+        "failed": true
+      },
+      "output": {
+        "kind": "other",
+        "k": "",
+        "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": true
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": " Edit ",
+        "detail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "code": {
+          "patch": "[f#1]\n+a\n-b",
+          "content": "ignored"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "edit",
+        "k": "Edit",
+        "detail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "diffstat": {
+          "add": 1,
+          "del": 1
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "bash",
+        "detail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "code": {
+          "content": "c",
+          "oldText": "ignored"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "run",
+        "k": "bash",
+        "detail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀�…",
+        "diffstat": {
+          "add": 1,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "",
+        "detail": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "code": {
+          "oldText": "a\nb"
+        },
+        "failed": true
+      },
+      "output": {
+        "kind": "other",
+        "k": "tool",
+        "detail": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…",
+        "diffstat": {
+          "add": 0,
+          "del": 2
+        },
+        "failed": true
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": null,
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": null,
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {},
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": null,
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "content": ""
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "content": "\n"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "content": "\n\n"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 2,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "content": "a\nb\n"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 2,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "patch": ""
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 0,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "patch": "[f#1]\n+a\n-b",
+          "content": "ignored"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 1,
+          "del": 1
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "content": "c",
+          "oldText": "ignored"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 1,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "oldText": "a\nb"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 0,
+          "del": 2
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "newText": "a\nb"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 2,
+          "del": 0
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "toolChip",
+      "input": {
+        "name": "write",
+        "detail": "d",
+        "code": {
+          "oldText": "a\nb\nc",
+          "newText": "a\nc\nd"
+        },
+        "failed": false
+      },
+      "output": {
+        "kind": "write",
+        "k": "write",
+        "detail": "d",
+        "diffstat": {
+          "add": 1,
+          "del": 1
+        },
+        "failed": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          3,
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\nalpha\n~~~\n- item\n## H",
+        "offsets": [
+          31,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\nalpha\n~~~\n- item\n## H",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": " ",
+        "offsets": [
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n```\n  \n~~~\n  \nbravo 😀\n~~~",
+        "offsets": [
+          21,
+          11
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n  \n~~~",
+          1,
+          "bravo 😀\n~~~",
+          0
+        ],
+        "should": true,
+        "chips": true
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\n﻿```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\n﻿```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          2,
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n```ts\n  ```\n```ts\n~~~\n```ts\n﻿```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n```ts\n  ```\n```ts\n~~~\n```ts\n﻿```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```\r\n﻿```\r\n  ",
+        "offsets": [
+          10
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n﻿```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```\r\n \r\nbravo 😀\r\nalpha\r\n- item\r\n- item\r\n﻿```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n \nbravo 😀\nalpha\n- item\n- item\n﻿```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n- item\nx\r\nalpha\nx\r\n~~~\nalpha",
+        "offsets": [
+          31
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item\nx\nalpha\nx\n~~~\nalpha",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          3,
+          2,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\n \n\n  \n﻿```\nx\r\n~~~\nalpha\nalpha",
+        "offsets": [
+          7,
+          16
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀",
+          0,
+          "```\nx\n~~~\nalpha\nalpha",
+          1
+        ],
+        "should": true,
+        "chips": true
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\nalpha\n  \n```ts\n  \nalpha\n\n ",
+        "offsets": [
+          31
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H\nalpha\n  \n```ts\n  \nalpha",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r\n```ts\n﻿```\n~~~\n\nalpha",
+        "offsets": [
+          11,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          "x\n```ts\n﻿```\n~~~\n\nalpha",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n~~~\n\n  ",
+        "offsets": [
+          6,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n~~~",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\nbravo 😀\n```ts\n\n\n- item\nalpha\n```\nx\r",
+        "offsets": [
+          47,
+          15,
+          28
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\nbravo 😀\n```ts\n\n\n- item\nalpha\n```\nx",
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": []
+      },
+      "output": {
+        "parts": [],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n﻿```\n```ts\n﻿```\n- item\n\n```ts",
+        "offsets": [
+          11,
+          18
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H\n﻿```\n```ts\n﻿```\n- item\n\n```ts",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\n```\n~~~\n \n```ts\nx\r\n  ```\nx\r\n```ts",
+        "offsets": [
+          7,
+          30
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\n```\n~~~\n \n```ts\nx\n  ```\nx\n```ts",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n## H\n~~~\nbravo 😀",
+        "offsets": [
+          1,
+          11,
+          23
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n## H\n~~~\nbravo 😀",
+          0,
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r\r\n  \r\n- item\r\n\r\n  ```\r\n## H\r\n ",
+        "offsets": [
+          6,
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          "x",
+          1,
+          0,
+          "- item\n\n  ```\n## H"
+        ],
+        "should": true,
+        "chips": true
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts",
+        "offsets": [
+          3,
+          0,
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          "```ts",
+          0,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          0,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n  \n## H\n  ```\nx\r\n﻿```\n~~~\n  ```",
+        "offsets": [
+          11,
+          3,
+          31
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          "## H\n  ```\nx\n﻿```\n~~~\n  ```",
+          0,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          1,
+          0,
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n- item\n  ",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n- item"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n \n## H\nalpha\n~~~",
+        "offsets": [
+          16,
+          12
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n \n## H\nalpha\n~~~",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```\n  \nbravo 😀",
+        "offsets": [
+          10,
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n  \nbravo 😀",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \n\n  ```\nbravo 😀\nbravo 😀\n```ts",
+        "offsets": [
+          0,
+          7,
+          34
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          "```\nbravo 😀\nbravo 😀\n```ts",
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n\n~~~\n```ts\n## H\n \n```ts",
+        "offsets": [
+          29
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n\n~~~\n```ts\n## H\n \n```ts",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": " \n \n \nx\r\n  ```",
+        "offsets": [
+          13,
+          7,
+          9
+        ]
+      },
+      "output": {
+        "parts": [
+          "x\n  ```",
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n```ts",
+        "offsets": [
+          5
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H\n```ts",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n  ",
+        "offsets": [
+          6,
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n\nalpha\n  \nbravo 😀\n\n  \nx\r\nbravo 😀",
+        "offsets": [
+          27,
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n\nalpha\n  \nbravo 😀\n\n  \nx\nbravo 😀",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": []
+      },
+      "output": {
+        "parts": [],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \nx\r\n\nalpha",
+        "offsets": [
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "x\n\nalpha",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\n \nx\r",
+        "offsets": [
+          0,
+          13,
+          11
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          "```ts\n \nx",
+          2,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n  \n## H\n  \n\n```\nalpha",
+        "offsets": [
+          19
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n  \n## H\n  \n\n```\nalpha",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n~~~\n- item\n﻿```\n  ```",
+        "offsets": [
+          8
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n- item\n﻿```\n  ```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```\nx\r\n```\n```",
+        "offsets": [
+          13,
+          16,
+          14
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\nx\n```\n```",
+          0,
+          2,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n\n```ts\n  ```\n  \n",
+        "offsets": [
+          17
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts\n  ```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\n  \n```\n﻿```",
+        "offsets": [
+          14,
+          0,
+          6
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          "```ts\n  \n```\n﻿```",
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \n  \n",
+        "offsets": []
+      },
+      "output": {
+        "parts": [],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n  \n\nalpha\n## H\n\n```\n```ts",
+        "offsets": [
+          11,
+          10,
+          13
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n## H\n\n```\n```ts",
+          1,
+          0,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n```\nalpha\nx\r\n## H",
+        "offsets": [
+          19,
+          8,
+          21
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\nalpha\nx\n## H",
+          1,
+          0,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \n﻿```\nx\r\n \nbravo 😀\n \nbravo 😀",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\nx\n \nbravo 😀\n \nbravo 😀"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": " ",
+        "offsets": [
+          3,
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n- item\n## H\nx\r\n~~~\n  \nalpha\n\n```",
+        "offsets": [
+          20
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item\n## H\nx\n~~~\n  \nalpha\n\n```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\n  ```\nx\r\n- item\n- item\nx\r\n  \n",
+        "offsets": [
+          7,
+          34
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts\n  ```\nx\n- item\n- item\nx",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": []
+      },
+      "output": {
+        "parts": [],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n",
+        "offsets": [
+          0,
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\r\n~~~\r\n\r\n  \r\n \r\n```ts\r\n  ",
+        "offsets": [
+          27,
+          15,
+          10
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n\n  \n \n```ts",
+          2,
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \nx\r\n## H\n  ```\n \n- item",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "x\n## H\n  ```\n \n- item"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r\nbravo 😀",
+        "offsets": [
+          11,
+          3,
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "x\nbravo 😀",
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\nalpha\n~~~\n  ```\nalpha",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\nalpha\n~~~\n  ```\nalpha"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n- item\nx\r\n```ts\n```",
+        "offsets": [
+          12
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item\nx\n```ts\n```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n\n~~~\n",
+        "offsets": [
+          5,
+          5,
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          2,
+          "~~~",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          3,
+          2,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r\n```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "x\n```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "alpha\n\n## H\n  ```\n- item",
+        "offsets": [
+          27
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n\n## H\n  ```\n- item",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "x"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n﻿```\n\n```\n\n```",
+        "offsets": [
+          0,
+          2,
+          19
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          "```\n﻿```\n\n```\n\n```",
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ",
+        "offsets": [
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n~~~\n~~~\n\n- item\n ",
+        "offsets": [
+          24,
+          8,
+          10
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n~~~\n~~~\n\n- item",
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H",
+        "offsets": [
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\r\n",
+        "offsets": [
+          2,
+          5,
+          6
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~",
+          0,
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\r\n\r\nalpha\r\n```",
+        "offsets": [
+          19
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H\n\nalpha\n```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "alpha\n```",
+        "offsets": [
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n```ts\n  \n\n- item\n \nbravo 😀\n\n## H",
+        "offsets": [
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n```ts",
+          0,
+          "- item\n \nbravo 😀\n\n## H"
+        ],
+        "should": true,
+        "chips": true
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n  \nx\r",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "x"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\n\nbravo 😀\n  \n﻿```",
+        "offsets": [
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n\nbravo 😀\n  \n﻿```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\n\n \n## H\nbravo 😀\n~~~",
+        "offsets": [
+          20
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\n\n \n## H\nbravo 😀\n~~~",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\r\n \r\n~~~",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n \n~~~"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          1,
+          3,
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```\n~~~\n- item\n  ```\n  ",
+        "offsets": [
+          18,
+          11
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n~~~\n- item\n  ```",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          0,
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\r\nbravo 😀\r\nx\r\r\n\r\n﻿```\r\n\r\n  ```\r\n```ts\r\n ",
+        "offsets": [
+          39
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\nbravo 😀\nx\r\n\n﻿```\n\n  ```\n```ts",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n```\n\nx\r\n﻿```\n﻿```",
+        "offsets": [
+          16
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n\nx\n﻿```\n﻿```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts",
+        "offsets": [
+          3,
+          5
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```\n```\n```ts\nbravo 😀\nx\r\n```ts\n```ts\nbravo 😀",
+        "offsets": [
+          26,
+          46,
+          10
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n```\n```ts\nbravo 😀\nx\n```ts\n```ts\nbravo 😀",
+          2,
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \n\n```ts\n\n~~~\n```\n",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```ts\n\n~~~\n```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\n```\n \nbravo 😀\n- item\n```ts\nbravo 😀",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\n```\n \nbravo 😀\n- item\n```ts\nbravo 😀"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀",
+        "offsets": [
+          0,
+          11
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          "bravo 😀",
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "alpha\n```ts",
+        "offsets": [
+          5,
+          10
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n```ts",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n- item\n~~~\n \n﻿```\nx\r\nalpha\n```\nalpha",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n- item\n~~~\n \n﻿```\nx\nalpha\n```\nalpha"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          2,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\nalpha\n  \nx\r",
+        "offsets": [
+          17
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts\nalpha\n  \nx",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\nbravo 😀\nx\r\n~~~\n- item\n~~~\n```\n﻿```",
+        "offsets": [
+          24,
+          24,
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\nx\n~~~\n- item\n~~~\n```\n﻿```",
+          2,
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "- item\nbravo 😀\n  ```\n\nalpha\nbravo 😀",
+        "offsets": [
+          17,
+          12,
+          30
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item\nbravo 😀\n  ```\n\nalpha\nbravo 😀",
+          1,
+          0,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n```ts\n```ts\n  ```\n## H",
+        "offsets": [
+          14,
+          14
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts\n```ts\n  ```\n## H",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \n﻿```\nalpha\n﻿```\n~~~\n  ```\n## H\n```",
+        "offsets": [
+          14
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\nalpha\n﻿```\n~~~\n  ```\n## H\n```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "- item\n ",
+        "offsets": [
+          1,
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  \r\n```\r\n",
+        "offsets": [
+          6,
+          8,
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          "```",
+          2,
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n- item\nalpha\n \n## H\n\nalpha\n```ts\nx\r",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n- item\nalpha\n \n## H\n\nalpha\n```ts\nx"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "~~~\r\n```ts\r\n﻿```\r\n```\r\n```\r\n\r\n## H\r\nx\r",
+        "offsets": [
+          19,
+          8
+        ]
+      },
+      "output": {
+        "parts": [
+          "~~~\n```ts\n﻿```\n```\n```\n\n## H\nx",
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "x\r\n ",
+        "offsets": [
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          "x",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\n\n\n```\n\n  \n",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```ts\n\n\n```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n```",
+        "offsets": [
+          4
+        ]
+      },
+      "output": {
+        "parts": [
+          "```",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          0,
+          0,
+          2
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "\n\n~~~\n \n\n```ts",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "~~~\n \n\n```ts"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\n~~~\n```\n```ts",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```ts\n~~~\n```\n```ts"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "alpha\n  ```\n \n## H\n## H\nbravo 😀\n﻿```\n- item",
+        "offsets": [
+          46
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n  ```\n \n## H\n## H\nbravo 😀\n﻿```\n- item",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n  \n## H\nbravo 😀\n\n\n```\n",
+        "offsets": [
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          0,
+          "## H\n  \n## H\nbravo 😀\n\n\n```"
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "- item\r\n﻿```\r\nbravo 😀",
+        "offsets": [
+          4,
+          5
+        ]
+      },
+      "output": {
+        "parts": [
+          "- item\n﻿```\nbravo 😀",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "## H"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          1
+        ]
+      },
+      "output": {
+        "parts": [
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```\nx\r\n\n\n\n```ts\n  ```",
+        "offsets": [
+          6,
+          13
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\nx\n\n\n\n```ts\n  ```",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "alpha\n~~~\n## H\n\n## H\n- item",
+        "offsets": [
+          11,
+          11
+        ]
+      },
+      "output": {
+        "parts": [
+          "alpha\n~~~\n## H\n\n## H\n- item",
+          0,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```\n \n  ```\n```ts\n```ts",
+        "offsets": [
+          9
+        ]
+      },
+      "output": {
+        "parts": [
+          "```\n \n  ```\n```ts\n```ts",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "```ts\r\n \r\n~~~",
+        "offsets": [
+          10,
+          2,
+          5
+        ]
+      },
+      "output": {
+        "parts": [
+          "```ts\n \n~~~",
+          1,
+          2,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "bravo 😀\r\nx\r\r\n- item\r\n## H\r\n## H",
+        "offsets": [
+          4,
+          25,
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "bravo 😀\nx\r\n- item\n## H\n## H",
+          0,
+          2,
+          1
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "  ```\n  ```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "```\n  ```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "﻿```",
+        "offsets": [
+          1,
+          6,
+          6
+        ]
+      },
+      "output": {
+        "parts": [
+          "```",
+          0,
+          1,
+          2
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          3
+        ]
+      },
+      "output": {
+        "parts": [
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          2,
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n```ts\nalpha\n- item",
+        "offsets": [
+          7
+        ]
+      },
+      "output": {
+        "parts": [
+          "## H\n```ts\nalpha\n- item",
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "## H\n~~~\nbravo 😀\n  \n```",
+        "offsets": []
+      },
+      "output": {
+        "parts": [
+          "## H\n~~~\nbravo 😀\n  \n```"
+        ],
+        "should": false,
+        "chips": false
+      }
+    },
+    {
+      "fn": "interleaveChips",
+      "input": {
+        "md": "",
+        "offsets": [
+          2,
+          0
+        ]
+      },
+      "output": {
+        "parts": [
+          1,
+          0
+        ],
+        "should": true,
+        "chips": false
+      }
+    }
   ]
 }

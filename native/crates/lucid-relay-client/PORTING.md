@@ -25,6 +25,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/controller/store.ts` | `103d2463c5f823d82c1b44ed873b5a4a8d05d0e8` | `src/store.rs` |
 | `desktop/headed_browser_reveal.ts` | `b58294ac0548750b413b1ff7fbc820c4cbae87bc` | `src/headed_browser_reveal.rs` |
 | `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `src/linediff.rs` |
+| `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `src/answer_chips.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -503,3 +504,20 @@ Differential (diff/linediff.ts): lineDiff 155 (seeded random pairs over a 9-line
 
 Duplicate: `lucid-ui-kit/src/widgets/linediff.rs` is an older port of the same file with the same algorithm,
 cell limit and patch rules (compared by reading both). This crate cannot depend on `lucid-ui-kit` (egui).
+
+# answer_chips mapping
+
+Source: desktop/renderer/answer_chips.test.ts (10 tests) -> tests/ts_answer_chips.rs (10 tests plus UTF-16
+counting and `Debug` redaction).
+
+- `ToolMark.offset` is a `usize` of UTF-16 units into the `\r\n`-collapsed answer. The TS also clamps negative and
+  NaN offsets; the type cannot express them.
+- `interleave_chips` takes the marks by value, so payloads move instead of being copied.
+- A detail cut inside a surrogate pair shows U+FFFD where JS keeps a lone surrogate.
+
+Differential (diff/answer_chips.ts): classifyTool 32, toolChip 22, interleaveChips 120 (seeded markdown with
+fences, CRLF, NBSP, BOM and astral chars; also shouldInterleave and chipsInterleave on each result).
+
+Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/answer.rs` (chip half from line
+~143) and `lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/answer.rs` differs from the TS: offsets are bytes,
+the detail cut counts chars, and `str::split_whitespace` / `trim` are not the JS whitespace set.

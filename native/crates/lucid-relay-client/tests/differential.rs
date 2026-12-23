@@ -1,4 +1,6 @@
 //! Differential harness: every module replays the TS-generated cases from fixtures/differential.json.
+#[path = "differential/answer_chips.rs"]
+mod answer_chips;
 #[path = "differential/browser_keys.rs"]
 mod browser_keys;
 #[path = "differential/cli_forwarder.rs"]
@@ -240,4 +242,15 @@ fn differential_linediff() {
         c.len()
     );
     linediff::run(&c);
+}
+
+#[test]
+fn differential_answer_chips() {
+    let c = cases("answer_chips");
+    assert!(
+        c.len() >= 10,
+        "answer_chips needs at least 10 cases, has {}",
+        c.len()
+    );
+    answer_chips::run(&c);
 }
