@@ -25,7 +25,7 @@ use super::policy::{Policy, PolicyReads};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
 use models::{ModelOption, fleet_model_options, start_model};
-use repo_picker::{Pick, RepoPicker};
+use repo_picker::{Pick, RepoPicker, keep_newest};
 
 /// `.fleet-spawn-card`: `width: 360px; max-width: 100%`.
 const CARD_W: f32 = 360.0;
@@ -101,7 +101,8 @@ type Catalog = Result<(Vec<ModelOption>, String), ()>;
 /// Replies written from engine callbacks.
 #[derive(Default)]
 struct Inbox {
-    workspace: Option<String>,
+    /// `/api/workspace`, by request number.
+    workspace: Option<(u64, String)>,
     config: Option<Catalog>,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
@@ -130,13 +131,20 @@ pub(crate) struct SpawnForm {
     cwd: String,
     repo: String,
     pat: String,
+    /// The https host `pat` was typed for; it is dropped when the URL names another.
+    pat_host: String,
+    /// Forms closed and reopened while their spawn was on its way; they still finish it.
+    unfinished: Vec<SpawnForm>,
+    /// `/api/workspace` reads wanted, sent, and the newest one applied.
+    ws_wanted: u64,
+    ws_asked: u64,
+    ws_seen: u64,
     /// "Find repos".
     picker: RepoPicker,
     /// The workspace folder: a GitHub pick clones into it.
     workspace: String,
-    /// The last GitHub pick: its URL, the folder then held and the sign-in note shown while
-    /// both are unchanged.
-    gh_pick: Option<(String, String, String)>,
+    /// The last GitHub pick; its sign-in note shows while the URL and folder are unchanged.
+    gh_pick: Option<GhPick>,
     /// The picked repo's name, the Name placeholder.
     picked_name: String,
     worktree: bool,
@@ -161,6 +169,33 @@ pub(crate) struct SpawnForm {
     /// Where focus moves on the next frame.
     focus: Option<Focus>,
     inbox: Arc<Mutex<Inbox>>,
+}
+
+/// What a GitHub pick put in the form.
+struct GhPick {
+    url: String,
+    /// The folder it filled in: Main's, as last read.
+    cwd: String,
+    slug: String,
+    via: GithubVia,
+}
+
+impl GhPick {
+    fn note(&self) -> String {
+        let parent = match self.cwd.trim() {
+            "" => "the shared LUCID workspaces folder",
+            s => s,
+        };
+        let how = if self.via == GithubVia::Token {
+            "your saved GitHub token"
+        } else {
+            "your GitHub CLI sign-in"
+        };
+        format!(
+            "GitHub: {} - clones into {parent}, reusing it if already there. Uses {how}; no token needed here.",
+            self.slug
+        )
+    }
 }
 
 impl fmt::Debug for SpawnForm {
@@ -200,8 +235,13 @@ impl SpawnForm {
             self.close();
             return;
         }
+        let mut unfinished = std::mem::take(&mut self.unfinished);
+        if self.pending.is_some() || self.busy.is_some() {
+            unfinished.push(std::mem::take(self));
+        }
         *self = Self {
             open: true,
+            unfinished,
             load: true,
             focus: Some(Focus::Cwd),
             remembered: std::mem::take(&mut self.remembered),
@@ -276,6 +316,20 @@ impl SpawnForm {
             self.send_loads(ctx);
         }
         self.picker.pump(ctx);
+        if self.ws_asked < self.ws_wanted {
+            self.read_workspace(ctx);
+        }
+        // `submitSpawn` runs to its end after its form is gone: the clone is still asked for,
+        // and a success still refreshes the grid and remembers the model.
+        let mut spawned = false;
+        let remembered = &mut self.remembered;
+        self.unfinished.retain_mut(|old| {
+            if old.pump(now, ctx, policy) {
+                spawned = true;
+                remembered.clone_from(&old.remembered);
+            }
+            old.pending.is_some() || old.busy.is_some()
+        });
         if self.busy.is_none()
             && let Some(p) = self.pending.as_mut()
         {
@@ -322,14 +376,23 @@ impl SpawnForm {
                 Vault::Off
             };
         }
-        if let Some(cur) = i.workspace.take() {
-            if self.cwd.is_empty() {
-                self.cwd.clone_from(&cur);
+        if let Some((seq, cur)) = i.workspace.take()
+            && seq > self.ws_seen
+        {
+            self.ws_seen = seq;
+            // A folder the user did not type follows the answer, and so does a pick's.
+            match &mut self.gh_pick {
+                Some(pick) if pick.cwd == self.cwd => {
+                    pick.cwd.clone_from(&cur);
+                    self.cwd.clone_from(&cur);
+                }
+                _ if self.cwd.is_empty() => self.cwd.clone_from(&cur),
+                _ => {}
             }
             self.workspace = cur;
         }
         let Some(out) = i.spawned.take() else {
-            return false;
+            return spawned;
         };
         drop(i);
         self.busy = None;
@@ -350,8 +413,16 @@ impl SpawnForm {
                 } else {
                     format!("{warn} {reason}")
                 });
-                false
+                spawned
             }
+        }
+    }
+
+    /// A token belongs to the host it was typed for: without that https host, it is dropped.
+    fn keep_token(&mut self, remote: Option<&git_url::Remote>) {
+        let same = remote.is_some_and(|rm| rm.scheme == Scheme::Https && rm.host == self.pat_host);
+        if !same {
+            self.pat.clear();
         }
     }
 
@@ -366,6 +437,9 @@ impl SpawnForm {
             &mut self.pat,
             "Personal access token for this repository host",
         );
+        if r.changed() {
+            host.clone_into(&mut self.pat_host);
+        }
         let text = match self.vault {
             Vault::Loading => VAULT_LOADING.to_owned(),
             Vault::Off => NO_VAULT.to_owned(),
@@ -385,19 +459,7 @@ impl SpawnForm {
     /// Reads the folder, the model list and the vault state for a newly opened form.
     fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
         self.picker.load(ctx);
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get("/api/workspace"),
-            Box::new(move |r| {
-                let cur = r.ok().and_then(|b| {
-                    data(&b)?
-                        .get("current")
-                        .and_then(Json::as_str)
-                        .map(str::to_owned)
-                });
-                lock(&inbox).workspace = Some(cur.unwrap_or_default());
-            }),
-        );
+        self.ws_wanted += 1;
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),
@@ -414,6 +476,26 @@ impl SpawnForm {
                     d.get("status")?.get("state")?.as_str().map(str::to_owned)
                 });
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
+            }),
+        );
+    }
+
+    /// Reads Main's folder. A failed read changes nothing.
+    fn read_workspace(&mut self, ctx: &AreaCtx<'_>) {
+        self.ws_asked = self.ws_wanted;
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.ws_asked);
+        ctx.engine().call(
+            EngineCall::get("/api/workspace"),
+            Box::new(move |r| {
+                let cur = r.ok().and_then(|b| {
+                    data(&b)?
+                        .get("current")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned)
+                });
+                if let Some(cur) = cur {
+                    keep_newest(&mut lock(&inbox).workspace, seq, cur);
+                }
             }),
         );
     }
@@ -479,6 +561,7 @@ impl SpawnForm {
                 self.cwd = path;
                 self.repo.clear();
                 self.gh_pick = None;
+                self.pat.clear();
                 self.picked_name = name;
             }
             Pick::Github {
@@ -488,23 +571,16 @@ impl SpawnForm {
                 via,
             } => {
                 self.cwd.clone_from(&self.workspace);
-                let parent = match self.cwd.trim() {
-                    "" => "the shared LUCID workspaces folder",
-                    s => s,
-                };
-                let how = if via == GithubVia::Token {
-                    "your saved GitHub token"
-                } else {
-                    "your GitHub CLI sign-in"
-                };
-                let note = format!(
-                    "GitHub: {slug} - clones into {parent}, reusing it if already there. Uses {how}; no token needed here."
-                );
-                // Deliberate: a token typed for some other host is dropped, where the TS form
-                // keeps it in its hidden field and sends it with this clone.
+                // Main may have moved since the form opened.
+                self.ws_wanted += 1;
                 self.pat.clear();
                 self.repo.clone_from(&clone_url);
-                self.gh_pick = Some((clone_url, self.cwd.clone(), note));
+                self.gh_pick = Some(GhPick {
+                    url: clone_url,
+                    cwd: self.cwd.clone(),
+                    slug,
+                    via,
+                });
                 self.picked_name = name;
             }
         }
@@ -541,14 +617,15 @@ impl SpawnForm {
             // The fields changed under this frame's `remote`.
             ui.ctx().request_repaint();
         }
+        self.keep_token(remote.as_ref());
         let signed_in = self
             .gh_pick
             .as_ref()
-            .filter(|(url, cwd, _)| *url == self.repo && *cwd == self.cwd)
-            .map(|(_, _, note)| note.as_str());
+            .filter(|pick| pick.url == self.repo && pick.cwd == self.cwd)
+            .map(GhPick::note);
         let gh = signed_in.is_some();
         if let Some(note) = signed_in {
-            hint_line(ui, note.to_owned(), c(p, "txt-3"));
+            hint_line(ui, note, c(p, "txt-3"));
         } else if !self.repo.trim().is_empty() {
             repo_hint(ui, p, remote.as_ref(), &self.cwd);
         }
@@ -579,8 +656,7 @@ impl SpawnForm {
         } else {
             &self.picked_name
         };
-        let r = text_field_hint(ui, &mut self.name, "A name for this agent", hint);
-        r.on_hover_text(format!("Blank names it like {blank}"));
+        text_field_hint(ui, &mut self.name, "A name for this agent", hint);
         ui.label(dim("Model"));
         self.model_combo(ui);
         let slow = self.busy.is_some_and(|(at, _)| now - at >= SLOW_S);
@@ -659,6 +735,7 @@ impl SpawnForm {
         // the one both the clone and the vault entry use.
         let parsed = parse_git_remote(&self.repo);
         let remote = parsed.as_ref();
+        self.keep_token(remote);
         let cwd = self.cwd.trim();
         let repo = self.repo.trim();
         if !repo.is_empty() && remote.is_none() {
@@ -681,8 +758,6 @@ impl SpawnForm {
         }
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
-            // PORT-QUIRK: the token goes for an ssh remote too when one was typed before the URL
-            // turned ssh (the row hides but keeps its value), as `remote && pat` sends it.
             if !self.pat.is_empty() {
                 b.insert("pat".into(), self.pat.clone().into());
             }

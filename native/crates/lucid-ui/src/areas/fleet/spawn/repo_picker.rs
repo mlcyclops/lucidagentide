@@ -72,6 +72,13 @@ fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Keeps the newest request's answer: replies land in any order and several may land between frames.
+pub(super) fn keep_newest<T>(slot: &mut Option<(u64, T)>, seq: u64, value: T) {
+    if slot.as_ref().is_none_or(|(held, _)| *held < seq) {
+        *slot = Some((seq, value));
+    }
+}
+
 /// The picker's state; a new form starts a new one.
 #[derive(Debug, Default)]
 pub(super) struct RepoPicker {
@@ -160,7 +167,7 @@ impl RepoPicker {
                         .ok()
                         .and_then(|b| serde_json::from_value(data(&b)?).ok())
                         .unwrap_or_default();
-                    lock(&inbox).local = Some((seq, rows));
+                    keep_newest(&mut lock(&inbox).local, seq, rows);
                 }),
             );
         }
@@ -178,7 +185,7 @@ impl RepoPicker {
                         .ok()
                         .and_then(|b| serde_json::from_value(data(&b)?).ok())
                         .unwrap_or_else(no_answer);
-                    lock(&inbox).github = Some((seq, list));
+                    keep_newest(&mut lock(&inbox).github, seq, list);
                 }),
             );
         }
@@ -551,7 +558,8 @@ fn row(ui: &mut Ui, p: &Palette, row: &Row<'_>) -> egui::Response {
             },
         )
         .response;
-    let label = format!("{name}, {src}");
+    // The detail tells two checkouts with the same folder name apart.
+    let label = format!("{name}, {src}, {sub}");
     resp.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, on, &label));
     resp
 }

@@ -35,10 +35,12 @@ const TOKEN: &str = "Personal access token for this repository host";
 const LOCAL_BOX: &str = "On this machine";
 const GITHUB_BOX: &str = "On GitHub (GitHub CLI)";
 const FILTER: &str = "Filter repositories";
-const DEMO_ROW: &str = "demo, recent";
-const NOTES_ROW: &str = "notes, recent";
-const GADGET_ROW: &str = "acme/gadgets, private";
-const SPROCKET_ROW: &str = "acme/sprockets, public";
+const DEMO_ROW: &str = "demo, recent, main local only, no remote";
+const NOTES_ROW: &str = "notes, recent, not a git repo";
+const OWN_ROW: &str = "lucidagentide, workspace, master -> acme/lucidagentide";
+const GADGET_ROW: &str = "acme/gadgets, private, Gadget service";
+const SPROCKET_ROW: &str = "acme/sprockets, public, Not on this machine yet: picking it clones it";
+const NAME: &str = "A name for this agent";
 
 fn local_list() -> Value {
     let row = |path: &str, name: &str, source: &str, git: bool, branch: &str, slug: &str| {
@@ -79,6 +81,11 @@ type Asked = (String, Option<String>);
 
 struct Fake {
     github: String,
+    local: Value,
+    workspace: &'static str,
+    put: &'static str,
+    /// `None` leaves the spawn in flight.
+    spawn: Option<&'static str>,
     vault: &'static str,
     /// Paths whose replies wait for [`release`].
     hold: Vec<&'static str>,
@@ -98,17 +105,17 @@ impl Fake {
         Some(match path {
             "/api/fleet/status" => EMPTY.to_owned(),
             "/api/fleet/boards" => BOARDS_NONE.to_owned(),
-            "/api/workspace" => ok(json!({"current": WS})),
+            "/api/workspace" => ok(json!({"current": self.workspace})),
+            "/api/vault/put" => self.put.to_owned(),
             "/api/vault/list" => ok(json!({"status": {"state": self.vault}, "entries": []})),
             "/api/config" => CONFIG.to_owned(),
             "/api/asksage" => ok(json!({"configured": false, "only": false})),
             "/api/managed" => ok(json!({"managed": false, "asksageOnly": false})),
             "/api/local-providers" => ok(json!({"providers": []})),
             "/api/auth" => ok(json!({"gateway": [], "majors": [], "others": []})),
-            CHOICES => local_list().to_string(),
+            CHOICES => self.local.to_string(),
             GITHUB | REFRESH => self.github.clone(),
-            // The spawn stays in flight.
-            "/api/fleet/spawn" => return None,
+            "/api/fleet/spawn" => self.spawn?.to_owned(),
             other => panic!("unexpected call {other}"),
         })
     }
@@ -144,6 +151,10 @@ struct State {
 fn form(theme_id: &str, size: Vec2, tune: impl FnOnce(&mut Fake)) -> Harness<'static, State> {
     let mut engine = Fake {
         github: github_list("gh", None),
+        local: local_list(),
+        workspace: WS,
+        put: r#"{"ok":true,"data":{}}"#,
+        spawn: None,
         vault: "ok",
         hold: Vec::new(),
         held: Mutex::default(),
@@ -260,7 +271,7 @@ fn both_sources_list_and_github_leaves_out_what_is_cloned_here() {
     search(&mut h, &[LOCAL_BOX, GITHUB_BOX]);
     assert_eq!(asked(&h), [CHOICES, GITHUB]);
     for label in [
-        "lucidagentide, workspace",
+        OWN_ROW,
         DEMO_ROW,
         NOTES_ROW,
         GADGET_ROW,
@@ -276,11 +287,8 @@ fn both_sources_list_and_github_leaves_out_what_is_cloned_here() {
             "{label}"
         );
     }
-    assert!(!has(&h, "acme/lucidagentide, private"));
-    assert!(
-        selected(&h, "lucidagentide, workspace"),
-        "the form's folder shows as selected"
-    );
+    assert!(!has(&h, "acme/lucidagentide, private, already cloned here"));
+    assert!(selected(&h, OWN_ROW), "the form's folder shows as selected");
     assert!(!selected(&h, DEMO_ROW));
 }
 
@@ -318,11 +326,11 @@ fn a_local_pick_fills_the_folder_and_clears_the_url() {
 fn a_github_pick_fills_the_url_and_needs_no_token() {
     let mut h = dark();
     click(&mut h, "Clone from a URL");
-    // A token typed for another host never travels with the picked repo.
+    // A token belongs to the host it was typed for.
     type_into(&mut h, REPO_URL, "https://gitlab.com/team/app.git");
     type_into(&mut h, TOKEN, "glpat_not_real");
     search(&mut h, &[LOCAL_BOX, GITHUB_BOX]);
-    click(&mut h, "notes, recent");
+    click(&mut h, NOTES_ROW);
     click(&mut h, GADGET_ROW);
     assert_eq!(value(&h, REPO_URL), "https://github.com/acme/gadgets.git");
     assert_eq!(value(&h, FOLDER), WS, "clones into Main's folder");
@@ -420,6 +428,146 @@ fn without_a_vault_the_remember_box_is_off_and_says_why() {
     );
 }
 
+/// Answers every held call of `h` with what the fake says now.
+fn release(h: &mut Harness<'_, State>) {
+    let held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+    for (path, reply) in held {
+        reply(Ok(h.state().engine.answer(&path).expect("body")));
+    }
+    h.run();
+}
+
+#[test]
+fn a_late_old_answer_never_erases_the_newer_one() {
+    for (path, source, waiting, row) in [
+        (
+            CHOICES,
+            LOCAL_BOX,
+            "Searching this machine\u{2026}",
+            DEMO_ROW,
+        ),
+        (
+            GITHUB,
+            GITHUB_BOX,
+            "Asking GitHub through the GitHub CLI\u{2026}",
+            GADGET_ROW,
+        ),
+    ] {
+        let mut h = form("lucid-dark", WIDE, |e| e.hold = vec![path]);
+        search(&mut h, &[source]);
+        click(&mut h, "Search");
+        let mut held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+        assert_eq!(held.len(), 2);
+        // Both land between two frames, the newer first.
+        let (p, newer) = held.pop().expect("newer");
+        newer(Ok(h.state().engine.answer(&p).expect("body")));
+        let (_, older) = held.pop().expect("older");
+        older(Ok(r#"{"ok":false}"#.to_owned()));
+        h.run();
+        assert!(!has(&h, waiting), "{path} still waits");
+        h.get_by_label(row);
+    }
+}
+
+#[test]
+fn a_local_pick_drops_the_typed_token() {
+    let mut h = dark();
+    click(&mut h, "Clone from a URL");
+    type_into(&mut h, REPO_URL, URL);
+    type_into(&mut h, TOKEN, "ghp_not_real");
+    search(&mut h, &[LOCAL_BOX]);
+    click(&mut h, DEMO_ROW);
+    type_into(&mut h, REPO_URL, URL);
+    assert_eq!(value(&h, TOKEN), "");
+}
+
+#[test]
+fn a_pick_before_the_workspace_answered_follows_it() {
+    let mut h = form("lucid-dark", WIDE, |e| e.hold = vec!["/api/workspace"]);
+    search(&mut h, &[GITHUB_BOX]);
+    click(&mut h, GADGET_ROW);
+    release(&mut h);
+    assert_eq!(value(&h, FOLDER), WS);
+    h.get_by_label(&gh_note(WS));
+    assert!(!has(&h, TOKEN));
+}
+
+#[test]
+fn a_pick_clones_into_the_folder_main_has_now() {
+    let mut h = dark();
+    search(&mut h, &[GITHUB_BOX]);
+    h.state_mut().engine.workspace = "/srv/other";
+    click(&mut h, GADGET_ROW);
+    assert_eq!(value(&h, FOLDER), "/srv/other");
+    h.get_by_label(&gh_note("/srv/other"));
+    // A folder the user types is theirs; a later answer leaves it.
+    let mut h = form("lucid-dark", WIDE, |e| e.hold = vec!["/api/workspace"]);
+    type_into(&mut h, FOLDER, "/mine");
+    release(&mut h);
+    assert_eq!(value(&h, FOLDER), "/mine");
+}
+
+fn gh_note(parent: &str) -> String {
+    format!(
+        "GitHub: acme/gadgets - clones into {parent}, reusing it if already there. Uses your GitHub CLI sign-in; no token needed here."
+    )
+}
+
+#[test]
+fn the_name_field_promises_nothing_on_hover() {
+    let mut h = dark();
+    h.get_by_label(NAME).scroll_to_me();
+    h.run();
+    h.get_by_label(NAME).hover();
+    h.run_steps(8);
+    assert!(h.query_by_label_contains("Blank names it").is_none());
+}
+
+#[test]
+fn every_kind_of_local_row_says_what_it_is() {
+    let row = |name: &str, source: &str, worktree: bool| {
+        json!({"path": format!("/r/{name}"), "name": name, "source": source, "isGit": true,
+               "branch": "main", "slug": "acme/x", "provider": "gitlab", "worktree": worktree})
+    };
+    let mut h = form("lucid-dark", WIDE, |e| {
+        e.local = json!({"ok": true, "data": [
+            row("a", "lane", false), row("b", "report", false), row("c", "nearby", false),
+            row("d", "clone", false), row("e", "recent", true),
+        ]});
+    });
+    search(&mut h, &[LOCAL_BOX]);
+    for (name, src) in [
+        ("a", "an agent works here"),
+        ("b", "in reports"),
+        ("c", "in the workspace"),
+        ("d", "LUCID clone"),
+        ("e", "worktree"),
+    ] {
+        h.get_by_label(&format!("{name}, {src}, main -> acme/x"));
+    }
+    let last = "e, worktree, main -> acme/x";
+    h.get_by_label(last).scroll_to_me();
+    h.run();
+    h.get_by_label(last).hover();
+    h.run_steps(8);
+    h.get_by_label("/r/e\nBranch: main\nPushes to GitLab acme/x\nA git worktree");
+}
+
+#[test]
+fn empty_lists_and_a_dead_engine_say_so() {
+    let mut h = form("lucid-dark", WIDE, |e| {
+        e.local = json!({"ok": true, "data": []});
+        e.github = json!({"ok": true, "data": {"repos": [], "via": "gh"}}).to_string();
+    });
+    search(&mut h, &[LOCAL_BOX, GITHUB_BOX]);
+    h.get_by_label("No repositories found next to the workspace");
+    h.get_by_label("Every GitHub repository you have is already on this machine");
+
+    let mut h = form("lucid-dark", WIDE, |e| e.github = "garbage".to_owned());
+    search(&mut h, &[GITHUB_BOX]);
+    h.get_by_label("The engine did not answer.");
+}
+
 /// One still per state, per theme and size.
 fn stills(row: &str, tune: impl Fn(&mut Fake), drive: impl Fn(&mut Harness<'_, State>)) {
     let mut results = SnapshotResults::new();
@@ -507,6 +655,97 @@ fn still_bad_url() {
         |h| {
             click(h, "Clone from a URL");
             type_into(h, REPO_URL, "widgets");
+            click(h, "Spawn");
+            show(h, "Model");
+        },
+    );
+}
+
+#[test]
+fn still_filtered() {
+    stills(
+        "425",
+        |_| {},
+        |h| {
+            search(h, &[LOCAL_BOX, GITHUB_BOX]);
+            type_into(h, FILTER, "gadget");
+            show(h, "Search");
+        },
+    );
+}
+
+#[test]
+fn still_nothing_nearby() {
+    stills(
+        "427",
+        |e| {
+            e.local = json!({"ok": true, "data": []});
+        },
+        |h| {
+            search(h, &[LOCAL_BOX]);
+            show(h, "Model");
+        },
+    );
+}
+
+#[test]
+fn still_github_error() {
+    stills(
+        "429",
+        |e| {
+            e.github = github_list(
+                "gh",
+                Some("The GitHub CLI could not list your repositories."),
+            );
+        },
+        |h| {
+            search(h, &[GITHUB_BOX]);
+            show(h, "Model");
+        },
+    );
+}
+
+#[test]
+fn still_local_pick() {
+    stills(
+        "431",
+        |_| {},
+        |h| {
+            search(h, &[LOCAL_BOX]);
+            click(h, DEMO_ROW);
+            show(h, "Search");
+        },
+    );
+}
+
+#[test]
+fn still_cloning() {
+    stills(
+        "317",
+        |_| {},
+        |h| {
+            search(h, &[GITHUB_BOX]);
+            click(h, GADGET_ROW);
+            click(h, "Spawn");
+            show(h, "Cloning\u{2026}");
+        },
+    );
+}
+
+#[test]
+fn still_token_not_saved() {
+    stills(
+        "316",
+        |e| {
+            e.put = r#"{"ok":false,"error":"the secret was not stored: disk full"}"#;
+            e.spawn = Some(
+                r#"{"ok":true,"data":{"ok":false,"reason":"git clone failed: authentication failed"}}"#,
+            );
+        },
+        |h| {
+            click(h, "Clone from a URL");
+            type_into(h, REPO_URL, URL);
+            type_into(h, TOKEN, "ghp_not_real");
             click(h, "Spawn");
             show(h, "Model");
         },
