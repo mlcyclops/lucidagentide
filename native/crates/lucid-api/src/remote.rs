@@ -224,8 +224,8 @@ pub struct CollabRelay {
     pub gated: Option<bool>,
 }
 
-/// The share status (`CollabShareStatus`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// The share status (`CollabShareStatus`). Its links carry the room key, so `Debug` redacts them.
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct CollabShareStatus {
@@ -257,6 +257,31 @@ pub struct CollabShareStatus {
     pub relay: Option<CollabRelay>,
     /// Whether the share runs over direct WebRTC.
     pub direct: Option<bool>,
+}
+
+impl std::fmt::Debug for CollabShareStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollabShareStatus")
+            .field("active", &self.active)
+            .field("room_id", &redacted(self.room_id.as_ref()))
+            .field("full_link", &redacted(self.full_link.as_ref()))
+            .field("view_link", &redacted(self.view_link.as_ref()))
+            .field("browser_link", &redacted(self.browser_link.as_ref()))
+            .field(
+                "browser_view_link",
+                &redacted(self.browser_view_link.as_ref()),
+            )
+            .field("relay_label", &self.relay_label)
+            .field("allow_edit", &self.allow_edit)
+            .field("participant_count", &self.participant_count)
+            .field("relay", &self.relay)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether a secret is there, never what it is.
+fn redacted(value: Option<&String>) -> Option<&'static str> {
+    value.map(|_| "<redacted>")
 }
 
 /// The "be the relay" status (`CollabRelayServeStatus`).
@@ -293,8 +318,8 @@ pub struct RelayManaged {
     pub org: Option<String>,
 }
 
-/// The P2P preference and ICE servers (`CollabP2PConfig`).
-#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+/// The P2P preference and ICE servers (`CollabP2PConfig`). `Debug` redacts the TURN credential.
+#[derive(Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct CollabP2PConfig {
@@ -306,6 +331,17 @@ pub struct CollabP2PConfig {
     pub turn_username: Option<String>,
     /// TURN credential.
     pub turn_credential: Option<String>,
+}
+
+impl std::fmt::Debug for CollabP2PConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollabP2PConfig")
+            .field("prefer_direct", &self.prefer_direct)
+            .field("ice_urls", &self.ice_urls)
+            .field("turn_username", &self.turn_username)
+            .field("turn_credential", &redacted(self.turn_credential.as_ref()))
+            .finish()
+    }
 }
 
 /// `collabP2PConfig`'s reply.
@@ -937,4 +973,25 @@ fn encode(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::{CollabP2PConfig, CollabShareStatus};
+
+    #[test]
+    fn debug_never_prints_a_link_or_a_turn_credential() {
+        let status: CollabShareStatus = serde_json::from_value(serde_json::json!({
+            "active": true, "roomId": "ROOMSECRET", "fullLink": "wss://r/SECRET1",
+            "viewLink": "wss://r/SECRET2", "browserLink": "https://r/#SECRET3",
+            "browserViewLink": "https://r/#SECRET4", "participantCount": 0, "participants": []
+        }))
+        .expect("status");
+        let ice: CollabP2PConfig = serde_json::from_value(serde_json::json!({
+            "preferDirect": true, "iceUrls": [], "turnCredential": "SECRET5"
+        }))
+        .expect("p2p");
+        let shown = format!("{status:?} {ice:?}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+    }
 }
