@@ -72,12 +72,7 @@ impl ChatArea {
                 self.leave_view(ctx);
                 self.opened.id = None;
             }
-            ShellEvent::TurnEnded
-            | ShellEvent::OpenInIde { .. }
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::Recovery(_)
-            | ShellEvent::SettingsTarget(_) => return,
+            _ => return,
         }
         self.hold_send();
     }
