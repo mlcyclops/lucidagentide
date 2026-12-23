@@ -725,7 +725,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 
 **Intended differences**
 
-- A connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure; the TS has no bound.
+- Stricter than the original: a connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
@@ -895,7 +895,7 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 
 **Intended differences**
 
-- `isUnconfiguredAmbientModel` looks the prefix up in a closed set. The TS indexes a plain object, so `constructor/x`, `toString/x` and `__proto__/x` read as unconfigured ambient models there.
+- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 - `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
 
 **Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
@@ -939,12 +939,12 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 
 **Intended differences**
 
-- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`), so a relative entry never picks up a program from the working folder.
-- A stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty) instead of growing without bound.
-- At the timeout the child gets SIGKILL; the TS sends SIGTERM and then waits for `close`, so a child that ignores SIGTERM is not bounded there, and one that traps it gets to print.
+- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
+- Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
+- Stricter than the original: at the timeout the child gets SIGKILL.
 - Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.
 - A NUL in the title on win32: node's `spawn` throws, so the TS answers unsupported with no reason and never tries the helper; here the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code, no Windows run.
-- After the child exits, its pipes are read for one second more; the TS waits until every holder closes them.
+- Stricter than the original: after the child exits, its pipes are read for one second more.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
 **Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
