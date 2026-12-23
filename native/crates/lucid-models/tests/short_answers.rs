@@ -73,7 +73,7 @@ impl Bench {
         });
         // As the real one: a script that Bun runs.
         let script = format!(
-            "#!/usr/bin/env bun\nif (process.argv.includes('--version')) {{ require('node:fs').writeFileSync({}, process.cwd()); process.exit(0); }}\nObject.assign(process.env, {env});\nawait import({});\n",
+            "#!/usr/bin/env bun\nif (process.argv.includes('--version')) {{ require('node:fs').writeFileSync({}, process.cwd()); process.exit(0); }}\nif (process.argv.includes('--help')) {{ console.log('--cwd=<value>'); process.exit(0); }}\nObject.assign(process.env, {env});\nawait import({});\n",
             json!(at("probed")),
             json!(text(&repo().join("harness/mcp/testing/fake_acp_agent.ts"))),
         );
@@ -107,6 +107,7 @@ impl Bench {
                 skills: self.overlay(OVERLAYS[4]),
             },
             workspace: text(&self.root.join("ws")),
+            tell_workspace: TellWorkspace::BySession,
             model: "p/chat".into(),
             identity: "<host>".into(),
             identity_source: "workstation".into(),
@@ -730,7 +731,9 @@ fn find_omp_takes_the_first_program_that_runs() {
     let (bun, own) = (bun(), bench.root.join("own"));
     let find = |bin: &str| find_omp(Some(bin), &home, Some(&bun), &own).expect("a folder");
     let found = find(&omp);
-    assert_eq!((found.bin, found.proof), (omp, OmpProof::Proven));
+    assert_eq!(found.workspace, TellWorkspace::ByFlag);
+    let found = found.resolution;
+    assert_eq!((found.bin, found.proof), (omp.clone(), OmpProof::Proven));
     let probed = fs::read_to_string(bench.root.join("probed")).expect("probed");
     assert!(
         probed.starts_with(&text(&own.join("omp-start-"))),
@@ -739,7 +742,12 @@ fn find_omp_takes_the_first_program_that_runs() {
     assert_eq!(bench.start_folders(), 0);
     let absent = text(&bench.root.join("no-omp"));
     let next = find(&absent);
-    assert_eq!(next.rejected[0], absent);
+    assert_eq!(next.resolution.rejected[0], absent);
+    let old = fs::read_to_string(&omp)
+        .expect("omp")
+        .replace("--cwd", "--dir");
+    fs::write(&omp, old).expect("omp");
+    assert_eq!(find(&omp).workspace, TellWorkspace::BySession);
 }
 
 #[test]
@@ -1164,13 +1172,18 @@ fn bun_is_run_by_its_own_name_without_env_files() {
     let omp = launch.omp.clone();
     let args = |launch: &Launch| {
         let start = launch.spawn().expect("complete");
-        (start.spawn.cmd, start.spawn.args[..3].to_vec())
+        (start.spawn.cmd, start.spawn.args[..4].to_vec())
     };
     let acp = "acp".to_owned();
     let through_bun = |script: &str| {
         (
             bun(),
-            vec!["--no-env-file".into(), script.into(), acp.clone()],
+            vec![
+                "--config=/dev/null".into(),
+                "--no-env-file".into(),
+                script.into(),
+                acp.clone(),
+            ],
         )
     };
     assert_eq!(args(&launch), through_bun(&omp));
@@ -1200,6 +1213,12 @@ fn bun_is_run_by_its_own_name_without_env_files() {
     }
 
     launch.omp.clone_from(&omp);
+    launch.tell_workspace = TellWorkspace::ByFlag;
+    let told = launch.spawn().expect("complete").spawn.args;
+    assert_eq!(
+        told[3..6],
+        [acp.clone(), "--cwd".into(), launch.workspace.clone()]
+    );
     for wrong in [None, Some("bun".to_owned())] {
         launch.bun = wrong;
         let error = launch.spawn().expect_err("refused");

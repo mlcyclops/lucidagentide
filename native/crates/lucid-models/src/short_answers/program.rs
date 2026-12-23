@@ -8,6 +8,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use super::LaunchError;
+use super::start_folder::StartFolder;
 
 /// omp's script, seen from the folder its Windows shim is in: a project's `node_modules/.bin`, and
 /// the global `~/.bun/bin`.
@@ -17,8 +18,13 @@ const SCRIPTS: [&str; 2] = [
 ];
 
 /// The program and the arguments before omp's own. Bun is run by name of its file, never through a
-/// `#!` line or a shim, so that it gets `--no-env-file`.
-pub(super) fn command(omp: &str, bun: Option<&str>) -> Result<(String, Vec<String>), LaunchError> {
+/// `#!` line or a shim, so that it gets
+/// `--config` with empty settings and `--no-env-file`.
+pub(super) fn command(
+    omp: &str,
+    bun: Option<&str>,
+    folder: &StartFolder,
+) -> Result<(String, Vec<String>), LaunchError> {
     let refused = |why: &str| LaunchError::Program(format!("{omp}: {why}"));
     if !Path::new(omp).is_absolute() {
         return Err(refused("not an absolute path"));
@@ -33,7 +39,11 @@ pub(super) fn command(omp: &str, bun: Option<&str>) -> Result<(String, Vec<Strin
         .filter(|bun| Path::new(bun).is_absolute())
         .ok_or_else(|| refused("Bun runs it, and where Bun is was not said by an absolute path"))?;
     let script = script.to_string_lossy().into_owned();
-    Ok((bun.to_owned(), vec!["--no-env-file".to_owned(), script]))
+    let settings = format!("--config={}", folder.bun_settings().display());
+    Ok((
+        bun.to_owned(),
+        vec![settings, "--no-env-file".to_owned(), script],
+    ))
 }
 
 enum Kind {
