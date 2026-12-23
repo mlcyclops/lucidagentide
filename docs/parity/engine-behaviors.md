@@ -6,7 +6,7 @@ disk: `desktop/dev.ts` and the modules under `desktop/` that import omp or the h
 TypeScript on Bun (listed under "Stays in TypeScript" in [`modules.md`](modules.md)) and 32 are portable. The engine
 runs all 77 until a later ADR switches an area, so every row here still describes engine behavior. The Rust app
 still has to show the result of each one, and a row here is the reminder to check that it does. The rows of the
-controls and views that show them are in [`inventory.md`](inventory.md).
+controls and views that show them are in [`inventory/`](inventory/).
 
 The format is the inventory's, so `bun tools/parity_inventory_check.ts docs/parity/engine-behaviors.md` checks
 this file too. Status and OS columns are placeholders here.

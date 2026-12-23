@@ -6,7 +6,7 @@ everything the Electron app does.
 
 ## The rule
 
-The pull request is ready for review when every row of `docs/parity/inventory.md` has status `parity`,
+The pull request is ready for review when every row of `docs/parity/inventory/` has status `parity`,
 `retired` or `deferred`, and every `parity` row reads `yes` (or `n/a`) for Windows, macOS and Linux, all at one
 commit of `staging/rust-integration`. A person marks it ready. Nobody working on the port merges it.
 
@@ -19,7 +19,7 @@ merge (ADR-R004 item 8).
 | File | Holds | Owner |
 | --- | --- | --- |
 | `docs/parity/README.md` | this gate | integration lead |
-| `docs/parity/inventory.md` | one row per user-visible function of the Electron app | parity lead |
+| `docs/parity/inventory/<AREA>.md` | one row per user-visible function of the Electron app, one file per area | parity lead |
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
@@ -53,6 +53,21 @@ Status meanings:
 
 `untested` is not `yes`. A row with code and no CI run on an OS does not count toward the gate on that OS.
 
+The inventory is the folder [`inventory/`](inventory/), one `<AREA>.md` per area, so units porting different areas never edit the same file. Check it and print the totals with `bun tools/parity_inventory_check.ts`.
+
+How to read it (rows written from the source in `desktop/` at `master` 83896e85):
+
+- Rows are grouped by area and numbered within it. The Electron location cell starts with the kind of thing the
+  row is (view, panel, menu, setting, shortcut, dialog, control, background, cli, install), then how a user
+  reaches it from a fresh window, then the file and line.
+- `desktop/renderer/app.ts` is 23,285 lines and wires most of the window, so it has four areas of its own, split
+  by line range: APPA (1 to 5900), APPB (5901 to 11700), APPC (11701 to 17500), APPD (17501 to 23285). The other
+  areas were written from the modules those lines call into. A control can therefore appear twice, once where
+  `app.ts` wires it and once in the area of its module. Both rows stay until the port of that control closes them
+  together.
+- Every row starts as `missing` with `no` on each OS. COLLAB rows that `native/lucid-relay` serves read
+  `untested`: no CI run on this branch covers that crate.
+
 ## Evidence
 
 Every row that reaches `parity` or `partial` gets a before capture of the Electron app and an after capture of
@@ -62,7 +77,7 @@ updater feed) show the command and its output instead.
 
 ## Counting
 
-`cargo xtask parity` reads `inventory.md`, prints the counts per status and per OS, and exits non-zero while
+`cargo xtask parity` reads `inventory/`, prints the counts per status and per OS, and exits non-zero while
 the gate is not met. CI runs it on every push to staging and posts the counts; the pull request body repeats
 them with the commit they were taken at.
 
