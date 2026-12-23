@@ -145,7 +145,7 @@ fn take(slot: &Slot) -> Option<Result<String, EngineError>> {
 
 /// The envelope's `data` (`null` when absent); `None` for an error or a non-JSON body.
 fn data(r: Result<String, EngineError>) -> Option<Json> {
-    let j = lucid_api::parse_json(&r.ok()?).ok()?;
+    let j = lucid_base::json::parse(&r.ok()?).ok()?;
     Some(j.get("data").cloned().unwrap_or(Json::Null))
 }
 

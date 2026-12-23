@@ -2377,7 +2377,9 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "url",
 ]
 
@@ -2407,6 +2409,7 @@ name = "lucid-jobs"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "lucid-base",
  "serde_json",
 ]
 
@@ -2414,6 +2417,7 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde",
  "serde_json",
  "url",

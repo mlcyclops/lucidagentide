@@ -1525,7 +1525,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return refused("unreachable", "LUCID could not reach its engine");
         };
-        let Ok(j) = crate::json::from_slice::<Value>(&bytes) else {
+        let Ok(j) = lucid_base::json::from_slice::<Value>(&bytes) else {
             return refused("unreachable", "LUCID could not reach its engine");
         };
         if j.get("ok") == Some(&json!(true)) {
@@ -1717,7 +1717,7 @@ impl Client {
         let Ok(bytes) = res.bytes().await else {
             return ProbeRead::default();
         };
-        let Ok(mut body) = crate::json::from_slice::<Value>(&bytes) else {
+        let Ok(mut body) = lucid_base::json::from_slice::<Value>(&bytes) else {
             return ProbeRead::default();
         };
         ProbeRead {

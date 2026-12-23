@@ -7,6 +7,7 @@
 //! Bodies are read with `serde_json`. The request body is written by hand so its keys keep the
 //! bridge's order (`serde_json` without `preserve_order` sorts object keys).
 
+use lucid_base::number::to_fixed;
 use std::fmt::Write as _;
 
 use serde_json::Value as Json;
@@ -310,17 +311,6 @@ fn plural(n: f64, one: &str, many: &str) -> String {
     format!("{n} {word}")
 }
 
-/// `x.toFixed(1)` for the timing line: JS rounds an exact tie up, Rust's formatter to even.
-fn to_fixed1(x: f64) -> String {
-    // A tie at one decimal is exactly representable only as an odd multiple of 0.25.
-    let tie = (x * 4.0).fract() == 0.0 && (x * 2.0).fract() != 0.0;
-    if tie {
-        format!("{:.1}", (x * 10.0).ceil() / 10.0)
-    } else {
-        format!("{x:.1}")
-    }
-}
-
 /// The line under a reply saying what Lucid was shown and what was kept from him (`seenLine`).
 pub fn seen_line(r: &Reply) -> String {
     let sn = &r.seen;
@@ -376,7 +366,7 @@ pub fn seen_line(r: &Reply) -> String {
     // quirk: an empty model string is falsy in JS, so no "Answered by" at all.
     if let Some(model) = r.model.as_deref().filter(|m| !m.is_empty()) {
         let took = match r.total_ms {
-            Some(ms) if ms > 0.0 => format!(" in {} s", to_fixed1(ms / 1000.0)),
+            Some(ms) if ms > 0.0 => format!(" in {} s", to_fixed(ms / 1000.0, 1)),
             _ => String::new(),
         };
         let _ = write!(out, " Answered by {model}{took}.");
