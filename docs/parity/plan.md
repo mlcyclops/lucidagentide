@@ -32,15 +32,19 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
 
 ## Engine modules (3090 host, core lead)
 
-The 297 engine modules that do not touch the UI are mapped module by module in `docs/parity/modules.md`. Crates,
+Every `desktop/` source module has exactly one owner: a crate row or the "Stays in TypeScript" list in `modules.md`,
+one unit below, or "Not ported". A `renderer/` file with a crate row in `modules.md` (a pure file an engine
+module imports) belongs to that crate, and the area globs below skip it. `bun tools/parity_owners.ts` checks this.
+
+The engine modules that do not touch the UI or the harness are mapped module by module in `docs/parity/modules.md`. Crates,
 dependency order and waves are as written there and are adopted here unchanged:
 
 | Wave | Crates | Owns |
 | --- | --- | --- |
 | C1 | `lucid-base` | `native/crates/lucid-base/` |
-| C2 | `lucid-attach`, `lucid-media` | their crate folders |
+| C2 | `lucid-attach` | its crate folder |
 | C3 | `lucid-policy` | its crate folder |
-| C4 | `lucid-vault`, `lucid-models`, `lucid-workspace` | their crate folders |
+| C4 | `lucid-vault`, `lucid-models`, `lucid-workspace`, `lucid-media` (it needs creator_registry.ts in `lucid-policy`) | their crate folders |
 | C5 | `lucid-jobs`, `lucid-skills` | their crate folders |
 | C6 | `lucid-session`, `lucid-relay-client` | their crate folders |
 | C7 | `lucid-features` | its crate folder |
@@ -67,12 +71,13 @@ Waves run in order; everything inside a wave runs at once.
 
 | Unit | Source in `desktop/` | Lines | Target (owned) | Host |
 | --- | --- | --- | --- | --- |
-| API client | `renderer/bridge.ts`, `ndjson_stream.ts`, `swr.ts`, `stream_end.ts` | 3,490 | `lucid-api/` | r630 |
-| Theme and kit | `renderer/styles.css` (tokens, 10 palettes), `theme.ts`, `ui.ts`, `ui_*.ts`, `popover.ts`, `tip.ts`, `toast_stack.ts`, `ctxmenu.ts`, `icons.ts`, `dom.ts`, `format.ts`, `scroll*.ts`, `palette.ts` | 13,900 with CSS | `lucid-ui-kit/src/{theme,widgets,audit}/` | r630 |
+| API client | `renderer/bridge.ts`, `ndjson_stream.ts`, `swr*.ts`, `stream_end.ts` | 3,490 | `lucid-api/` | r630 |
+| Theme and kit | `renderer/styles.css` (tokens, 10 palettes), `theme.ts`, `ui.ts`, `ui_*.ts`, `popover*.ts`, `tip*.ts`, `toast_stack.ts`, `ctxmenu.ts`, `icons.ts`, `dom.ts`, `format.ts`, `scroll*.ts`, `palette*.ts` | 13,900 with CSS | `lucid-ui-kit/src/{theme,widgets,audit}/` | r630 |
 | Markdown and math | `renderer/markdown.ts`, `md_*.ts`, `linediff.ts`, `svg_sanitize.ts`, KaTeX use | 320 plus the libraries it wraps | `lucid-ui-kit/src/markdown/` | r630 |
-| Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
-| OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu), `preload.ts`, `attention_notifier.ts`, `navigation_policy.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
+| Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
+| OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself is a `lucid-vault` row in modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
+| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | `lucid-scene/`; report becomes ADR-R004 | frmwrk (GPU) |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
@@ -85,22 +90,22 @@ rows belong to.
 
 | Area module | Source in `desktop/renderer/` (prefix globs) | Lines | Host |
 | --- | --- | --- | --- |
-| `shell` | `titlebar`, `boot_*`, `status*`, `overlays`, `settings_nav`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 720 plus `app.ts` share | r630 |
-| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue`, `timeline`, `steps`, `tool_*`, `toolfail`, `turn_*`, `stall`, `stop_guard`, `subagent_*`, `judgment`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
+| `shell` | `titlebar*`, `boot_*`, `status*`, `overlays`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 720 plus `app.ts` share | r630 |
+| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue*`, `timeline*`, `steps*`, `tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
 | `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,320 plus `app.ts` share | r630 |
 | `providers` | `provider_*`, `model_*`, `local_*`, `role_*`, `relogin`, `mcp_*` | 1,640 | r630 |
 | `vault` | `vault_*`, `secret_*` | 1,330 | r630 |
 | `fleet` | `fleet_*` (not `fleet_orbit`), `lane_*`, `agents_*`, `agent_*`, `review_*`, `mini_*` | 10,700 | r630 |
 | `ask_lucid` | `ask_*`, `dock*`, `screen_*`, `capture_*` | 2,370 | r630 |
 | `jobs` | `jobs_*`, `attention_*`, `incident_*`, `recovery_*`, `update_*`, `release_*`, `whats_*`, `about` | 1,900 | r630 |
-| `skills_plugins` | `skills_*`, `plugin_*`, `plugins_*`, `market_*`, `pack_*`, `import_*` | 3,960 | r630 |
-| `knowledge_flat` | `kg_*`, `kb_*`, `graph_*` (the flat views; the World is `lucid-scene`) | 1,920 | r630 |
+| `skills_plugins` | `skills*`, `plugin_*`, `plugins_*`, `market_*`, `pack_*`, `import_*` | 3,960 | r630 |
+| `knowledge_flat` | `kg_*`, `kb_*`, `graph*` (the flat views; the World is `lucid-scene`) | 1,920 | r630 |
 | `repo_git` | `repo_*`, `git_*`, `session_*`, `share_*` | 1,160 | r630 |
 | `remote` | `remote_*`, `collab_*`, `spoke_*`, `meetings_*`, `phone_*`, `firebase_*` | 2,170 | r630 |
 | `preview` | `preview_*`, `browser_*`, `docs_*` (hosts `lucid-webview`) | 1,480 | r630, after ADR-R002 |
 | `ide` | `ide_panel` | 370 | r630, after ADR-R003 |
 | `onboarding` | `tour`, `trivia*`, `season*`, `seasons*`, `techlead_*` | 1,400 | frmwrk |
-| `mascot` | `mascot_*`, `lucid_*` | 5,960 | frmwrk |
+| `mascot` | `mascot*`, `lucid_*` | 5,960 | frmwrk |
 
 ### Wave U3: canvas and 3D (after ADR-R004)
 
@@ -118,7 +123,7 @@ The two world units are each split further by their lead before they start; 45,0
 
 | Unit | Source | Target (owned) | Host |
 | --- | --- | --- | --- |
-| Updater | `desktop/updater.ts`, `update_*.ts`, electron-updater feed | `lucid-updater/` | r630 |
+| Updater | `desktop/updater.ts`, `desktop/update_loop.ts`, electron-updater feed (update_progress.ts and update_schedule.ts are in `lucid-workspace`, update_lanes.ts in `lucid-features`, see `modules.md`) | `lucid-updater/` | r630 |
 | Packaging, Windows and Linux | `desktop/package.json` build block, `desktop/build/`, `.github/workflows/build-desktop.yml` | `native/packaging/{windows,linux}/`, `native/xtask/src/package.rs` | r630 |
 | Packaging, macOS | the same, macOS targets, signing and notarization | `native/packaging/macos/` | Mac |
 | Remove Electron | `desktop/main.ts`, `preload.ts`, `renderer/`, electron-builder config | a draft pull request into staging, merged last | r630 |
