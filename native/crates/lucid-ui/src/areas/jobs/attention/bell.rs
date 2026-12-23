@@ -11,14 +11,14 @@ use egui::{
     Align, Button, Color32, FontId, Id, Key, Layout, Modifiers, Rect, Role, Sense, Stroke,
     TextFormat, Ui, WidgetInfo, vec2,
 };
-use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value as Json, json};
 
 use super::{
-    BELL_TIP, EMPTY_TEXT, Item, POLL_SECS, bell_label, count_text, head_text, items_of, row_meta,
-    row_tip,
+    BELL_TIP, EMPTY_TEXT, Item, LIST_DEADLINE_SECS, Listed, POLL_SECS, bell_label, count_text,
+    dropdown, glyph, head_text, items_of, row_meta, row_tip,
 };
-use crate::areas::{AreaCtx, AreaId, EngineCall};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The dropdown's width (`.cfg-sec` in the popover).
 const MENU_W: f32 = 300.0;
@@ -30,13 +30,19 @@ const BELL_W: f32 = 16.0;
 /// What an engine reply lands as.
 #[derive(Debug)]
 enum Ev {
-    /// A `/api/attention` reply: the items, or `None` when it could not be read (the bell keeps
-    /// its list and says so).
-    Items(Option<Vec<Item>>),
-    /// The engine was not reached; the offline banner reports that.
-    Unreached,
-    /// An ack landed.
-    Acked(After),
+    /// A `/api/attention` reply to the request of run `run`: the items, `Ok(None)` when it could
+    /// not be read, or the failure. Without a list the bell keeps the one it has and says so.
+    Items {
+        run: u64,
+        reply: Result<Option<Listed>, EngineError>,
+    },
+    /// An ack landed. For one the engine refused, `refused` says why and `restore` holds the
+    /// items dropped ahead of it.
+    Acked {
+        refused: Option<String>,
+        restore: Vec<Item>,
+        then: After,
+    },
     /// The engine refused to attach the composer to the lane: its reason.
     PromoteRefused(String),
 }
@@ -44,13 +50,26 @@ enum Ev {
 /// Shown while the last reply held no readable list.
 const UNREADABLE_TEXT: &str = "The list could not be read.";
 
+/// Why the engine did not accept an ack, `None` when it did.
+fn ack_refusal(reply: Result<String, EngineError>) -> Option<String> {
+    let body = match reply {
+        Ok(body) => body,
+        Err(e) => return Some(e.to_string()),
+    };
+    let ok = lucid_api::parse_json(&body)
+        .ok()
+        .and_then(|j| j.get("ok").and_then(Json::as_bool));
+    (ok != Some(true)).then(|| "The engine's reply could not be read".to_owned())
+}
+
 /// The title-bar "Needs you" bell (P-ATTN.1, ADR-0781).
 ///
 /// Mount: the shell's title bar draws one instance each frame with [`AttentionBell::ui`], right
 /// of the other title-bar chips (`#tbAttn` sits before the Skills chip in `app.ts`). The bell
-/// draws nothing while no item is open, its dropdown is closed and it does not hold focus, so the
-/// title bar can always call it. The chat area tells it which lane the composer is attached to
-/// with [`AttentionBell::set_viewing_lane`].
+/// draws nothing while no item is open, its dropdown is closed, it does not hold focus and the
+/// last read was good, so the title bar can always call it. Whoever shows a lane's conversation
+/// names it with [`AttentionBell::set_viewing_lane`]; the native composer cannot attach to a lane
+/// yet, so nothing does.
 #[derive(Debug, Default)]
 pub struct AttentionBell {
     /// Pinned clock in ms; `None` reads the wall clock.
@@ -61,17 +80,21 @@ pub struct AttentionBell {
     open: bool,
     /// A list request is in flight (`loading`).
     loading: bool,
+    /// egui time the list request in flight went out.
+    asked_at: f64,
     /// egui time of the last poll.
     last_poll: Option<f64>,
-    /// Window focus seen last frame (`None` before the first frame).
-    was_focused: Option<bool>,
+    /// Window focus as of this frame, `None` while the window system does not say.
+    focused: Option<bool>,
+    /// Bumped by every ack: a list asked for before it is stale and dropped.
+    run: u64,
     /// The lane the composer is attached to (`viewingLane`).
     viewing: Option<String>,
     /// Focus to move next frame.
     focus_next: Option<Focus>,
     /// The bell button's id, from the last frame it was drawn.
     bell_id: Option<Id>,
-    /// The last reply held no readable list.
+    /// The last read gave no complete list: what is shown may not be what is open.
     unreadable: bool,
     /// Clear all's id, from the last frame it was drawn: arrows there return to the rows.
     clear_id: Option<Id>,
@@ -120,7 +143,7 @@ impl AttentionBell {
     }
 
     /// The lane the main composer is attached to, `None` for Main. Its open item ends on the next
-    /// poll while the window has focus: it is not news there.
+    /// poll while the window is known to have focus: it is not news there.
     pub fn set_viewing_lane(&mut self, lane_id: Option<String>) {
         self.viewing = lane_id;
     }
@@ -151,20 +174,37 @@ impl AttentionBell {
             return;
         }
         self.loading = true;
+        self.asked_at = ui.input(|i| i.time);
+        let run = self.run;
         let inbox = Arc::clone(&self.inbox);
         let repaint = ui.ctx().clone();
         ctx.engine().call(
             EngineCall::get("/api/attention?names=app"),
             Box::new(move |r| {
-                let ev = r.map_or(Ev::Unreached, |b| Ev::Items(items_of(&b)));
-                Self::push(&inbox, ev);
+                let reply = r.map(|b| items_of(&b));
+                Self::push(&inbox, Ev::Items { run, reply });
                 repaint.request_repaint();
             }),
         );
     }
 
-    /// Ends one lane's item, or every item (`ack`).
-    fn ack(&self, ui: &Ui, ctx: &AreaCtx<'_>, lane: Option<&str>, then: After) {
+    /// Makes any list still in flight stale and lets the next request go out.
+    fn supersede(&mut self) {
+        self.run += 1;
+        self.loading = false;
+    }
+
+    /// Ends one lane's item, or every item (`ack`). `dropped` are the items already taken off the
+    /// list, put back if the engine does not accept.
+    fn ack(
+        &mut self,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+        lane: Option<&str>,
+        dropped: Vec<Item>,
+        then: After,
+    ) {
+        self.supersede();
         let body = match lane {
             Some(id) => json!({ "laneId": id }),
             None => json!({ "all": true }),
@@ -173,18 +213,49 @@ impl AttentionBell {
         let repaint = ui.ctx().clone();
         ctx.engine().call(
             EngineCall::post("/api/attention/ack", body.to_string()),
-            Box::new(move |_| {
-                // The next poll shows what the engine still holds, whatever this answered.
-                Self::push(&inbox, Ev::Acked(then));
+            Box::new(move |r| {
+                let refused = ack_refusal(r);
+                let restore = if refused.is_some() {
+                    dropped
+                } else {
+                    Vec::new()
+                };
+                Self::push(
+                    &inbox,
+                    Ev::Acked {
+                        refused,
+                        restore,
+                        then,
+                    },
+                );
                 repaint.request_repaint();
             }),
         );
     }
 
+    /// Takes one lane's items off the list and returns them.
+    fn take_lane(&mut self, lane: &str) -> Vec<Item> {
+        let (gone, kept) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|i| i.lane_id == lane);
+        self.items = kept;
+        gone
+    }
+
+    /// Puts refused items back, newest first; a lane the engine has since listed keeps its item.
+    fn restore(&mut self, items: Vec<Item>) {
+        for item in items {
+            if !self.items.iter().any(|i| i.lane_id == item.lane_id) {
+                self.items.push(item);
+            }
+        }
+        self.items.sort_by(|a, b| b.seq.total_cmp(&a.seq));
+    }
+
     /// Closes the menu, opens the agent like a card click (`promoteLane`) and ends its item.
     fn open_item(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, lane: &str) {
         self.open = false;
-        self.items.retain(|i| i.lane_id != lane);
+        let dropped = self.take_lane(lane);
         let inbox = Arc::clone(&self.inbox);
         let repaint = ui.ctx().clone();
         ctx.engine().call(
@@ -197,31 +268,52 @@ impl AttentionBell {
             }),
         );
         ctx.open(AreaId::Fleet);
-        self.ack(ui, ctx, Some(lane), After::Refresh);
+        self.ack(ui, ctx, Some(lane), dropped, After::Refresh);
     }
 
-    /// Lands engine replies; reads window focus from `was_focused`, already this frame's.
+    /// Lands engine replies; `focused` is already this frame's.
     fn drain(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let focused = self.was_focused != Some(false);
         let evs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for ev in evs {
             match ev {
-                Ev::Unreached => self.loading = false,
-                Ev::Items(next) => {
+                Ev::Items { run, .. } if run != self.run => {}
+                Ev::Items { reply, .. } => {
                     self.loading = false;
-                    self.unreadable = next.is_none();
-                    let Some(next) = next else { continue };
-                    self.items = next;
-                    if let Some(lane) = self.viewing.clone()
-                        && focused
-                        && self.items.iter().any(|i| i.lane_id == lane)
-                    {
-                        self.items.retain(|i| i.lane_id != lane);
-                        self.ack(ui, ctx, Some(&lane), After::Nothing);
+                    match reply {
+                        Ok(Some(listed)) => {
+                            self.unreadable = listed.partial;
+                            self.items = listed.items;
+                            self.end_viewed(ui, ctx);
+                        }
+                        Ok(None) => self.unreadable = true,
+                        // No engine and nothing listed: the status bar already says it is not
+                        // started. Any other failure leaves what is open unknown.
+                        Err(e) => {
+                            self.unreadable |=
+                                !matches!(e, EngineError::NotStarted) || !self.items.is_empty();
+                        }
                     }
                 }
-                Ev::Acked(After::Refresh) => self.refresh(ui, ctx),
-                Ev::Acked(After::Nothing) => {}
+                Ev::Acked {
+                    refused,
+                    restore,
+                    then,
+                } => {
+                    self.restore(restore);
+                    // Only what the user asked for reports back: the auto-end retries each poll.
+                    if matches!(then, After::Refresh) {
+                        if let Some(why) = refused {
+                            ctx.toast(
+                                ToastOpts::new("Needs you was not cleared", why)
+                                    .tone(ToastTone::Warn)
+                                    .key("attn-ack")
+                                    .timeout(8000.0),
+                            );
+                        }
+                        self.supersede();
+                        self.refresh(ui, ctx);
+                    }
+                }
                 Ev::PromoteRefused(why) => ctx.toast(
                     ToastOpts::new("Can't attach to this agent", why)
                         .tone(ToastTone::Warn)
@@ -231,14 +323,33 @@ impl AttentionBell {
         }
     }
 
+    /// The agent the user is looking at, in a focused window, is not news: end its item.
+    fn end_viewed(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if self.focused != Some(true) {
+            return;
+        }
+        let Some(lane) = self.viewing.clone() else {
+            return;
+        };
+        let dropped = self.take_lane(&lane);
+        if !dropped.is_empty() {
+            self.ack(ui, ctx, Some(&lane), dropped, After::Nothing);
+        }
+    }
+
     /// Draws the bell (and its dropdown while open), polls every [`POLL_SECS`] and on window
     /// focus. Draws nothing while hidden.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let focused = ui.input(|i| i.viewport().focused).unwrap_or(true);
-        let came_back = focused && self.was_focused == Some(false);
-        self.was_focused = Some(focused);
+        let focused = ui.input(|i| i.viewport().focused);
+        let came_back = focused == Some(true) && self.focused == Some(false);
+        self.focused = focused;
         self.drain(ui, ctx);
         let t = ui.input(|i| i.time);
+        if self.loading && t - self.asked_at >= LIST_DEADLINE_SECS {
+            // Never answered: unknown, and a late answer is stale.
+            self.supersede();
+            self.unreadable = true;
+        }
         if came_back || self.last_poll.is_none_or(|l| t - l >= POLL_SECS) {
             self.last_poll = Some(t);
             self.refresh(ui, ctx);
@@ -281,11 +392,9 @@ impl AttentionBell {
         let mut open = true;
         let now = self.now();
         let mut inside = Vec::new();
-        let pick = Popover::new("attn-pop")
-            .show(ui.ctx(), resp.rect, &mut open, |ui| {
-                self.menu(ui, ctx, now, &mut inside)
-            })
-            .flatten();
+        let pick = dropdown::show(ui.ctx(), resp.rect, &mut open, |ui| {
+            self.menu(ui, ctx, now, &mut inside)
+        });
         if !open {
             // S11: Esc, or a close while focus was inside, puts focus back on the bell.
             let f = ui.memory(egui::Memory::focused);
@@ -303,9 +412,9 @@ impl AttentionBell {
                 self.open_item(ui, ctx, &lane);
             }
             Some(Pick::ClearAll) => {
-                self.items.clear();
+                let dropped = std::mem::take(&mut self.items);
                 self.focus_next = Some(Focus::Menu);
-                self.ack(ui, ctx, None, After::Refresh);
+                self.ack(ui, ctx, None, dropped, After::Refresh);
             }
             None => {}
         }
@@ -331,9 +440,12 @@ impl AttentionBell {
             let on = pal.color("on-amber").unwrap_or(Color32::BLACK);
             let fmt = TextFormat {
                 background: amber,
-                ..TextFormat::simple(font, on)
+                ..TextFormat::simple(font.clone(), on)
             };
             job.append(&format!(" {} ", count_text(n)), BELL_W, fmt);
+            if self.unreadable {
+                job.append("!", 4.0, TextFormat::simple(font, amber));
+            }
         }
         let mut b = Button::new(job).min_size(vec2(28.0, 28.0));
         if n > 0 {
@@ -346,10 +458,10 @@ impl AttentionBell {
             resp.rect.center()
         };
         paint_bell(ui.painter(), c, ink);
-        let label = if self.unreadable {
-            "Needs you: the list could not be read".to_owned()
-        } else {
-            bell_label(n)
+        let label = match (self.unreadable, n) {
+            (false, _) => bell_label(n),
+            (true, 0) => "Needs you: the list could not be read".to_owned(),
+            (true, _) => format!("{}, the list could not be read", bell_label(n)),
         };
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
         let open = self.open;
@@ -359,6 +471,9 @@ impl AttentionBell {
             node.set_has_popup(egui::accesskit::HasPopup::Menu);
         });
         self.bell_id = Some(resp.id);
+        if open {
+            dropdown::keep_tip_above(&resp);
+        }
         tooltip(resp, BELL_TIP)
     }
 
@@ -372,11 +487,15 @@ impl AttentionBell {
     ) -> Option<Pick> {
         ui.set_width(MENU_W);
         let n = self.items.len();
+        // With nothing listed after a bad read there is no "all clear" to claim.
+        let count = if n == 0 && self.unreadable {
+            "unknown".to_owned()
+        } else {
+            head_text(n)
+        };
         let head = ui.horizontal(|ui| {
             ui.strong("Needs you");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.weak(head_text(n))
-            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.weak(count));
         });
         // The dropdown itself is focusable (`tabindex="-1"`), named like the TS `aria-label`.
         let menu_id = ui.make_persistent_id("attn-menu");
@@ -481,8 +600,11 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, item: &Item, now: f64) -> egui::Response 
     let tint = pal.color(item.kind.tone()).unwrap_or(v.text_color());
     let font = FontId::proportional(13.0);
     let mid = rect.center().y;
-    // The kind icon (`.tick`) as a dot in the kind's tone; the kit's SVG icons have no egui painter.
-    p.circle_filled(egui::pos2(rect.left() + 14.0, mid), 4.5, tint);
+    p.extend(glyph::shapes(
+        item.kind,
+        egui::pos2(rect.left() + 14.0, mid),
+        tint,
+    ));
     let inner = Rect::from_min_max(
         egui::pos2(rect.left() + 30.0, rect.top()),
         egui::pos2(rect.right() - 8.0, rect.bottom()),
@@ -503,6 +625,10 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, item: &Item, now: f64) -> egui::Response 
         meta_g,
         v.weak_text_color(),
     );
+    if resp.gained_focus() {
+        resp.scroll_to_me(None);
+    }
+    dropdown::keep_tip_above(&resp);
     tooltip(resp, &row_tip(item))
 }
 

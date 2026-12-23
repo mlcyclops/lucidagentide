@@ -74,7 +74,9 @@ fn security_172_items_of_drops_malformed_rows() {
         {"seq":2,"lane_id":"b","lane_name":"Beta","kind":"bogus","at":5},
         {"seq":"3","lane_id":"c","lane_name":"C","kind":"done","at":5},
         null]}}"#;
-    let items = items_of(body).expect("a list");
+    let listed = items_of(body).expect("a list");
+    assert!(listed.partial);
+    let items = listed.items;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, Kind::Stuck);
     assert_eq!(items_of(r#"{"ok":false,"error":"forbidden"}"#), None);
@@ -94,5 +96,43 @@ fn security_202_to_207_card_texts_are_the_ts_texts() {
         format!("<b>Play a sound</b> - {SOUND_NOTE}"),
     ] {
         assert!(BELL_TS.contains(&s), "{s}");
+    }
+}
+
+#[test]
+fn a_refused_or_wholly_malformed_list_is_no_list() {
+    for body in [
+        r#"{"ok":false,"data":{"items":[]}}"#,
+        r#"{"data":{"items":[]}}"#,
+        r#"{"ok":true,"data":{"items":[null,{"seq":1}]}}"#,
+        r#"{"ok":true,"data":{}}"#,
+        "",
+    ] {
+        assert_eq!(items_of(body), None, "{body}");
+    }
+    let empty = items_of(r#"{"ok":true,"data":{"items":[]}}"#).expect("an empty inbox");
+    assert!(empty.items.is_empty() && !empty.partial);
+}
+
+#[test]
+fn security_172_each_kind_has_its_own_icon_inside_the_slot() {
+    let c = egui::pos2(50.0, 50.0);
+    let drawn: Vec<_> = [
+        Kind::NeedsApproval,
+        Kind::NeedsInput,
+        Kind::Stuck,
+        Kind::Done,
+        Kind::Failed,
+    ]
+    .into_iter()
+    .map(|k| super::glyph::shapes(k, c, egui::Color32::WHITE))
+    .collect();
+    let slot = egui::Rect::from_center_size(c, egui::vec2(14.0, 14.0));
+    for (i, shapes) in drawn.iter().enumerate() {
+        assert!(!shapes.is_empty());
+        for s in shapes {
+            assert!(slot.contains_rect(s.visual_bounding_rect()), "{s:?}");
+        }
+        assert!(drawn.iter().skip(i + 1).all(|other| other != shapes));
     }
 }

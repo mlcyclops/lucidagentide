@@ -15,11 +15,18 @@ Most used screen first.
 | 3 | About, What's new, release notes, update card | `about.ts`, `whats_new.ts`, `release_notes.ts`, `update_card.ts` | APPA-001, SHELL-142, SHELL-146, SHELL-300 to SHELL-314 | 18 |
 | 4 | Recovery supervisor and incident notice | `recovery_supervisor.ts`, `incident_notice.ts` | WORKSPACE-628 to WORKSPACE-636, SECURITY-209 to SECURITY-212, SECURITY-218 to SECURITY-225 | 21 |
 
-Status after the chain's last PR (`port/ui-jobs-recovery`): 86 of 87 rows done, each with a test named after its row id
+Status after SEC-07 (`port/sec-07`): 84 of the 87 rows done, each with a test named after its row id
 (`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
-SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Left: SECURITY-197 (clicking
-an OS notification), Electron main process only; the native app has no OS notifier and no engine route carries
-it. SECURITY-177 (layer above toasts) holds by draw order only: the shell must draw the bell after the toasts.
+SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Partial: SECURITY-173 (a row opens
+Fleet, promotes and acks, but the native composer cannot attach to the lane) and SECURITY-179 (the bell can end the
+viewed lane's item, but nothing calls `set_viewing_lane`). Left: SECURITY-197 (clicking an OS notification),
+Electron main process only; the native app has no OS notifier and no engine route carries it.
+
+SECURITY-181 to 190 are not among the 87. Their rules run in the engine (`attention.ts`, `attention_center.ts`,
+`attention_routes.ts`) and have no Rust copy; the bell shows their results, and its tests feed it those answers
+rather than prove the rules: the items raised by 181 to 185 and replaced, capped or dropped by 187 are listed as
+sent; 186 and 188 show nothing; for 189 (saved inbox) and 190 (UI token) the user sees the list kept and marked
+while reads fail. The OS notification 183 names is Electron main's.
 
 Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
 panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
@@ -68,11 +75,18 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 
 - `ArrowUp` with no row focused goes to the second-to-last row (`(-1 + n - 1) % n`), not the last. Kept.
 - The Notifications switches send `/api/ui/prefs` with the JSON string `{enabled, sound, kinds}` in the TS key order (`Prefs::serialize` writes it by hand, since `serde_json` sorts keys).
-- The bell icon is painted (dome, rim, clapper) and each row's kind icon is a dot in the kind's tone: the bundled fonts have no bell, shield, chat or clock glyph. The two card notes lose their bell and info icons.
-- egui has no z-index: the dropdown is a kit `Popover` on `Order::Foreground`, the toast layer too, so "above toasts" (z 315) holds only by draw order. The shell should draw the bell after the toast stack.
+- The bell icon is painted (dome, rim, clapper); the rows' five kind icons are traced from `icons.ts` in `attention/glyph.rs` (curves as short lines), because the kit has the icons as SVG text only and egui draws none.
+- The dropdown is not the kit `Popover` (that sits on `Order::Foreground`, under every toast). `attention/dropdown.rs` places it the same way on the toasts' `Order::Tooltip` and asks for the top each frame; its tooltips are sublayers so they stay above it. egui context menus (`Order::Foreground`) are under it, where the TS has them over it: a press outside closes the dropdown first, so the two never show together.
 - `attentionSettingChange` saved silently. The card says "The change was not saved: ..." and reads the engine's value back when `/api/ui/prefs` refuses, and shows a read error with Retry instead of defaults when the engine is down.
-- `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The chat area should also reattach its composer when it owns that call.
-- Window focus refresh reads egui's `viewport().focused`; unknown counts as focused.
+- `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The native composer cannot attach to a lane (SECURITY-173).
+- SECURITY-179: the bell ends the item of the lane named by `set_viewing_lane`, in a window known to be focused, but nothing calls it: no native view is attached to a lane. The feed's `viewing` field is not used, since it is the engine's promoted lane, which the native app does not show; ending items by it would drop news nobody saw.
+- Fail closed, where the TS stays silent: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
+- A refused `ack` puts the items it took off back. The TS drops them until the next poll.
+- A list asked for before an ack is dropped when it arrives after it.
+- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. The TS waits for good, which stops its polling. `ApiEngine` has no request timeout, so each hung request stays open behind it.
+- A refused Clear all or row ack toasts the engine's reason. The auto-end does not: it retries on every poll.
+- An unknown window focus does not count as focused for the auto-end (`document.hasFocus()` always answers in the TS).
+- Window focus refresh reads egui's `viewport().focused`.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
 
 ### Quirks kept: Recovery supervisor and incident notice
@@ -85,7 +99,6 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
   401/500 gap above costs a probe burst, not a restart. The native restart writes no incident.
 - `Resync` answers "failed": the Rust conversation cannot reload a session's thread yet. A send refused while
   another turn runs cannot adopt that turn either, so `Reattach` fails there too.
-- `startupRecovery` (unclean exit: restore the session, show unseen incidents at launch) is not ported.
 - Electron-only steps are `RecoveryRequest`s the shell acts on: `RestartEngine` (answer with `engine_restart_result`, `None` = main could not be asked, reason `unavailable`), `ReloadWindow` (1200 ms after "The engine was restarted."), `ShowInFolder` (answer with `report_reveal`).
 - `hooks.onDone` may add a sentence to the success notice; the port emits `RecoveryRequest::Done` and adds none. The held manual Reconnect banner (`active.deferred`) stays the chat area's: it holds it while `is_active()`.
 - "Copy failed / Clipboard unavailable in this view." is not reachable: `egui::Context::copy_text` cannot report a failure.
@@ -95,3 +108,35 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Each switch's bold label and its note sit on two lines (checkbox, then an indented note), not one wrapped `<label>`.
 - No localStorage mirror: the card reads `/api/ui/prefs` on first draw and shows a loading line until it answers.
 - Choosing an item switches to the Fleet area; reattaching the main composer to the lane (`promoteLane`'s UI half) is the chat area's.
+
+### Startup recovery and incident reports (SEC-14: SECURITY-212 to 217, 226 to 236)
+
+`recovery/startup.rs` is `startupRecovery` and `settleStartupIncident`, driven from `RecoverySupervisor::tick`
+as soon as the engine runs, whatever area is open. Differences from Electron:
+
+- The native app records no incident itself. In Electron the main process (`desktop/main.ts`, not the engine)
+  writes `unclean-shutdown`, `leftover-processes` and `engine-unreachable` and the engine.log lines of
+  SECURITY-236. `lucid-app/src/boot.rs` reaps the leftovers and restarts the engine but writes neither, so these
+  notices appear only for incidents already in the store until it does. The kinds the engine records
+  (`session-unrecoverable`, `agent-child-failed`, `recovery-exhausted`) work.
+- `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
+  (`STARTUP_GRACE_MS`), then a notice says "LUCID could not check how its last run ended." A malformed incident
+  adds "Some incident reports could not be read." The TypeScript shows nothing in both cases.
+- An answer counts only when its envelope says `ok: true`; the TypeScript reads `data` whatever `ok` says.
+- A `previous` that cannot be read is settled as not recovered, with a notice that says so. The TypeScript takes
+  it for "no previous session" and settles the incident as recovered.
+- "A live turn was open" is the engine's `/api/chat/status`, since the supervisor does not see the conversation's
+  view, or a prompt sent or session opened in this window since launch, which the conversation reports
+  (`recovery_moved_on`). When the status gives no valid answer the restore is skipped and the notice says so.
+- Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
+  `SessionOpened` or `SessionKept`), so no prompt can start a turn the resume would stop. In the TypeScript it
+  waits only for the transcript that follows.
+- After an engine restart the state is read again, as the reloaded page does.
+- The spin-up walker over the composer during the restore (FLEET-471, APPA-541) is not drawn: the walker of
+  `fleet/activate/spinup.rs` is tied to lane cards.
+- The sessions list does not mark the restored session as open: `repo_git` ignores `SessionOpened` from others.
+- SECURITY-226 to 229: the store, the report text, redaction and pruning run in the engine (and
+  `lucid-policy`, which no crate in the app build uses, ADR-R001). `tests/jobs_recovery.rs` shows the engine's own
+  output (`fixtures/lucid-ui/jobs/recovery/incidents.json`, from `export_incidents.ts`) in the dialog and copies it.
+- Up to five notices stack above the composer (the startup one, three others and "Some incident reports could
+  not be read."), one line each, ellipsized with the whole text on hover.
