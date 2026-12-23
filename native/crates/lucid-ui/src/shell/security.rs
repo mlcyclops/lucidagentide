@@ -236,6 +236,10 @@ impl SecurityPanel {
         ui.ctx().request_repaint();
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     /// An accordion (`.acc`), remembering what the user did with it.
     fn section(
         &mut self,
@@ -305,16 +309,13 @@ impl SecurityPanel {
             ui.add(Label::new(RichText::new(UNAVAILABLE).color(color(p, "amber"))).wrap());
         }
         ui.add_space(4.0);
-        let reload = match d.get("sandbox").filter(|s| s.is_object()) {
-            Some(status) => {
-                let reload = self.sandbox.show(ui, ctx, Some(status), self.settling);
-                ui.add_space(4.0);
-                reload
-            }
-            None => {
-                cut(ui, RichText::new("Sandbox state is unknown."));
-                false
-            }
+        let reload = if let Some(status) = d.get("sandbox").filter(|s| s.is_object()) {
+            let reload = self.sandbox.show(ui, ctx, Some(status), self.settling);
+            ui.add_space(4.0);
+            reload
+        } else {
+            cut(ui, RichText::new("Sandbox state is unknown."));
+            false
         };
         self.live_blocks(
             ui,
@@ -359,6 +360,19 @@ impl SecurityPanel {
         if let Some(findings) = &findings {
             self.findings(ui, ctx, findings);
         }
+        self.audit(ui, p, (promoted, blocked), rows("exports"), rows("runs"));
+        reload
+    }
+
+    /// The memory-promotion gate and the two read-only audit tables.
+    fn audit(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        (promoted, blocked): (Option<f64>, Option<f64>),
+        exports: Option<&[Value]>,
+        runs: Option<&[Value]>,
+    ) {
         if let (Some(promoted), Some(blocked)) = (promoted, blocked) {
             self.section(
                 ui,
@@ -372,7 +386,7 @@ impl SecurityPanel {
                 |_, ui| gauge(ui, p, blocked, promoted),
             );
         }
-        if let Some(exports) = rows("exports") {
+        if let Some(exports) = exports {
             self.section(
                 ui,
                 "sec.exports",
@@ -388,7 +402,7 @@ impl SecurityPanel {
                 },
             );
         }
-        if let Some(runs) = rows("runs") {
+        if let Some(runs) = runs {
             self.section(
                 ui,
                 "sec.runs",
@@ -405,7 +419,6 @@ impl SecurityPanel {
                 },
             );
         }
-        reload
     }
 
     /// What the gate stopped in this session (ADR-0019 C).
@@ -499,6 +512,10 @@ impl SecurityPanel {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     /// One `.liveblk` card. A dismissed one is muted and keeps only "Approve & retry".
     fn block(
         &self,

@@ -689,6 +689,10 @@ pub struct SandboxPanel {
 }
 
 impl SandboxPanel {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a plain on/off that every caller has as a bool"
+    )]
     /// Draws the section for `status` (`sandbox` of `GET /api/security`). `stale` keeps the
     /// buttons off while the snapshot is older than the last action. Returns true when an
     /// action was answered, so the caller reads the snapshot again.
@@ -747,6 +751,10 @@ fn chip(tone: Tone) -> ChipTone {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
 /// Draws a built section; returns the action of a clicked button. Its buttons take input only
 /// while `idle`.
 pub fn draw_section(

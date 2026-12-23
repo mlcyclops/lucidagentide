@@ -480,7 +480,11 @@ fn a_lone_surrogate_in_a_reason_does_not_blank_the_panel() {
         .replace("hidden characters", "cut \\ud800");
     let engine = FakeEngine::default().get("/api/security", &body);
     // No font draws the replacement character; the app shows a box for it, the harness panics.
-    let mut shell = Shell::new(Box::new(Shared(std::sync::Arc::new(engine))));
+    #[expect(clippy::arc_with_non_send_sync, reason = "single-threaded test handle")]
+
+    let shared = Shared(Arc::new(engine));
+
+    let mut shell = Shell::new(Box::new(shared));
     shell.set_theme("lucid-dark");
     let mut h = Harness::builder()
         .with_size(WIDE)
