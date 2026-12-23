@@ -406,7 +406,7 @@ fn char_debug_never_prints_note_text() {
 }
 
 #[test]
-fn char_a_note_a_dropped_waiter_held_goes_back_to_the_front_of_the_queue() {
+fn char_a_note_a_dropped_waiter_held_goes_back_to_the_queue() {
     let s = InterjectStore::new();
     let pending = s.await_peer_reply("a", "b");
     s.add_peer_note("a", "b", "n", "1").unwrap();
@@ -420,4 +420,24 @@ fn char_a_note_a_dropped_waiter_held_goes_back_to_the_front_of_the_queue() {
     s.add_peer_note("a", "b", "n", "3").unwrap();
     drop(s.await_peer_reply("a", "b"));
     assert_eq!(s.drain_peer_notes("a"), vec![note("b", "n", "3")]);
+}
+
+#[test]
+fn char_notes_two_dropped_waiters_held_keep_their_send_order() {
+    let s = InterjectStore::new();
+    let first = s.await_peer_reply("a", "b");
+    let second = s.await_peer_reply("a", "b");
+    s.add_peer_note("a", "c", "n", "0").unwrap();
+    s.add_peer_note("a", "b", "n", "1").unwrap();
+    s.add_peer_note("a", "b", "n", "2").unwrap();
+    drop(first);
+    drop(second);
+    assert_eq!(
+        s.drain_peer_notes("a"),
+        vec![
+            note("c", "n", "0"),
+            note("b", "n", "1"),
+            note("b", "n", "2")
+        ]
+    );
 }

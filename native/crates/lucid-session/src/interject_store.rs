@@ -137,19 +137,24 @@ impl fmt::Debug for PeerNote {
     }
 }
 
+/// A peer note and its place in send order.
+type Queued = (u64, PeerNote);
+
 struct Waiter {
     id: u64,
     from: String,
-    tx: mpsc::Sender<PeerNote>,
+    tx: mpsc::Sender<Queued>,
 }
 
 #[derive(Default)]
 struct Inner {
     queues: HashMap<String, Vec<String>>,
-    peer_queues: HashMap<String, Vec<PeerNote>>,
+    /// Each queue in send order.
+    peer_queues: HashMap<String, Vec<Queued>>,
     /// Per recipient, in registration order.
     waiters: HashMap<String, Vec<Waiter>>,
     next_waiter: u64,
+    next_note: u64,
 }
 
 impl Inner {
@@ -308,6 +313,8 @@ impl InterjectStore {
             text: note.to_owned(),
         };
         let mut inner = self.lock();
+        let entry = (inner.next_note, entry);
+        inner.next_note += 1;
         let entry = match inner.remove_waiter(to, |w| w.from == from) {
             // A send cannot fail while `PeerReply` unregisters under this lock before dropping the
             // receiver; if it ever does, the note is queued rather than lost.
@@ -337,6 +344,7 @@ impl InterjectStore {
         self.lock()
             .peer_queues
             .remove(js_trim(target))
+            .map(|queue| queue.into_iter().map(|(_, note)| note).collect())
             .unwrap_or_default()
     }
 
@@ -351,7 +359,7 @@ impl InterjectStore {
         }
         let mut inner = self.lock();
         if let Some(queue) = inner.peer_queues.get_mut(target)
-            && let Some(i) = queue.iter().position(|n| n.from == from)
+            && let Some(i) = queue.iter().position(|(_, n)| n.from == from)
         {
             let note = queue.remove(i);
             if queue.is_empty() {
@@ -389,16 +397,16 @@ enum Reply {
     /// Nothing to hand out.
     Done,
     /// A note taken from `target`'s queue, not yet handed out.
-    Ready { target: String, note: PeerNote },
+    Ready { target: String, note: Queued },
     Waiting {
         target: String,
         id: u64,
-        rx: mpsc::Receiver<PeerNote>,
+        rx: mpsc::Receiver<Queued>,
     },
 }
 
 /// A pending [`InterjectStore::await_peer_reply`]. Dropping it cancels the wait; a note it holds
-/// and never handed out goes back to the front of the queue.
+/// and never handed out goes back to its place in the queue.
 pub struct PeerReply<'a> {
     store: &'a InterjectStore,
     state: Reply,
@@ -417,12 +425,18 @@ impl PeerReply<'_> {
     pub fn wait(mut self, timeout: Duration) -> Option<PeerNote> {
         match std::mem::replace(&mut self.state, Reply::Done) {
             Reply::Done => None,
-            Reply::Ready { note, .. } => Some(note),
-            Reply::Waiting { target, id, rx } => rx.recv_timeout(timeout).ok().or_else(|| {
-                self.store.lock().remove_waiter(&target, |w| w.id == id);
-                // A note sent between the timeout and the unregistration is still delivered.
-                rx.try_recv().ok()
-            }),
+            Reply::Ready {
+                note: (_, note), ..
+            } => Some(note),
+            Reply::Waiting { target, id, rx } => rx
+                .recv_timeout(timeout)
+                .ok()
+                .or_else(|| {
+                    self.store.lock().remove_waiter(&target, |w| w.id == id);
+                    // A note sent between the timeout and the unregistration is still delivered.
+                    rx.try_recv().ok()
+                })
+                .map(|(_, note)| note),
         }
     }
 }
@@ -450,6 +464,8 @@ impl Drop for PeerReply<'_> {
             }
         };
         // Past the cap if need be: the sender was told the note is queued.
-        inner.peer_queues.entry(target).or_default().insert(0, note);
+        let queue = inner.peer_queues.entry(target).or_default();
+        let at = queue.partition_point(|(sent, _)| *sent < note.0);
+        queue.insert(at, note);
     }
 }
