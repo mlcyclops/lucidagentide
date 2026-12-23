@@ -1,18 +1,18 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! An in-process relay behind the [`WebSocket`] trait (no TS original): the room rules of an anonymous
-//! `desktop/collab/relay_server.ts`, without a network. It lets both ends of a share run in one process.
+//! An in-process relay behind the [`WebSocket`] trait: the room rules of an anonymous
+//! `desktop/collab/relay_server.ts`, without a network. It lets both ends of a share run in one test.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use crate::crypto::{pack_envelope, unpack_envelope};
-use crate::relay_client::{Role, SendError, SocketEvent, WebSocket, WebSocketFactory};
+use lucid_relay_client::crypto::{pack_envelope, unpack_envelope};
+use lucid_relay_client::relay_client::{Role, SendError, SocketEvent, WebSocket, WebSocketFactory};
 
 /// Guests one room takes, the relay's default.
-pub const MAX_ROOM_GUESTS: usize = 16;
+pub(crate) const MAX_ROOM_GUESTS: usize = 16;
 
 #[derive(Default)]
 struct Pipe {
@@ -52,7 +52,7 @@ impl Room {
 
 /// The relay. A handle: clones share the rooms.
 #[derive(Clone, Default)]
-pub struct MemoryRelay {
+pub(crate) struct MemoryRelay {
     rooms: Rc<RefCell<Vec<Room>>>,
 }
 
@@ -82,13 +82,13 @@ struct Socket {
 impl MemoryRelay {
     /// A relay with no rooms.
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Dials sockets into this relay. The URL ends in `?role=host` or `?role=guest`.
     #[must_use]
-    pub fn factory(&self) -> WebSocketFactory {
+    pub(crate) fn factory(&self) -> WebSocketFactory {
         let relay = self.clone();
         Rc::new(move |url| {
             let socket: Rc<dyn WebSocket> = Rc::new(relay.admit(url));
@@ -98,7 +98,7 @@ impl MemoryRelay {
 
     fn admit(&self, url: &str) -> Socket {
         let (room, role) = url.rsplit_once("?role=").unwrap_or((url, ""));
-        let role = if role == Role::Host.as_str() {
+        let role = if role == "host" {
             Role::Host
         } else {
             Role::Guest

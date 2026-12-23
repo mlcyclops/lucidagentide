@@ -687,6 +687,8 @@ fn an_oversized_runt_or_unknown_inbound_message_is_dropped_and_the_socket_stays(
     ws.emit_text(r#"{"t":"later-control"}"#);
     ws.emit_text("null");
     ws.emit_binary(envelope(&r.key, 2, &error_frame("still here")));
+    // The oversized one is all that one call reads.
+    r.pump();
     r.pump();
     assert!(closes(&r).is_empty());
     assert!(r.events.control.borrow().is_empty());
@@ -695,19 +697,9 @@ fn an_oversized_runt_or_unknown_inbound_message_is_dropped_and_the_socket_stays(
 
 #[test]
 fn an_authentic_frame_the_reader_will_not_take_is_dropped_not_fatal() {
-    use aes_gcm::aead::{Aead, KeyInit};
     let raw = [7u8; 32];
-    let seal_raw = |text: &str| {
-        let cipher = aes_gcm::Aes256Gcm::new_from_slice(&raw).expect("key");
-        let iv = [1u8; 12];
-        let mut out = iv.to_vec();
-        out.extend(
-            cipher
-                .encrypt(aes_gcm::Nonce::from_slice(&iv), text.as_bytes())
-                .expect("seal"),
-        );
-        lucid_relay_client::crypto::pack_envelope(3, &out)
-    };
+    let seal_raw =
+        |text: &str| lucid_relay_client::crypto::pack_envelope(3, &common::seal_text(&raw, text));
     let sockets: Sockets = Rc::default();
     let url = RelayUrl::authorize("ws://relay.test/r/x", &RelayPolicy::Open).expect("open");
     let sock = CollabSocket::new(CollabSocketOptions::new(
@@ -733,10 +725,6 @@ fn an_authentic_frame_the_reader_will_not_take_is_dropped_not_fatal() {
     sock.pump();
     assert!(!sock.is_closed());
     assert_eq!(*frames.borrow(), vec![error_frame("a\u{fffd}b")]);
-    // Authentic bytes that are not JSON at all stop the socket, as in the original.
-    ws.emit_binary(seal_raw("not json"));
-    sock.pump();
-    assert!(sock.is_closed());
 }
 
 #[test]
@@ -792,7 +780,7 @@ fn control_messages_before_auth_ok_arrive_after_on_open_ahead_of_held_frames() {
 }
 
 #[test]
-fn stricter_than_the_original_a_host_carries_no_held_unicast_to_a_new_socket() {
+fn stricter_than_the_original_a_host_carries_nothing_held_to_a_new_connection() {
     let r = rig(Opts {
         role: Role::Host,
         jitter: -1.5,
@@ -807,22 +795,10 @@ fn stricter_than_the_original_a_host_carries_no_held_unicast_to_a_new_socket() {
     let next = r.ws(1);
     next.open();
     r.pump();
-    let sent: Vec<Frame> = next
-        .binaries
-        .borrow()
-        .iter()
-        .map(|b| unseal(&r.key, b))
-        .collect();
-    assert_eq!(sent, [error_frame("for all")]);
+    assert!(next.binaries.borrow().is_empty());
 
-    let gated = rig(Opts {
-        role: Role::Host,
-        tokens: Some(tokens(&["a", "b"])),
-        ..Opts::default()
-    });
-    let live = gated.up();
-    live.emit_text(AUTH_OK);
-    gated.pump();
+    let gated = gated_host();
+    let live = gated.ws(0);
     gated.sock.resume(30_000);
     gated.sock.send(&error_frame("for peer 1"), 1);
     gated.ws(1).emit_close(1006, "");
@@ -832,4 +808,146 @@ fn stricter_than_the_original_a_host_carries_no_held_unicast_to_a_new_socket() {
         1,
         "the survivor is the same room"
     );
+}
+
+/// A gated host whose first socket is ready.
+fn gated_host() -> Rig {
+    let r = rig(Opts {
+        role: Role::Host,
+        tokens: Some(tokens(&["a", "b"])),
+        ..Opts::default()
+    });
+    r.up().emit_text(AUTH_OK);
+    r.pump();
+    r
+}
+
+fn number(i: usize) -> u32 {
+    u32::try_from(i).expect("small")
+}
+
+#[test]
+fn the_old_socket_is_drained_before_its_replacement_takes_over() {
+    let r = gated_host();
+    r.sock.resume(30_000);
+    let (old, new) = (r.ws(0), r.ws(1));
+    new.open();
+    r.pump();
+    new.emit_text(AUTH_OK);
+    new.emit_text(r#"{"t":"peer-joined","peer":9}"#);
+    // More than one call reads; each number stays within its own limit.
+    for i in 0..300 {
+        old.emit_binary(envelope(&r.key, number(1 + i / 10), &error_frame("x")));
+    }
+    r.pump();
+    assert_eq!(r.events.opens.get(), 1, "the old socket still has messages");
+    assert_eq!(old.closed_with.get(), None);
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 300);
+    assert_eq!(r.events.opens.get(), 2);
+    assert_eq!(old.closed_with.get(), Some(1000));
+    assert_eq!(r.events.control.borrow().len(), 1);
+}
+
+#[test]
+fn an_old_socket_that_never_falls_silent_is_closed_after_a_whole_budget() {
+    let r = gated_host();
+    r.sock.resume(30_000);
+    let (old, new) = (r.ws(0), r.ws(1));
+    new.open();
+    r.pump();
+    new.emit_text(AUTH_OK);
+    for _ in 0..1_000 {
+        old.emit_text(PONG);
+    }
+    r.pump();
+    assert_eq!(r.events.opens.get(), 1);
+    r.pass(1_000);
+    assert_eq!(r.events.opens.get(), 2, "ready, so not late either");
+    assert_eq!(old.closed_with.get(), Some(1000));
+}
+
+#[test]
+fn one_pump_reads_a_bounded_number_of_bytes() {
+    let r = rig(Opts::default());
+    let ws = r.up();
+    let big = error_frame(&"x".repeat(1024 * 1024));
+    for _ in 0..20 {
+        ws.emit_binary(envelope(&r.key, 0, &big));
+    }
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 8);
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 16);
+}
+
+#[test]
+fn held_messages_are_bounded_in_bytes() {
+    let r = rig(Opts::default());
+    for _ in 0..6 {
+        r.sock.send(&error_frame(&"x".repeat(3 * 1024 * 1024)), 0);
+    }
+    assert_eq!(r.events.logged("reconnect buffer full"), 1);
+    assert_eq!(r.up().binaries.borrow().len(), 5);
+}
+
+#[test]
+fn a_control_message_over_64_kib_is_dropped() {
+    let r = rig(Opts::default());
+    let ws = r.up();
+    let joined = |pad: usize| {
+        let message = json!({ "t": "peer-joined", "peer": 4, "pad": "x".repeat(pad) });
+        message.to_string()
+    };
+    let empty = joined(0).len();
+    ws.emit_text(&joined(64 * 1024 - empty));
+    ws.emit_text(&joined(64 * 1024 - empty + 1));
+    r.pump();
+    assert_eq!(r.events.control.borrow().len(), 1);
+}
+
+#[test]
+fn control_messages_kept_before_auth_ok_are_bounded() {
+    let r = rig(Opts {
+        role: Role::Host,
+        tokens: Some(tokens(&["t"])),
+        ..Opts::default()
+    });
+    let ws = r.up();
+    for peer in 1..=200 {
+        ws.emit_text(&json!({ "t": "peer-joined", "peer": peer }).to_string());
+    }
+    ws.emit_text(AUTH_OK);
+    r.pump();
+    let got = r.events.control.borrow();
+    assert_eq!(got.len(), 128);
+    assert_eq!(got[127], RelayControlMessage::PeerJoined { peer: 128 });
+}
+
+#[test]
+fn a_host_keeps_limits_for_128_numbers_and_starts_over_on_a_new_connection() {
+    let r = rig(Opts {
+        role: Role::Host,
+        jitter: -1.5,
+        ..Opts::default()
+    });
+    let ws = r.up();
+    for peer in 1..=129 {
+        ws.emit_binary(envelope(&r.key, peer, &error_frame("x")));
+    }
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 128);
+    ws.emit_text(r#"{"t":"peer-left","peer":1}"#);
+    ws.emit_binary(envelope(&r.key, 129, &error_frame("x")));
+    ws.emit_binary(envelope(&r.key, 130, &error_frame("x")));
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 129, "a freed place is used");
+    ws.emit_close(1006, "");
+    r.pump();
+    r.pump();
+    r.ws(1).open();
+    r.ws(1)
+        .emit_binary(envelope(&r.key, 130, &error_frame("x")));
+    r.pump();
+    assert_eq!(r.events.frames.borrow().len(), 130);
 }

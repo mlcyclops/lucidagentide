@@ -6,28 +6,26 @@
 //! [`PreferP2PTransport`] that moves to the data channel when it opens. The data channel (the TS
 //! `WebRtcTransport`) is the caller's [`WebRtcPeer`]; no WebRTC library is linked here.
 //!
-//! The host's demux takes traffic from [`MAX_GUESTS`] peers at once and a bounded rate of signals from each.
+//! The host's demux takes traffic from [`MAX_GUESTS`] peers at once; both paths pass one [`Intake`].
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use crate::crypto::RoomKey;
 use crate::fanout_host::{FanoutHostTransport, GuestLink, RelayControlMessage};
-use crate::frames::Frame;
+use crate::frames::{Frame, HostFrame};
 use crate::guest::{CollabGuest, GuestHooks, GuestStartOpts};
-use crate::host::{CollabHost, HostStartOpts, MAX_GUESTS};
+use crate::host::{CollabHost, HostStartOpts, HostTransport, MAX_GUESTS};
+use crate::intake::{Intake, PeerSeal};
 use crate::prefer_p2p::{Mode, P2PInner, PreferP2PTransport};
 use crate::relay_client::{CollabSocket, CollabSocketOptions, Role, WeakCollabSocket};
 use crate::signaling::{RelaySignaling, SignalMessage};
-use crate::support::{Bucket, Clock, Take, system_clock};
+use crate::support::{ControlHandler, FrameHandler, OpenHandler};
 
 /// The host on the relay is always peer 0.
 const HOST_PEER: u32 = 0;
-const SIGNAL_BURST: f64 = 100.0;
-const SIGNALS_PER_SECOND: f64 = 20.0;
 
-/// A direct data channel to one peer. Its frames are to be sealed with the room key and every inbound message
-/// bounded as [`crate::relay_client::MAX_ENVELOPE_BYTES`] bounds the relay's.
+/// A direct data channel to one peer. Every message goes through [`PeerSetup::seal`], and no inbound one is
+/// buffered past [`crate::relay_client::MAX_ENVELOPE_BYTES`].
 pub trait WebRtcPeer: P2PInner {
     /// SDP or ICE from the other side. It arrives unordered with respect to [`P2PInner::connect`].
     fn deliver_signal(&self, msg: SignalMessage);
@@ -43,8 +41,8 @@ pub struct PeerSetup {
     pub role: Role,
     /// The relay peer id at the other end (0: the host).
     pub peer: u32,
-    /// The room key.
-    pub key: RoomKey,
+    /// Seals and opens this channel's messages.
+    pub seal: PeerSeal,
     /// Carries this peer's SDP and ICE over the relay.
     pub signaling: RelaySignaling,
 }
@@ -68,8 +66,6 @@ fn signaling(socket: &CollabSocket, target: u32) -> RelaySignaling {
 struct Pipe {
     transport: PreferP2PTransport,
     peer: Rc<dyn WebRtcPeer>,
-    signals: RefCell<Bucket>,
-    clock: Clock,
 }
 
 /// The fan-out's handle on one guest's pipe.
@@ -98,10 +94,34 @@ impl GuestLink<Frame> for PeerLink {
         self.0.transport.relay_deliver(frame, from_peer);
     }
     fn deliver_signal(&self, msg: SignalMessage) {
-        let now = (self.0.clock)();
-        if self.0.signals.borrow_mut().take(1.0, now) == Take::Granted {
-            self.0.peer.deliver_signal(msg);
-        }
+        self.0.peer.deliver_signal(msg);
+    }
+}
+
+/// The fan-out as the host's transport. It has no connection of its own: the socket's open handler calls
+/// [`FanoutHostTransport::reconcile`], which reports each dropped guest as gone.
+struct FanoutTransport {
+    fanout: Rc<FanoutHostTransport<Frame, PeerLink>>,
+    intake: Intake,
+}
+
+impl HostTransport for FanoutTransport {
+    fn intake(&self) -> Intake {
+        self.intake.clone()
+    }
+    fn set_on_open(&self, _: OpenHandler) {}
+    fn set_on_frame(&self, sink: FrameHandler) {
+        self.fanout.set_on_frame(sink);
+    }
+    fn set_on_control(&self, sink: ControlHandler) {
+        self.fanout.set_on_control(sink);
+    }
+    fn connect(&self) {}
+    fn send(&self, frame: &Frame, target_peer: u32) {
+        self.fanout.send(frame, target_peer);
+    }
+    fn close(&self) {
+        self.fanout.close();
     }
 }
 
@@ -166,14 +186,13 @@ pub fn webrtc_host_coordinator(
     host: HostStartOpts,
 ) -> WebRtcHostCoordinator {
     socket.role = Role::Host;
-    let key = socket.key.clone();
-    let clock = socket.clock.clone().unwrap_or_else(system_clock);
     let socket = CollabSocket::new(socket);
+    let intake = socket.intake();
     let pipes = Pipes::default();
 
     let make = {
         let socket = socket.downgrade();
-        let pipes = Rc::clone(&pipes);
+        let (pipes, intake) = (Rc::clone(&pipes), intake.clone());
         move |peer: u32| {
             // The socket owns the fan-out that calls this, so it is alive.
             let socket = socket.upgrade();
@@ -184,7 +203,7 @@ pub fn webrtc_host_coordinator(
             let channel = peers(PeerSetup {
                 role: Role::Host,
                 peer,
-                key: key.clone(),
+                seal: PeerSeal::new(intake.clone(), peer),
                 signaling,
             });
             let relay = socket.map(|s| s.downgrade());
@@ -197,20 +216,27 @@ pub fn webrtc_host_coordinator(
             let pipe = Rc::new(Pipe {
                 transport,
                 peer: channel,
-                signals: RefCell::new(Bucket::new(SIGNAL_BURST, SIGNALS_PER_SECOND, clock())),
-                clock: Clock::clone(&clock),
             });
             pipes.borrow_mut().push((peer, Rc::downgrade(&pipe)));
             PeerLink(pipe)
         }
     };
     let fanout = Rc::new(FanoutHostTransport::new(make));
-    let host = CollabHost::new(Rc::clone(&fanout), host);
+    let transport = FanoutTransport {
+        fanout: Rc::clone(&fanout),
+        intake,
+    };
+    let host = CollabHost::new(transport, host);
     host.start();
 
-    // Every (re)opened socket starts with new pipes; there is none to drop on the first.
-    let fan = Rc::clone(&fanout);
-    socket.set_on_open(move || fan.reconcile(&[]));
+    // Every (re)opened socket starts with no pipe and no guest, and asks whoever is in the room to join again.
+    let (fan, relay) = (Rc::clone(&fanout), socket.downgrade());
+    socket.set_on_open(move || {
+        fan.reconcile(&[]);
+        if let Some(socket) = relay.upgrade() {
+            socket.send(&Frame::Host(HostFrame::Rejoin), 0);
+        }
+    });
     let (fan, seen) = (Rc::clone(&fanout), Rc::clone(&pipes));
     socket.set_on_control(move |msg| {
         if let RelayControlMessage::PeerJoined { peer } = msg
@@ -291,8 +317,8 @@ pub fn webrtc_guest_coordinator(
     hooks: Rc<dyn GuestHooks>,
 ) -> WebRtcGuestCoordinator {
     socket.role = Role::Guest;
-    let key = socket.key.clone();
     let socket = CollabSocket::new(socket);
+    let intake = socket.intake();
 
     let channel = {
         let (peers, socket) = (Rc::clone(peers), socket.downgrade());
@@ -305,7 +331,7 @@ pub fn webrtc_guest_coordinator(
             peers(PeerSetup {
                 role: Role::Guest,
                 peer: HOST_PEER,
-                key: key.clone(),
+                seal: PeerSeal::new(intake.clone(), HOST_PEER),
                 signaling,
             })
         }
@@ -329,21 +355,25 @@ pub fn webrtc_guest_coordinator(
         }
     });
 
-    // A replaced relay socket is a new peer to the relay: a new channel, and hello again (the original's guest
-    // says it once).
-    let (current, swap, opened) = (Rc::clone(&peer), transport.clone(), Cell::new(false));
-    socket.set_on_open(move || {
-        if !opened.replace(true) {
-            return;
-        }
+    // After either end has a new relay connection the host has a new channel for this guest: take one here too,
+    // which says hello again.
+    let (current, swap) = (Rc::clone(&peer), transport.clone());
+    let renew = Rc::new(move || {
         let next = channel();
         let inner: Rc<dyn P2PInner> = Rc::<dyn WebRtcPeer>::clone(&next);
         *current.borrow_mut() = next;
         swap.replace_channel(inner);
     });
+    let (reopened, opened) = (Rc::clone(&renew), Cell::new(false));
+    socket.set_on_open(move || {
+        if opened.replace(true) {
+            reopened();
+        }
+    });
 
     let (current, fallback) = (Rc::clone(&peer), transport.clone());
     socket.set_on_frame(move |frame, from| match frame {
+        Frame::Host(HostFrame::Rejoin) => renew(),
         Frame::Signal(msg) => {
             let peer = Rc::clone(&current.borrow());
             peer.deliver_signal(msg);

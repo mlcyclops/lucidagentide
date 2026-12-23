@@ -17,6 +17,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use lucid_relay_client::crypto::RoomKey;
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{
     Access, AnswerScope, COLLAB_PROTOCOL_VERSION, CollabOptions, Frame, GuestFrame, HostFrame,
@@ -27,7 +28,8 @@ use lucid_relay_client::host::{
     CollabHost, GuestPrompt, HostHooks, HostStartOpts, HostTransport, MAX_GUEST_IMAGES,
     MAX_GUEST_TEXT_UNITS, MAX_GUESTS, ParticipantChange,
 };
-use lucid_relay_client::support::{ControlHandler, FrameHandler, OpenHandler};
+use lucid_relay_client::intake::Intake;
+use lucid_relay_client::support::{ControlHandler, FrameHandler, OpenHandler, system_clock};
 use lucid_relay_client::turn_journal::{Role, ToolRecord, TranscriptTurn};
 use serde_json::{Value, json};
 
@@ -49,6 +51,14 @@ struct Wire {
 struct Mock(Rc<Wire>);
 
 impl HostTransport for Mock {
+    fn intake(&self) -> Intake {
+        let key = RoomKey::import(&[1; 32]).expect("key");
+        Intake::new(
+            lucid_relay_client::relay_client::Role::Host,
+            key,
+            system_clock(),
+        )
+    }
     fn set_on_open(&self, sink: OpenHandler) {
         *self.0.on_open.borrow_mut() = Some(Rc::new(sink));
     }
@@ -1063,36 +1073,6 @@ fn the_roster_is_bounded() {
 }
 
 #[test]
-fn a_flooding_guest_is_throttled_told_once_and_recovers() {
-    let calls = Rc::new(Calls::default());
-    let mock = Mock::default();
-    let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
-    let mut opts = HostStartOpts::new(header());
-    opts.write_token = Some(TOKEN.to_vec());
-    opts.allow_guest_write = true;
-    let hooks: Rc<dyn HostHooks> = Rc::<Calls>::clone(&calls);
-    opts.hooks = hooks;
-    let time = std::sync::Arc::clone(&now);
-    opts.clock = Some(std::sync::Arc::new(move || {
-        time.load(std::sync::atomic::Ordering::SeqCst)
-    }));
-    let host = CollabHost::new(mock.clone(), opts);
-    host.start();
-    mock.hello_with(3, "editor", Some(TOKEN_B64), None);
-    for _ in 0..500 {
-        mock.prompt(3, "again");
-    }
-    let ran = calls.prompts.borrow().len();
-    assert!(ran > 10 && ran < 50, "{ran}");
-    assert_eq!(mock.errors_to(3).len(), 1);
-    mock.hello(4, "other");
-    assert!(mock.welcome().read_only, "another guest is still served");
-    now.store(2_000, std::sync::atomic::Ordering::SeqCst);
-    mock.prompt(3, "after a pause");
-    assert_eq!(calls.prompts.borrow().len(), ran + 1);
-}
-
-#[test]
 fn stricter_than_the_original_a_reopened_transport_starts_with_an_empty_roster() {
     let (host, mock, calls) = start(Setup::default());
     mock.open();
@@ -1106,8 +1086,13 @@ fn stricter_than_the_original_a_reopened_transport_starts_with_an_empty_roster()
         Some(ParticipantChange::Leave)
     );
     assert!(mock.state().0.is_empty());
+    assert_eq!(
+        mock.host_frames().last(),
+        Some(&(HostFrame::Rejoin, 0)),
+        "asked everyone to join again, after it forgot them"
+    );
     mock.clear();
     mock.prompt(1, "as the editor");
     assert!(calls.prompts.borrow().is_empty());
-    assert!(mock.errors_to(1)[0].contains("read-only"));
+    assert!(mock.errors_to(1)[0].contains("join again"));
 }

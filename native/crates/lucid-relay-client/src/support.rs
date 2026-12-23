@@ -295,55 +295,6 @@ pub(crate) fn js_number_from_str(s: &str) -> f64 {
     s.parse().unwrap_or(f64::NAN)
 }
 
-/// A rate limit: `capacity` tokens, refilled at `per_second`.
-pub(crate) struct Bucket {
-    tokens: f64,
-    capacity: f64,
-    per_second: f64,
-    last_ms: i64,
-    refused: bool,
-}
-
-/// What [`Bucket::take`] decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Take {
-    Granted,
-    /// Refused; `first` since the last grant.
-    Refused {
-        first: bool,
-    },
-}
-
-impl Bucket {
-    pub(crate) fn new(capacity: f64, per_second: f64, now_ms: i64) -> Self {
-        Self {
-            tokens: capacity,
-            capacity,
-            per_second,
-            last_ms: now_ms,
-            refused: false,
-        }
-    }
-
-    pub(crate) fn take(&mut self, cost: f64, now_ms: i64) -> Take {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_precision_loss,
-            reason = "an elapsed time loses nothing that matters to a rate limit"
-        )]
-        let elapsed = now_ms.saturating_sub(self.last_ms).max(0) as f64;
-        self.last_ms = now_ms;
-        self.tokens = (self.tokens + elapsed / 1000.0 * self.per_second).min(self.capacity);
-        if self.tokens >= cost {
-            self.tokens -= cost;
-            self.refused = false;
-            return Take::Granted;
-        }
-        let first = !std::mem::replace(&mut self.refused, true);
-        Take::Refused { first }
-    }
-}
-
 /// Stands for a secret, body or free text in a hand-written `Debug`: the byte length only.
 pub(crate) struct Redacted<'a>(pub(crate) &'a str);
 

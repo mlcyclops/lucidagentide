@@ -522,6 +522,7 @@ impl CollabGuest {
                 }
                 hooks.user_turn(&text, &from, seq);
             }
+            HostFrame::Rejoin => self.say_hello(),
             HostFrame::Bye { reason } => {
                 if reason.is_empty() {
                     self.end("the host ended the session");

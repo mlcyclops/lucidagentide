@@ -11,7 +11,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use crate::frames::Frame;
 use crate::link::{ROOM_KEY_BYTES, WRITE_TOKEN_BYTES};
 
-const IV_LENGTH: usize = 12;
+pub(crate) const IV_LENGTH: usize = 12;
 
 /// Length of the plaintext peer id in front of a sealed payload.
 pub const ENVELOPE_HEADER_LENGTH: usize = 4;

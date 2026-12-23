@@ -19,6 +19,7 @@
     reason = "ts_relay_client uses the rest of the socket double"
 )]
 mod common;
+mod memory_relay;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -26,10 +27,9 @@ use std::rc::Rc;
 
 use common::{ManualClock, Sockets, envelope, factory, new_key};
 use lucid_relay_client::crypto::RoomKey;
-use lucid_relay_client::frames::{Frame, GuestFrame, Participant, SessionHeader};
+use lucid_relay_client::frames::{Frame, GuestFrame, HostFrame, Participant, SessionHeader};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::host::{CollabHost, GuestPrompt, HostHooks, HostStartOpts, MAX_GUESTS};
-use lucid_relay_client::memory_relay::MemoryRelay;
 use lucid_relay_client::prefer_p2p::{Mode, P2PInner};
 use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions, Role, WebSocketFactory};
 use lucid_relay_client::relay_policy::{RelayPolicy, RelayUrl};
@@ -38,6 +38,7 @@ use lucid_relay_client::support::{CloseHandler, FrameHandler, OpenHandler};
 use lucid_relay_client::webrtc_coordinator::{
     PeerFactory, PeerSetup, WebRtcPeer, webrtc_guest_coordinator, webrtc_host_coordinator,
 };
+use memory_relay::MemoryRelay;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -383,7 +384,7 @@ fn the_demux_bounds_pipes_and_signals() {
     }
     settle(&[&|| host.pump()]);
     let taken = peers.borrow()[0].signals_taken.get();
-    assert!(taken > 20 && taken < 200, "{taken}");
+    assert_eq!(taken, 19, "what one abort left of the number's burst");
     ws.emit_text(r#"{"t":"peer-left","peer":1}"#);
     ws.emit_binary(envelope(&key, 500, &abort));
     settle(&[&|| host.pump()]);
@@ -448,6 +449,45 @@ fn a_relay_reconnect_gives_every_guest_a_new_pipe_and_empties_the_roster() {
     from_peer(&second, &key, 1, &prompt("as before"));
     settle(&[&|| host.pump()]);
     assert!(app.prompts.borrow().is_empty());
+}
+
+#[test]
+fn both_ends_get_back_together_after_the_host_has_a_new_relay_connection() {
+    let relay = MemoryRelay::new();
+    let key = new_key();
+    let net = Rc::new(Net::default());
+    net.up.set(true);
+    let peers: Peers = Rc::default();
+    let (host_app, guest_app) = (Rc::new(App::default()), Rc::new(App::default()));
+    let host = webrtc_host_coordinator(
+        socket_opts(&key, relay.factory()),
+        peer_factory(&net, &peers),
+        host_opts(&host_app),
+    );
+    let guest = webrtc_guest_coordinator(
+        socket_opts(&key, relay.factory()),
+        &peer_factory(&net, &peers),
+        guest_opts(),
+        hooks(&guest_app),
+    );
+    let pumps: [&dyn Fn(); 2] = [&|| host.pump(), &|| guest.pump()];
+    settle(&pumps);
+    assert_eq!(guest.transport.mode(), Mode::P2p);
+    // What the open handler does, on a relay that keeps the room.
+    host.fanout.reconcile(&[]);
+    host.socket.send(&Frame::Host(HostFrame::Rejoin), 0);
+    guest.pump();
+    assert_eq!(
+        guest.transport.mode(),
+        Mode::Relay,
+        "the old channel is gone"
+    );
+    settle(&pumps);
+    assert_eq!(host.host.participant_count(), 1);
+    assert_eq!(guest.transport.mode(), Mode::P2p, "and a new one is up");
+    assert!(guest.guest.send_prompt("again", &[], None, None));
+    settle(&pumps);
+    assert_eq!(*host_app.prompts.borrow(), ["bob: again"]);
 }
 
 #[test]
@@ -524,8 +564,12 @@ fn a_guest_says_hello_again_over_the_relay_when_the_data_channel_drops() {
     // The host forgets the guest, as after its own reconnect.
     host.fanout.reconcile(&[]);
     assert_eq!(host.host.participant_count(), 0);
-    let mine = Rc::clone(&peers.borrow()[0]);
-    assert_eq!(mine.role, Role::Guest);
+    let mine = peers
+        .borrow()
+        .iter()
+        .rfind(|p| p.role == Role::Guest)
+        .cloned();
+    let mine = mine.expect("the guest's channel");
     let down = mine.on_close.borrow().clone().expect("wired");
     down("gone", false);
     settle(&pumps);
