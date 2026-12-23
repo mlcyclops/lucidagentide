@@ -32,3 +32,17 @@ Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported (one more, "the br
 - `FeatureSignals.lanes` is a count.
 
 Tests: 15 of the 24 in `ask_lucid_features.test.ts` are ported (one more, "the brief names the new kind", in part: without `ASK_LUCID_SYSTEM`). Not ported: 1 catalog test that reads `renderer/app.ts`, the 2 `rank` tests of `renderer/lucid_recs.ts` (only the question text is checked here), the 2 `answerAskLucid` service tests, and the 4 "confirm handler" source tests.
+
+## aos (`desktop/aos.ts`)
+
+- Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
+- `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
+- Numbers serialize as `JSON.stringify` writes them (no `.0`), so the goal file has the same bytes as the TS one.
+- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types (TS coerces `"5" > 0` and `String(["active"])`), unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- A task depending on a task that is not there (hand edit) is cancelled; TS throws inside the tick and counts a heartbeat error forever.
+- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check: the TS scan is quadratic on unmatched braces. A verdict object that `serde_json` cannot read (nesting over 128, a number beyond f64) is skipped like invalid JSON.
+- A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
+- `Debug` of tasks, checks and dispatches prints ids and lengths, not prompts, commands or results.
+- `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
+
+Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of up to 36 operations each, compared step by step including the goal file text.

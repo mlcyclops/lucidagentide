@@ -3,7 +3,56 @@
 
 //! JavaScript behaviour more than one ported module needs and no dependency exports.
 
+use serde::Serializer;
 use serde_json::Value;
+
+/// Serializes a number as `JSON.stringify` writes it: no `.0` on an integer, `null` when not finite.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde `serialize_with` passes a reference"
+)]
+pub(crate) fn number<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if x.fract() == 0.0 && x.abs() <= 9_007_199_254_740_992.0 {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "an integer no larger than 2^53 converts exactly"
+        )]
+        let n = *x as i64;
+        serializer.serialize_i64(n)
+    } else {
+        serializer.serialize_f64(*x)
+    }
+}
+
+/// `Number.prototype.toFixed` for |x| < 1e21: the exact binary value rounded half up on its magnitude
+/// (`{:.N}` breaks exact ties to even). `lucid-jobs` and `lucid-ui-kit` hold private copies.
+pub(crate) fn to_fixed(x: f64, digits: usize) -> String {
+    if !x.is_finite() || x.abs() >= 1e21 {
+        return lucid_session::util::js_num(x);
+    }
+    // 1100 places print any f64 exactly.
+    let exact = format!("{:.1100}", x.abs());
+    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
+    let mut kept: Vec<u8> = int.bytes().chain(frac.bytes().take(digits)).collect();
+    if frac.as_bytes().get(digits).is_some_and(|&d| d >= b'5') {
+        let nines = kept.iter().rev().take_while(|&&d| d == b'9').count();
+        let at = kept.len() - nines;
+        kept[at..].fill(b'0');
+        match at.checked_sub(1) {
+            Some(i) => kept[i] += 1,
+            None => kept.insert(0, b'1'),
+        }
+    }
+    let (i, f) = kept.split_at(kept.len() - digits);
+    let sign = if x < 0.0 { "-" } else { "" };
+    let point = if digits == 0 { "" } else { "." };
+    format!(
+        "{sign}{}{point}{}",
+        String::from_utf8_lossy(i),
+        String::from_utf8_lossy(f)
+    )
+}
 
 /// `JSON.parse`, lenient about half emoji the way it is: an unpaired `\uD800`-`\uDFFF` escape, which
 /// `serde_json` rejects, reads as U+FFFD. The rewrite runs only after a failed parse.
@@ -54,6 +103,29 @@ fn lone_surrogates_to_fffd(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_print_and_round_as_javascript_does() {
+        #[derive(serde::Serialize)]
+        struct N(#[serde(serialize_with = "number")] f64);
+        let text = |x| serde_json::to_string(&N(x)).expect("a number prints");
+        assert_eq!(text(3.0), "3");
+        assert_eq!(text(-0.0), "0");
+        assert_eq!(text(1.5), "1.5");
+        assert_eq!(text(f64::NAN), "null");
+        for (x, want) in [
+            (1.005, "1.00"),
+            (1.125, "1.13"),
+            (9.999, "10.00"),
+            (99.995, "100.00"),
+            (0.0, "0.00"),
+            (-1.125, "-1.13"),
+            (12.0, "12.00"),
+        ] {
+            assert_eq!(to_fixed(x, 2), want, "{x}");
+        }
+        assert_eq!(to_fixed(0.5, 0), "1");
+    }
 
     #[test]
     fn unpaired_surrogates_read_as_fffd_and_pairs_stay() {

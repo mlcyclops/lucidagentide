@@ -3,6 +3,7 @@
 
 //! `lucid-features`: feature areas built on the other engine-module crates, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
+pub mod aos;
 pub mod ask_lucid_actions;
 pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;

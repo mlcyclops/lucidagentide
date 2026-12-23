@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
+#[path = "differential/aos.rs"]
+mod aos;
 #[path = "differential/ask_lucid_actions.rs"]
 mod ask_lucid_actions;
 #[path = "differential/ask_lucid_features.rs"]
@@ -37,6 +39,11 @@ fn check(module: &Value, name: &str, got: impl Fn(&Value) -> Value) {
             case["in"]
         );
     }
+}
+
+#[test]
+fn diff_aos() {
+    aos::run(&FIXTURE["aos"]);
 }
 
 #[test]
