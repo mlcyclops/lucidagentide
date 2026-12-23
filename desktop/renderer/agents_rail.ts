@@ -1168,7 +1168,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     let running = true;
     const poll = window.setInterval(() => {
       void d.folderProgress().then((ps) => {
-        const p = ps?.find((x) => normFolder(x.from) === normFolder(a.path));
+        const p = ps?.find((x) => normFolder(x.from) === normFolder(a.path) || (!!x.typed && normFolder(x.typed) === normFolder(a.path)));
         if (!running || !p || !fold || cur?.id !== a.id) return;
         showMsg(foldProgressText(p), true);
         const stop = pop.querySelector<HTMLButtonElement>('[data-act="fold-stop"]');
@@ -1195,6 +1195,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       + `${v.sessionsMoved ? ` ${v.sessionsMoved} chat${v.sessionsMoved > 1 ? "s" : ""} moved with it.` : ""}${v.worktrees === "repaired" ? " Git's worktrees now find it." : ""}`;
     if (v.unchanged.length) d.toast({ tone: "warn", title: "Some files still name the old folder", desc: `LUCID could not write ${v.unchanged.slice(0, 4).join(", ")}${v.unchanged.length > 4 ? ", and more" : ""}. Update them by hand.`, timeout: 12000 });
     if (v.leftover) d.toast({ tone: "warn", title: "Part of the old folder is still there", desc: v.leftover, timeout: 12000 });
+    if (v.worktrees === "kept") d.toast({ tone: "warn", title: "Git's worktrees were not repaired", desc: "A worktree record of this repository names a folder that does not point back at it, so LUCID left them all as they were. Run git worktree repair yourself once you have checked them.", timeout: 12000 });
     if (!t) { d.toast({ tone: "info", title: done, desc: `${files}${extra}`.trim(), timeout: 8000 }); closeModule(false); return; }
     closeModule(false);
     openModule(t, false);

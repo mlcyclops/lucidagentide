@@ -167,7 +167,7 @@ import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
-import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
+import { FOLDER_MODES, FolderChanges, oldJournalNotice, readFolderJournal, recoverFolderChange, setJournalAside, unreadJournal, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -2092,6 +2092,8 @@ const jobScheduler = new JobScheduler({
 // finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
+/** P-AGENT.FOLDER2 (ADR-0852): what the start-up recovery did, until the page has shown it. */
+let folderRecovery: string | null = null;
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   git: gitExe,
   lanes: async () => (await fleet.status()).lanes,
@@ -2119,7 +2121,7 @@ const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
   },
   sessions: (map) => rekeySessions(map, (cwd) => ompSessionDirName(cwd)),
   ledger: (map) => relocateLaneLedger(map),
-  journal: { read: () => readFolderJournal(), write: (j) => writeFolderJournal(j) },
+  journal: { read: () => readFolderJournal(), write: (j) => writeFolderJournal(j), unread: () => unreadJournal(), setAside: () => setJournalAside() },
   audit: (e) => emitSecurityEvent({ category: "exec", type: "agent_folder", decision: e.ok ? "allow" : "block", severity: e.mode === "move" ? "medium" : "info", tool: "agent_folder", reason: e.reason }),
 };
 /** P-SESS-ARCHIVE.1 (ADR-0517): sessions archiving must never move: Main's, and every spoke's (a stopped spoke
@@ -6005,6 +6007,7 @@ return Bun.serve({
         return json(await folderChanges.run({ from: String(b.from ?? "").trim(), to: String(b.to ?? "").trim(), mode, rewrite: b.rewrite !== false }, folderDeps));
       }
       if (p === "/api/agents/folder/progress") return json({ ok: true, data: folderChanges.progress() });
+      if (p === "/api/agents/folder/recovery") { const done = folderRecovery; folderRecovery = null; return json({ ok: true, data: done ? { done } : null }); }
       if (p === "/api/agents/folder/cancel" && req.method === "POST") {
         const b = await readBody<{ from?: unknown }>(req);
         return json({ ok: true, data: { cancelled: folderChanges.cancel(String(b.from ?? "")) } });
@@ -8605,7 +8608,14 @@ await refreshRecall();
 
 // P-AGENT.FOLDER1 (ADR-0806): an Agent folder change the last engine was killed in is finished (its state written for
 // where the folder is) or undone (a half-made copy removed) before the schedulers start. Never deletes an old folder.
-await recoverFolderChange(folderDeps).catch((e) => { console.error(`[agent-folder] recovery: ${e instanceof Error ? e.message : String(e)}`); });
+// P-AGENT.FOLDER2 (ADR-0852): what it did is kept for the page, which shows it once (/api/agents/folder/recovery).
+{
+  const recovered = await recoverFolderChange(folderDeps).catch((e) => { console.error(`[agent-folder] recovery: ${e instanceof Error ? e.message : String(e)}`); return null; });
+  if (recovered) console.log(`[agent-folder] recovery: ${recovered.done}`);
+  // A journal an earlier version left in ~/.omp is named, never acted on: the journal lives in the engine's own data folder.
+  const old = oldJournalNotice();
+  folderRecovery = [recovered ? recovered.done.replace(/\.?$/, ".") : null, old].filter((s): s is string => !!s).join(" ") || null;
+}
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.
