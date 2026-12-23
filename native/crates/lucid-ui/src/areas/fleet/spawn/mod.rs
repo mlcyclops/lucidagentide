@@ -746,7 +746,7 @@ fn parse_put(body: &str) -> Result<(), String> {
 }
 
 /// `/api/fleet/spawn`: `Ok` on `data.ok`, else the engine's reason verbatim.
-fn parse_spawn(body: &str) -> Result<(), String> {
+pub(crate) fn parse_spawn(body: &str) -> Result<(), String> {
     let v: Json = serde_json::from_str(body).map_err(|_| REFUSED.to_owned())?;
     let err = || {
         v.get("error")

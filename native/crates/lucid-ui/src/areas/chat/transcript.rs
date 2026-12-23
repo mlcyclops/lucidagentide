@@ -236,6 +236,8 @@ pub struct Transcript {
     entries: Vec<Entry>,
     /// Index of the live assistant turn in `entries`.
     live: Option<usize>,
+    /// A line above the first entry (the tail-page note).
+    head_note: Option<String>,
 }
 
 impl Transcript {
@@ -270,6 +272,48 @@ impl Transcript {
             live: true,
             ..AssistantTurn::default()
         }));
+    }
+
+    /// Adds a settled message of a saved transcript; `role` is `user` or `assistant`.
+    pub fn push_restored(&mut self, role: &str, text: &str) {
+        self.entries.push(if role == "user" {
+            Entry::User {
+                text: text.to_owned(),
+                doc: markdown::parse(text),
+            }
+        } else {
+            Entry::Assistant(AssistantTurn {
+                text: text.to_owned(),
+                parts: Some(build_parts(text, &[])),
+                ..AssistantTurn::default()
+            })
+        });
+    }
+
+    /// Says `note` above the first entry.
+    pub fn set_head_note(&mut self, note: String) {
+        self.head_note = Some(note);
+    }
+
+    /// The line above the first entry.
+    pub fn head_note(&self) -> Option<&str> {
+        self.head_note.as_deref()
+    }
+
+    /// Opens the live turn of an adopted stream and returns its index. Saved answers to the
+    /// last prompt go: the turn's snapshot carries the whole answer (`priorTurnContext`).
+    pub fn resume_live(&mut self) -> usize {
+        self.settle();
+        while matches!(self.entries.last(), Some(Entry::Assistant(_))) {
+            self.entries.pop();
+        }
+        let at = self.entries.len();
+        self.live = Some(at);
+        self.entries.push(Entry::Assistant(AssistantTurn {
+            live: true,
+            ..AssistantTurn::default()
+        }));
+        at
     }
 
     /// Adds a notice after everything so far.
@@ -543,6 +587,12 @@ impl Transcript {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
+                if let Some(note) = &self.head_note {
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Label::new(RichText::new(note).small().weak()).truncate());
+                    });
+                    ui.add_space(8.0);
+                }
                 for (i, e) in self.entries.iter_mut().enumerate() {
                     let id = Id::unique(("chat-entry", i));
                     if let Some(d) = entry_ui(ui, i, id, e, now, hook) {

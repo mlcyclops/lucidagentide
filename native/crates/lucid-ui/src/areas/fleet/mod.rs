@@ -23,6 +23,7 @@ mod review;
 pub mod sched;
 pub mod shots;
 mod spawn;
+pub(crate) use spawn::parse_spawn;
 pub mod status;
 mod view;
 mod wire;

@@ -284,6 +284,17 @@ pub enum ShellEvent {
     WorkspaceOpened(PathBuf),
     /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
     TurnEnded,
+    /// Main was asked to load or start a session: Send waits for one of the next three.
+    SessionSwitching,
+    /// Main holds this session: the conversation shows it.
+    SessionOpened {
+        /// Session id.
+        id: String,
+    },
+    /// Main holds a new, empty session.
+    SessionReset,
+    /// The switch was refused: nothing changed.
+    SessionKept,
 }
 
 /// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron
@@ -785,6 +796,11 @@ impl Requests {
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
+    }
+
+    /// Whether a queued event or open request needs another frame to take effect.
+    pub fn needs_frame(&self) -> bool {
+        !self.events.borrow().is_empty() || self.open.get().is_some()
     }
 
     /// Takes the toast keys to dismiss.

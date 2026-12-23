@@ -17,8 +17,28 @@ Differences from the Electron app:
 - "Window becomes visible" is the window regaining focus. "A chat turn ended" is `ShellEvent::TurnEnded`.
 - While the engine is still starting it is not called: the skeleton or the cache stays.
 - The load error writes "launcher, then G": the UI fonts have no arrow glyph.
-- The highlighted row follows `/api/session/busy`'s `sessionId`; rows cannot be opened yet.
+- The highlighted row follows `/api/session/busy`'s `sessionId`, then the session a switch confirmed.
 - The empty line also shows when only ingest sessions exist, since their group is not ported.
 - `lucid.sessions.spokes` is read but has no toggle yet (WORKSPACE-531), so agent sessions stay hidden.
 - Not ported: search, ingest and archived groups, row actions (delete, archive, restore).
 - `ShellEvent::WorkspaceOpened` reloads the list; nothing raises it yet.
+
+## Open a session and new session (WORKSPACE-568..586)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `openSession`, `resumeSession`, `confirmNewSession`, `newSession`, `openInSpoke` | `switch.rs` |
+| `app.ts` `showSwitchSheet`, `session_consent.ts` | `switch.rs` (the shell's dialog slot, `Area::wants_float`) |
+| `session_switch.ts`, `composer_target.ts` `promoteRefusal` | `crate::session_switch` |
+| `app.ts` `renderThread`, `RESUME_TAIL`, `adoptMasterTurn` | `chat/session.rs`, `chat/transcript.rs` |
+| `dev.ts` `switchRefused`, `sessionHeld` | `switch.rs` `parse_answer`, read from a `StreamCall::Lines` answer so the 409 body survives |
+
+Differences from the Electron app:
+
+- The conversation changes only after the engine confirmed the switch. The original paints the target transcript first; a refusal then has to put the kept one back.
+- The composer cannot attach to a fleet lane yet. A held session, and an agent started from the sheet, open Fleet instead, and the sheet's hint says so.
+- The sheet, the unconfirmed and turn-check notices, the New session question and the imported-session consent share one floating dialog above the composer. The original uses a docked card, thread-tail banners and toasts with actions; kit toasts have no actions.
+- New session asks only when Main's session is in the list (it has turns). The composer's draft survives either way.
+- A transcript that does not load says so and offers Retry; the original shows an empty thread.
+- Cached transcripts live in memory for the run (5 sessions), not in preferences.
+- Not ported: transcript prefetch on AC power (WORKSPACE-571, no performance tier here) and restored agent activity (`page.steps`).

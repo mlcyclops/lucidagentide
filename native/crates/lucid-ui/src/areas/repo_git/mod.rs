@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The `repo_git` area (repository, git and sessions). Ported so far: the session list
-//! (`desktop/renderer/app.ts` `renderSessions`). See `PORTING.md`.
+//! (`desktop/renderer/app.ts` `renderSessions`), opening a session and starting a new one.
+//! See `PORTING.md`.
 
 mod sessions;
+mod switch;
 mod view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::Ui;
+use egui::{Rect, Ui};
 use serde_json::Value;
 
 use self::sessions::{Listing, model_names, reply_data};
+use self::switch::Switcher;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
@@ -63,6 +66,7 @@ pub struct RepoGitArea {
     cache_read: bool,
     failed: bool,
     main_session: Option<String>,
+    switcher: Switcher,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -79,6 +83,7 @@ impl Default for RepoGitArea {
             cache_read: false,
             failed: false,
             main_session: None,
+            switcher: Switcher::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -247,12 +252,43 @@ impl Area for RepoGitArea {
             None if self.failed => view::State::Failed,
             None => view::State::Loading,
         };
-        view::draw(ui, ctx.palette(), state);
+        match view::draw(ui, ctx.palette(), state) {
+            Some(view::Act::Open(id)) => self.switcher.click(&id, self.list.as_ref(), ctx),
+            Some(view::Act::New) => self.switcher.new_session(ctx),
+            None => {}
+        }
+    }
+
+    /// A switch finishes even after the user moved to another screen.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        let reload = self.switcher.land(self.list.as_ref(), ctx);
+        if let Some(switch::Landed(main)) = self.switcher.take_landed() {
+            self.main_session = main;
+        }
+        if reload {
+            self.refresh();
+        }
+    }
+
+    fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
+        self.switcher.has_dialog()
+    }
+
+    fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
+        self.switcher.rect(window)
+    }
+
+    fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.switcher.dialog_ui(ui, ctx)
     }
 
     fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::WorkspaceOpened(_) | ShellEvent::TurnEnded => self.refresh(),
+            ShellEvent::SessionSwitching
+            | ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::SessionKept => {}
         }
     }
 }
