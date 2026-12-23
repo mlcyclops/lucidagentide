@@ -41,6 +41,8 @@ fn set_mode(p: &str, mode: u32) {
 }
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
+        // No maintenance that goes on in the background after a commit.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.email=t@t", "-c", "user.name=t"])
         .args(args)
         .current_dir(cwd)
