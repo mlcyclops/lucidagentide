@@ -28,6 +28,8 @@ use crate::areas::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResu
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MARKING: usize = 200;
 const MARKING_ERROR: &str = "The marking must be plain ASCII on one line, at most 200 characters.";
+const IMPORTED: &str = "History imported";
+const NOT_IMPORTED: &str = "Nothing imported";
 const NO_ANSWER: &str = "The engine did not answer.";
 const EXPORT_NOTE: &str = "One plain-text .lucidhistory.json file that imports into any LUCID Agent IDE, the Tahiti edition included, with no network. Each session is scanned first; your home folder path and anything shaped like a key or token are removed.";
 const LEFT_OUT_NOTE: &str = "The scanner found hidden or deceptive characters in these sessions, so they are not in the file. Each is logged in the Security panel.";
@@ -557,6 +559,13 @@ impl Transfer {
         self.outcome.is_some()
     }
 
+    /// The heading of the open import result.
+    pub(super) fn title(&self) -> Option<&'static str> {
+        self.outcome
+            .as_ref()
+            .map(|o| if o.ok { IMPORTED } else { NOT_IMPORTED })
+    }
+
     /// Where the import result goes: centred, over whatever screen is up.
     pub(super) fn rect(&self, window: Rect) -> Option<Rect> {
         self.outcome.as_ref()?;
@@ -577,14 +586,14 @@ impl Transfer {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
         if outcome.ok {
-            ui.heading("History imported");
+            ui.heading(IMPORTED);
             let note = format!(
                 "{}Imported sessions are marked imported and untrusted in the list.",
                 outcome.from
             );
             ui.add(Label::new(RichText::new(note).weak()).wrap());
         } else {
-            ui.heading("Nothing imported");
+            ui.heading(NOT_IMPORTED);
         }
         ui.add(Label::new(&outcome.summary).wrap());
         if !outcome.rows.is_empty() {
