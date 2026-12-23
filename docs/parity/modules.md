@@ -15,7 +15,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 26 | 4481 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 26 | 4482 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
@@ -132,7 +132,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 
 | Module | Lines | Level | Tests | Imports (desktop) | Imported by |
 |---|---|---|---|---|---|
-| `settings_path.ts` | 312 | 1 | 31 in settings_path.test.ts, settings_path_engine.test.ts | origin_guard | dev, settings_store |
+| `settings_path.ts` | 457 | 1 | 57 in settings_path.test.ts, settings_path_engine.test.ts | origin_guard | dev, settings_store |
 
 ### lucid-attach
 
@@ -223,7 +223,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `result_window.ts` | 146 | 0 | 29 in result_window.test.ts | - | acp_backend, dev, renderer/app, renderer/bridge, renderer/chat_events, renderer/local_providers_ui, renderer/result_window_view, result_window_overlay (+1) |
 | `usage_meter.ts` | 401 | 0 | 20 in usage_meter.test.ts | - | dev, ratelimit_probe, renderer/bridge, renderer/usage_meter_seg |
 | `result_window_overlay.ts` | 14 | 1 | none | result_window | acp_backend |
-| `headroom.ts` | 102 | 4 | none | exe_path, settings_store | dev |
+| `headroom.ts` | 103 | 4 | none | exe_path, settings_store | dev |
 | `mcp_probe.ts` | 146 | 4 | 6 in mcp_probe.test.ts | settings_store | dev |
 | `ratelimit_probe.ts` | 86 | 4 | 4 in ratelimit_probe.test.ts | settings_store, usage_meter | dev |
 | `model_endpoints.ts` | 492 | 1 | 41 in model_endpoints.test.ts | local_providers, network_whitelist, renderer/local_presets | dev, renderer/bridge, renderer/local_providers_ui |

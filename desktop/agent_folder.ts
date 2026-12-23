@@ -554,8 +554,9 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
     /** Restart Main in the folder the settings name now. */
     restart(): void;
   };
-  /** `saved` resolves once a save is on disk (another program may own the file); `restore` puts back loaded settings. */
-  settings: { load(): S; save(s: S): void; restore?(s: S): void; saved?(): Promise<void> };
+  /** `saved` resolves once a save is on disk (another program may own the file); `undo` puts back what differs between
+   *  the settings before and after this change. */
+  settings: { load(): S; save(s: S): void; undo?(before: S, after: S): void; saved?(): Promise<void> };
   jobs: { load(): J[]; save(jobs: J[]): void };
   /** Re-key the chat sessions whose recorded folder `map` moves (sessions.rekeySessions). */
   sessions(map: (cwd: string) => string | null): Promise<{ moved: number; failed: number }>;
@@ -578,9 +579,10 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
   const prev = deps.settings.load();
   const next = repointState(prev, deps.jobs.load(), from, to, mode, fromGone);
   if (mode !== "copy") { deps.settings.save(next.settings); if (deps.settings.saved) await deps.settings.saved(); }
-  if (next.jobsMoved) {
-    try { deps.jobs.save(next.jobs); } catch (e) {
-      if (mode !== "copy") { try { (deps.settings.restore ?? deps.settings.save)(prev); } catch { /* the error below is what the user sees */ } }
+  const { jobs, jobsMoved } = repointState(prev, deps.jobs.load(), from, to, mode, fromGone); // read after the wait: others change jobs too
+  if (jobsMoved) {
+    try { deps.jobs.save(jobs); } catch (e) {
+      if (mode !== "copy") { try { if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev); } catch { /* the error below is what the user sees */ } }
       throw e;
     }
   }
@@ -590,7 +592,7 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
     try { sessionsMoved = (await deps.sessions(map)).moved; } catch { /* best effort, see above */ }
     try { deps.ledger(map); } catch { /* fail-quiet, like every ledger write */ }
   }
-  return { mainMoved: next.mainMoved, jobsMoved: next.jobsMoved, sessionsMoved };
+  return { mainMoved: next.mainMoved, jobsMoved, sessionsMoved };
 }
 
 const BUSY_MSG = "Another folder change is running on this folder. Wait for it to finish.";

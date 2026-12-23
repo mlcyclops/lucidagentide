@@ -6,15 +6,21 @@
 // plays one part per process. Every file is in a temporary folder; the OS key store is a fake.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { _setVaultBackendForTest, readVault, type OsKeyStore } from "./engine_vault.ts";
-import { applySettings, diffSettings, SETTINGS_ELSEWHERE, SETTINGS_OWNER_DOWN, SETTINGS_TOKEN_HEADER, settingsOwner, type ChangeResult, type SettingsChange } from "./settings_path.ts";
+import { dirname, join } from "node:path";
+import { FolderChanges, type FolderRunDeps, type FolderState, type JobLike } from "./agent_folder.ts";
+import { withRetry } from "./atomic_file.ts";
+import { _setVaultBackendForTest, engineVaultDir, readVault, updateVault, type OsKeyStore } from "./engine_vault.ts";
 import {
-  addModelsSeen, configureSettingsPath, flushPendingSettings, load, lastModel, listMcpServers, reloadEnv, removeMcpServer, restoreSettings, save, setAsksage, setDeveloperMode, setKey, setLastModel,
-  setMcpServerEnabled, setSessionMode, setUiPref, settingsSaved, upsertMcpServer, withSettingsSaved, type GuiSettings, type SettingsPathConfig,
+  applySettings, diffSettings, openChanges, ORDINARY_SETTINGS, SECURITY_SETTINGS, SETTINGS_ELSEWHERE, SETTINGS_MAPS, SETTINGS_OWNER_DOWN, SETTINGS_TOKEN_HEADER, SETTINGS_UNCONFIRMED, settingsOwner,
+  type ChangeResult, type SettingsChange, type SettingsEffect,
+} from "./settings_path.ts";
+import {
+  _setSettingsIoForTest, addKeyAccount, addModelsSeen, applyEnv, asksageOnly, configureSettingsPath, flushPendingSettings, load, lastModel, listMcpServers, noteJudgeFailure, providerAccounts, reloadEnv, removeMcpServer, save, setAsksage,
+  setCollabP2P, setDeveloperMode, setKey, setLastModel, setMcpServerEnabled, setSessionMode, setThemeId, settingsRoute, settingsSaved, undoSettings, upsertMcpServer, withSettingsSaved,
+  type GuiSettings, type SettingsPathConfig,
 } from "./settings_store.ts";
 
 const TOKEN = "t".repeat(64);
@@ -33,7 +39,7 @@ afterEach(async () => {
 const store: OsKeyStore = { kind: "dpapi", read: () => Buffer.from(KEY), create: () => true };
 function scratch(settings?: object, vault = true): string {
   const dir = mkdtempSync(join(tmpdir(), "lucid-settings-path-"));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }));
   const file = join(dir, "gui.json");
   if (settings) writeFileSync(file, JSON.stringify(settings));
   process.env.LUCID_GUI_SETTINGS_FILE = file;
@@ -41,7 +47,7 @@ function scratch(settings?: object, vault = true): string {
   _setVaultBackendForTest(vault ? () => store : () => null);
   return file;
 }
-const onDisk = (file: string): any => JSON.parse(readFileSync(file, "utf8"));
+const onDisk = (file: string): any => JSON.parse(withRetry(() => readFileSync(file, "utf8"))); // Windows refuses a read during a rename
 
 interface Child { port: number; proc: Bun.Subprocess<"pipe", "pipe", "inherit">; line(): Promise<string>; tell(what: string): Promise<string> }
 async function child(mode: string, file: string, env: Record<string, string> = {}): Promise<Child> {
@@ -70,7 +76,46 @@ const asSender = (port: number, more: Partial<SettingsPathConfig> = {}): void =>
 /** A port that refuses connections. */
 async function deadPort(): Promise<number> { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }); const p = s.port!; await s.stop(true); return p; }
 const errorOf = async (p: Promise<unknown>): Promise<string> => p.then(() => "", (e: Error) => e.message);
-const answer = async (handler: () => void): Promise<any> => (await withSettingsSaved(async () => { handler(); return Response.json({ ok: true }); })).json();
+const answer = async (handler: () => unknown): Promise<any> => (await withSettingsSaved(async () => { await handler(); return Response.json({ ok: true }); })).json();
+const secretsIn = (file: string): Readonly<Record<string, string>> => readVault(engineVaultDir(file)).secrets;
+
+/** An owner in this process: the real route over a file written in one go. `answered` may hold the reply back. */
+function ownerHere(file: string, answered: (n: number) => Promise<unknown> = async () => {}): { port: number; messages: { id: string; changes: SettingsChange[] }[] } {
+  const messages: { id: string; changes: SettingsChange[] }[] = [];
+  const route = settingsOwner({ token: TOKEN, after: () => {}, apply: (changes) => {
+    const s = onDisk(file);
+    const { open, other } = openChanges(s, changes);
+    if (other) return { result: "changed", error: "" };
+    applySettings(s, open);
+    writeFileSync(file, JSON.stringify(s));
+    return { result: "done" };
+  } });
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    messages.push(await req.clone().json() as { id: string; changes: SettingsChange[] });
+    const n = messages.length;
+    const reply = await route(req);
+    await answered(n);
+    return reply;
+  } });
+  cleanup.push(() => srv.stop(true));
+  return { port: srv.port!, messages };
+}
+const logged = (): string[] => {
+  const lines: string[] = [], real = console.error;
+  console.error = (...a: unknown[]) => { lines.push(a.join(" ")); };
+  cleanup.push(() => { console.error = real; });
+  return lines;
+};
+async function until(what: () => boolean | Promise<boolean>): Promise<void> { for (const end = performance.now() + 20_000; !(await what());) { if (performance.now() > end) throw new Error("it did not happen"); await Bun.sleep(5); } }
+
+test("the document and the code name the same settings and the same effects", () => {
+  const doc = readFileSync(join(import.meta.dir, "..", "docs", "parity", "settings-path.md"), "utf8");
+  const words = (cell: string): string[] => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+  const security = doc.split("### Security settings")[1]!.split("### Ordinary settings")[0]!;
+  const rows = [...security.matchAll(/^\| `(\w+)` \|(.*)\|$/gm)].map((m) => [m[1]!, words(m[2]!)] as const);
+  expect(Object.fromEntries(rows)).toEqual(SECURITY_SETTINGS as unknown as Record<string, string[]>);
+  expect(new Set(words(doc.split("### Ordinary settings")[1]!.split("\n\n")[1]!))).toEqual(new Set(ORDINARY_SETTINGS));
+});
 
 describe("a change", () => {
   test("is one setting: an entry of a map alone, everything else whole", () => {
@@ -104,6 +149,21 @@ describe("a change", () => {
     applySettings(s, [{ path: ["sessionModes", "a"], from: "cui", to: "search" }]);
     expect(Object.keys(s.sessionModes)).toEqual(["b", "a"]);
   });
+
+  test("every map changes entry by entry", () => {
+    for (const map of SETTINGS_MAPS) {
+      expect(diffSettings({ [map]: { a: 1, b: 1 } }, { [map]: { a: 1, b: 2 } })).toEqual([{ path: [map, "b"], from: 1, to: 2 }]);
+    }
+    expect([...SETTINGS_MAPS].sort()).toEqual(["accounts", "activeAccount", "judgeFailures", "sessionModes", "ttsVoices", "uiPrefs", "workspaceSetupAsked"]);
+  });
+
+  test("a session set to the same mode again becomes the youngest", () => {
+    const file = scratch({ sessionModes: { a: "search", b: "cui" } });
+    configureSettingsPath({ role: "owner", token: TOKEN });
+    setSessionMode("a", "search");
+    expect(Object.keys(onDisk(file).sessionModes)).toEqual(["b", "a"]);
+    expect(diffSettings({ sessionModes: { a: "search", b: "cui" } }, { sessionModes: { b: "cui", a: "search" } })).toEqual([{ path: ["sessionModes", "a"], from: "search", to: "search" }]);
+  });
 });
 
 describe("the owner's route", () => {
@@ -111,51 +171,109 @@ describe("the owner's route", () => {
     route(new Request("http://127.0.0.1:1/internal/settings/change", { method: "POST", headers: token ? { [SETTINGS_TOKEN_HEADER]: token } : {}, body: typeof body === "string" ? body : JSON.stringify(body) }));
   const message = (changes: unknown, more: object = {}): object => ({ v: 1, id: "m1", expires: Date.now() + 60_000, changes, ...more });
 
-  test("refuses a wrong or missing token, and what is no message", async () => {
-    let applied = 0;
-    const route = settingsOwner({ token: TOKEN, apply: () => { applied++; return { result: "done" }; }, credentials: () => {} });
-    for (const t of [null, "", "x".repeat(64)]) expect((await post(route, message([]), t)).status).toBe(403);
-    for (const bad of ["{", "null", message([], { v: 2 }), message([], { id: "" }), message([], { expires: "soon" }), message({}), message([{}]), message([{ path: [] }]), message([{ path: ["a", "b"] }]), message([{ path: ["uiPrefs", "a", "b"] }]), message([{ path: ["uiPrefs", "__proto__"] }])]) {
-      expect((await post(route, bad)).status).toBe(400);
+  test("the shared examples: message, answer, file", async () => {
+    interface Example { name: string; file: object; message?: object; body?: string; expiresIn?: number; status: number; result: string; after: object }
+    const examples = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "parity", "settings-path-examples.json"), "utf8")) as Example[];
+    for (const [i, e] of examples.entries()) {
+      const file = scratch(e.file);
+      configureSettingsPath({ role: "owner", token: TOKEN });
+      const expires = Date.now() + (e.expiresIn ?? 60_000);
+      const res = await post(settingsRoute as (r: Request) => Promise<Response>, e.body?.replace("$EXPIRES", String(expires)) ?? { v: 1, id: `e${i}`, expires, ...e.message });
+      const reply = await res.json() as { v: number; result: string };
+      expect([e.name, res.status, reply.v, reply.result, JSON.stringify(onDisk(file))]).toEqual([e.name, e.status, 1, e.result, JSON.stringify(e.after)]);
     }
-    expect(applied).toBe(0);
   });
 
-  test("applies a repeated message once, a late one never, and tries a failed one again", async () => {
-    const results: (ChangeResult | Error)[] = [new Error("disk full"), { result: "done" }];
+  test("refuses a wrong or missing token, and another method", async () => {
+    const route = settingsOwner({ token: TOKEN, apply: () => { throw new Error("not reached"); }, after: () => {} });
+    for (const t of [null, "", "x".repeat(64)]) expect((await post(route, message([]), t)).status).toBe(403);
+    expect((await route(new Request("http://127.0.0.1:1/", { headers: { [SETTINGS_TOKEN_HEADER]: TOKEN } }))).status).toBe(405);
+  });
+
+  test("applies a repeated message once, a late one never, and tries a failed or expired one again", async () => {
+    const results: (ChangeResult | Error)[] = [new Error("disk full"), { result: "expired", error: "" }, { result: "done" }];
     let applied = 0;
-    const route = settingsOwner({ token: TOKEN, apply: () => { const r = results[applied++]!; if (r instanceof Error) throw r; return r; }, credentials: () => {} });
+    const route = settingsOwner({ token: TOKEN, apply: () => { const r = results[applied++]!; if (r instanceof Error) throw r; return r; }, after: () => {} });
     expect((await post(route, message([], { expires: Date.now() - 1 }))).status).toBe(410);
     expect(applied).toBe(0);
     const failed = await post(route, message([]));
     expect([failed.status, ((await failed.json()) as { error: string }).error]).toEqual([500, "disk full"]);
+    expect((await post(route, message([]))).status).toBe(410);
     expect((await post(route, message([]))).status).toBe(200);
     expect((await post(route, message([], { expires: Date.now() - 1 }))).status).toBe(200);
-    expect(applied).toBe(2);
+    expect(applied).toBe(3);
   });
 
-  test("reloads credentials before it answers, only when they changed", async () => {
-    let reloaded = 0;
-    const route = settingsOwner({ token: TOKEN, apply: () => ({ result: "done" }), credentials: async () => { await Bun.sleep(1); reloaded++; } });
-    const send = async (id: string, path: string[], more: object = {}): Promise<number> => { await post(route, message(path.length ? [{ path, to: 1 }] : [], { id, ...more })); return reloaded; };
-    expect(await send("a", ["theme"])).toBe(0);
-    expect(await send("b", ["asksageBaseUrl"])).toBe(1);
-    expect(await send("c", ["embeddings"])).toBe(2);
-    expect(await send("d", [], { credentials: true })).toBe(3);
+  test("does what the table says after each change, before it answers", async () => {
+    const done: SettingsEffect[][] = [];
+    const route = settingsOwner({ token: TOKEN, apply: () => ({ result: "done" }), after: async (e) => { await Promise.resolve(); done.push([...e].sort()); } });
+    let n = 0;
+    const after = async (keys: string[], more: object = {}): Promise<SettingsEffect[] | undefined> => { await post(route, message(keys.map((k) => ({ path: [k], to: 1 })), { id: `t${n++}`, ...more })); return done.pop(); };
+    for (const [key, effects] of Object.entries(SECURITY_SETTINGS)) expect([key, await after([key])]).toEqual([key, effects.length ? [...effects].sort() : undefined]);
+    for (const key of ORDINARY_SETTINGS) expect(await after([key])).toBeUndefined();
+    expect(await after(["futureSetting"])).toEqual(["credentials", "restart"]);
+    expect(await after([], { credentials: true })).toEqual(["credentials", "restart"]);
+    expect(await after(["asksageBaseUrl", "mcpServers", "theme"])).toEqual(["env", "restart"]);
+  });
+
+  test("looks at the time again directly before the new file takes its place", async () => {
+    const file = scratch({ asksageOnly: true });
+    writeFileSync(`${file}.bak`, "{}");
+    const owner = await child("owner", file);
+    await owner.tell("slow 600");
+    asSender(owner.port, { waitMs: 300 });
+    expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+    await owner.tell("slow 1800");
+    expect(await answer(() => setAsksage({ only: false }))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
+    await owner.tell("effects"); // it is done with the message
+    expect(onDisk(file)).toEqual({ asksageOnly: true });
+    expect(asksageOnly()).toBe(true);
   });
 });
 
 describe("a sender", () => {
-  test("shows its change at once, leaves the file to the owner, and is done when it is on disk", async () => {
+  test("shows an ordinary setting at once, and leaves the file to the owner", async () => {
     const file = scratch({ theme: "old", unknownToThisVersion: { keep: [1] } });
     const owner = await child("owner", file);
     asSender(owner.port);
-    setDeveloperMode(true);
-    expect(load().developerMode).toBe(true);
-    expect(onDisk(file).developerMode).toBeUndefined();
+    setThemeId("new");
+    expect(load().theme).toBe("new");
+    expect(onDisk(file).theme).toBe("old");
     await settingsSaved();
-    expect(onDisk(file)).toEqual({ theme: "old", unknownToThisVersion: { keep: [1] }, developerMode: true });
-    expect(load().developerMode).toBe(true);
+    expect(onDisk(file)).toEqual({ theme: "new", unknownToThisVersion: { keep: [1] } });
+    expect(load().theme).toBe("new");
+  });
+
+  test("shows a security setting only when it is confirmed, in both directions", async () => {
+    const file = scratch({ asksageOnly: true });
+    const owner = await child("owner", file);
+    asSender(owner.port);
+    for (const [key, from, to] of [["asksageOnly", true, false], ["asksageOnly", false, true], ["sandboxWindowsMode", undefined, "off"], ["futureSetting", undefined, 1]] as const) {
+      const s = load() as Record<string, unknown>;
+      s[key] = to;
+      save(s);
+      expect([key, (load() as Record<string, unknown>)[key]]).toEqual([key, from]);
+      await settingsSaved();
+      expect([key, (load() as Record<string, unknown>)[key]]).toEqual([key, to]);
+    }
+  });
+
+  test("a request that changes something waits for the open security setting and builds on what holds", async () => {
+    const file = scratch({ asksageOnly: true });
+    const hold = Promise.withResolvers<void>();
+    const owner = ownerHere(file, () => hold.promise);
+    asSender(owner.port);
+    const first = answer(() => setAsksage({ only: false }));
+    await until(() => owner.messages.length === 1);
+    const seen: unknown[] = [];
+    const reads = withSettingsSaved(async () => { seen.push(["read", asksageOnly()]); return new Response(); }, false);
+    const second = answer(() => { seen.push(["change", asksageOnly()]); setAsksage({ only: true }); });
+    await reads;
+    expect(seen).toEqual([["read", onDisk(file).asksageOnly]]);
+    hold.resolve();
+    expect([await first, await second]).toEqual([{ ok: true }, { ok: true }]);
+    expect(seen[1]).toEqual(["change", false]);
+    expect(onDisk(file).asksageOnly).toBe(true);
   });
 
   test("sends changes to one setting in order, each built on the one before", async () => {
@@ -193,13 +311,64 @@ describe("a sender", () => {
 
   test("without an owner: the user's change fails clearly and the old value stays; what waits behind it fails too", async () => {
     const file = scratch({ theme: "old" });
-    asSender(await deadPort(), { waitMs: 200 });
-    const start = Date.now();
+    asSender(await deadPort(), { waitMs: 1000 });
+    const start = performance.now();
     const failed = await Promise.all(["a", "b", "c"].map((t) => answer(() => { const s = load(); s.theme = t; save(s); })));
     expect(failed).toEqual(Array(3).fill({ ok: false, error: SETTINGS_OWNER_DOWN }));
-    expect(Date.now() - start).toBeLessThan(600); // not 200 ms each
+    expect(performance.now() - start).toBeLessThan(2900); // not a second each; Windows takes two to refuse a connection
     expect(load().theme).toBe("old");
     expect(onDisk(file)).toEqual({ theme: "old" });
+  });
+
+  test("a long queue that moves is no failure", async () => {
+    const file = scratch({});
+    const { port } = ownerHere(file, () => Bun.sleep(600)); // real time: the wait counts from the owner's last answer
+    asSender(port, { waitMs: 1000 });
+    for (const key of ["a", "b", "c"]) { const s = load() as Record<string, unknown>; s[key] = 1; save(s); }
+    await settingsSaved();
+    expect(onDisk(file)).toEqual({ a: 1, b: 1, c: 1 });
+  }, 30_000);
+
+  test("listens a little longer than the change is valid", async () => {
+    scratch({ theme: "old" });
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const { expires } = await req.json() as { expires: number };
+      await Bun.sleep(expires - Date.now() + 200); // real time: the answer has to come after it is over
+      return Response.json({ v: 1, result: "changed", error: "" }, { status: 409 });
+    } });
+    cleanup.push(() => srv.stop(true));
+    asSender(srv.port!, { waitMs: 200 });
+    expect(await answer(() => setThemeId("new"))).toEqual({ ok: false, error: SETTINGS_ELSEWHERE });
+  });
+
+  test("a clock that is set back does not prolong the wait", async () => {
+    scratch({});
+    const real = Date.now;
+    cleanup.push(() => { Date.now = real; });
+    asSender(await deadPort(), { waitMs: 300 });
+    const open = answer(() => setDeveloperMode(true));
+    Date.now = () => real() - 3_600_000;
+    expect(await Promise.race([open, Bun.sleep(10_000).then(() => "still waiting")])).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+  }, 20_000);
+
+  test("a change made after the reply is logged when it fails", async () => {
+    scratch({});
+    asSender(await deadPort(), { waitMs: 50 });
+    const lines = logged();
+    const replied = Promise.withResolvers<void>();
+    let late: Promise<unknown> | undefined;
+    expect(await answer(() => { late = replied.promise.then(() => setDeveloperMode(true)); })).toEqual({ ok: true });
+    replied.resolve();
+    await late;
+    await until(() => lines.length > 0);
+    expect(lines).toEqual([`[settings] ${SETTINGS_OWNER_DOWN}`]);
+  });
+
+  test("a handler without a reply does not break the error", async () => {
+    scratch({});
+    asSender(await deadPort(), { waitMs: 50 });
+    const res = await withSettingsSaved(async () => { setDeveloperMode(true); return undefined as unknown as Response; });
+    expect(await res.json()).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
   });
 
   test("reaches an owner that starts later", async () => {
@@ -225,38 +394,81 @@ describe("a sender", () => {
     expect(onDisk(file)).toEqual({ lastModel: "m3", modelsSeen: ["x"] });
   });
 
-  test("an answer that is lost after the write is no failure, an owner that answers too late writes nothing", async () => {
+  test("a note that is refused is dropped with a line in the log, and the next one goes out", async () => {
+    const file = scratch({ lastModel: "theirs" });
+    asSender(ownerHere(file).port);
+    const lines = logged();
+    const s = load();
+    const theirs = onDisk(file); theirs.lastModel = "newer"; writeFileSync(file, JSON.stringify(theirs));
+    s.lastModel = "mine"; s.modelsSeen = ["x"]; save(s);
+    await until(() => !!onDisk(file).modelsSeen);
+    expect(onDisk(file)).toEqual({ lastModel: "newer", modelsSeen: ["x"] });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("a note was not kept (lastModel)");
+  });
+
+  test("failures counted on both sides add up", async () => {
+    const file = scratch({ judgeFailures: { "local/m": { failures: 1, lastAt: 1, lastError: "a" } } });
+    asSender(ownerHere(file).port);
+    load(); // the view this side counts from
+    const other = onDisk(file); other.judgeFailures["local/m"] = { failures: 2, lastAt: 2, lastError: "theirs" };
+    const s = load();
+    writeFileSync(file, JSON.stringify(other));
+    s.judgeFailures!["local/m"] = { failures: 2, lastAt: 3, lastError: "mine" }; save(s);
+    noteJudgeFailure({ label: "local/new", error: "x" }, [], 4);
+    await until(() => !!onDisk(file).judgeFailures["local/new"]);
+    expect(onDisk(file).judgeFailures["local/m"]).toEqual({ failures: 3, lastAt: 3, lastError: "mine" });
+  });
+
+  test("an answer that is lost after the write is no failure; without any answer it says that it does not know", async () => {
     const file = scratch({ theme: "old" });
-    let late = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<void>();
     let mode: "write and hang up" | "sleep" = "write and hang up";
-    const seen: { expires: number }[] = [];
     const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-      const msg = await req.json() as { expires: number; changes: SettingsChange[] };
-      seen.push(msg);
-      if (mode === "sleep") { await late.promise; return Response.json({ v: 1, result: "expired", error: "late" }, { status: 410 }); }
+      const msg = await req.json() as { changes: SettingsChange[] };
+      if (mode === "sleep") { await late.promise; return new Response(); }
       const s = onDisk(file); applySettings(s, msg.changes); writeFileSync(file, JSON.stringify(s));
       return new Response("", { status: 502 });
     } });
     cleanup.push(() => { late.resolve(); return srv.stop(true); });
     asSender(srv.port!, { waitMs: 200 });
-    expect(await answer(() => { const s = load(); s.theme = "new"; save(s); })).toEqual({ ok: true });
+    expect(await answer(() => setThemeId("new"))).toEqual({ ok: true });
     mode = "sleep";
-    expect(await answer(() => { const s = load(); s.theme = "newer"; save(s); })).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
-    expect(seen.at(-1)!.expires).toBeLessThan(Date.now());
+    expect(await answer(() => setThemeId("newer"))).toEqual({ ok: false, error: SETTINGS_UNCONFIRMED });
     expect(load().theme).toBe("new");
   });
 
-  test("puts back what it saved", async () => {
-    const file = scratch({ workspace: "/old", recentWorkspaces: ["/old"] });
+  test("puts back what it changed, and nothing that others changed since", async () => {
+    const file = scratch({ workspace: "/old", recentWorkspaces: ["/old"], theme: "a" });
     const owner = await child("owner", file);
     asSender(owner.port);
     const before = load();
-    save({ ...before, workspace: "/new" });
+    const after = Object.assign(load(), { workspace: "/new", reportRepos: ["/new"] });
+    save(after);
     await settingsSaved();
-    expect(onDisk(file).workspace).toBe("/new");
-    restoreSettings(before);
+    await owner.tell("save theme theirs");
+    await owner.tell("save workspace /theirs");
+    undoSettings(before, after);
     await settingsSaved();
-    expect(onDisk(file)).toEqual({ workspace: "/old", recentWorkspaces: ["/old"] });
+    expect(onDisk(file)).toEqual({ workspace: "/theirs", recentWorkspaces: ["/old"], theme: "theirs" });
+  });
+
+  test("saves only what load() returned; the owner too", async () => {
+    const file = scratch({ theme: "a" });
+    for (const c of [{ role: "owner", token: TOKEN }, { role: "sender", token: TOKEN, url: url(1) }] satisfies SettingsPathConfig[]) {
+      configureSettingsPath(c);
+      expect(() => save({ ...load(), theme: "b" })).toThrow("the object load() returned");
+    }
+    expect(onDisk(file)).toEqual({ theme: "a" });
+  });
+
+  test("talks to a loopback address over http, and to nothing else", () => {
+    scratch({});
+    const take = (u: string) => (): void => configureSettingsPath({ role: "sender", token: TOKEN, url: u });
+    for (const good of ["http://127.0.0.1:5319/internal/settings/change", "http://127.8.8.8:1/x", "http://[::1]:5319/x"]) expect(take(good)).not.toThrow();
+    for (const bad of ["", "x", "https://127.0.0.1:1/x", "http://localhost:1/x", "http://10.0.0.1:1/x", "http://127.0.0.1.example.com:1/x", "http://127.0.0.1/x", "http://a@127.0.0.1:1/x", "http://127.0.0.1:1/x?y=1", "http://127.0.0.1:1/x#y"]) {
+      expect(take(bad)).toThrow("not the address of an owner on this machine");
+    }
   });
 
   test("names the host the owner expects, and uses no proxy", async () => {
@@ -275,7 +487,7 @@ describe("a sender", () => {
 });
 
 describe("secrets", () => {
-  test("go into the vault and never into a message; the owner is told, also when nothing else changed", async () => {
+  test("go into the vault and never into a message; the owner is told when a key changed", async () => {
     const file = scratch({ mcpServers: [] });
     const owner = await child("owner", file);
     const bodies: string[] = [];
@@ -287,27 +499,113 @@ describe("secrets", () => {
       return promise;
     } });
     cleanup.push(() => tap.stop(true));
+    cleanup.push(() => tap.stop(true));
     asSender(tap.port!);
-    const vault = join(file, "..", "lucid-engine-vault");
     cleanup.push(() => { delete process.env.SP_TEST_KEY; });
 
     expect(await answer(() => { setKey("SP_TEST_KEY", "sk-secret-1"); })).toEqual({ ok: true });
-    expect(await owner.tell("reloads")).toBe("1");
+    expect(await owner.tell("effects")).toBe("credentials+restart");
     expect(load().keys?.SP_TEST_KEY).toBe("sk-secret-1");
     const mcp = upsertMcpServer({ name: "m", url: "https://m", token: "tok-secret-2" });
     await settingsSaved();
+    expect(await owner.tell("effects")).toBe("restart");
     expect(listMcpServers()[0]?.token).toBe("tok-secret-2");
     setMcpServerEnabled(mcp.id, false);
     await settingsSaved();
-    expect(readVault(vault).secrets).toEqual({ "key:SP_TEST_KEY": "sk-secret-1", [`mcp:${mcp.id}`]: "tok-secret-2" });
-    expect(onDisk(file).mcpServers).toEqual([{ id: mcp.id, name: "m", transport: "http", url: "https://m", enabled: false }]);
+    const entry = onDisk(file).mcpServers[0];
+    expect(entry).toEqual({ id: mcp.id, name: "m", transport: "http", url: "https://m", tokenRef: expect.stringMatching(new RegExp(`^mcp:${mcp.id}@[0-9a-f]{8}$`)), enabled: false });
+    expect(secretsIn(file)).toEqual({ "key:SP_TEST_KEY": "sk-secret-1", [entry.tokenRef]: "tok-secret-2" });
     removeMcpServer(mcp.id);
     setKey("SP_TEST_KEY", "");
     await settingsSaved();
-    expect(readVault(vault).secrets).toEqual({});
+    await owner.tell("effects");
+    expect(secretsIn(file)).toEqual({});
     expect(bodies.length).toBeGreaterThan(3);
     expect(bodies.filter((b) => /secret-/.test(b))).toEqual([]);
     expect(readFileSync(file, "utf8")).not.toContain("secret-");
+  });
+
+  test("an entry and its secret change together: refused, the old pair stays and the new secret goes", async () => {
+    const file = scratch({ accounts: { p: [{ id: "k1", name: "a", kind: "key", createdAt: 1 }] } });
+    updateVault(engineVaultDir(file), { set: { "account:k1": "acct-old", "turn:credential": "turn-old" }, del: [] });
+    const m = upsertMcpServer({ name: "m", url: "https://old", token: "tok-old" }); // written alone: the names from before
+    const old = { "account:k1": "acct-old", "turn:credential": "turn-old", [`mcp:${m.id}`]: "tok-old" };
+    expect(secretsIn(file)).toEqual(old);
+    asSender(await deadPort(), { waitMs: 50 });
+    for (const change of [
+      () => upsertMcpServer({ id: m.id, name: "m", url: "https://new", token: "tok-new" }),
+      () => setCollabP2P({ iceUrls: ["turn:new"], turnCredential: "turn-new" }),
+      () => addKeyAccount("p", "b", "acct-new"),
+    ]) {
+      expect(await answer(change)).toEqual({ ok: false, error: SETTINGS_OWNER_DOWN });
+      expect(secretsIn(file)).toEqual(old);
+    }
+    expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://old", "tok-old"]]);
+    expect([load().collabTurnCredential, load().collabIceUrls, providerAccounts("p")[0]!.key]).toEqual(["turn-old", undefined, "acct-old"]);
+  });
+
+  test("an entry and its secret change together: confirmed, the owner removes the old secret", async () => {
+    const file = scratch({});
+    const m = upsertMcpServer({ name: "m", url: "https://old", token: "tok-old" });
+    setCollabP2P({ iceUrls: ["turn:old"], turnCredential: "turn-old" });
+    const owner = await child("owner", file);
+    asSender(owner.port);
+    upsertMcpServer({ id: m.id, name: "m", url: "https://new", token: "tok-new" });
+    setCollabP2P({ iceUrls: ["turn:new"], turnCredential: "turn-new" });
+    await settingsSaved();
+    await owner.tell("effects");
+    expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://new", "tok-new"]]);
+    expect(load().collabTurnCredential).toBe("turn-new");
+    expect(Object.values(secretsIn(file)).sort()).toEqual(["tok-new", "turn-new"]);
+    // Taken away: the entry says so, whatever the vault still holds.
+    upsertMcpServer({ id: m.id, name: "m", url: "https://newer" });
+    setCollabP2P({ turnCredential: "" });
+    await settingsSaved();
+    await owner.tell("effects");
+    updateVault(engineVaultDir(file), { set: { [`mcp:${m.id}`]: "tok-left", "turn:credential": "turn-left" }, del: [] });
+    expect([listMcpServers()[0]!.token, load().collabTurnCredential]).toEqual([undefined, undefined]);
+    // Alone again, a program works with the names it finds.
+    configureSettingsPath(null);
+    expect(upsertMcpServer({ id: m.id, name: "m", url: "https://newest", token: "tok-last" }).token).toBe("tok-last");
+    setCollabP2P({ turnCredential: "turn-last" });
+    expect([listMcpServers()[0]!.token, load().collabTurnCredential]).toEqual(["tok-last", "turn-last"]);
+  });
+
+  test("the owner's own save names a new secret too, and keeps the names of others", async () => {
+    const file = scratch({});
+    const m = upsertMcpServer({ name: "m", url: "https://old", token: "tok-old" });
+    configureSettingsPath({ role: "owner", token: TOKEN });
+    const held = load();
+    upsertMcpServer({ id: m.id, name: "m", url: "https://new", token: "tok-new" });
+    const { tokenRef } = onDisk(file).mcpServers[0];
+    expect(secretsIn(file)).toEqual({ [tokenRef]: "tok-new" });
+    held.theme = "later"; save(held);
+    expect(onDisk(file)).toMatchObject({ theme: "later", mcpServers: [{ url: "https://new", tokenRef }] });
+    expect(listMcpServers()[0]!.token).toBe("tok-new");
+  });
+
+  test("the owner removes an old secret only after the new file is in place", () => {
+    const file = scratch({});
+    const m = upsertMcpServer({ name: "m", url: "https://old", token: "tok-old" });
+    configureSettingsPath({ role: "owner", token: TOKEN });
+    cleanup.push(() => _setSettingsIoForTest(null));
+    _setSettingsIoForTest({ renameSync: (from, to) => { if (to === file) throw new Error("disk full"); renameSync(from, to); } });
+    expect(() => upsertMcpServer({ id: m.id, name: "m", url: "https://new", token: "tok-new" })).toThrow("disk full");
+    expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://old", "tok-old"]]);
+  });
+
+  test("an entry gets only a secret of its own", () => {
+    const file = scratch({ mcpServers: [{ id: "a", name: "a", transport: "http", url: "https://a", tokenRef: "key:SP_TEST_KEY", enabled: true }, { id: "b", name: "b", transport: "http", url: "https://b", tokenRef: "mcp:a@11111111", enabled: true }] });
+    updateVault(engineVaultDir(file), { set: { "key:SP_TEST_KEY": "sk", "mcp:a@11111111": "tok-a", "mcp:a": "tok-a0", "mcp:b": "tok-b0" }, del: [] });
+    expect(listMcpServers().map((e) => e.token)).toEqual([undefined, undefined]);
+  });
+
+  test("a key the file still holds in plain text is the owner's to move first", async () => {
+    const file = scratch({ keys: { SP_TEST_KEY: "sk-old-plain" } });
+    asSender(await deadPort(), { waitMs: 50 });
+    expect(() => setKey("SP_TEST_KEY", "sk-new")).toThrow("the settings file still holds the old one");
+    expect(secretsIn(file)).toEqual({});
+    expect(process.env.SP_TEST_KEY).toBeUndefined();
   });
 
   test("a change to an entry keeps the token the owner's file still holds in plain text", async () => {
@@ -321,16 +619,6 @@ describe("secrets", () => {
     expect(process.env.SP_TEST_KEY).toBeUndefined();
   });
 
-  test("a message that carries one is refused", async () => {
-    const file = scratch({});
-    const owner = await child("owner", file);
-    for (const c of [{ path: ["keys"], to: { A: "x" } }, { path: ["mcpServers"], to: [{ id: "a", token: "x" }] }, { path: ["accounts", "p"], to: [{ id: "a", key: "x" }] }, { path: ["collabTurnCredential"], to: "x" }]) {
-      const res = await fetch(url(owner.port), { method: "POST", headers: { [SETTINGS_TOKEN_HEADER]: TOKEN }, body: JSON.stringify({ v: 1, id: JSON.stringify(c).slice(0, 60), expires: Date.now() + 60_000, changes: [c] }) });
-      expect(res.status).toBe(400);
-    }
-    expect(onDisk(file)).toEqual({});
-  });
-
   test("reloading takes out of the environment what is gone, and only what it put there", async () => {
     scratch({});
     process.env.ASKSAGE_PERSONA = "from the shell";
@@ -342,12 +630,57 @@ describe("secrets", () => {
     expect(process.env.ASKSAGE_PERSONA).toBe("from the shell");
   });
 
-  test("a change that was not saved is taken out of the environment again", async () => {
+  test("a name the filter keeps out stays out when the environment is applied again, and in when its key is reloaded", () => {
     scratch({});
-    asSender(await deadPort(), { waitMs: 100 });
+    cleanup.push(() => { delete process.env.SP_TEST_KEY; });
+    setKey("SP_TEST_KEY", "sk-1");
+    delete process.env.SP_TEST_KEY;
+    applyEnv((k) => k !== "SP_TEST_KEY");
+    cleanup.push(() => applyEnv());
+    expect(process.env.SP_TEST_KEY).toBeUndefined();
+    reloadEnv();
+    expect(process.env.SP_TEST_KEY).toBe("sk-1");
+  });
+
+  test("the environment follows a change when it is confirmed", async () => {
+    const file = scratch({});
     cleanup.push(() => { delete process.env.ASKSAGE_BASE_URL; });
-    expect((await answer(() => { setAsksage({ baseUrl: "https://a" }); })).ok).toBe(false);
+    asSender(await deadPort(), { waitMs: 50 });
+    expect((await answer(() => { setAsksage({ baseUrl: "https://a" }); expect(process.env.ASKSAGE_BASE_URL).toBeUndefined(); })).ok).toBe(false);
     expect(process.env.ASKSAGE_BASE_URL).toBeUndefined();
+    asSender(ownerHere(file).port);
+    expect(await answer(() => setAsksage({ baseUrl: "https://a" }))).toEqual({ ok: true });
+    expect(process.env.ASKSAGE_BASE_URL).toBe("https://a");
+  });
+});
+
+describe("a folder change", () => {
+  test("keeps a job that was added during the wait, and undoes only what it wrote", async () => {
+    const root = dirname(scratch({}));
+    const from = join(root, "gone"), to = join(root, "to");
+    mkdirSync(to);
+    const file = process.env.LUCID_GUI_SETTINGS_FILE!;
+    writeFileSync(file, JSON.stringify({ workspace: from, theme: "a" }));
+    configureSettingsPath({ role: "owner", token: TOKEN });
+    interface Job extends JobLike { name: string }
+    let jobs: Job[] = [{ name: "one", target: { cwd: from } }];
+    let full = false;
+    const deps: FolderRunDeps<FolderState, Job> = {
+      git: () => "git", lanes: async () => [],
+      main: { folder: () => root, busy: () => null, hold: (work) => work(), restart: () => {} },
+      settings: { load, save: (s) => save(Object.assign(load(), s)), undo: undoSettings, saved: async () => { jobs = [...jobs, { name: "two", target: { cwd: root } }]; const s = load(); s.theme = "b"; save(s); } },
+      jobs: { load: () => jobs, save: (j) => { if (full) throw new Error("disk full"); jobs = j; } },
+      sessions: async () => ({ moved: 0, failed: 0 }), ledger: () => 0, journal: { read: () => null, write: () => {} }, audit: () => {},
+    };
+    const run = (): Promise<unknown> => new FolderChanges().run({ from, to, mode: "point", rewrite: false }, deps);
+    await run();
+    expect(jobs.map((j) => [j.name, j.target.cwd])).toEqual([["one", to], ["two", root]]);
+    expect(onDisk(file)).toEqual({ workspace: to, theme: "b" });
+    writeFileSync(file, JSON.stringify({ workspace: from, theme: "a" }));
+    jobs = [{ name: "one", target: { cwd: from } }];
+    full = true;
+    await run();
+    expect(onDisk(file)).toEqual({ workspace: from, theme: "b" });
   });
 });
 
@@ -396,6 +729,37 @@ describe("a file this process does not own", () => {
       expect(load().theme).toBe(theme);
     }
   });
+
+  test("damaged and without a good copy: a process that may not repair it does not start", async () => {
+    const file = scratch({});
+    for (const role of ["sender", "reader"] as const) {
+      configureSettingsPath(role === "reader" ? { role } : { role, url: url(1), token: TOKEN });
+      for (const bad of ["{\"asksageOnly\":true,", "[]", ""]) { writeFileSync(file, bad); expect(() => load()).toThrow("is damaged"); }
+    }
+    configureSettingsPath(null);
+    const code = `await import(${JSON.stringify(new URL("./settings_store.ts", import.meta.url).href)}); console.log("started")`;
+    const start = async (more: Record<string, string>): Promise<{ out: string; err: string; code: number }> => {
+      const p = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, ...more } as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      return { out: out.trim(), err, code: await p.exited };
+    };
+    const reader = await start({ LUCID_SETTINGS_OWNED: file });
+    expect([reader.out, reader.code === 0]).toEqual(["", false]);
+    expect(reader.err).toContain("start the part that keeps the settings first");
+    expect((await start({ LUCID_SETTINGS_OWNED: `${file}.other` })).out).toBe("started");
+    writeFileSync(`${file}.bak`, "{}");
+    expect((await start({ LUCID_SETTINGS_OWNED: file })).out).toBe("started");
+    expect(readFileSync(file, "utf8")).toBe("");
+  }, 60_000);
+
+  test("there, but not readable: an error in every part, never an empty profile", () => {
+    const file = scratch();
+    mkdirSync(file); // a folder in its place cannot be read, on every system and for every user
+    for (const c of [null, { role: "owner", token: TOKEN }, { role: "reader" }, { role: "sender", url: url(1), token: TOKEN }] satisfies (SettingsPathConfig | null)[]) {
+      configureSettingsPath(c);
+      expect(() => load()).toThrow("exists but cannot be read");
+    }
+  });
 });
 
 test("the owner's own save keeps what arrived since it loaded", async () => {
@@ -409,13 +773,24 @@ test("the owner's own save keeps what arrived since it loaded", async () => {
   expect(onDisk(file)).toEqual({ theme: "theirs", uiPrefs: { a: "1" }, sessionModes: { s1: "search" }, developerMode: true });
 });
 
-test("children of an engine that takes part only read the same file, and keep one of their own", async () => {
+test("children of an engine that takes part only read the same file, by any spelling, and keep one of their own", async () => {
   const file = scratch({ theme: "a" });
-  const other = join(file, "..", "own.json");
-  const c = await child("env", file, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: url(1), LUCID_SETTINGS_TOKEN: TOKEN, SP_OTHER: other });
-  expect(JSON.parse(await c.line())).toEqual({ left: ["LUCID_SETTINGS_OWNED"], same: "this part of LUCID only reads the settings", other: "" });
+  const other = join(dirname(file), "own.json");
+  const link = `${dirname(file)}-link`;
+  symlinkSync(dirname(file), link, "junction");
+  cleanup.push(() => rmSync(link, { recursive: true, force: true }));
+  for (const same of [file, join(link, "gui.json")]) {
+    const c = await child("env", same, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: url(1), LUCID_SETTINGS_TOKEN: TOKEN, SP_OTHER: other, SP_SAME: file });
+    expect(JSON.parse(await c.line())).toMatchObject({ left: ["LUCID_SETTINGS_OWNED"], same: "this part of LUCID only reads the settings", other: "" });
+  }
   expect(onDisk(file)).toEqual({ theme: "a" });
   expect(onDisk(other)).toEqual({ developerMode: true });
+}, 60_000);
+
+test.skip("a program that is started without an environment of its own does not get the token (waits for the shared hand-over)", async () => {
+  const file = scratch({});
+  const c = await child("env", file, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: url(1), LUCID_SETTINGS_TOKEN: TOKEN, SP_OTHER: join(dirname(file), "own.json") });
+  expect(JSON.parse(await c.line())).toMatchObject({ inherited: "" });
 });
 
 describe("two processes", () => {

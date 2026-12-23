@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // The other process of settings_path.test.ts. One command per line on stdin, one answer per line on stdout.
-//   owner    prints its port, then serves the route. "save <key> <value>", "hold", "release <key> <value>", "reloads",
-//            "write <name> <n>"
+//   owner    prints its port, then serves the route. "save <key> <value>", "hold", "release <key> <value>", "effects",
+//            "write <name> <n>", "slow <ms>" (the write of the .bak file takes that long)
 //   writer   a sender. "write <n>", "error"
-//   env      prints what a child of a taking-part engine can do
+//   env      prints what a child of a taking-part engine can do, and what one gets that is started without `env`
 
+import { renameSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { _setVaultBackendForTest } from "../engine_vault.ts";
-import { configureSettingsPath, load, onSettingsCredentials, save, settingsRoute, settingsSaved, type GuiSettings } from "../settings_store.ts";
+import { _setSettingsIoForTest, configureSettingsPath, load, onSettingsChanged, save, settingsRoute, settingsSaved, type GuiSettings } from "../settings_store.ts";
 
 const { SP_TOKEN: token = "", SP_KEY = "", SP_PORT = "0", SP_URL, SP_NAME = "", SP_WAIT } = process.env;
 _setVaultBackendForTest(SP_KEY ? () => ({ kind: "dpapi", read: () => Buffer.from(SP_KEY, "hex"), create: () => true }) : () => null);
@@ -31,16 +32,20 @@ async function write(name: string, n: number): Promise<string> {
 const mode = process.argv[2];
 const commands: Record<string, (args: string[]) => string | Promise<string>> = {};
 if (mode === "owner") {
-  let reloads = 0;
+  const effects: string[] = [];
   let held: GuiSettings | null = null;
   configureSettingsPath({ role: "owner", token });
-  onSettingsCredentials(() => { reloads++; });
+  onSettingsChanged((e) => { effects.push([...e].sort().join("+")); });
   const srv = Bun.serve({ port: Number(SP_PORT), hostname: "127.0.0.1", fetch: (req) => settingsRoute(req)! });
   Object.assign(commands, {
     save: ([k, v]: string[]) => { put(load(), k!, v); return "saved"; },
     hold: () => { held = load(); return "held"; },
     release: ([k, v]: string[]) => { put(held!, k!, v); return "saved"; },
-    reloads: () => String(reloads),
+    effects: () => effects.splice(0).join(" "),
+    slow: ([ms]: string[]) => {
+      _setSettingsIoForTest({ renameSync: (from, to) => { if (String(to).endsWith(".bak")) Bun.sleepSync(Number(ms)); renameSync(from, to); } });
+      return "slow";
+    },
     // Loaded before it gives way to the requests, saved after: what arrives in between must survive.
     write: async ([name, n]: string[]) => {
       for (let i = 0; i < Number(n); i++) { const s = load(); await new Promise((r) => setImmediate(r)); put(s, `${name}${i}`, i); }
@@ -57,7 +62,8 @@ if (mode === "owner") {
     const p = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, LUCID_GUI_SETTINGS_FILE: file, LUCID_ENGINE_VAULT_DIR: `${file}.vault` }, stdout: "pipe", stderr: "inherit" });
     return (await new Response(p.stdout).text()).trim();
   };
-  say(JSON.stringify({ left: Object.keys(process.env).filter((k) => k.startsWith("LUCID_SETTINGS_")), same: await tryIn(process.env.LUCID_GUI_SETTINGS_FILE!), other: await tryIn(process.env.SP_OTHER!) }));
+  const inherited = Bun.spawnSync([process.execPath, "-e", "console.log(process.env.LUCID_SETTINGS_TOKEN ?? '')"]).stdout.toString().trim();
+  say(JSON.stringify({ left: Object.keys(process.env).filter((k) => k.startsWith("LUCID_SETTINGS_")), inherited, same: await tryIn(process.env.SP_SAME ?? process.env.LUCID_GUI_SETTINGS_FILE!), other: await tryIn(process.env.SP_OTHER!) }));
 }
 for await (const line of createInterface({ input: process.stdin })) {
   const [cmd, ...args] = line.split(" ");
