@@ -528,21 +528,22 @@ What the host has to state, without a default:
 
 - In which sandbox the process runs (`Host::sandbox`): a wrapped start, or the reason there is none. A wrapped start names its wrapper by absolute path and carries the program and its arguments unchanged. No answer, a required sandbox that is missing, or a start that does not fit: nothing starts.
 - Which variables are hidden from tool results (`Redact`): names, each one the redaction extension takes, or that there are none and how that is known.
-- Which models may answer. A `ModelRule` is only made from a `ManagedConfig` (or the statement that there is none), the user's lock and the offered models. `ManagedConfig::read` takes the policy object with its known keys, by their exact names; with anything else in it there is no rule, and without a rule nothing is asked. The keys are those of the `ManagedConfig` interface; a new one there has to be added here.
+- Which models may answer. A `ModelRule` is only made from a `ManagedConfig` (or the statement that there is none), the user's lock and the offered models. `ManagedConfig::read` takes the policy object. A key it does not know is left alone, as the original leaves it. Stricter than the original: a known key written in another case, `model`, a `config` or `path` wrapper, any unknown key under `models` and a value it cannot understand give no rule. Without a rule nothing is asked; `Host::models` hands on the reason, which names the key and what to do, and it is the refusal the user reads.
 
 The life of the process:
 
 - A start runs on a thread of its own, one at a time, after the end of the process before is confirmed. A question waits for it within its own limits: a cancel or the total limit ends the question, and the start goes on for the next one.
 - Every restart begins a new round. A start of an earlier round never runs, and a question that waited for it ends.
 - While `without_process` moves the workspace nothing starts, and a question ends with `End::NotStarted`; the original waits for the move.
-- A process that does not answer `session/new` or `session/set_config_option` in time is ended, and the next question gets a new one.
-- A start thread that is still in the host when `ShortAnswers` is dropped finishes that call and starts nothing.
+- A question belongs to the round in which its model rule was read, so a rule of before a restart is never used after it.
+- A process that does not answer `session/new` or `session/set_config_option` in time is ended, and the next question gets a new one. When it was `warm` that ran out of time, the process is left to the question that may be on it, and the next question's start ends it.
+- A start thread that is still in the host when its start is given up (a restart, a move, `close`, the drop of `ShortAnswers`) finishes that call and starts no process; one still in `Host::launch` also makes no start folder and asks for no sandbox. A call that is already running is not waited for, also by `without_process`.
 
 What the start and the answer do:
 
 - omp starts in a new folder of LUCID's own (mode 0700) that holds only an empty `tsconfig.json`, also for the questions of `find_omp`. The session gets the workspace. A version whose help names `--cwd` is also told there.
 - Bun is run by its own path with empty settings (`--config`), `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing. The empty settings are `/dev/null`; on Windows Bun opens neither that nor `NUL`, so there they are an empty `bunfig.toml` in the start folder.
-- The start folder is removed with its process, by its identity and with the files made in it and no others. What an ended engine left is removed by the next start.
+- The start folder is removed with its process, by its identity and with the files made in it and no others. What an ended engine left is removed by the next start, also when it had the process number of this one.
 - The folder it is made in belongs to the user, and nobody else may write to it. It is made when it is not there.
 - The gate, the other extensions and every settings file are on disk, or nothing starts. Only the preview extension may be absent.
 - Under a lock or managed lists the model is always named. Without one, a model omp refuses means the model omp has set. Only an error omp answers with is a refusal: a cancel, a time-out or the end of the process ends the question as what it is.

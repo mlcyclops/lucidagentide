@@ -124,11 +124,13 @@ impl Bench {
     fn engine(&self, limits: Limits, change: impl FnOnce(&mut TestHost)) -> ShortAnswers {
         let mut host = TestHost {
             launch: Ok(self.launch()),
-            rule: Some(rule(&json!({}), Lockdown::Off, &[], None)),
+            rule: Ok(rule(&json!({}), Lockdown::Off, &[], None)),
             sandbox: Box::new(|_| Ok(no_sandbox(Isolation::NotRequired))),
             refused: Arc::default(),
             on_launch: Box::new(|| {}),
             moved: Arc::default(),
+            on_models: Box::new(|| {}),
+            changed: Arc::default(),
         };
         change(&mut host);
         ShortAnswers::new(Box::new(host), limits, None)
@@ -285,12 +287,16 @@ fn rule(managed: &Value, lockdown: Lockdown, offered: &[&str], current: Option<&
 
 struct TestHost {
     launch: Result<Launch, String>,
-    rule: Option<ModelRule>,
+    rule: Result<ModelRule, String>,
     sandbox: Box<AnswerSandbox>,
     refused: Arc<Mutex<Vec<String>>>,
     on_launch: Box<dyn Fn() + Send + Sync>,
     /// Where the workspace is, when it is no longer where `launch` says.
     moved: Arc<Mutex<Option<String>>>,
+    /// Called once the model rule was read.
+    on_models: Box<dyn Fn() + Send + Sync>,
+    /// The model rule, when it is no longer `rule`.
+    changed: Arc<Mutex<Option<ModelRule>>>,
 }
 
 impl Host for TestHost {
@@ -301,8 +307,11 @@ impl Host for TestHost {
             .or_else(|| launch.ok().map(|l| l.workspace.clone()))
             .unwrap_or_default()
     }
-    fn models(&self) -> Option<ModelRule> {
-        self.rule.clone()
+    fn models(&self) -> Result<ModelRule, String> {
+        let changed = self.changed.lock().expect("changed").clone();
+        let rule = changed.map_or_else(|| self.rule.clone(), Ok);
+        (self.on_models)();
+        rule
     }
     fn mcp_servers(&self) -> Vec<Value> {
         vec![
@@ -417,7 +426,7 @@ fn check(name: &str, case: &Value, ts: &Value) {
         if let Some(offered) = case["offered"].as_array() {
             let offered: Vec<&str> = offered.iter().filter_map(Value::as_str).collect();
             let active = case["active"].as_str();
-            host.rule = Some(rule(&json!({}), Lockdown::On, &offered, active));
+            host.rule = Ok(rule(&json!({}), Lockdown::On, &offered, active));
         }
     });
     let mut answers = Vec::new();
@@ -627,7 +636,7 @@ fn without_a_model_list_nothing_starts_and_the_refusal_is_reported() {
     let bench = Bench::new(&json!({}), &json!({}));
     let refused = Arc::new(Mutex::new(Vec::new()));
     let engine = bench.engine(Limits::default(), |host| {
-        host.rule = None;
+        host.rule = Err("not known".into());
         host.refused = Arc::clone(&refused);
     });
     engine.warm(Some("p/small"));
@@ -999,7 +1008,7 @@ fn without_a_usable_answer_to_the_sandbox_nothing_starts() {
 /// The model of each question asked under `rule`; None: refused.
 fn models_under(rule: ModelRule, agent: &Value, asked: &[Option<&str>]) -> Vec<Option<String>> {
     let bench = Bench::new(agent, &json!({ "Q": [{ "chunk": "ok" }] }));
-    let engine = bench.engine(Limits::default(), |host| host.rule = Some(rule));
+    let engine = bench.engine(Limits::default(), |host| host.rule = Ok(rule));
     asked
         .iter()
         .map(|model| {
@@ -1094,7 +1103,7 @@ fn attested_providers_answer_under_the_lock_of_the_user() {
 }
 
 #[test]
-fn a_managed_configuration_with_anything_unknown_is_not_read() {
+fn a_managed_configuration_is_not_read_with_a_slip_or_an_unknown_model_key() {
     let denied = json!({ "models": { "denied": ["x/"] } });
     ManagedConfig::read(&denied).expect("known");
     ManagedConfig::read(&json!({ "models": null, "asksageOnly": null })).expect("known");
@@ -1106,25 +1115,92 @@ fn a_managed_configuration_with_anything_unknown_is_not_read() {
         "models": { "asksageOnly": false, "allowed": [], "denied": [], "lock": true },
     });
     ManagedConfig::read(&every_key).expect("known");
-    for wrong in [
-        json!([]),
-        json!(null),
-        json!({ "config": denied, "path": "/etc/lucidagentide/managed-config.json" }),
-        json!({ "config": null, "path": null }),
-        json!({ "model": { "denied": ["x/"] } }),
-        json!({ "Models": { "denied": ["x/"] } }),
-        json!({ "AskSageOnly": true }),
-        json!({ "asksageOnly": "yes" }),
-        json!({ "models": ["x/"] }),
-        json!({ "models": { "Denied": ["x/"] } }),
-        json!({ "models": { "deny": ["x/"] } }),
-        json!({ "models": { "allowed": "x/" } }),
-        json!({ "models": { "allowed": [""] } }),
-        json!({ "models": { "denied": ["x/", 1] } }),
-        json!({ "models": { "asksageOnly": 1 } }),
+    // Keys of a newer version, and notes, are left alone.
+    let newer = json!({
+        "telemetry": { "off": true }, "$schema": "x", "_comment": "x",
+        "security": { "new": 1 }, "models": { "denied": ["x/"] },
+    });
+    assert_eq!(
+        ManagedConfig::read(&newer).expect("read"),
+        ManagedConfig::read(&denied).expect("read")
+    );
+    let top = "ask your administrator to put the settings at the top level";
+    let correct = "ask your administrator to correct it";
+    let models = "write it \"models\"";
+    for (config, key, then) in [
+        (json!([]), "no object", correct),
+        (json!(null), "no object", correct),
+        (
+            json!({ "config": denied, "path": "/etc/lucidagentide/managed-config.json" }),
+            "\"config\"",
+            top,
+        ),
+        (json!({ "config": null }), "\"config\"", top),
+        (json!({ "path": null }), "\"path\"", top),
+        (json!({ "model": {} }), "\"model\"", models),
+        (json!({ "Model": {} }), "\"Model\"", models),
+        (json!({ "Models": denied }), "\"Models\"", models),
+        (
+            json!({ "AskSageOnly": true }),
+            "\"AskSageOnly\"",
+            "write it \"asksageOnly\"",
+        ),
+        (json!({ "asksageOnly": "yes" }), "asksageOnly", correct),
+        (json!({ "models": ["x/"] }), "models", correct),
+        (
+            json!({ "models": { "Denied": ["x/"] } }),
+            "\"Denied\" under models",
+            "write it \"denied\"",
+        ),
+        (
+            json!({ "models": { "deny": ["x/"] } }),
+            "\"deny\" under models",
+            "update LUCID or ask your administrator",
+        ),
+        (
+            json!({ "models": { "allowed": "x/" } }),
+            "models.allowed",
+            correct,
+        ),
+        (
+            json!({ "models": { "allowed": [""] } }),
+            "models.allowed",
+            correct,
+        ),
+        (
+            json!({ "models": { "denied": [" ", "\t"] } }),
+            "models.denied",
+            correct,
+        ),
+        (
+            json!({ "models": { "denied": ["x/", 1] } }),
+            "models.denied",
+            correct,
+        ),
+        (
+            json!({ "models": { "asksageOnly": 1 } }),
+            "models.asksageOnly",
+            correct,
+        ),
     ] {
-        ManagedConfig::read(&wrong).expect_err(&wrong.to_string());
+        let error = ManagedConfig::read(&config).expect_err(&config.to_string());
+        assert!(error.contains(key) && error.ends_with(then), "{error}");
     }
+}
+
+#[test]
+fn a_question_is_refused_with_the_reason_the_host_has_no_rule() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let reason = ManagedConfig::read(&json!({ "models": { "onlyThese": [] } })).expect_err("new");
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    let engine = bench.engine(Limits::default(), |host| {
+        host.rule = Err(reason.clone());
+        host.refused = Arc::clone(&refused);
+    });
+    let end = engine.ask(&question("Q"), |_| {}).end;
+    assert_eq!(end, End::Refused(reason.clone()));
+    assert_eq!(*refused.lock().expect("refused"), [reason]);
+    assert_eq!(bench.pids(), [0_u64; 0]);
 }
 
 #[test]
@@ -1356,6 +1432,150 @@ fn a_question_after_a_restart_does_not_get_the_start_from_before() {
 }
 
 #[test]
+fn a_question_whose_model_rule_was_read_before_a_restart_never_runs() {
+    let offered = ["public/gpt", "asksage-openai/a"];
+    let under = |lock| rule(&json!({}), lock, &offered, None);
+    let asked = Question {
+        model: Some("public/gpt".into()),
+        ..question("Q")
+    };
+    for warm in [false, true] {
+        let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+        let (stop, call) = stop_once();
+        let changed = Arc::new(Mutex::new(None));
+        let engine = bench.engine(Limits::default(), |host| {
+            host.rule = Ok(under(Lockdown::Off));
+            host.changed = Arc::clone(&changed);
+            host.on_models = Box::new(call);
+        });
+        thread::scope(|scope| {
+            let before = scope.spawn(|| {
+                if warm {
+                    engine.warm(Some("public/gpt"));
+                    None
+                } else {
+                    Some(engine.ask(&asked, |_| {}).end)
+                }
+            });
+            stop.reached.recv().expect("the rule is read");
+            *changed.lock().expect("changed") = Some(under(Lockdown::On));
+            assert!(engine.restart(), "confirmed");
+            stop.go_on.send(()).expect("held");
+            if let Some(end) = before.join().expect("asked") {
+                assert_eq!(end, End::NotStarted("restarted meanwhile".into()));
+            }
+        });
+        assert_eq!(bench.pids(), [0_u64; 0], "warm: {warm}");
+        let mut on = None;
+        let answer = engine.ask(&asked, |p| {
+            if let Progress::Model(model) = p {
+                on = model;
+            }
+        });
+        assert_eq!(answer.text, "ok", "{answer:?}");
+        assert_eq!(on.as_deref(), Some("asksage-openai/a"));
+    }
+}
+
+#[test]
+fn a_warm_that_runs_out_of_time_leaves_the_running_question_alone() {
+    let bench = Bench::new(
+        &json!({ "settle_model": "hang" }),
+        &json!({ "Q": [{ "chunk": "one" }, { "file": "go" }, { "chunk": "two" }], "R": [{ "chunk": "new" }] }),
+    );
+    let limits = Limits {
+        session: Duration::from_millis(1000),
+        ..Limits::default()
+    };
+    let engine = bench.engine(limits, |_| {});
+    thread::scope(|scope| {
+        let (writes, written) = mpsc::channel();
+        let engine = &engine;
+        let asking = scope.spawn(move || {
+            engine.ask(&question("Q"), |p| {
+                if p == Progress::Writing {
+                    writes.send(()).expect("heard");
+                }
+            })
+        });
+        written.recv().expect("writing");
+        engine.warm(Some("p/small"));
+        // Nor does the next one replace the process under the question.
+        engine.warm(Some("p/small"));
+        // An end on another thread would be over by now.
+        thread::sleep(Duration::from_millis(300));
+        bench.signal("go");
+        let answer = asking.join().expect("asked");
+        assert_eq!((answer.text.as_str(), answer.end), ("onetwo", End::Done));
+    });
+    assert_eq!(bench.pids().len(), 1);
+    assert_eq!(engine.ask(&question("R"), |_| {}).text, "new");
+    assert_eq!(bench.pids().len(), 2, "the next question replaces it");
+}
+
+#[test]
+fn a_start_given_up_while_the_host_is_in_launch_goes_no_further() {
+    for how in ["restart", "moved", "dropped"] {
+        let bench = Bench::new(&json!({}), &json!({}));
+        let (stop, call) = stop_once();
+        let sandboxes = Arc::new(AtomicUsize::new(0));
+        // Held by the host, so as long as the engine or its start thread is there.
+        let host_is_there = Arc::new(());
+        let engine = bench.engine(Limits::default(), |host| {
+            let held = Arc::clone(&host_is_there);
+            host.on_launch = Box::new(move || {
+                drop(Arc::clone(&held));
+                call();
+            });
+            let sandboxes = Arc::clone(&sandboxes);
+            host.sandbox = Box::new(move |_| {
+                sandboxes.fetch_add(1, Ordering::SeqCst);
+                Ok(no_sandbox(Isolation::NotRequired))
+            });
+        });
+        let signal = AbortSignal::new();
+        let q = Question {
+            signal: Some(signal.clone()),
+            ..question("Q")
+        };
+        let release = || stop.go_on.send(()).expect("held");
+        if how == "dropped" {
+            thread::scope(|scope| {
+                let asking = scope.spawn(|| engine.ask(&q, |_| {}).end);
+                stop.reached.recv().expect("the start is under way");
+                signal.abort();
+                assert_eq!(asking.join().expect("asked"), End::Canceled);
+            });
+            drop(engine);
+            release();
+            until("the start thread is gone", || {
+                Arc::strong_count(&host_is_there) == 1
+            });
+        } else {
+            let ended = thread::scope(|scope| {
+                let asking = scope.spawn(|| engine.ask(&q, |_| {}).end);
+                stop.reached.recv().expect("the start is under way");
+                if how == "restart" {
+                    assert!(engine.restart(), "confirmed");
+                    release();
+                    asking.join().expect("asked")
+                } else {
+                    let during = engine.without_process(|| {
+                        release();
+                        asking.join().expect("asked")
+                    });
+                    during.expect("nothing ran")
+                }
+            });
+            assert!(matches!(ended, End::NotStarted(_)), "{how}: {ended:?}");
+        }
+        assert_eq!(sandboxes.load(Ordering::SeqCst), 0, "{how}: sandbox asked");
+        assert!(!bench.root.join("own").exists(), "{how}: a folder was made");
+        assert_eq!(bench.pids(), [0_u64; 0]);
+    }
+}
+
+#[test]
 fn cancel_and_the_total_limit_hold_while_the_process_starts() {
     let bench = Bench::new(&json!({ "initialize": "hang" }), &json!({}));
     let limits = Limits {
@@ -1428,7 +1648,7 @@ fn only_a_refusal_of_omp_counts_as_a_refused_model() {
         |managed: &Value, limits: Limits, act: &(dyn Fn(&ShortAnswers, &AbortSignal) + Sync)| {
             let bench = Bench::new(&json!({ "settle_model": "hang" }), &json!({ "Q": [] }));
             let rule = rule(managed, Lockdown::Off, &[], None);
-            let engine = bench.engine(limits, |host| host.rule = Some(rule));
+            let engine = bench.engine(limits, |host| host.rule = Ok(rule));
             let signal = AbortSignal::new();
             let q = Question {
                 model: Some("x/small".into()),
@@ -1570,16 +1790,22 @@ fn a_start_removes_the_folders_of_processes_that_are_gone() {
     let removed = [
         folder(format!("omp-start-{gone}-0"), &["tsconfig.json"]),
         folder(format!("omp-start-{gone}-1"), &[]),
+        // Of this number and not made here: left by an engine before this one, in a container.
+        folder(format!("omp-start-{runs}-999999"), &["tsconfig.json"]),
     ];
     let link = own.join(format!("omp-start-{gone}-2"));
     let stays = [
         folder(format!("omp-start-{gone}-3"), &["tsconfig.json", "notes"]),
-        folder(format!("omp-start-{runs}-999999"), &["tsconfig.json"]),
         folder(format!("omp-start-{gone}"), &["tsconfig.json"]),
         folder("other".into(), &["tsconfig.json"]),
     ];
-    std::os::unix::fs::symlink(&stays[3], &link).expect("link");
+    std::os::unix::fs::symlink(&stays[2], &link).expect("link");
+    // One that this process made and still uses.
+    let engine = bench.plain();
+    engine.warm(None);
+    let used = PathBuf::from(bench.trace()[0]["start"]["cwd"].as_str().expect("cwd"));
     bench.start(&launch).expect("complete");
+    assert!(used.join("tsconfig.json").exists(), "{}", used.display());
     for path in removed {
         assert!(!path.exists(), "{}", path.display());
     }

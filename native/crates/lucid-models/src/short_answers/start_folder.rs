@@ -3,16 +3,22 @@
 
 //! The folder omp starts in: LUCID's own, with nothing of the user's in it. Only the session gets the workspace.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::LaunchError;
+use super::{LaunchError, locked};
 use crate::engine_discovery::pid_alive;
 
 /// `omp-start-<pid>-<n>`.
 const PREFIX: &str = "omp-start-";
+
+/// The `<n>` of the folders this process made. One of its own number that is not in here was left
+/// by an engine that had the number before, as in a container.
+static MADE: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
 /// What is in it: name and content.
 #[cfg(not(windows))]
@@ -69,10 +75,14 @@ impl StartFolder {
         let path = loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{PREFIX}{}-{n}", std::process::id()));
+            // Before it is there, so no sweep ever takes it for one that was left.
+            locked(&MADE).insert(n);
             match builder.create(&path) {
                 Ok(()) => break path,
                 // Left by a process that had this pid.
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    locked(&MADE).remove(&n);
+                }
                 Err(e) => return Err(e),
             }
         };
@@ -85,9 +95,7 @@ impl StartFolder {
             use std::os::unix::fs::MetadataExt as _;
             // The new folder is this user's.
             let made = folder.open.as_ref().map(File::metadata).transpose()?;
-            if made.map(|made| made.uid()) != Some(fs::metadata(&parent)?.uid()) {
-                return Err(io::Error::other("it belongs to somebody else"));
-            }
+            same_owner(made.map(|made| made.uid()), fs::metadata(&parent)?.uid())?;
         }
         for (name, content) in FILES {
             let mut file = OpenOptions::new()
@@ -143,6 +151,16 @@ impl Drop for StartFolder {
     }
 }
 
+/// The parent has to belong to the user the new folder belongs to.
+#[cfg(unix)]
+fn same_owner(made: Option<u32>, parent: u32) -> io::Result<()> {
+    if made == Some(parent) {
+        Ok(())
+    } else {
+        Err(io::Error::other("it belongs to somebody else"))
+    }
+}
+
 /// The folder at `path`, kept open.
 fn open(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -164,7 +182,7 @@ fn remove(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
-/// Remove what processes that are gone left in `parent`: only folders of this name that hold
+/// Remove what engines that are gone left in `parent`: only folders of this name that hold
 /// nothing but the files made here.
 fn remove_left(parent: &Path) {
     let Ok(entries) = fs::read_dir(parent) else {
@@ -172,17 +190,22 @@ fn remove_left(parent: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let pid = name
+        let numbers = name
             .to_str()
             .and_then(|name| name.strip_prefix(PREFIX)?.split_once('-'))
-            .filter(|(_, n)| n.parse::<u64>().is_ok())
-            .and_then(|(pid, _)| pid.parse::<u32>().ok());
-        let Some(pid) = pid else { continue };
+            .and_then(|(pid, n)| Some((pid.parse::<u32>().ok()?, n.parse::<u64>().ok()?)));
+        let Some((pid, n)) = numbers else { continue };
         // Of the entry itself, so a link is none.
-        if entry.file_type().is_ok_and(|kind| kind.is_dir())
-            && only_ours(&entry.path())
-            && !pid_alive(pid)
-        {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || !only_ours(&entry.path()) {
+            continue;
+        }
+        if pid == std::process::id() {
+            // Held across the removal: another sweep could free the name and a start take it.
+            let made = locked(&MADE);
+            if !made.contains(&n) {
+                remove(&entry.path());
+            }
+        } else if !pid_alive(pid) {
             remove(&entry.path());
         }
     }
@@ -212,6 +235,16 @@ pub(super) fn real(path: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_of_another_user_is_refused() {
+        same_owner(Some(1000), 1000).expect("this user's");
+        for (made, parent) in [(Some(1000), 0), (Some(0), 1000), (None, 1000)] {
+            let error = same_owner(made, parent).expect_err("somebody else's");
+            assert_eq!(error.to_string(), "it belongs to somebody else");
+        }
+    }
 
     #[test]
     fn it_is_made_with_its_files_and_removed_with_its_parent_kept() {
