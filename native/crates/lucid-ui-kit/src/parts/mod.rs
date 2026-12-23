@@ -28,7 +28,7 @@ pub use input::{SearchInput, TextInput};
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
 pub use segmented::{Tab, segmented, tab_strip};
-pub use surface::{NoteTone, card, empty_state, note, section, surface};
+pub use surface::{NoteTone, card, empty_state, note, section, section_sub, surface};
 
 use egui::{Color32, Context, Painter, Rect, Response, Ui};
 

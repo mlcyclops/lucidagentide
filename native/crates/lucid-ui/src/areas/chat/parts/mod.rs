@@ -46,12 +46,14 @@ use super::ChatArea;
 use super::events::ChatEvent;
 use crate::areas::{AreaCtx, ShellEvent};
 
+pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
 mod view_code;
 
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(retry_released::Part::default()),
         Box::new(send_to_chat::Part::default()),
         Box::new(view_code::Part),
     ]

@@ -72,7 +72,7 @@ pub(super) struct Frame {
     pub(super) search: CommandPalette,
     model: Fetch,
     memory: Fetch,
-    security: Fetch,
+    pub(super) security: Fetch,
     net: NetMonitor,
     next_poll: f64,
 }

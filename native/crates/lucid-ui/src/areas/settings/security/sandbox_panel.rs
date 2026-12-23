@@ -7,12 +7,14 @@
 //! them and sends the switch, prepare, add-folder and revoke actions. The engine decides every
 //! action (policy, administrator prompts); the panel reports what happened.
 
-use egui::{CollapsingHeader, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, tooltip};
+use egui::{Color32, RichText, Role, Sense, Ui, WidgetInfo};
+use lucid_ui_kit::parts::{Button, ButtonKind, Tone as ChipTone, pill, section_sub};
+use lucid_ui_kit::type_scale::TypeStyle;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, Load, ready};
-use super::{Tone, data, pill};
+use super::super::fetch::Call;
+use super::{Tone, data};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// A string field, or "".
@@ -432,10 +434,7 @@ fn add_folder(c: Option<&Value>) -> Option<SbxBlock> {
 }
 
 fn mode_pill(mode: &str) -> (Tone, String) {
-    (
-        if mode == "rw" { Tone::Warn } else { Tone::Good },
-        mode_label(mode).to_owned(),
-    )
+    (Tone::Muted, mode_label(mode).to_owned())
 }
 
 fn grants_block(grants: &[Value]) -> Option<SbxBlock> {
@@ -669,136 +668,188 @@ pub fn sandbox_section(status: Option<&Value>) -> Option<SandboxSection> {
     })
 }
 
-/// The "Runtime sandbox" panel: reads `GET /api/security`, draws [`sandbox_section`], sends the
-/// actions, toasts the outcome and re-reads. Mount it in the Security rail (`app.ts:14442`).
-#[derive(Debug)]
-pub struct SandboxPanel {
-    fetch: Fetch,
-    call: Call,
-    pending: Option<SbxAction>,
+/// Which glyph and kind a sandbox button draws.
+fn face(a: &SbxAction) -> (&'static str, ButtonKind) {
+    match a {
+        SbxAction::Mode("auto") | SbxAction::Prepare => ("shield", ButtonKind::Ok),
+        SbxAction::Mode(_) | SbxAction::Revoke(_) => ("close", ButtonKind::Default),
+        SbxAction::AddFolder("rx") => ("plus", ButtonKind::Ok),
+        SbxAction::AddFolder(_) => ("plus", ButtonKind::Default),
+    }
 }
 
-impl Default for SandboxPanel {
-    fn default() -> Self {
-        Self {
-            fetch: Fetch::new("/api/security"),
-            call: Call::default(),
-            pending: None,
-        }
-    }
+/// The Security panel's "Runtime sandbox" section: draws [`sandbox_section`] of the snapshot the
+/// shell already reads, sends the actions and toasts what the engine answered.
+#[derive(Debug, Default)]
+pub struct SandboxPanel {
+    call: Call,
+    pending: Option<SbxAction>,
+    /// What the user did with the header; until then the posture decides.
+    open: Option<bool>,
 }
 
 impl SandboxPanel {
-    /// Draws the panel.
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// Draws the section for `status` (`sandbox` of `GET /api/security`). `stale` keeps the
+    /// buttons off while the snapshot is older than the last action. Returns true when an
+    /// action was answered, so the caller reads the snapshot again.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        status: Option<&Value>,
+        stale: bool,
+    ) -> bool {
+        let mut read_again = false;
         if let Some(r) = self.call.poll()
             && let Some(a) = self.pending.take()
         {
-            let reply = r.as_ref().ok().map(data);
+            // Only an `ok` reply can report a change.
+            let reply = r.as_ref().ok().filter(|v| v["ok"] == true).map(data);
             if let Some(t) = a.toast(reply) {
                 ctx.toast(t);
             }
-            self.fetch.reload(ctx);
+            read_again = true;
         }
-        let load = self.fetch.poll(ctx).clone();
-        let Some(v) = ready(ui, &load) else { return };
-        let Some(sec) = sandbox_section(data(v).get("sandbox")) else {
-            one_line_label(ui, "The sandbox reports no state yet.");
-            return;
+        let Some(sec) = sandbox_section(status) else {
+            return read_again;
         };
+        let mut open = self.open.unwrap_or(sec.open);
+        let was = open;
         // Disabled until the reload is in: the rows on screen are from before the action.
-        let busy = self.call.busy() || self.fetch.pending();
-        let clicked = ui
-            .add_enabled_ui(!busy, |ui| draw_section(ui, ctx, &sec))
-            .inner;
+        let idle = !self.call.busy() && !stale && !read_again;
+        let clicked = draw_section(ui, ctx, &sec, &mut open, idle);
+        if open != was {
+            self.open = Some(open);
+        }
         if let Some(a) = clicked {
             self.call.send(ctx, a.call());
             self.pending = Some(a);
+            ui.ctx().request_repaint();
         }
-        if matches!(load, Load::Loading) {
-            ui.spinner();
-        }
+        read_again
     }
 }
 
-/// Draws a built section; returns the action of a clicked button. Wrap it in
-/// `add_enabled_ui(false, ..)` while an action is in flight.
-pub fn draw_section(ui: &mut Ui, ctx: &AreaCtx<'_>, sec: &SandboxSection) -> Option<SbxAction> {
+/// A wrapped paragraph in `color` at `size` px (`.sbx-row`, `.sbx-ctl-txt`): one block of text.
+fn para(ui: &mut Ui, text: &str, size: f32, color: Color32) {
+    let g = TypeStyle::new(size).wrapped(ui.ctx(), text, color, ui.available_width());
+    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    ui.painter().galley(rect.min, g, color);
+}
+
+fn chip(tone: Tone) -> ChipTone {
+    match tone {
+        Tone::Good => ChipTone::Green,
+        Tone::Warn => ChipTone::Amber,
+        Tone::Bad => ChipTone::Red,
+        Tone::Muted => ChipTone::Neutral,
+    }
+}
+
+/// Draws a built section; returns the action of a clicked button. Its buttons take input only
+/// while `idle`.
+pub fn draw_section(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    sec: &SandboxSection,
+    open: &mut bool,
+    idle: bool,
+) -> Option<SbxAction> {
     let p = ctx.palette();
+    let ink = |token: &str| p.color(token).unwrap_or(Color32::GRAY);
+    let (text_ink, muted) = (ink("txt-2"), ink("txt-4"));
     let mut clicked = None;
-    let title = match &sec.count {
-        Some(n) => format!("Runtime sandbox  {}  ({n})", sec.sub),
-        None => format!("Runtime sandbox  {}", sec.sub),
-    };
-    CollapsingHeader::new(RichText::new(title).strong())
-        .id_salt("sec.sandbox")
-        .default_open(sec.open)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            for b in &sec.blocks {
-                match b {
-                    SbxBlock::Row {
-                        tone,
-                        pill: pl,
-                        text,
-                    } => {
-                        ui.horizontal_top(|ui| {
-                            if let Some((t, s)) = pl {
-                                pill(ui, p, *t, s);
+    let count = sec.count.as_deref().unwrap_or("");
+    section_sub(ui, "Runtime sandbox", &sec.sub, count, open, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(9.0, 7.0);
+        for b in &sec.blocks {
+            match b {
+                SbxBlock::Row {
+                    tone,
+                    pill: pl,
+                    text,
+                } => {
+                    ui.horizontal_top(|ui| {
+                        if let Some((t, s)) = pl {
+                            pill(ui, s, chip(*t));
+                        }
+                        if *tone == Tone::Muted {
+                            para(ui, text, 11.5, muted);
+                        } else {
+                            para(ui, text, 12.5, text_ink);
+                        }
+                    });
+                }
+                SbxBlock::Ctl { text, buttons } => {
+                    para(ui, text, 12.5, text_ink);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for x in buttons {
+                            let (icon, kind) = face(&x.action);
+                            let b = Button::new(x.label).icon(icon).kind(kind).tip(x.tip);
+                            if ui.add_enabled(idle, b).clicked() {
+                                clicked = Some(x.action.clone());
                             }
-                            let c = if *tone == Tone::Muted {
-                                ui.visuals().weak_text_color()
-                            } else {
-                                ui.visuals().text_color()
-                            };
-                            ui.add(egui::Label::new(RichText::new(text.as_str()).color(c)).wrap());
-                        });
-                    }
-                    SbxBlock::Ctl { text, buttons } => {
-                        ui.label(text.as_str());
+                        }
+                    });
+                }
+                SbxBlock::List { head, items } => {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(head.to_uppercase())
+                                .size(11.0)
+                                .strong()
+                                .color(ink("txt-3")),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(*head);
+                    for i in items {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            for x in buttons {
-                                let r = button(ui, x.label);
-                                if tooltip(r, x.tip).clicked() {
-                                    clicked = Some(x.action.clone());
-                                }
+                            for (t, s) in &i.pills {
+                                pill(ui, s, chip(*t));
                             }
-                        });
-                    }
-                    SbxBlock::List { head, items } => {
-                        one_line_label(ui, head);
-                        for i in items {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                for (t, s) in &i.pills {
-                                    pill(ui, p, *t, s);
-                                }
-                                if let Some((tip, path)) = &i.revoke {
-                                    // Path left after the pills, Revoke pinned right; the path ellipsizes between.
-                                    let room = ui.available_width() - 80.0;
-                                    ui.scope(|ui| {
-                                        ui.set_max_width(room.max(40.0));
-                                        one_line_label(ui, &i.title);
-                                    });
+                            // Revoke pinned right; the path ellipsizes between it and the pills.
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some((tip, path)) = &i.revoke {
+                                        let b = Button::new("Revoke").icon("close").tip(tip);
+                                        if ui.add_enabled(idle, b).clicked() {
+                                            clicked = Some(SbxAction::Revoke(path.clone()));
+                                        }
+                                    }
                                     ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            let r = button(ui, "Revoke");
-                                            if tooltip(r, tip).clicked() {
-                                                clicked = Some(SbxAction::Revoke(path.clone()));
-                                            }
+                                            let t = RichText::new(i.title.as_str())
+                                                .monospace()
+                                                .size(12.0);
+                                            ui.add(egui::Label::new(t).truncate());
                                         },
                                     );
-                                } else {
-                                    one_line_label(ui, &i.title);
-                                }
-                            });
-                            ui.label(RichText::new(i.note.as_str()).weak());
+                                },
+                            );
+                        });
+                        // The unconfirmed row's sentence says what to do, so it wraps.
+                        let wraps = i.pills.first().is_some_and(|(t, _)| *t == Tone::Bad)
+                            && i.revoke.is_some();
+                        if wraps {
+                            para(ui, &i.note, 11.0, ink("txt-3"));
+                        } else {
+                            let t = RichText::new(i.note.as_str())
+                                .size(11.0)
+                                .color(ink("txt-3"));
+                            ui.add(egui::Label::new(t).truncate());
                         }
                     }
                 }
             }
-        });
+        }
+    });
     clicked
 }
