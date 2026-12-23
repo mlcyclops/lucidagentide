@@ -60,7 +60,7 @@ The geometry modules (`geom`) and the resize, encode and import modules (`export
   caller decodes strictly and refuses invalid UTF-8, as the engine does with a fatal `TextDecoder`. A
   reason that quotes a name never ends in half a surrogate pair.
 - `anim`: `isEase` is `Ease::from_json`; `easeFn` takes a typed `Ease`. `layer_matrix` takes the whole
-  `Layer`. `Math.cos`/`sin` and libm can differ in the last bit; the differential allows 1e-9.
+  `Layer`. `cos`/`sin` are `pxfm`'s (see `src/geom/PORTING.md`, Numbers); the differential allows 1e-9.
 - `agent_view`: `buildAgentManifest` is `build_agent_manifest`, types `Manifest*`. It takes
   `geom::path::path_bbox` from the geometry unit (`src/geom`, see its notes).
 

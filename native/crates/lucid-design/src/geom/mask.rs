@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{js_max, js_min};
 use crate::export::box_blur3;
-use crate::jsnum::{js_round, to_u8};
+use crate::jsnum::{hypot, js_round, to_u8};
 use crate::limits::{MAX_LABEL, MAX_PATH_CMDS, MAX_POINTS_PER_STROKE, MAX_STROKES_PER_HINT};
 use crate::types::{
     BrushStroke, HintIntent, MaskData, MaskHint, RasterData, Rect, StrokeMode, StrokePoint,
@@ -183,7 +183,7 @@ impl Canvas<'_> {
         let mut carry = 0.0; // arc length since the last sample
         for pair in points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            let length = (b.x - a.x).hypot(b.y - a.y);
+            let length = hypot(b.x - a.x, b.y - a.y);
             if !length.is_finite() {
                 // the TypeScript never leaves this segment
                 (at, carry) = (b, 0.0);
@@ -827,7 +827,7 @@ impl Usable {
         let mut length = vec![0.0];
         for pair in points.windows(2) {
             let previous = length[length.len() - 1];
-            length.push(previous + (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]));
+            length.push(previous + hypot(pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]));
         }
         let demand = (length[length.len() - 1] / radius.max(1.0)).floor() + 1.0;
         Some(Self {

@@ -504,7 +504,7 @@ fn map_frame(
         GifDither::Bayer4 => {
             let opaque = p.transparent.map_or(p.colors, usize::from);
             let opaque = f64::from(u32::try_from(opaque).expect("at most 256"));
-            let spread = 255.0 / opaque.max(2.0).cbrt();
+            let spread = 255.0 / pxfm::f_cbrt(opaque.max(2.0));
             pixels
                 .iter()
                 .enumerate()

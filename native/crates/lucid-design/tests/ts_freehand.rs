@@ -53,7 +53,7 @@ fn a_straight_drag_is_as_high_as_the_stroke_size() {
     assert!(min_x <= 1.0 && max_x >= 199.0);
     // the polygon closes on itself: the start cap ends next to where the left side begins
     let (first, last) = (outline[0], outline[outline.len() - 1]);
-    assert!((first[0] - last[0]).hypot(first[1] - last[1]) < size);
+    assert!(pxfm::f_hypot(first[0] - last[0], first[1] - last[1]) < size);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_single_point_yields_a_small_dot() {
     assert!(
         outline
             .iter()
-            .all(|p| (p[0] - 50.0).hypot(p[1] - 50.0) < 10.0)
+            .all(|p| pxfm::f_hypot(p[0] - 50.0, p[1] - 50.0) < 10.0)
     );
     let (min_x, min_y, max_x, max_y) = bounds(&outline);
     assert!(max_x - min_x > 2.0 && max_y - min_y > 2.0);

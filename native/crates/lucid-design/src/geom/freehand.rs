@@ -43,6 +43,7 @@ SOFTWARE.
 use std::f64::consts::PI;
 
 use super::{js_max, js_min};
+use crate::jsnum::hypot;
 use crate::limits::{MAX_PATH_CMDS, MAX_POINTS_PER_STROKE};
 use crate::types::PathCmd;
 
@@ -213,15 +214,15 @@ fn dist2(a: Vec2, b: Vec2) -> f64 {
     dx * dx + dy * dy
 }
 fn uni(a: Vec2) -> Vec2 {
-    let len = a[0].hypot(a[1]);
+    let len = hypot(a[0], a[1]);
     [a[0] / len, a[1] / len]
 }
 fn dist(a: Vec2, b: Vec2) -> f64 {
-    (a[1] - b[1]).hypot(a[0] - b[0])
+    hypot(a[1] - b[1], a[0] - b[0])
 }
 /// `a` rotated about `c` by `r` radians.
 fn rot_around(a: Vec2, c: Vec2, r: f64) -> Vec2 {
-    let (sin, cos) = (r.sin(), r.cos());
+    let (sin, cos) = (pxfm::f_sin(r), pxfm::f_cos(r));
     let (px, py) = (a[0] - c[0], a[1] - c[1]);
     [px * cos - py * sin + c[0], px * sin + py * cos + c[1]]
 }

@@ -32,9 +32,12 @@ non-array, an unknown path command, a string that is not a mode) have no branch.
 
 ## Numbers
 
-On Linux x86_64, `Math.hypot`, `sin`, `cos`, `tan`, `atan2` and `pow` of Bun 1.4.4 are bit-equal to
-Rust's on 200,000 random inputs, and every differential case agrees within 1e-9. Windows and macOS libm
-are not checked.
+macOS, Windows and Linux libm differ in the last bit, and on a drawing on a regular grid that bit picks
+between two mirror-image split points in `fit`. No platform transcendental is called (`../../clippy.toml`
+refuses them). `jsnum::hypot` has the bits of `Math.hypot` of Bun 1.4.4 on Linux (0 of 2,000,000 differ).
+`sin`, `cos`, `tan`, `atan2` and `cbrt` are `pxfm`'s, correctly rounded: equal to Bun on Linux for every
+rotation angle of `freehand` and every palette size of the GIF dither, elsewhere at most one last bit off
+in about 0.1% of inputs, which no `path` branch turns on.
 
 ## Test map
 

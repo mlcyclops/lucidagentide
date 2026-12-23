@@ -13,7 +13,7 @@ use serde_json::json;
 
 fn close(a: f64, b: f64, digits: i32) {
     assert!(
-        (a - b).abs() < 10f64.powi(-digits) / 2.0,
+        (a - b).abs() < 0.5 / (0..digits).fold(1.0, |p, _| p * 10.0),
         "{a} is not {b} to {digits} digits"
     );
 }
@@ -44,7 +44,7 @@ fn the_solved_curve_matches_the_parametric_definition() {
     let f = cubic_bezier_ease(x1, y1, x2, y2);
     for s in [0.1_f64, 0.3, 0.6, 0.85] {
         let at = |p1: f64, p2: f64| {
-            3.0 * (1.0 - s).powi(2) * s * p1 + 3.0 * (1.0 - s) * s * s * p2 + s.powi(3)
+            3.0 * (1.0 - s) * (1.0 - s) * s * p1 + 3.0 * (1.0 - s) * s * s * p2 + s * s * s
         };
         close(f(at(x1, x2)), at(y1, y2), 5);
     }

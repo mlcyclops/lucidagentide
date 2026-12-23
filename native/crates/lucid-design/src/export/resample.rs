@@ -24,7 +24,7 @@ fn lanczos3(x: f64) -> f64 {
         return 0.0;
     }
     let px = std::f64::consts::PI * x;
-    (LANCZOS_A * px.sin() * (px / LANCZOS_A).sin()) / (px * px)
+    (LANCZOS_A * pxfm::f_sin(px) * pxfm::f_sin(px / LANCZOS_A)) / (px * px)
 }
 
 /// One output sample: the first source sample it reads and its normalized weights.

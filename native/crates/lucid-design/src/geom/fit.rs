@@ -38,6 +38,7 @@ program, product, or library, non-commercial or commercial.").
 //! upstream's), input is capped, the split point stays strictly inside the range and a curve of zero
 //! arc length keeps the chord parameter instead of producing NaN.
 
+use crate::jsnum::hypot;
 use crate::types::PathCmd;
 
 /// Input cap; beyond it the caller should decimate first.
@@ -67,11 +68,11 @@ type Point = [f64; 2];
 type Bez = [Point; 4];
 
 fn distance(a: Point, b: Point) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    hypot(a[0] - b[0], a[1] - b[1])
 }
 
 fn normalize([x, y]: Point) -> Point {
-    let l = x.hypot(y);
+    let l = hypot(x, y);
     if l > 0.0 { [x / l, y / l] } else { [0.0, 0.0] }
 }
 
@@ -161,7 +162,7 @@ fn generate_bezier(points: &[Point], params: &[f64], left: Point, right: Point) 
     } else {
         (det_x_c1 / det_c0_c1, det_c0_x / det_c0_c1)
     };
-    let segment = (fx - lx).hypot(fy - ly);
+    let segment = hypot(fx - lx, fy - ly);
     let epsilon = 1.0e-6 * segment;
     if alpha_l < epsilon || alpha_r < epsilon || !alpha_l.is_finite() || !alpha_r.is_finite() {
         // Wu/Barsky heuristic: a third of the chord, subdivide further if needed

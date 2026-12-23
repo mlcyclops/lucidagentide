@@ -151,7 +151,7 @@ fn semicircle_arc_is_exact_at_the_ends_and_follows_sweep() {
             while t <= 1.0 {
                 let cx = cubic_at(px, x1, x2, x, t);
                 let cy = cubic_at(py, y1, y2, y, t);
-                assert!(((cx - 50.0).hypot(cy) - 50.0).abs() < 0.1);
+                assert!((pxfm::f_hypot(cx - 50.0, cy) - 50.0).abs() < 0.1);
                 t += 0.05;
             }
             (px, py) = (x, y);

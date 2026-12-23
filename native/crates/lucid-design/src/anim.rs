@@ -250,7 +250,7 @@ pub fn layer_matrix(layer: &Layer, state: Option<&LayerState>) -> [f64; 6] {
             (s.x, s.y, s.scale, s.rotation)
         });
     let radians = (rotation * std::f64::consts::PI) / 180.0;
-    let (cos, sin) = (radians.cos() * scale, radians.sin() * scale);
+    let (cos, sin) = (pxfm::f_cos(radians) * scale, pxfm::f_sin(radians) * scale);
     let (ax, ay) = (layer.anchor_x, layer.anchor_y);
     // The columns are (cos, sin) and (-sin, cos).
     [

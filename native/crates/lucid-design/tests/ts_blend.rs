@@ -33,7 +33,7 @@ fn pixel(r: &RasterData, x: u32, y: u32) -> [u8; 4] {
 
 fn close(a: f64, b: f64, digits: i32) {
     assert!(
-        (a - b).abs() < 10f64.powi(-digits) / 2.0,
+        (a - b).abs() < 0.5 / (0..digits).fold(1.0, |p, _| p * 10.0),
         "{a} is not {b} to {digits} digits"
     );
 }

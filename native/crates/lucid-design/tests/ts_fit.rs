@@ -54,7 +54,7 @@ fn max_deviation(points: &[[f64; 2]], cmds: &[PathCmd]) -> f64 {
         .map(|[x, y]| {
             samples
                 .iter()
-                .map(|[sx, sy]| (sx - x).powi(2) + (sy - y).powi(2))
+                .map(|[sx, sy]| (sx - x) * (sx - x) + (sy - y) * (sy - y))
                 .fold(f64::INFINITY, f64::min)
                 .sqrt()
         })
@@ -91,7 +91,10 @@ fn circle_arc_points_need_several_curves() {
     let pts: Vec<[f64; 2]> = (0..=120)
         .map(|i| {
             let a = f64::from(i) / 120.0 * 1.5 * PI;
-            [200.0 + 100.0 * a.cos(), 200.0 + 100.0 * a.sin()]
+            [
+                200.0 + 100.0 * pxfm::f_cos(a),
+                200.0 + 100.0 * pxfm::f_sin(a),
+            ]
         })
         .collect();
     let max_error: f64 = 0.25;
@@ -149,7 +152,7 @@ fn a_long_noisy_line_fits_without_overflowing_the_stack() {
     let pts: Vec<[f64; 2]> = (0..u32::try_from(FIT_MAX_POINTS).expect("small"))
         .map(|i| {
             let i = f64::from(i);
-            [i * 0.1, 3.0 * (i * 12.9898).sin()]
+            [i * 0.1, 3.0 * pxfm::f_sin(i * 12.9898)]
         })
         .collect();
     let cmds = fit(&pts, 1.0);

@@ -64,7 +64,7 @@ fn paint(m: &mut MaskData, s: &BrushStroke) {
 fn segment_distance([px, py]: [f64; 2], [ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> f64 {
     let (vx, vy) = (bx - ax, by - ay);
     let t = (((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
-    (px - ax - t * vx).hypot(py - ay - t * vy)
+    pxfm::f_hypot(px - ax - t * vx, py - ay - t * vy)
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn a_filled_rectangle_yields_one_closed_contour_on_the_edge_lattice() {
     assert_ne!(c[0], c[c.len() - 1]);
     for (i, a) in c.iter().enumerate() {
         let b = c[(i + 1) % c.len()];
-        assert!((b[0] - a[0]).hypot(b[1] - a[1]) <= 1.0 + 1e-9);
+        assert!(pxfm::f_hypot(b[0] - a[0], b[1] - a[1]) <= 1.0 + 1e-9);
         assert!((a[0] * 2.0).fract() == 0.0 && (a[1] * 2.0).fract() == 0.0);
         assert!(!c[..i].contains(a), "repeated point");
     }
@@ -265,7 +265,7 @@ fn simplify_handles_unbalanced_splits_without_recursion() {
         .collect();
     assert_eq!(simplify_polyline(&zigzag, 1.0), Ok(zigzag));
     let smooth: Vec<[f64; 2]> = (0..100_000_u32)
-        .map(|i| [f64::from(i), (f64::from(i) / 5000.0).sin() * 100.0])
+        .map(|i| [f64::from(i), pxfm::f_sin(f64::from(i) / 5000.0) * 100.0])
         .collect();
     let out = simplify_polyline(&smooth, 0.5).expect("ok");
     assert!(out.len() > 2 && out.len() < 1000, "{}", out.len());

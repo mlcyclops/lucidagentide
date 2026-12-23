@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1"
+# Correctly rounded sin, cos, tan, atan2 and cbrt: the same bits on every system.
+pxfm = "0.2"
 serde = { workspace = true }
 # A saved document must read back to the numbers JavaScript read.
 serde_json = { workspace = true, features = ["float_roundtrip"] }

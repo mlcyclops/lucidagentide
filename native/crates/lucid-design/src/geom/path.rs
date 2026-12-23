@@ -122,7 +122,7 @@ const fn arg_count(lower: u8) -> Option<usize> {
 }
 
 fn vec_angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 {
-    (ux * vy - uy * vx).atan2(ux * vx + uy * vy)
+    pxfm::f_atan2(ux * vy - uy * vx, ux * vx + uy * vy)
 }
 
 /// The endpoint form of one elliptical arc.
@@ -155,8 +155,8 @@ fn arc_to_cubics(out: &mut Vec<PathCmd>, arc: &Arc) {
         return;
     }
     let phi = ((arc.angle_deg % 360.0) * PI) / 180.0;
-    let cos_p = phi.cos();
-    let sin_p = phi.sin();
+    let cos_p = pxfm::f_cos(phi);
+    let sin_p = pxfm::f_sin(phi);
     // F.6.5.1: move the origin to the midpoint and rotate.
     let dx2 = (x1 - x2) / 2.0;
     let dy2 = (y1 - y2) / 2.0;
@@ -201,16 +201,16 @@ fn arc_to_cubics(out: &mut Vec<PathCmd>, arc: &Arc) {
     }
     let segments = (d_theta.abs() / (PI / 2.0) - 1e-9).ceil().max(1.0);
     let delta = d_theta / segments;
-    let k = (4.0 / 3.0) * (delta / 4.0).tan();
+    let k = (4.0 / 3.0) * pxfm::f_tan(delta / 4.0);
     // unit-circle point (u, v) -> user space
     let px = |u: f64, v: f64| cx + rx * cos_p * u - ry * sin_p * v;
     let py = |u: f64, v: f64| cy + rx * sin_p * u + ry * cos_p * v;
     let mut t1 = theta1;
-    let (mut cos1, mut sin1) = (t1.cos(), t1.sin());
+    let (mut cos1, mut sin1) = (pxfm::f_cos(t1), pxfm::f_sin(t1));
     let mut s = 0.0;
     while s < segments {
         let t2 = t1 + delta;
-        let (cos2, sin2) = (t2.cos(), t2.sin());
+        let (cos2, sin2) = (pxfm::f_cos(t2), pxfm::f_sin(t2));
         let (ax, ay) = (cos1 - k * sin1, sin1 + k * cos1);
         let (bx, by) = (cos2 + k * sin2, sin2 - k * cos2);
         s += 1.0;

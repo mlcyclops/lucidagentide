@@ -201,7 +201,7 @@ fn transform_entry(name: &str, args: &[f64]) -> Option<Matrix2D> {
         ("scale", &[s]) => [s, 0.0, 0.0, s, 0.0, 0.0],
         ("scale", &[x, y]) => [x, 0.0, 0.0, y, 0.0, 0.0],
         ("rotate", &[a] | &[a, _, _]) => {
-            let (sin, cos) = radians(a).sin_cos();
+            let (sin, cos) = (pxfm::f_sin(radians(a)), pxfm::f_cos(radians(a)));
             let (x, y) = match args {
                 &[_, x, y] => (x, y),
                 _ => (0.0, 0.0),
@@ -216,8 +216,8 @@ fn transform_entry(name: &str, args: &[f64]) -> Option<Matrix2D> {
                 y - sin * x - cos * y,
             ]
         }
-        ("skewX", &[a]) => [1.0, 0.0, radians(a).tan(), 1.0, 0.0, 0.0],
-        ("skewY", &[a]) => [1.0, radians(a).tan(), 0.0, 1.0, 0.0, 0.0],
+        ("skewX", &[a]) => [1.0, 0.0, pxfm::f_tan(radians(a)), 1.0, 0.0, 0.0],
+        ("skewY", &[a]) => [1.0, pxfm::f_tan(radians(a)), 0.0, 1.0, 0.0, 0.0],
         _ => return None,
     })
 }
