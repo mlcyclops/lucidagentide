@@ -228,12 +228,12 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
 - **Whoever implements `FolderHost`**:
   - `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither.
-  - `lock` is `lock_folder_changes(&folder_lock_path(home))`: one file for all engines of the user, wherever each keeps its journal.
+  - `lock` is `lock_folder_changes(&folder_lock_path(home))`: one file for one user, wherever an engine keeps its journal.
   - The journal is `folder_journal_path(data_root)`. `old_journal_notice(home)` says where an earlier version left one; it is shown and never acted on.
   - What `recover_folder_change` answers (`Recovered::done`) must be shown to the user, not only logged: it names every folder, worktree and file that was left behind or could not be changed. Then call `recovery_shown`: until then the answer comes again at every start, and no copy or move runs. When recovery waits for a drive, it says so at every start until the drive is back.
   - `worktrees_left`, `stage_left`, `leftover` and `unchanged` of a finished change must be shown too; no UI knows the first two yet.
 - The module doc of `agent_folder` lists every step, what is on disk after it and what the next start does there. `steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at` stops a change before and after each call it makes, then also stops the recovery.
-- The journal's fields and phases are those the TypeScript engines share (`ts_agent_folder_the_journal_round_trips_through_its_file` lists them). The copy lies one level down in the stage folder, beside the marker; a stage laid out in another way is named and left alone.
+- Another engine with the same data root may read the journal, so its fields are fixed: `ts_agent_folder_the_journal_round_trips_through_its_file` lists them. The copy lies one level down in the stage folder, beside the marker; a stage laid out in another way is named and left alone.
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 

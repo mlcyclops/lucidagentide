@@ -2021,8 +2021,8 @@ pub enum How {
     Copy,
 }
 
-/// The change in progress, on disk. The fields, and what they mean, are those of the original: engines
-/// with the same data root share the file.
+/// The change in progress, on disk. Another engine with the same data root may read the file, so its
+/// fields are fixed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[expect(clippy::exhaustive_structs, reason = "a plain record")]
@@ -2080,7 +2080,7 @@ pub fn old_journal_notice(home: &Path) -> Option<String> {
     ))
 }
 
-/// The file every engine of this user locks for a folder change ([`lock_folder_changes`]), wherever it
+/// The file an engine of this user locks for a folder change ([`lock_folder_changes`]), wherever it
 /// keeps its journal.
 pub fn folder_lock_path(home: &Path) -> PathBuf {
     home.join(".omp").join("lucid-folder-change.lock")
