@@ -1,13 +1,26 @@
 {
   "about": [
-    "Cases for both ends of a share, run by tests/share_cases.rs. Data only, so the TypeScript end can run them too.",
-    "Every case starts with a started host or guest, nothing opened, and a clock that only `wait` moves. The host allows guest writes with $TOKEN (16 bytes of 9, base64url) and is known to nobody; a case with `gated` is on a relay that asks for sign-in. `maxSeen` replaces bounds.seenMessages. `direct` needs the per-guest pipes; the others hold with and without.",
-    "open: the newest socket opens (gated: `before`, then auth-ok). drop: the relay closes it with 1006 and it is dialed again at once. rotate: the app resumes after 30 s hidden. wait: the clock moves.",
-    "frame: `frame` sealed under the room key with an IV of its own arrives from number `peer`, `times` times (each sealed anew), its text padded with `pad` x, over the direct channel with `via`, on the socket being replaced with `on: old`. `id` names the sealed bytes. again: those same bytes arrive again. foreign: a frame under another key. notJson: sealed bytes that are not JSON. control: a relay text message.",
-    "expect, counted over the whole case: prompts (texts), promptCount, answers, guests ([number, access]), watched (someone watches lane l), pipes, closed, dials, posture, errors (every [number, part of the text] was sent), errorCount. On the newest socket only: rejoins, hellos, welcomes, lastHello."
+    "Cases for both ends of a share, run by tests/share_cases.rs. Data only, so the TypeScript end can run them too. `rules` and `bounds` are the contract; the cases check it.",
+    "Every case starts with a started host or guest, nothing opened, and a clock that only `wait` moves. The host allows guest writes with $TOKEN (16 bytes of 9, base64url) and is known to nobody; a case with `gated` is on a relay that asks for sign-in. `maxSeen` replaces bounds.seenMessages, and half of it bounds.refusedSeenMessages. `direct` needs the per-guest pipes; the others hold with and without.",
+    "open: the newest socket opens (gated: `before`, then auth-ok). drop: the relay closes it with 1006, close: with `code`; a retry comes at once. rotate: the app resumes after 30 s hidden. wait: the clock moves.",
+    "frame: `frame` sealed under the room key with an IV of its own arrives from number `peer`, `times` times (each sealed anew), its text padded with `pad` x, over the direct channel with `via`, on the socket or channel of the connection before with `on: old`. `id` names the sealed bytes; with `hold` they do not arrive yet. again: those same bytes arrive (again). corrupt: the same bytes with another last byte. foreign: a frame under another key. notJson: sealed bytes that are not JSON. control: a relay text message. write: the user of the guest does this; $WID1 is the `wid` its first write got, $WID2 the second's.",
+    "expect, counted over the whole case: prompts (texts), promptCount, answers, stops, laneStops, limitTold (times the host's user was told of the message limit), guests ([number, access]), watched (someone watches lane l), pipes, closed, dials, posture, errors (every [number, part of the text] was sent), errorCount, refusedWids (in the errors), shown (refusals the guest's user saw), writes (kind and text of each write the guest sent). On the newest socket only: rejoins, hellos, welcomes, lastHello."
+  ],
+  "rules": [
+    "Remembering: an IV is remembered only after its message decrypted. The check and the entry are one step across the relay and every direct channel: where decryption is asynchronous, check once more when it is done. A repeat does nothing.",
+    "The host remembers a hello with the right token, in a full set too, and every write. It remembers a refused write only below refusedSeenMessages. It remembers no hello without the token, no watch and no signal. A hello without the token does not lower the rights of a number that has them. The guest remembers every message.",
+    "Full set of the host: the stop and lane stop of an edit guest still work, other writes are refused with `message limit`, and the host's user is told once. Full set of a guest: it joins again.",
+    "Every share needs a fresh room key. A host never takes one it, or an earlier run, has used.",
+    "wid: each write carries a random `wid` of at most widLength characters; a longer one counts as absent. A refusal for missing rights names the `wid` if the write was remembered. The guest sends the write it names again after its next welcome: only a prompt, stop or lane stop, only once, only when it is not older than writeAgainWithinMs. It shows every other refusal.",
+    "A new relay connection, a planned one too: the host forgets numbers, rights, watched lanes, pipes and held messages, then broadcasts `rejoin`. A write of a number it does not know gets the refusal `join again` and then a `rejoin`. So does a number at its failedFramesUntilLeft-th frame that does not decrypt, which counts as left and keeps its limits.",
+    "rejoin at a guest: over the relay, first close the direct channel and make a new one, then say hello over the relay. Over the direct channel, say hello there. A hello without a welcome is repeated after each of helloAgainMs, counted from the hello before it.",
+    "Planned replacement: before the new socket takes over, read the old one until it has nothing more, for at most the rest of this pump and one whole further one. Those messages count in the old room. What comes later on the old socket or an old direct channel is not even decrypted.",
+    "A guest that was welcomed and got no `bye` dials again after 4001 and 4004, with the usual waits, until hostReturnMs after the first of them. Any other guest stops.",
+    "Limits: frames and bytes are counted before decryption, for each number and, except for edit guests, against the shared limit. A repeat is charged to the shared limit only. The first message of a new number is free, with the replay it asks for, when it has at most firstFrame.maxBytes (without the 4 bytes of the number) and the common firstFrame allowance is not used up. Limits other than a number's own do not start afresh."
   ],
   "bounds": {
     "seenMessages": 1835008,
+    "refusedSeenMessages": 917504,
     "seenIvBytes": 12,
     "failedFramesUntilLeft": 8,
     "numbers": 128,
@@ -34,7 +47,20 @@
     },
     "helloOrWatchCosts": 5,
     "bytesPerPump": 8388608,
-    "eventsPerPump": 256
+    "eventsPerPump": 256,
+    "firstFrame": {
+      "maxBytes": 4096,
+      "frames": 500,
+      "framesPerSecond": 500
+    },
+    "helloAgainMs": [
+      2000,
+      4000,
+      8000
+    ],
+    "widLength": 64,
+    "writeAgainWithinMs": 30000,
+    "hostReturnMs": 600000
   },
   "cases": [
     {"name": "a message is taken once", "rule": 1, "role": "host", "steps": [
@@ -67,28 +93,98 @@
       {"do": "again", "id": "d", "peer": 1},
       {"do": "expect", "prompts": ["r", "d"]}
     ]},
-    {"name": "a host with a full memory takes no more writes and still serves viewers", "rule": 1, "role": "host", "maxSeen": 3, "steps": [
+    {"name": "a host with a full set still takes a stop, and serves viewers", "rule": 1, "role": "host", "maxSeen": 4, "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p1"}, "id": "p1"},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p2"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p3"}},
-      {"do": "expect", "prompts": ["p1", "p2"], "errors": [[1, "message limit"]]},
+      {"do": "expect", "prompts": ["p1", "p2", "p3"], "limitTold": 0},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p4", "wid": "w4"}},
+      {"do": "expect", "prompts": ["p1", "p2", "p3"], "errors": [[1, "message limit"]], "refusedWids": [], "limitTold": 1},
+      {"do": "frame", "peer": 1, "frame": {"t": "abort"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "fleet-stop", "laneId": "l"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "fleet-answer", "laneId": "l", "allow": true, "scope": "session"}},
+      {"do": "expect", "stops": 1, "laneStops": 1, "answers": 0, "limitTold": 1},
       {"do": "again", "id": "p1", "peer": 1},
       {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
-      {"do": "frame", "peer": 3, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
-      {"do": "expect", "prompts": ["p1", "p2"], "guests": [[1, "edit"], [2, "view"], [3, "view"]], "closed": false},
+      {"do": "frame", "peer": 3, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "id": "h3"},
+      {"do": "expect", "prompts": ["p1", "p2", "p3"], "guests": [[1, "edit"], [2, "view"], [3, "edit"]], "closed": false},
       {"do": "drop"},
       {"do": "open"},
       {"do": "again", "id": "p1", "peer": 1},
+      {"do": "again", "id": "h3", "peer": 77},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
-      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p4"}},
-      {"do": "expect", "prompts": ["p1", "p2"], "guests": [[1, "view"]]}
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "p5"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "abort"}},
+      {"do": "expect", "prompts": ["p1", "p2", "p3"], "stops": 2, "guests": [[1, "edit"]], "limitTold": 1}
+    ]},
+    {"name": "a refused write is taken once", "rule": 1, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x", "wid": "w1"}, "id": "x"},
+      {"do": "expect", "errors": [[1, "join again"]], "refusedWids": ["w1"]},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "again", "id": "x", "peer": 1},
+      {"do": "again", "id": "x", "peer": 2},
+      {"do": "expect", "prompts": [], "guests": [[1, "edit"]]},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x", "wid": "w1"}},
+      {"do": "expect", "prompts": ["x"]}
+    ]},
+    {"name": "refused writes are remembered in the first half, and named only when remembered", "rule": 1, "role": "host", "maxSeen": 6, "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "abort"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "a", "wid": "a"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "b", "wid": "b"}},
+      {"do": "expect", "refusedWids": ["a", "b"], "errorCount": 3},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "c", "wid": "c"}},
+      {"do": "frame", "peer": 3, "frame": {"t": "prompt", "text": "d", "wid": "d"}},
+      {"do": "expect", "refusedWids": ["a", "b"], "errorCount": 5, "limitTold": 0},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "y"}},
+      {"do": "expect", "prompts": ["x", "y"]},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "z"}},
+      {"do": "expect", "prompts": ["x", "y"], "errors": [[1, "message limit"], [2, "read-only"], [3, "join again"]], "limitTold": 1}
+    ]},
+    {"name": "a hello without the token and a watch take no place", "rule": 1, "role": "host", "maxSeen": 2, "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}, "times": 3},
+      {"do": "frame", "peer": 2, "frame": {"t": "watch", "target": "l"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "expect", "prompts": ["x"], "watched": true, "limitTold": 0}
+    ]},
+    {"name": "a hello without the token never lowers what the number has", "rule": 1, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "expect", "prompts": ["x"], "guests": [[1, "edit"]], "welcomes": 2}
+    ]},
+    {"name": "the start of a message does not keep the message out", "rule": 1, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "fleet-answer", "laneId": "l", "allow": true, "scope": "session"}, "id": "a", "hold": true},
+      {"do": "corrupt", "id": "a", "peer": 2},
+      {"do": "again", "id": "a", "peer": 1},
+      {"do": "expect", "answers": 1},
+      {"do": "again", "id": "a", "peer": 1},
+      {"do": "expect", "answers": 1}
     ]},
     {"name": "a guest takes a message once", "rule": 1, "role": "guest", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 0, "frame": {"t": "state", "participants": [], "model": "m", "contextPct": null, "posture": {"cui": false, "lockdown": false}}, "id": "s"},
       {"do": "frame", "peer": 0, "frame": {"t": "state", "participants": [], "model": "m", "contextPct": null, "posture": {"cui": true, "lockdown": true}}},
+      {"do": "again", "id": "s", "peer": 0},
+      {"do": "expect", "posture": {"cui": true, "lockdown": true}, "closed": false}
+    ]},
+    {"name": "a guest remembers across a reconnect", "rule": 1, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "state", "participants": [], "model": "m", "contextPct": null, "posture": {"cui": false, "lockdown": false}}, "id": "s"},
+      {"do": "frame", "peer": 0, "frame": {"t": "state", "participants": [], "model": "m", "contextPct": null, "posture": {"cui": true, "lockdown": true}}},
+      {"do": "drop"},
+      {"do": "open"},
       {"do": "again", "id": "s", "peer": 0},
       {"do": "expect", "posture": {"cui": true, "lockdown": true}, "closed": false}
     ]},
@@ -111,8 +207,8 @@
       {"do": "drop"},
       {"do": "open"},
       {"do": "expect", "rejoins": 1, "guests": [], "watched": false},
-      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
-      {"do": "expect", "prompts": [], "errors": [[1, "join again"]]},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x", "wid": "w"}},
+      {"do": "expect", "prompts": [], "errors": [[1, "join again"]], "rejoins": 2, "refusedWids": ["w"]},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "y"}},
       {"do": "expect", "prompts": ["y"], "guests": [[1, "edit"]]}
@@ -122,10 +218,32 @@
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "rotate"},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "on the old one"}, "on": "old"},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "on": "old"},
+      {"do": "expect", "guests": [[1, "edit"], [2, "edit"]]},
       {"do": "open"},
       {"do": "expect", "prompts": ["on the old one"], "guests": [], "rejoins": 1},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
-      {"do": "expect", "prompts": ["on the old one"], "errors": [[1, "join again"]]}
+      {"do": "expect", "prompts": ["on the old one"], "errors": [[1, "join again"]]},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "frame", "peer": 3, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "on": "old"},
+      {"do": "frame", "peer": 3, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "expect", "prompts": ["on the old one"], "guests": [], "errors": [[2, "join again"], [3, "join again"]]}
+    ]},
+    {"name": "a direct channel of the old connection never counts in the new room", "rule": 2, "role": "host", "direct": true, "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "via": "direct"},
+      {"do": "expect", "prompts": ["x"]},
+      {"do": "drop"},
+      {"do": "open"},
+      {"do": "control", "message": {"t": "peer-joined", "peer": 1}},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "via": "direct", "on": "old"},
+      {"do": "foreign", "peer": 1, "times": 8, "via": "direct", "on": "old"},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "y"}, "via": "direct", "on": "old"},
+      {"do": "expect", "prompts": ["x"], "guests": [], "errors": []},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "via": "direct"},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "z"}, "via": "direct"},
+      {"do": "expect", "prompts": ["x", "z"], "guests": [[1, "edit"]]}
     ]},
     {"name": "a guest answers rejoin with its hello", "rule": 2, "role": "guest", "steps": [
       {"do": "open"},
@@ -133,6 +251,132 @@
       {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [{"role": "user", "text": "a", "seq": 4}], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
       {"do": "frame", "peer": 0, "frame": {"t": "rejoin"}},
       {"do": "expect", "hellos": 2, "lastHello": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN", "since": 4}}
+    ]},
+    {"name": "a guest says hello again until it is welcomed", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "expect", "hellos": 1},
+      {"do": "wait", "ms": 1999},
+      {"do": "expect", "hellos": 1},
+      {"do": "wait", "ms": 1},
+      {"do": "expect", "hellos": 2},
+      {"do": "wait", "ms": 3999},
+      {"do": "expect", "hellos": 2},
+      {"do": "wait", "ms": 1},
+      {"do": "expect", "hellos": 3},
+      {"do": "wait", "ms": 7999},
+      {"do": "expect", "hellos": 3},
+      {"do": "wait", "ms": 1},
+      {"do": "expect", "hellos": 4},
+      {"do": "wait", "ms": 30000},
+      {"do": "expect", "hellos": 4}
+    ]},
+    {"name": "a welcomed guest says no second hello", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "wait", "ms": 20000},
+      {"do": "expect", "hellos": 1}
+    ]},
+    {"name": "a guest whose hello got lost is let in after its next write", "rule": 2, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "id": "h"},
+      {"do": "again", "id": "h", "peer": 1, "times": 400},
+      {"do": "frame", "peer": 2, "frame": {"t": "abort"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "expect", "guests": [[1, "edit"]], "rejoins": 2},
+      {"do": "wait", "ms": 1000},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "x", "wid": "w"}},
+      {"do": "expect", "rejoins": 3, "refusedWids": ["w"]},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": "x", "wid": "w"}},
+      {"do": "expect", "prompts": ["x"], "guests": [[1, "edit"], [2, "edit"]]}
+    ]},
+    {"name": "a guest sends the refused prompt again, once and only that one", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "write", "write": {"t": "prompt", "text": "a"}},
+      {"do": "write", "write": {"t": "prompt", "text": "b"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID2"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "rejoin"}},
+      {"do": "expect", "hellos": 2, "shown": 0, "writes": ["prompt a", "prompt b"]},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "writes": ["prompt a", "prompt b", "prompt b"], "shown": 0},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID2"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "rejoin"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "writes": ["prompt a", "prompt b", "prompt b"], "shown": 1}
+    ]},
+    {"name": "a guest sends a refused stop and lane stop again", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "write", "write": {"t": "abort"}},
+      {"do": "write", "write": {"t": "fleet-stop", "laneId": "l"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID1"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID2"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "writes": ["abort", "fleet-stop", "abort", "fleet-stop"], "shown": 0}
+    ]},
+    {"name": "a guest shows the refusal of every other write", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "write", "write": {"t": "fleet-answer", "laneId": "l", "allow": true, "scope": "session"}},
+      {"do": "write", "write": {"t": "interject", "target": "master", "text": "x"}},
+      {"do": "write", "write": {"t": "prompt", "text": "a"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID1"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID2"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "writes": ["fleet-answer", "interject x", "prompt a"], "shown": 3}
+    ]},
+    {"name": "a guest shows the refusal when it may not write or no welcome comes in time", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "write", "write": {"t": "prompt", "text": "a"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID1"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": true, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "shown": 1},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "write", "write": {"t": "prompt", "text": "b"}},
+      {"do": "frame", "peer": 0, "frame": {"t": "error", "message": "join again", "wid": "$WID2"}},
+      {"do": "wait", "ms": 30000},
+      {"do": "expect", "shown": 1},
+      {"do": "wait", "ms": 1},
+      {"do": "expect", "shown": 2},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "expect", "writes": ["prompt a", "prompt b"]}
+    ]},
+    {"name": "a guest that has met the host dials again when the room is closed without its goodbye", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "close", "code": 4001},
+      {"do": "expect", "dials": 2, "closed": false},
+      {"do": "close", "code": 4004},
+      {"do": "expect", "dials": 3},
+      {"do": "open"},
+      {"do": "expect", "hellos": 1},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "close", "code": 4001},
+      {"do": "wait", "ms": 599999},
+      {"do": "close", "code": 4004},
+      {"do": "expect", "closed": false, "dials": 5},
+      {"do": "wait", "ms": 1},
+      {"do": "close", "code": 4004},
+      {"do": "expect", "closed": true, "dials": 5}
+    ]},
+    {"name": "a guest stops when the host said goodbye", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 0, "frame": {"t": "welcome", "protocol": 1, "header": {"sessionId": "s", "title": "t", "model": "m", "hostName": "h", "startedAt": 1}, "transcript": [], "participants": [], "readOnly": false, "posture": {"cui": false, "lockdown": false}}},
+      {"do": "frame", "peer": 0, "frame": {"t": "bye", "reason": "over"}},
+      {"do": "close", "code": 4001},
+      {"do": "expect", "closed": true, "dials": 1}
+    ]},
+    {"name": "a guest that never met the host stops at a closed room", "rule": 2, "role": "guest", "steps": [
+      {"do": "open"},
+      {"do": "close", "code": 4001},
+      {"do": "expect", "closed": true, "dials": 1}
+    ]},
+    {"name": "a guest that never met the host stops at a missing room", "rule": 2, "role": "guest", "steps": [
+      {"do": "close", "code": 4004},
+      {"do": "expect", "closed": true, "dials": 1}
     ]},
     {"name": "a host drops what does not decrypt and goes on", "rule": 3, "role": "host", "steps": [
       {"do": "open"},
@@ -154,6 +398,27 @@
       {"do": "expect", "guests": [[1, "edit"], [2, "view"]]},
       {"do": "notJson", "peer": 2},
       {"do": "expect", "closed": false, "guests": [[1, "edit"]]}
+    ]},
+    {"name": "a number counted as left is asked to join again", "rule": 3, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "foreign", "peer": 1, "times": 8},
+      {"do": "expect", "guests": [], "errors": [[1, "join again"]], "errorCount": 1, "rejoins": 2},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
+      {"do": "expect", "prompts": ["x"], "guests": [[1, "edit"]]}
+    ]},
+    {"name": "a number counted as left keeps its limits", "rule": 3, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "abort"}, "times": 12},
+      {"do": "foreign", "peer": 2, "times": 8},
+      {"do": "expect", "guests": []},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "expect", "guests": []},
+      {"do": "wait", "ms": 1000},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "expect", "guests": [[2, "view"]]}
     ]},
     {"name": "a guest stops at a message that does not decrypt", "rule": 3, "role": "guest", "steps": [
       {"do": "open"},
@@ -267,42 +532,89 @@
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}},
       {"do": "expect", "prompts": ["x"]},
       {"do": "frame", "peer": 40, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
-      {"do": "expect", "guests": [[1, "edit"]]}
+      {"do": "frame", "peer": 40, "frame": {"t": "watch", "target": "l"}},
+      {"do": "expect", "guests": [[1, "edit"], [40, "view"]], "watched": false}
     ]},
     {"name": "repeats are charged to the shared limit only", "rule": 5, "role": "host", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "id": "x"},
       {"do": "again", "id": "x", "peer": 1, "times": 400},
-      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
-      {"do": "expect", "guests": [[1, "edit"]]},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}, "times": 2},
+      {"do": "expect", "guests": [[1, "edit"], [2, "view"]], "welcomes": 2},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "y"}},
       {"do": "expect", "prompts": ["x", "y"]},
       {"do": "wait", "ms": 1000},
-      {"do": "frame", "peer": 3, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
-      {"do": "expect", "guests": [[1, "edit"], [3, "view"]]}
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "expect", "welcomes": 3}
     ]},
-    {"name": "a new number starts with 20 frames and gets 5 a second", "rule": 5, "role": "host", "steps": [
+    {"name": "a small first frame of a new number is free", "rule": 5, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "id": "h"},
+      {"do": "again", "id": "h", "peer": 1, "times": 400},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 3, "frame": {"t": "prompt", "text": ""}, "pad": 5000},
+      {"do": "frame", "peer": 4, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "expect", "guests": [[1, "edit"], [2, "edit"], [4, "view"]], "errors": [[3, "slow down"]], "errorCount": 1}
+    ]},
+    {"name": "the shared limit does not start afresh with a reconnect", "rule": 5, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}, "id": "h"},
+      {"do": "again", "id": "h", "peer": 1, "times": 400},
+      {"do": "drop"},
+      {"do": "open"},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}, "times": 2},
+      {"do": "expect", "welcomes": 1},
+      {"do": "wait", "ms": 1000},
+      {"do": "frame", "peer": 2, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "expect", "welcomes": 2}
+    ]},
+    {"name": "everyone but the edit guests shares 4 MiB", "rule": 5, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 3, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 4, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 5, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 6, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 7, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 8, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 9, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 10, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 11, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 12, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 13, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 14, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 15, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 16, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "frame", "peer": 17, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "errorCount": 16, "rejoins": 17},
+      {"do": "frame", "peer": 18, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "errors": [[18, "slow down"]], "errorCount": 17, "rejoins": 17},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "promptCount": 1}
+    ]},
+    {"name": "a new number starts with a free frame and 20 more, and gets 5 a second", "rule": 5, "role": "host", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "times": 30},
-      {"do": "expect", "prompts": [], "errors": [[1, "join again"]], "errorCount": 21},
+      {"do": "expect", "prompts": [], "errors": [[1, "join again"]], "errorCount": 22},
       {"do": "wait", "ms": 1000},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "times": 30},
-      {"do": "expect", "errorCount": 27}
+      {"do": "expect", "errorCount": 28}
     ]},
     {"name": "a replay costs 5", "rule": 5, "role": "host", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g"}, "times": 10},
-      {"do": "expect", "welcomes": 4}
+      {"do": "expect", "welcomes": 5}
     ]},
     {"name": "an edit guest has 40 frames of its own", "rule": 5, "role": "host", "steps": [
       {"do": "open"},
       {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "times": 60},
-      {"do": "expect", "promptCount": 35, "errors": [[1, "slow down"]], "errorCount": 1},
+      {"do": "expect", "promptCount": 40, "errors": [[1, "slow down"]], "errorCount": 1},
       {"do": "wait", "ms": 1000},
       {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": "x"}, "times": 60},
-      {"do": "expect", "promptCount": 40}
+      {"do": "expect", "promptCount": 45}
     ]},
     {"name": "only an edit guest may send a large message", "rule": 5, "role": "host", "steps": [
       {"do": "open"},
@@ -314,6 +626,29 @@
       {"do": "expect", "errors": [[1, "slow down"], [1, "read-only"]]},
       {"do": "frame", "peer": 2, "frame": {"t": "prompt", "text": ""}, "pad": 300000},
       {"do": "expect", "promptCount": 1}
+    ]},
+    {"name": "a viewer's bytes come back at 32 KiB a second", "rule": 5, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "errors": [[1, "read-only"]], "errorCount": 1},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "errors": [[1, "slow down"]], "errorCount": 2},
+      {"do": "wait", "ms": 8000},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 261000},
+      {"do": "expect", "errorCount": 3}
+    ]},
+    {"name": "an edit guest has 16 MiB and gets 1 MiB a second", "rule": 5, "role": "host", "steps": [
+      {"do": "open"},
+      {"do": "frame", "peer": 1, "frame": {"t": "hello", "protocol": 1, "name": "g", "writeToken": "$TOKEN"}},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 8380000},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 8380000},
+      {"do": "expect", "promptCount": 2},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 1000000},
+      {"do": "expect", "promptCount": 2},
+      {"do": "wait", "ms": 1000},
+      {"do": "frame", "peer": 1, "frame": {"t": "prompt", "text": ""}, "pad": 1000000},
+      {"do": "expect", "promptCount": 3}
     ]},
     {"name": "size is counted before decryption", "rule": 5, "role": "host", "steps": [
       {"do": "open"},

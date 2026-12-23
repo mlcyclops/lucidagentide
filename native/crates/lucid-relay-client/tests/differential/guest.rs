@@ -43,7 +43,15 @@ impl GuestTransport for Mock {
         self.0.open();
     }
     fn send(&self, frame: &Frame, _: u32) {
-        self.0.sent.borrow_mut().push(frame.to_json());
+        let mut sent = frame.to_json();
+        // The id each write has here.
+        assert_eq!(
+            sent["wid"].is_string(),
+            matches!(frame, Frame::Write { .. }),
+            "{sent}"
+        );
+        sent.as_object_mut().expect("object").remove("wid");
+        self.0.sent.borrow_mut().push(sent);
     }
     fn close(&self) {
         self.0.sent.borrow_mut().push(json!("closed"));

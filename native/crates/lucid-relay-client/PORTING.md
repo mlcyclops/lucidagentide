@@ -738,7 +738,8 @@ predicates by `signaling.test.ts`.
 # crypto mapping
 
 Source: desktop/collab/crypto.test.ts (8 `test`) -> tests/ts_crypto.rs (8 tests).
-`open` returns the authenticated bytes; `frames::read_frame` is the `JSON.parse` half.
+`open` returns the authenticated bytes; `frames::read_frame` is the `JSON.parse` half. A host takes a `ShareKey`: made
+fresh for one share, neither copied nor made from bytes. A guest takes the `RoomKey` from the link.
 
 Differential (diff/crypto.ts, frames too): envelope 8, seal 22 (every frame type, sealed by the TS with a seeded
 IV, opened and re-encoded in Rust), validPromptAudio 98, validSttSource 6.
@@ -762,14 +763,17 @@ control messages and held unicasts). The TS sleeps on real timers; the port has 
 - Nothing runs by itself: `pump()` delivers socket events and fires timers. `seal` is synchronous, so there are no
   send or receive promise chains; wire order is call order.
 - The socket factory cannot fail: a failed dial is a close event. The token provider is synchronous.
-- A control message that arrives before `auth-ok` is kept and delivered after `on_open`. Both relays list the
-  room's guests there; the original drops those messages.
+- A control message that arrives before `auth-ok` is kept and delivered after `on_open`: both relays list the room's
+  guests there.
 - Before a replacement takes over, `pump` drains the old socket: until it has nothing more, or for the rest of the
   call and one whole further call.
 - Stricter than the original: a host carries nothing held to a new relay connection; an inbound message over 8 MiB
   or a control message over 64 KiB is dropped; at most 128 control messages are kept before `auth-ok`; held
   envelopes are capped at 16 MiB as well as 256; one `pump` reads 8 MiB or 256 events; a relay's close reason is cut
   to 200 units.
+- A guest that has met the host dials again when the room is closed or gone without the host's goodbye, for ten
+  minutes. Any other guest stops, as in the original.
+- A message over 8 MiB is not sent.
 - Every binary message goes through `intake` (below). A guest stops at one that does not decrypt, kept as in the
   original; a host drops it.
 - The default clock is monotonic for timers and wall time for liveness.
@@ -798,9 +802,9 @@ posture and cloud speech, size bounds, roster bound and reopen; the rate limits 
 
 - The callbacks are one trait, `HostHooks`. `posture` returning `None` stands for a missing or throwing callback.
 - Stricter than the original: every time the transport (re)opens the host forgets its guests and broadcasts
-  `{"t":"rejoin"}`; a number that has not joined is told to join again; at most 64 guests; a prompt or note is cut
-  to 20000 units, at most 6 images pass, a lane id over 256 units is ignored, and an echoed protocol string is cut
-  to 32 units.
+  `{"t":"rejoin"}`; a write of a number that has not joined is answered with a refusal and a `rejoin`; a hello without
+  the token does not lower what its number has; at most 64 guests; a prompt or note is cut to 20000 units, at most 6
+  images pass, a lane id over 256 units is ignored, and an echoed protocol string is cut to 32 units.
 - Kept as in the original: `transcriptLimit` 0 replays everything retained.
 
 Differential (diff/host.ts): 24 op scripts (prompts, events, every guest frame, leaves, options, posture, stop);
@@ -816,6 +820,9 @@ model_folder_select.test.ts (3), fleet_remote.test.ts (2) and prompt_audio.test.
 - The callbacks are one trait, `GuestHooks`; `view_changed` carries no view, `view()` copies it when asked.
 - Stricter than the original: only `readOnly: false` in a welcome gives edit access.
 - `rejoin` is answered with the normal hello (name, token, `since`), and the lane being watched.
+- Added to the original: each write carries a `wid`, and a prompt, stop or lane stop whose refusal names it is sent
+  once more after the next welcome; a hello without a welcome is repeated after 2, 4 and 8 s.
+- A prompt too large for one message is not sent, and `send_prompt` says so.
 
 Differential (diff/guest.ts): 20 op scripts; sent frames, return value, view, cursor and posture per op.
 
@@ -830,33 +837,22 @@ the handles.
   whole room over the relay.
 - A guest whose socket is replaced, or that is asked to rejoin, gets a new channel and says hello again. It also
   says hello when its channel drops.
-- A channel gets a `PeerSeal` in place of the room key, so its messages pass the same `intake` as the relay's.
+- A channel gets a `PeerSeal` in place of the room key, so its messages pass the same `intake` as the relay's. One
+  that was made on an earlier relay connection reads nothing more.
 - The demux takes 64 peers at once.
 - Kept as in the original: a transient relay close is not reported to the guest.
 
 # intake
 
-No TS original. `diff/share_cases.json` holds its cases and bounds as data, for the TypeScript end too;
-tests/share_cases.rs runs them over the bare relay socket and over the coordinators. Stricter than the original:
-
-- Each message is taken once. Each end remembers the 12-byte IV of every message it opened, in one set for the whole
-  share, over both paths and across reconnects. The set holds 1835008 (40 a second for 12 hours are 1728000). In
-  Rust a place takes 13 bytes and the table has 2^21 of them when full: 26 MiB.
-- Nothing leaves a full set. The host then takes no more writes and goes on for viewers; a guest joins again on a new
-  connection.
-- A host drops a message that does not decrypt or is not JSON, and treats a number as left at its 8th.
-- A host drops frames, joins and leaves of number 0.
-- Frames and bytes are counted for each number before decryption:
-
-| | frames | a second | bytes | a second |
-|---|---|---|---|---|
-| a number that has not joined, or views | 20 | 5 | 256 KiB | 32 KiB |
-| an edit guest | 40 | 5 | 16 MiB | 1 MiB |
-| all but edit guests together, and repeats | 400 | 100 | 4 MiB | 1 MiB |
-
-  A `hello` or `watch` costs 5 frames. At most 128 numbers have limits at once.
+No TS original. `diff/share_cases.json` is the contract with the TypeScript end: `rules` in words, `bounds`, and cases
+as data. tests/share_cases.rs runs the cases over the bare relay socket and over the coordinators, and compares every
+bound with the code; tests/share_load.rs has a share under load and over many reconnects. Stricter than the original:
+each message that can change something is taken once, over both paths and across reconnects; frames and bytes are
+counted for each number before decryption; a host drops what does not decrypt, and frames, joins and leaves of number
+0.
 
 # Both ends against the original
 
-tests/interop_ts.rs runs a Rust host with a TypeScript guest and a TypeScript host with a Rust guest
-(`bun diff/interop_peer.ts`, stdio in place of the socket, `tests/memory_relay` as the relay). It needs `bun` on PATH.
+tests/interop_ts.rs runs a Rust host with a TypeScript guest and a TypeScript host with a Rust guest, also after a
+reconnect (`bun diff/interop_peer.ts`, stdio in place of the socket, `tests/memory_relay` as the relay). It needs
+`bun` on PATH.

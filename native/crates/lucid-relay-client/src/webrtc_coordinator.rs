@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use crate::crypto::{RoomKey, ShareKey};
 use crate::fanout_host::{FanoutHostTransport, GuestLink, RelayControlMessage};
 use crate::frames::{Frame, HostFrame};
 use crate::guest::{CollabGuest, GuestHooks, GuestStartOpts};
@@ -181,11 +182,10 @@ impl WebRtcHostCoordinator {
 /// and fallback frames.
 #[must_use]
 pub fn webrtc_host_coordinator(
-    mut socket: CollabSocketOptions,
+    socket: CollabSocketOptions<ShareKey>,
     peers: PeerFactory,
     host: HostStartOpts,
 ) -> WebRtcHostCoordinator {
-    socket.role = Role::Host;
     let socket = CollabSocket::new(socket);
     let intake = socket.intake();
     let pipes = Pipes::default();
@@ -311,12 +311,11 @@ impl WebRtcGuestCoordinator {
 /// One `CollabGuest` over a transport to the host.
 #[must_use]
 pub fn webrtc_guest_coordinator(
-    mut socket: CollabSocketOptions,
+    socket: CollabSocketOptions<RoomKey>,
     peers: &PeerFactory,
     guest: GuestStartOpts,
     hooks: Rc<dyn GuestHooks>,
 ) -> WebRtcGuestCoordinator {
-    socket.role = Role::Guest;
     let socket = CollabSocket::new(socket);
     let intake = socket.intake();
 
@@ -347,6 +346,7 @@ pub fn webrtc_guest_coordinator(
     let peer = Rc::new(RefCell::new(first));
     let guest = CollabGuest::new(transport.clone(), guest, hooks);
     guest.start();
+    socket.set_on_tick(guest.ticker());
     // When the channel drops, the host may have torn this peer's pipe down: say hello again over the relay.
     let hello = guest.hello_again();
     transport.set_on_mode(move |mode| {

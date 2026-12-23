@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use lucid_relay_client::crypto::{
-    RoomKey, generate_room_key, open, pack_envelope, seal, unpack_envelope,
+    RoomKey, ShareKey, generate_room_key, open, pack_envelope, seal, unpack_envelope,
 };
 use lucid_relay_client::frames::{Frame, HostFrame};
 use lucid_relay_client::relay_client::{SendError, SocketEvent, WebSocket};
@@ -113,9 +113,17 @@ pub(crate) fn new_key() -> RoomKey {
     RoomKey::import(&generate_room_key().expect("rng")).expect("32 bytes")
 }
 
+/// A host's key, and what a guest makes of the link.
+pub(crate) fn share_key() -> (ShareKey, RoomKey) {
+    let share = ShareKey::generate().expect("rng");
+    let room = RoomKey::import(share.link_bytes()).expect("32 bytes");
+    (share, room)
+}
+
 pub(crate) fn error_frame(message: &str) -> Frame {
     Frame::Host(HostFrame::Error {
         message: message.to_owned(),
+        wid: None,
     })
 }
 

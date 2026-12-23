@@ -17,12 +17,13 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::crypto::{RoomKey, pack_envelope, unpack_envelope};
+use crate::crypto::{EndKey, RoomKey, pack_envelope, unpack_envelope};
 use crate::fanout_host::RelayControlMessage;
 use crate::frames::{Frame, HostFrame};
+use crate::host::JOIN_AGAIN;
 use crate::intake::{Intake, MAX_SEEN_MESSAGES, Notice};
 use crate::relay_policy::RelayUrl;
-use crate::support::{Clock, LogSink, system_clock, utf16_prefix};
+use crate::support::{Clock, LogSink, Tick, system_clock, utf16_prefix};
 
 /// The close reason of a signed-in, unentitled user (the PWA offers Subscribe on it).
 pub const RELAY_NOT_ENTITLED_REASON: &str = "signed in but not entitled to remote access";
@@ -39,10 +40,15 @@ pub const MAX_BYTES_PER_PUMP: usize = 8 * 1024 * 1024;
 /// Largest inbound envelope read. A voice clip is the biggest legitimate frame.
 pub const MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
 
-const MAX_CONTROL_BYTES: usize = 64 * 1024;
+/// Largest control message read.
+pub const MAX_CONTROL_BYTES: usize = 64 * 1024;
 /// Control messages kept from before `auth-ok`: a relay lists a room's guests there.
-const MAX_EARLY_CONTROLS: usize = 128;
-const MAX_EVENTS_PER_PUMP: usize = 256;
+pub const MAX_EARLY_CONTROLS: usize = 128;
+/// Socket events one [`CollabSocket::pump`] reads at most.
+pub const MAX_EVENTS_PER_PUMP: usize = 256;
+/// How long a guest that has met the host goes on dialing a room that is closed or gone, while the host has not said
+/// goodbye.
+pub const HOST_RETURN_MS: i64 = 10 * 60_000;
 const BACKOFF_BASE_MS: f64 = 1_000.0;
 const BACKOFF_MAX_MS: f64 = 30_000.0;
 const KEEPALIVE_MS: u64 = 45_000;
@@ -147,15 +153,11 @@ impl Role {
     }
 }
 
-/// `CollabSocketOptions` and the test knobs. `None` takes the TS default.
-#[expect(clippy::exhaustive_structs, reason = "built by `new`, then fields set")]
-pub struct CollabSocketOptions {
+/// `CollabSocketOptions` and the test knobs. `None` takes the TS default. The kind of the key says which end it is.
+pub struct CollabSocketOptions<K = RoomKey> {
     /// The room address, already checked against the managed policy.
-    pub url: RelayUrl,
-    /// Host or guest.
-    pub role: Role,
-    /// The room key.
-    pub key: RoomKey,
+    url: RelayUrl,
+    key: K,
     /// Dials sockets.
     pub factory: WebSocketFactory,
     /// Token provider of an identity-gated relay, asked on every connect. `None` from it is terminal.
@@ -178,22 +180,21 @@ pub struct CollabSocketOptions {
     pub max_seen: Option<usize>,
 }
 
-impl std::fmt::Debug for CollabSocketOptions {
+impl<K: EndKey> std::fmt::Debug for CollabSocketOptions<K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CollabSocketOptions")
-            .field("role", &self.role)
+            .field("role", &K::ROLE)
             .field("gated", &self.auth_token.is_some())
             .finish_non_exhaustive()
     }
 }
 
-impl CollabSocketOptions {
+impl<K: EndKey> CollabSocketOptions<K> {
     /// The required options, the rest at their defaults.
     #[must_use]
-    pub fn new(url: RelayUrl, role: Role, key: RoomKey, factory: WebSocketFactory) -> Self {
+    pub fn new(url: RelayUrl, key: K, factory: WebSocketFactory) -> Self {
         Self {
             url,
-            role,
             key,
             factory,
             auth_token: None,
@@ -206,6 +207,24 @@ impl CollabSocketOptions {
             probe_ms: None,
             max_seen: None,
         }
+    }
+
+    fn split(self) -> (K, CollabSocketOptions<()>) {
+        let rest = CollabSocketOptions {
+            url: self.url,
+            key: (),
+            factory: self.factory,
+            auth_token: self.auth_token,
+            keepalive_ms: self.keepalive_ms,
+            max_connection_ms: self.max_connection_ms,
+            on_log: self.on_log,
+            jitter: self.jitter,
+            clock: self.clock,
+            rotate_timeout_ms: self.rotate_timeout_ms,
+            probe_ms: self.probe_ms,
+            max_seen: self.max_seen,
+        };
+        (self.key, rest)
     }
 }
 
@@ -240,6 +259,8 @@ struct State {
     last_inbound: i64,
     pong_capable: bool,
     rotate_retry: Option<String>,
+    /// When the room was first closed or gone, while the guest waits for its host.
+    room_gone_at: Option<i64>,
     next_id: u64,
 }
 
@@ -287,9 +308,11 @@ type OpenSink = Rc<dyn Fn()>;
 type FrameSink = Rc<dyn Fn(Frame, u32)>;
 type ControlSink = Rc<dyn Fn(RelayControlMessage)>;
 type CloseSink = Rc<dyn Fn(&str, bool)>;
+type TickSink = Rc<dyn Fn(Tick)>;
 
 struct Inner {
-    opts: CollabSocketOptions,
+    role: Role,
+    opts: CollabSocketOptions<()>,
     started: Instant,
     wall: Clock,
     intake: Intake,
@@ -301,6 +324,7 @@ struct Inner {
     on_frame: RefCell<Option<FrameSink>>,
     on_control: RefCell<Option<ControlSink>>,
     on_close: RefCell<Option<CloseSink>>,
+    on_tick: RefCell<Option<TickSink>>,
 }
 
 /// One relay-room connection. A handle: clones share it. Handlers run with no internal borrow held, so they
@@ -325,7 +349,7 @@ impl WeakCollabSocket {
 impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Inner")
-            .field("role", &self.opts.role)
+            .field("role", &self.role)
             .finish_non_exhaustive()
     }
 }
@@ -334,7 +358,7 @@ impl std::fmt::Debug for CollabSocket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let state = self.inner.state.borrow();
         f.debug_struct("CollabSocket")
-            .field("role", &self.inner.opts.role)
+            .field("role", &self.inner.role)
             .field("open", &state.ws.as_ref().is_some_and(|c| c.ws.is_open()))
             .field("closed", &state.closed)
             .field("pending", &state.pending.len())
@@ -360,16 +384,18 @@ fn delay_ms(ms: f64) -> i64 {
 impl CollabSocket {
     /// A socket that has not connected yet.
     #[must_use]
-    pub fn new(opts: CollabSocketOptions) -> Self {
+    pub fn new<K: EndKey>(opts: CollabSocketOptions<K>) -> Self {
+        let (key, opts) = opts.split();
         let wall = opts.clock.clone().unwrap_or_else(system_clock);
         let intake = Intake::with_max_seen(
-            opts.role,
-            opts.key.clone(),
+            K::ROLE,
+            key.into_room_key(),
             Clock::clone(&wall),
             opts.max_seen.unwrap_or(MAX_SEEN_MESSAGES),
         );
         Self {
             inner: Rc::new(Inner {
+                role: K::ROLE,
                 opts,
                 intake,
                 started: Instant::now(),
@@ -381,6 +407,7 @@ impl CollabSocket {
                 on_frame: RefCell::new(None),
                 on_control: RefCell::new(None),
                 on_close: RefCell::new(None),
+                on_tick: RefCell::new(None),
             }),
         }
     }
@@ -415,6 +442,11 @@ impl CollabSocket {
     /// A close; the flag says whether a retry is coming.
     pub fn set_on_close(&self, handler: impl Fn(&str, bool) + 'static) {
         *self.inner.on_close.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Runs at the end of every [`CollabSocket::pump`], with the time of its timers.
+    pub(crate) fn set_on_tick(&self, handler: impl Fn(Tick) + 'static) {
+        *self.inner.on_tick.borrow_mut() = Some(Rc::new(handler));
     }
 
     /// Whether the live socket is open.
@@ -485,9 +517,12 @@ impl CollabSocket {
         if self.is_closed() {
             return;
         }
-        let Ok(sealed) = self.inner.intake.seal(frame) else {
-            self.log("collab: send failed");
-            return;
+        let sealed = match self.inner.intake.seal(frame) {
+            Ok(sealed) => sealed,
+            Err(e) => {
+                self.log(&format!("collab: send failed: {e}"));
+                return;
+            }
         };
         let envelope = pack_envelope(target_peer, &sealed);
         let ws = self.inner.state.borrow().writable();
@@ -617,7 +652,7 @@ impl CollabSocket {
 
     fn dial(&self) -> Conn {
         let opts = &self.inner.opts;
-        let url = format!("{}?role={}", opts.url.as_str(), opts.role.as_str());
+        let url = format!("{}?role={}", opts.url.as_str(), self.inner.role.as_str());
         let ws = (opts.factory)(&url);
         let mut s = self.inner.state.borrow_mut();
         s.next_id += 1;
@@ -749,10 +784,11 @@ impl CollabSocket {
             s.attempt = 0;
             s.ready = true;
             s.rotate_retry = None;
+            s.room_gone_at = None;
             s.last_inbound = now;
             // Stricter than the original: a host carries nothing to a new relay connection. Guests join again
             // and get what they missed with the welcome.
-            if self.inner.opened.replace(true) && self.inner.opts.role == Role::Host {
+            if self.inner.opened.replace(true) && self.inner.role == Role::Host {
                 s.drop_pending();
             }
             s.conn(id)
@@ -826,7 +862,7 @@ impl CollabSocket {
     /// A guest is a fresh peer either way and a gated host replaces its own socket at the relay; an anonymous
     /// second host would be refused.
     fn can_make_before_break(&self) -> bool {
-        self.inner.opts.role == Role::Guest || self.inner.opts.auth_token.is_some()
+        self.inner.role == Role::Guest || self.inner.opts.auth_token.is_some()
     }
 
     fn arm_rotation(&self, id: u64) {
@@ -974,7 +1010,7 @@ impl CollabSocket {
     }
 
     fn emit_control(&self, control: RelayControlMessage) {
-        if self.inner.opts.role == Role::Host {
+        if self.inner.role == Role::Host {
             match control {
                 // No guest has the number 0.
                 RelayControlMessage::PeerJoined { peer: 0 }
@@ -1035,20 +1071,27 @@ impl CollabSocket {
                     } else {
                         "too many messages for someone who has not joined: slow down, then join again"
                     };
-                    let frame = Frame::Host(HostFrame::Error {
-                        message: message.to_owned(),
-                    });
-                    self.send(&frame, peer);
+                    self.send_error(message, peer);
                 }
                 Notice::Left { peer } => {
                     self.log("collab: a guest's messages do not decrypt, treating it as left");
                     self.pass_control(RelayControlMessage::PeerLeft { peer });
+                    self.send_error(JOIN_AGAIN, peer);
+                    self.send(&Frame::Host(HostFrame::Rejoin), peer);
                 }
             }
         }
     }
 
-    /// A guest that can remember no more messages leaves the room and joins it again.
+    fn send_error(&self, message: &str, peer: u32) {
+        let error = HostFrame::Error {
+            message: message.to_owned(),
+            wid: None,
+        };
+        self.send(&Frame::Host(error), peer);
+    }
+
+    /// A guest whose set is full joins again over a new connection.
     fn join_again(&self) {
         let old = {
             let mut s = self.inner.state.borrow_mut();
@@ -1061,7 +1104,7 @@ impl CollabSocket {
         };
         if let Some(old) = old {
             old.ws.close(1000);
-            self.handle_close(1000, "message limit reached, joining again");
+            self.handle_close(1000, "joining again");
         }
     }
 
@@ -1077,7 +1120,9 @@ impl CollabSocket {
         if self.is_closed() {
             return;
         }
-        if let Some(fatal) = fatal_close_reason(code) {
+        if let Some(fatal) = fatal_close_reason(code)
+            && !self.host_may_return(code)
+        {
             {
                 let mut s = self.inner.state.borrow_mut();
                 s.closed = true;
@@ -1092,6 +1137,17 @@ impl CollabSocket {
             self.emit_close(&utf16_prefix(reason, 200), true);
         }
         self.schedule_retry();
+    }
+
+    /// Whether a guest that has met the host waits for it: the room is closed or gone without the host's goodbye.
+    fn host_may_return(&self, code: u16) -> bool {
+        if !matches!(code, 4001 | 4004) || !self.inner.intake.has_host() {
+            return false;
+        }
+        let now = self.timer_now();
+        let mut s = self.inner.state.borrow_mut();
+        let since = *s.room_gone_at.get_or_insert(now);
+        now.saturating_sub(since) < HOST_RETURN_MS
     }
 
     /// Wrong key or corrupted frame: never reconnect.
@@ -1132,7 +1188,7 @@ impl CollabSocket {
     }
 
     fn run_timers(&self) {
-        if self.inner.opts.role == Role::Guest && self.inner.intake.is_full() {
+        if self.inner.role == Role::Guest && self.inner.intake.is_full() {
             self.join_again();
         }
         let now = self.timer_now();
@@ -1192,6 +1248,18 @@ impl CollabSocket {
             .is_some_and(|r| !r.conn.ready && r.deadline <= now);
         if late {
             self.fail_rotation("timed out");
+        }
+        self.tick();
+    }
+
+    fn tick(&self) {
+        let tick = Tick {
+            now_ms: self.timer_now(),
+            ready: self.inner.state.borrow().ready,
+        };
+        let handler = self.inner.on_tick.borrow().clone();
+        if let Some(handler) = handler {
+            handler(tick);
         }
     }
 }

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use lucid_relay_client::crypto::RoomKey;
+use lucid_relay_client::crypto::ShareKey;
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{
     Access, AnswerScope, Frame, HostFrame, Participant, Posture, SessionHeader, SttSource,
@@ -15,7 +15,6 @@ use lucid_relay_client::host::{
     CollabHost, GuestPrompt, HostHooks, HostStartOpts, HostTransport, ParticipantChange,
 };
 use lucid_relay_client::intake::Intake;
-use lucid_relay_client::relay_client::Role;
 use lucid_relay_client::support::{ControlHandler, FrameHandler, OpenHandler};
 use lucid_relay_client::turn_journal::TranscriptTurn;
 use serde_json::{Value, json};
@@ -39,13 +38,9 @@ struct Mock(Rc<Wire>);
 
 impl HostTransport for Mock {
     fn intake(&self) -> Intake {
-        let key = RoomKey::import(&[1; 32]).expect("key");
+        let key = ShareKey::generate().expect("rng");
         let now = Arc::clone(&self.0.now);
-        Intake::new(
-            Role::Host,
-            key,
-            Arc::new(move || now.load(Ordering::SeqCst)),
-        )
+        Intake::new(key, Arc::new(move || now.load(Ordering::SeqCst)))
     }
     fn set_on_frame(&self, sink: FrameHandler) {
         *self.0.on_frame.borrow_mut() = Some(Rc::new(sink));
@@ -151,15 +146,19 @@ fn posture(v: &Value) -> Option<Posture> {
     })
 }
 
-/// A number that has not joined gets a text of its own.
+/// A number that has not joined gets a text of its own, and a `rejoin`.
 fn ask_to_join(output: &mut Value) {
     const VIEWER: &str = "you are watching read-only - the host shared a view link";
-    for entry in output.as_array_mut().expect("log") {
-        if entry[0] == "send" && entry[2]["message"] == VIEWER {
-            entry[2]["message"] = json!(
-                "the host does not know you on this connection: you are read-only until you join again"
-            );
-        }
+    let log = output.as_array_mut().expect("log");
+    let refusal = log
+        .iter()
+        .position(|e| e[0] == "send" && e[2]["message"] == VIEWER);
+    if let Some(at) = refusal {
+        log[at][2]["message"] = json!(
+            "the host does not know you on this connection: you are read-only until you join again"
+        );
+        let peer = log[at][1].clone();
+        log.insert(at + 1, json!(["send", peer, { "t": "rejoin" }]));
     }
 }
 

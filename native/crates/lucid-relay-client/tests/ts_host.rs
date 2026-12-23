@@ -17,7 +17,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lucid_relay_client::crypto::RoomKey;
+use lucid_relay_client::crypto::ShareKey;
 use lucid_relay_client::fanout_host::RelayControlMessage;
 use lucid_relay_client::frames::{
     Access, AnswerScope, COLLAB_PROTOCOL_VERSION, CollabOptions, Frame, GuestFrame, HostFrame,
@@ -52,12 +52,8 @@ struct Mock(Rc<Wire>);
 
 impl HostTransport for Mock {
     fn intake(&self) -> Intake {
-        let key = RoomKey::import(&[1; 32]).expect("key");
-        Intake::new(
-            lucid_relay_client::relay_client::Role::Host,
-            key,
-            system_clock(),
-        )
+        let key = ShareKey::generate().expect("rng");
+        Intake::new(key, system_clock())
     }
     fn set_on_open(&self, sink: OpenHandler) {
         *self.0.on_open.borrow_mut() = Some(Rc::new(sink));
@@ -153,7 +149,7 @@ impl Mock {
             .into_iter()
             .filter(|(_, p)| *p == peer)
             .map(|(f, _)| match f {
-                HostFrame::Error { message } => message,
+                HostFrame::Error { message, .. } => message,
                 _ => unreachable!(),
             })
             .collect()

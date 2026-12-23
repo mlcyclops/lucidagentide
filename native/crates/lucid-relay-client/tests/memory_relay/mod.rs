@@ -24,6 +24,10 @@ impl Pipe {
     fn push(&self, event: SocketEvent) {
         self.events.borrow_mut().push_back(event);
     }
+    fn cut(&self) {
+        self.open.set(false);
+        self.refuse(1006);
+    }
     fn refuse(&self, code: u16) {
         self.push(SocketEvent::Close {
             code,
@@ -96,6 +100,25 @@ impl MemoryRelay {
         })
     }
 
+    /// The network drops the host. The relay keeps the room for it.
+    pub(crate) fn cut_host(&self) {
+        for room in self.rooms.borrow_mut().iter_mut() {
+            if let Some(host) = room.host.take() {
+                host.cut();
+            }
+        }
+    }
+
+    /// The network drops every guest.
+    pub(crate) fn cut_guests(&self) {
+        for room in self.rooms.borrow_mut().iter_mut() {
+            for (peer, guest) in std::mem::take(&mut room.guests) {
+                guest.cut();
+                room.tell_host("peer-left", peer);
+            }
+        }
+    }
+
     fn admit(&self, url: &str) -> Socket {
         let (room, role) = url.rsplit_once("?role=").unwrap_or((url, ""));
         let role = if role == "host" {
@@ -121,10 +144,19 @@ impl MemoryRelay {
                 pipe.refuse(4009);
                 Seat::Refused
             }
-            (Role::Host, _) => {
+            // The room was kept for its host, which is told who is there.
+            (Role::Host, Some(room)) => {
                 pipe.open.set(true);
                 pipe.push(SocketEvent::Open);
-                rooms.retain(|r| r.name != name);
+                room.host = Some(Rc::clone(pipe));
+                for (peer, _) in &room.guests {
+                    room.tell_host("peer-joined", *peer);
+                }
+                Seat::Host
+            }
+            (Role::Host, None) => {
+                pipe.open.set(true);
+                pipe.push(SocketEvent::Open);
                 rooms.push(Room {
                     name: name.to_owned(),
                     host: Some(Rc::clone(pipe)),

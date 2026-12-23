@@ -27,7 +27,7 @@ struct Inner(Rc<Wire>);
 
 fn message(frame: &Frame) -> &str {
     match frame {
-        Frame::Host(HostFrame::Error { message }) => message,
+        Frame::Host(HostFrame::Error { message, .. }) => message,
         _ => panic!("an error frame"),
     }
 }
@@ -35,6 +35,7 @@ fn message(frame: &Frame) -> &str {
 fn frame(i: usize) -> Frame {
     Frame::Host(HostFrame::Error {
         message: format!("f{i}"),
+        wid: None,
     })
 }
 

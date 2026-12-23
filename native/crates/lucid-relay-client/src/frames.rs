@@ -26,6 +26,9 @@ pub const MAX_SDP_BYTES: usize = 64 * 1024;
 /// Longest ICE candidate line a signal may carry, in bytes.
 pub const MAX_ICE_BYTES: usize = 4 * 1024;
 
+/// Longest id of a write, in bytes. A longer one is read as absent.
+pub const MAX_WID_LENGTH: usize = 64;
+
 const MAX_FRAME_VALUES: usize = 200_000;
 
 macro_rules! opaque_debug {
@@ -319,6 +322,8 @@ pub enum HostFrame {
     Error {
         /// Why.
         message: String,
+        /// The refused write, by the id it came with.
+        wid: Option<String>,
     },
     /// The replay of a lane the guest started watching.
     LaneSync {
@@ -412,6 +417,13 @@ pub enum Frame {
     Host(HostFrame),
     /// Guest to host.
     Guest(GuestFrame),
+    /// Guest to host: a write with an id of its own, which a refusal names.
+    Write {
+        /// The id, at most [`MAX_WID_LENGTH`] bytes.
+        wid: String,
+        /// The write: neither a `hello` nor a `watch`.
+        frame: GuestFrame,
+    },
     /// WebRTC signaling, either direction.
     Signal(SignalMessage),
 }
@@ -468,6 +480,11 @@ impl GuestFrame {
             Self::Interject { .. } => "interject",
             Self::Watch { .. } => "watch",
         }
+    }
+
+    /// Whether it drives the session, so only an edit guest may send it.
+    pub(crate) fn is_write(&self) -> bool {
+        !matches!(self, Self::Hello { .. } | Self::Watch { .. })
     }
 }
 
@@ -766,13 +783,19 @@ fn signal(v: &Value) -> Option<SignalMessage> {
     }
 }
 
+fn wid(v: &Value) -> Option<String> {
+    text(v, "wid")
+        .filter(|w| !w.is_empty() && w.len() <= MAX_WID_LENGTH)
+        .map(str::to_owned)
+}
+
 impl Frame {
     /// The wire `t`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Host(f) => f.kind(),
-            Self::Guest(f) => f.kind(),
+            Self::Guest(f) | Self::Write { frame: f, .. } => f.kind(),
             Self::Signal(_) => "signal",
         }
     }
@@ -780,8 +803,8 @@ impl Frame {
     /// The wire object, keys in the order the TS writes them.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        let obj = Obj::tagged(self.kind());
-        match self {
+        let mut obj = Obj::tagged(self.kind());
+        obj = match self {
             Self::Signal(m) => obj.set("signal", signal_json(m)),
             Self::Host(f) => match f {
                 HostFrame::Welcome(w) => obj
@@ -813,13 +836,15 @@ impl Frame {
                     .set("from", from.as_str())
                     .opt("seq", *seq),
                 HostFrame::Bye { reason } => obj.set("reason", reason.as_str()),
-                HostFrame::Error { message } => obj.set("message", message.as_str()),
+                HostFrame::Error { message, wid } => obj
+                    .set("message", message.as_str())
+                    .opt("wid", wid.as_deref()),
                 HostFrame::LaneSync { lane, transcript } => obj
                     .set("lane", lane.as_str())
                     .set("transcript", turns_json(transcript)),
                 HostFrame::Rejoin => obj,
             },
-            Self::Guest(f) => match f {
+            Self::Guest(f) | Self::Write { frame: f, .. } => match f {
                 GuestFrame::Hello {
                     protocol,
                     name,
@@ -868,18 +893,27 @@ impl Frame {
                     .set("text", text.as_str()),
                 GuestFrame::Watch { target } => obj.set("target", target.as_str()),
             },
+        };
+        if let Self::Write { wid, .. } = self {
+            obj = obj.set("wid", wid.as_str());
         }
-        .done()
+        obj.done()
     }
 
     /// Reads a peer's object. `None` for an unknown `t` or a frame whose required part is missing.
     #[must_use]
     pub fn from_json(v: &Value) -> Option<Self> {
-        let t = text(v, "t")?;
+        match (Self::read(v)?, wid(v)) {
+            (Self::Guest(frame), Some(wid)) if frame.is_write() => Some(Self::Write { wid, frame }),
+            (frame, _) => Some(frame),
+        }
+    }
+
+    fn read(v: &Value) -> Option<Self> {
         let seq = || index(v.get("seq"));
         let guest = |f| Some(Self::Guest(f));
         let host = |f| Some(Self::Host(f));
-        match t {
+        match text(v, "t")? {
             "hello" => {
                 let name = match v.get("name") {
                     None | Some(Value::Null) => String::new(),
@@ -967,6 +1001,7 @@ impl Frame {
             }),
             "error" => host(HostFrame::Error {
                 message: owned(v, "message"),
+                wid: wid(v),
             }),
             "lane-sync" => host(HostFrame::LaneSync {
                 lane: owned(v, "lane"),

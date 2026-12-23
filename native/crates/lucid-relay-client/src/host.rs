@@ -8,7 +8,7 @@
 //! A guest is untrusted: [`MAX_GUESTS`] in the roster, each frame paid for at the transport's [`Intake`], and
 //! every text, id and image list it hands to a hook is bounded.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use base64::Engine as _;
@@ -44,6 +44,11 @@ pub const MAX_GUEST_IMAGES: usize = 6;
 
 const MAX_NAME_UNITS: usize = 48;
 const MAX_ID_UNITS: usize = 256;
+
+/// What a number the host does not know is told, followed by a `rejoin`.
+pub(crate) const JOIN_AGAIN: &str =
+    "the host does not know you on this connection: you are read-only until you join again";
+
 /// The slice of a transport the host drives.
 pub trait HostTransport {
     /// What every message a guest sends passes through before it gets here.
@@ -161,6 +166,9 @@ pub trait HostHooks {
     fn lane_transcript(&self, _lane_id: &str) -> Vec<TranscriptTurn> {
         Vec::new()
     }
+    /// The share takes no more writes than Stop and lane stop, until its end. Called once: tell the user, a new share
+    /// writes again.
+    fn message_limit_reached(&self) {}
 }
 
 struct NoHooks;
@@ -222,9 +230,9 @@ struct State {
 struct Inner {
     transport: Box<dyn HostTransport>,
     hooks: Rc<dyn HostHooks>,
-    write_token: Option<String>,
-    allow_guest_write: bool,
     transcript_limit: usize,
+    /// The user knows that the share takes no more writes.
+    limit_told: Cell<bool>,
     intake: Intake,
     state: RefCell<State>,
 }
@@ -249,17 +257,19 @@ impl CollabHost {
     /// A share over `transport`, not yet started.
     pub fn new(transport: impl HostTransport + 'static, opts: HostStartOpts) -> Self {
         let limit = opts.transcript_limit.unwrap_or(DEFAULT_TRANSCRIPT_LIMIT);
+        let intake = transport.intake();
+        intake.set_write_token(
+            opts.write_token
+                .filter(|t| opts.allow_guest_write && !t.is_empty())
+                .map(|t| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(t)),
+        );
         Self {
             inner: Rc::new(Inner {
-                intake: transport.intake(),
+                intake,
                 transport: Box::new(transport),
                 hooks: opts.hooks,
-                write_token: opts
-                    .write_token
-                    .filter(|t| !t.is_empty())
-                    .map(|t| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(t)),
-                allow_guest_write: opts.allow_guest_write,
                 transcript_limit: limit,
+                limit_told: Cell::new(false),
                 state: RefCell::new(State {
                     model: opts.header.model.clone(),
                     header: opts.header,
@@ -443,22 +453,29 @@ impl CollabHost {
     }
 
     fn refuse(&self, message: impl Into<String>, peer: u32) {
+        self.refuse_write(message, None, peer);
+    }
+
+    fn refuse_write(&self, message: impl Into<String>, wid: Option<String>, peer: u32) {
         self.send(
             HostFrame::Error {
                 message: message.into(),
+                wid,
             },
             peer,
         );
     }
 
     fn on_frame(&self, frame: Frame, from: u32) {
-        let Frame::Guest(frame) = frame else {
-            return;
+        let (frame, wid) = match frame {
+            Frame::Guest(frame) => (frame, None),
+            Frame::Write { wid, frame } => (frame, Some(wid)),
+            Frame::Host(_) | Frame::Signal(_) => return,
         };
         if self.inner.state.borrow().stopped {
             return;
         }
-        let replays = matches!(frame, GuestFrame::Hello { .. } | GuestFrame::Watch { .. });
+        let replays = !frame.is_write();
         if replays && !self.inner.intake.admit_replay(from) {
             return;
         }
@@ -471,12 +488,12 @@ impl CollabHost {
             } => self.on_hello(&protocol, &name, write_token.as_deref(), since, from),
             // A subscription, not a write: a view guest may look at a lane.
             GuestFrame::Watch { target } => self.on_watch(&target, from),
-            write => self.on_guest_write(write, from),
+            write => self.on_guest_write(write, wid, from),
         }
     }
 
-    /// The guest `peer` is, if it may write now; if not it is told why.
-    fn writer(&self, peer: u32) -> Option<Participant> {
+    /// The guest `peer` is, if it may send this now; if not it is told why, and which write was refused.
+    fn writer(&self, peer: u32, frame: &GuestFrame, wid: Option<String>) -> Option<Participant> {
         let guest = self
             .inner
             .state
@@ -485,24 +502,35 @@ impl CollabHost {
             .iter()
             .find(|p| p.peer_id == peer)
             .cloned();
-        let why = match &guest {
+        let stops = matches!(frame, GuestFrame::Abort | GuestFrame::FleetStop { .. });
+        match &guest {
             None => {
-                "the host does not know you on this connection: you are read-only until you join again"
+                self.refuse_write(JOIN_AGAIN, wid, peer);
+                self.send(HostFrame::Rejoin, peer);
             }
             Some(g) if g.access != Access::Edit => {
-                "you are watching read-only - the host shared a view link"
+                let why = "you are watching read-only - the host shared a view link";
+                self.refuse_write(why, wid, peer);
             }
             Some(_) if self.inner.intake.is_full() => {
-                "this share has reached its message limit and is read-only now: the host can start a new one"
+                if !self.inner.limit_told.replace(true) {
+                    self.inner.hooks.message_limit_reached();
+                }
+                if stops {
+                    return guest;
+                }
+                self.refuse(
+                    "this share has reached its message limit: you can still stop what runs, and the host can start a new share",
+                    peer,
+                );
             }
             Some(_) => return guest,
-        };
-        self.refuse(why, peer);
+        }
         None
     }
 
-    fn on_guest_write(&self, frame: GuestFrame, from: u32) {
-        let Some(guest) = self.writer(from) else {
+    fn on_guest_write(&self, frame: GuestFrame, wid: Option<String>, from: u32) {
+        let Some(guest) = self.writer(from, &frame, wid) else {
             return;
         };
         let hooks = &self.inner.hooks;
@@ -616,24 +644,19 @@ impl CollabHost {
             );
             return;
         }
-        let can_write = self.inner.allow_guest_write
-            && self.token_matches(write_token)
-            && !self.inner.intake.is_full();
-        let cleaned = clean_name(name);
-        let guest = Participant {
-            peer_id: from,
-            name: if cleaned.is_empty() {
-                format!("guest-{from}")
-            } else {
-                cleaned
-            },
-            role: PeerRole::Guest,
-            access: if can_write {
-                Access::Edit
-            } else {
-                Access::View
-            },
+        let known = {
+            let s = self.inner.state.borrow();
+            s.participants.iter().find(|p| p.peer_id == from).cloned()
         };
+        let guest = if self.inner.intake.token_matches(write_token) {
+            participant(from, name, Access::Edit)
+        } else {
+            // A hello without the token never lowers what the number has.
+            known
+                .filter(|p| p.access == Access::Edit)
+                .unwrap_or_else(|| participant(from, name, Access::View))
+        };
+        let can_write = guest.access == Access::Edit;
         let full = {
             let mut s = self.inner.state.borrow_mut();
             if let Some(known) = s.participants.iter_mut().find(|p| p.peer_id == from) {
@@ -742,18 +765,6 @@ impl CollabHost {
         self.send(HostFrame::Rejoin, 0);
     }
 
-    fn token_matches(&self, presented: Option<&str>) -> bool {
-        match (&self.inner.write_token, presented) {
-            (Some(want), Some(got)) if want.len() == got.len() => {
-                want.bytes()
-                    .zip(got.bytes())
-                    .fold(0, |diff, (a, b)| diff | (a ^ b))
-                    == 0
-            }
-            _ => false,
-        }
-    }
-
     fn posture(&self) -> Posture {
         self.inner.hooks.posture().unwrap_or(Posture::STRICT)
     }
@@ -770,6 +781,20 @@ impl CollabHost {
             }
         };
         self.send(frame, 0);
+    }
+}
+
+fn participant(peer_id: u32, name: &str, access: Access) -> Participant {
+    let name = clean_name(name);
+    Participant {
+        peer_id,
+        name: if name.is_empty() {
+            format!("guest-{peer_id}")
+        } else {
+            name
+        },
+        role: PeerRole::Guest,
+        access,
     }
 }
 
