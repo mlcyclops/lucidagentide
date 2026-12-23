@@ -32,11 +32,12 @@ describe("report moves keep the report whole (P-GOAL.15)", () => {
   const { tmpdir } = require("node:os") as typeof import("node:os");
   const real = { ...fs };
   const posixTest = process.platform === "win32" ? test.skip : test;
-  const fail = { link: false, writeAfter: -1 };
+  const fail = { link: false, writeAfter: -1, gone: "" };
   let g: typeof import("./goal_memory.ts");
   beforeAll(async () => {
     mock.module("node:fs", () => ({
       ...real,
+      unlinkSync: (p: string) => { if (p === fail.gone) { real.unlinkSync(p); throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } return real.unlinkSync(p); },
       linkSync: (a: string, b: string) => { if (fail.link) throw Object.assign(new Error("EPERM"), { code: "EPERM" }); return real.linkSync(a, b); },
       writeFileSync: (f: unknown, d: unknown, o?: unknown) => {
         if (typeof f === "number" && fail.writeAfter >= 0) {
@@ -55,7 +56,7 @@ describe("report moves keep the report whole (P-GOAL.15)", () => {
     const ws = real.mkdtempSync(join(tmpdir(), "lucid-moves-"));
     const loops = join(ws, ".omp", "loops");
     real.mkdirSync(join(loops, "archived"), { recursive: true });
-    return { ws, loops, done: () => { fail.link = false; fail.writeAfter = -1; real.rmSync(ws, { recursive: true, force: true }); } };
+    return { ws, loops, done: () => { fail.link = false; fail.writeAfter = -1; fail.gone = ""; real.rmSync(ws, { recursive: true, force: true }); } };
   }
 
   test("a copy that stops part way keeps the source, leaves no target, and can be retried", () => {
@@ -102,15 +103,40 @@ describe("report moves keep the report whole (P-GOAL.15)", () => {
     } finally { s.done(); }
   });
 
-  posixTest("a report on both shelves under one file is listed once, in the archive", () => {
+  posixTest("listing keeps both names of a report that is on both shelves", () => {
     const s = setup();
     try {
       real.writeFileSync(join(s.loops, "archived", "aaa-a.report.md"), "# After-Action Report: A\n");
       real.linkSync(join(s.loops, "archived", "aaa-a.report.md"), join(s.loops, "aaa-a.report.md"));
-      expect(g.listGoalReports(s.ws, 50, true).map((r) => r.rel)).toEqual([join(".omp", "loops", "archived", "aaa-a.report.md")]);
-      expect(g.listGoalReports(s.ws).length).toBe(0);
+      g.listGoalReports(s.ws, 50, true);
+      g.listGoalReports(s.ws);
+      expect(real.existsSync(join(s.loops, "aaa-a.report.md"))).toBe(true);
+      expect(real.existsSync(join(s.loops, "archived", "aaa-a.report.md"))).toBe(true);
+    } finally { s.done(); }
+  });
+
+  posixTest("recovery finishes only a move older than its age limit, keeping the archived name", () => {
+    const s = setup();
+    try {
+      real.writeFileSync(join(s.loops, "archived", "aaa-a.report.md"), "# After-Action Report: A\n");
+      real.linkSync(join(s.loops, "archived", "aaa-a.report.md"), join(s.loops, "aaa-a.report.md"));
+      real.writeFileSync(join(s.loops, "bbb-b.report.md"), "# After-Action Report: B\n");
+      g.recoverHalfMoves(s.ws);
+      expect(real.existsSync(join(s.loops, "aaa-a.report.md"))).toBe(true);
+      g.recoverHalfMoves(s.ws, 0);
       expect(real.existsSync(join(s.loops, "aaa-a.report.md"))).toBe(false);
-      expect(g.readGoalReport(s.ws, ".omp/loops/archived/aaa-a.report.md")).toBe("# After-Action Report: A\n");
+      expect(real.readFileSync(join(s.loops, "archived", "aaa-a.report.md"), "utf8")).toBe("# After-Action Report: A\n");
+      expect(real.existsSync(join(s.loops, "bbb-b.report.md"))).toBe(true);
+    } finally { s.done(); }
+  });
+
+  posixTest("a move whose source is already gone keeps the moved report", () => {
+    const s = setup();
+    try {
+      real.writeFileSync(join(s.loops, "aaa-a.report.md"), "# After-Action Report: A\n");
+      fail.gone = join(s.loops, "aaa-a.report.md");
+      expect(g.archiveGoalReport(s.ws, ".omp/loops/aaa-a.report.md")).toBe(true);
+      expect(real.readFileSync(join(s.loops, "archived", "aaa-a.report.md"), "utf8")).toBe("# After-Action Report: A\n");
     } finally { s.done(); }
   });
 

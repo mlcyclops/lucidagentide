@@ -143,7 +143,11 @@ function moveIn(srcDir: string, dstDir: string, name: string): boolean {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST" || !copyNew(srcDir, name, dst)) return false;
   }
-  try { unlinkSync(src); return true; } catch { try { unlinkSync(dst); } catch { /* left as is */ } return false; }
+  try { unlinkSync(src); return true; } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return true; // the source name is already gone: the report is at dst
+    try { unlinkSync(dst); } catch { /* left as is */ }
+    return false;
+  }
 }
 
 /** Copy `name` from `srcDir` into the new file `dst` (which must not exist). The target is removed again
@@ -168,8 +172,9 @@ function copyNew(srcDir: string, name: string, dst: string): boolean {
   } catch { try { unlinkSync(dst); } catch { /* none */ } return false; }
 }
 
-/** A report with the same file on both shelves is a move that stopped half way: keep the archived name. */
-function finishHalfMoves(workspace: string): void {
+/** Finish moves that stopped half way: a report whose active and archived names are the same file, with no
+ *  other name, for at least `minAgeMs` keeps its archived name. Run once at start; listing never removes a name. */
+export function recoverHalfMoves(workspace: string, minAgeMs = 60_000): void {
   const active = loopsDir(workspace, false);
   const archived = active && loopsDir(workspace, false, true);
   if (!archived) return;
@@ -179,7 +184,7 @@ function finishHalfMoves(workspace: string): void {
     if (!f.endsWith(".report.md")) continue;
     try {
       const a = lstatSync(join(active, f), { bigint: true }), b = lstatSync(join(archived, f), { bigint: true });
-      if (a.isFile() && b.isFile() && a.nlink === 2n && b.nlink === 2n && a.dev === b.dev && a.ino === b.ino) unlinkSync(join(active, f));
+      if (a.isFile() && b.isFile() && a.nlink === 2n && b.nlink === 2n && a.dev === b.dev && a.ino === b.ino && Date.now() - Number(a.ctimeMs) >= minAgeMs) unlinkSync(join(active, f));
     } catch { /* not on both shelves */ }
   }
 }
@@ -260,7 +265,6 @@ export function summarizeReport(markdown: string): { goal: string; outcome: stri
  *  first. Best-effort + confined to the loops root; empty when none. The `id` is the loop id (the same
  *  stem the memory + run-log share). */
 export function listGoalReports(workspace: string, limit = 50, archived = false): PastReport[] {
-  finishHalfMoves(workspace);
   const dir = loopsDir(workspace, false, archived);
   if (!dir) return [];
   let files: string[];
