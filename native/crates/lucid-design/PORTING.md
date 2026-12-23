@@ -65,7 +65,7 @@ were written.
 | `color.test.ts` (4) | `tests/ts_color.rs` (4, same names, plus JS trim) |
 | `doc.test.ts` (20) | `tests/ts_doc.rs` (20, plus the layer, depth and key caps) |
 | `tiles.test.ts` (14) | `tests/ts_tiles.rs` (14, plus mismatched buffers) |
-| `blend.test.ts` (18) | `tests/ts_blend.rs` (18, plus malformed buffers) |
+| `blend.test.ts` (19) | `tests/ts_blend.rs` (19, malformed buffers included) |
 | `sniff.test.ts` (10) | `tests/ts_sniff.rs` (10, plus the largest frame count) |
 | `svg_check.test.ts` (3) | `tests/ts_svg_check.rs` (3) |
 | `anim.test.ts` (10) | `tests/ts_anim.rs` (10) |
