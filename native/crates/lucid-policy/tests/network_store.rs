@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lucid_policy::egress_policy::{
-    EgressChoice, EgressStore, EgressVerdict, apply_egress_choice, decide_egress, load_egress,
-    save_egress,
+    EgressChoice, EgressStore, EgressVerdict, apply_egress_choice, decide_egress,
+    is_private_or_lan_host, load_egress, record_egress_at,
 };
 use lucid_policy::network_whitelist::{
     EntryKind, NetZone, PartialEgressPosture, TrustScope, WhitelistContext, WhitelistEntry,
@@ -161,9 +161,9 @@ impl Kind {
         match self {
             Kind::Whitelist => save_whitelist(path, &upsert_entry(&load_whitelist(path), &entry())),
             Kind::Egress => {
+                // A folder as the whitelist has allow-all off already, so only the egress file is written.
                 let url = "https://example.com/";
-                let next = apply_egress_choice(&load_egress(path), url, EgressChoice::AllowSite);
-                save_egress(path, &next);
+                record_egress_at(path, &std::env::temp_dir(), url, EgressChoice::AllowSite);
             }
         }
     }
@@ -248,24 +248,65 @@ fn an_egress_file_whose_lists_are_not_lists_is_copied_before_it_is_replaced() {
 #[test]
 fn a_store_loaded_as_unreadable_is_still_copied_after_edits() {
     let t = Tmp::new("late");
-    let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
+    let netwl = t.0.join("netwl.json");
     fs::write(&netwl, "[").expect("write");
-    fs::write(&egress, "[").expect("write");
     let off = PartialEgressPosture {
         allow_all: Some(false),
         allow_web_search: None,
     };
     let w = load_whitelist(&netwl);
     let w = upsert_entry(&remove_entry(&set_posture(&w, &off), "x"), &entry());
-    let url = "https://example.com/";
-    let g = apply_egress_choice(&load_egress(&egress), url, EgressChoice::AllowSite);
     let before = r#"{"alwaysAskHosts":["example.org"],"entries":[]}"#;
     fs::write(&netwl, before).expect("write");
-    fs::write(&egress, before).expect("write");
     save_whitelist(&netwl, &w);
-    save_egress(&egress, &g);
     assert_eq!(copies(&t.0, "netwl.json"), [before]);
-    assert_eq!(copies(&t.0, "egress.json"), [before]);
+}
+
+#[test]
+fn a_store_not_loaded_from_a_file_that_cannot_be_read_is_saved_with_both_toggles_off() {
+    let t = Tmp::new("fresh");
+    let path = t.0.join("netwl.json");
+    let before = r#"{"posture":{"allowAll":false"#;
+    fs::write(&path, before).expect("write");
+    save_whitelist(&path, &upsert_entry(&empty_store(), &entry()));
+    let saved = load_whitelist(&path);
+    assert!(!saved.posture.allow_all && !saved.posture.allow_web_search);
+    assert_eq!(saved.entries, [entry()]);
+    assert_eq!(copies(&t.0, "netwl.json"), [before]);
+
+    // The user's own switch over the store as loaded is kept.
+    fs::write(&path, before).expect("write");
+    let on = PartialEgressPosture {
+        allow_all: Some(true),
+        allow_web_search: None,
+    };
+    save_whitelist(&path, &set_posture(&load_whitelist(&path), &on));
+    let saved = load_whitelist(&path);
+    assert!(saved.posture.allow_all && !saved.posture.allow_web_search);
+}
+
+#[test]
+fn store_files_over_the_size_or_depth_limit_are_marked_and_a_group_must_be_hex() {
+    let t = Tmp::new("limits");
+    let (netwl, egress) = (t.0.join("netwl.json"), t.0.join("egress.json"));
+    let deep = format!(r#"{{"x":{}{}}}"#, "[".repeat(600), "]".repeat(600));
+    let long = format!(r#"{{"x":"{}"}}"#, "a".repeat(1 << 20));
+    for text in [&deep, &long] {
+        fs::write(&egress, text).expect("write");
+        assert!(load_egress(&egress).unreadable);
+    }
+    fs::write(&netwl, &deep).expect("write");
+    assert!(load_whitelist(&netwl).unreadable);
+    fs::write(&netwl, "{}").expect("write");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(&netwl)
+        .expect("open");
+    file.set_len((64 << 20) + 1).expect("grow");
+    assert!(load_whitelist(&netwl).unreadable);
+
+    assert!(is_private_or_lan_host("fd00::1"));
+    assert!(!is_private_or_lan_host("fd0g::1"));
 }
 
 #[cfg(unix)]
@@ -276,6 +317,17 @@ mod unix {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("metadata").mode() & 0o777
+    }
+
+    #[test]
+    fn a_fifo_is_marked_without_waiting_for_a_writer() {
+        let t = Tmp::new("fifo");
+        for kind in KINDS {
+            let path = t.0.join(kind.name());
+            let made = std::process::Command::new("mkfifo").arg(&path).status();
+            assert!(made.expect("mkfifo").success());
+            assert!(kind.unreadable(&path), "{kind:?}");
+        }
     }
 
     #[test]

@@ -1014,13 +1014,28 @@ pub(crate) fn try_save_whitelist(path: &Path, store: &WhitelistStore) -> io::Res
         posture: store.posture,
         unreadable: store.unreadable,
     };
-    let unreadable =
-        store.unreadable || matches!(read_store_file(path, read_policy), StoreFile::Unreadable);
-    write_store_file(path, store_json(&clean).pretty().as_bytes(), unreadable, "")
+    // A store that was not loaded from the file knows nothing of what an unreadable one says: no toggle comes on.
+    let found_unreadable =
+        !store.unreadable && matches!(read_store_file(path, read_policy), StoreFile::Unreadable);
+    let clean = if found_unreadable {
+        WhitelistStore {
+            posture: unreadable_store().posture,
+            ..clean
+        }
+    } else {
+        clean
+    };
+    write_store_file(
+        path,
+        store_json(&clean).pretty().as_bytes(),
+        store.unreadable || found_unreadable,
+        "",
+    )
 }
 
 /// Saves a change the user made (JSON, 2-space indent, atomic, 0600); errors are swallowed. Work nobody asked for
-/// must not save a store marked `unreadable`.
+/// must not save a store marked `unreadable`. Over a file that cannot be read, a store that was not loaded from it is
+/// written with both toggles off.
 pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
     // Best effort: a failed write never breaks a turn.
     let _ = try_save_whitelist(path, store);

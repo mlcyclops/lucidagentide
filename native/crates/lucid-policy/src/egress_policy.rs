@@ -128,7 +128,7 @@ pub fn is_local_file_target(target: &str) -> bool {
     }
 }
 
-/// The readable entries of one of the user's own lists; an entry that cannot be read is ignored.
+/// One of the user's own lists, parsed.
 fn user_list(list: &[String]) -> impl Iterator<Item = HostEntry> + '_ {
     list.iter().filter_map(|raw| parse_host_entry(raw))
 }
@@ -210,12 +210,18 @@ pub fn clamp_egress(store: &EgressStore, managed: Option<&ManagedEgressPolicy>) 
     let Some(managed) = managed else {
         return store.clone();
     };
-    let Some(lists) = ManagedLists::read(managed) else {
-        return EgressStore {
-            unreadable: true,
-            ..EgressStore::default()
-        };
-    };
+    match ManagedLists::read(managed) {
+        Some(lists) => clamp_with(store, managed, &lists),
+        None => unreadable_egress(),
+    }
+}
+
+/// [`clamp_egress`] with the policy's host lists already read.
+fn clamp_with(
+    store: &EgressStore,
+    managed: &ManagedEgressPolicy,
+    lists: &ManagedLists,
+) -> EgressStore {
     let allow_hosts = store
         .allow_hosts
         .iter()
@@ -337,11 +343,13 @@ pub fn egress_allow_all_verdict(url: &str) -> EgressVerdict {
 /// Whether the policy takes allow-all out of the user's hands: a disable, a non-empty `allowedHosts` (even one of
 /// blanks, as the TS counts the raw list), or a list that cannot be read.
 pub fn egress_allow_all_managed(managed: Option<&ManagedEgressPolicy>) -> bool {
-    managed.is_some_and(|m| {
-        m.disable_danger_mode
-            || matches!(&m.allowed_hosts, PolicyList::Strings(hosts) if !hosts.is_empty())
-            || managed_lists_unreadable(Some(m))
-    })
+    managed.is_some_and(|m| forbids_allow_all(m) || managed_lists_unreadable(Some(m)))
+}
+
+/// The part of [`egress_allow_all_managed`] that does not read the lists.
+fn forbids_allow_all(m: &ManagedEgressPolicy) -> bool {
+    m.disable_danger_mode
+        || matches!(&m.allowed_hosts, PolicyList::Strings(hosts) if !hosts.is_empty())
 }
 
 /// The posture with allow-all forced off under [`egress_allow_all_managed`].
@@ -409,20 +417,32 @@ pub fn decide_egress(
     let Some(host) = extract_host(url) else {
         return prompt;
     };
-    let egress = match managed {
-        Some(_) => Cow::Owned(clamp_egress(store, managed)),
-        None => Cow::Borrowed(store),
+    // The managed lists are read once for the whole decision.
+    let (egress, allow_all_forbidden) = match managed {
+        None => (Cow::Borrowed(store), false),
+        Some(m) => {
+            let Some(lists) = ManagedLists::read(m) else {
+                return prompt;
+            };
+            if lists.problem(&host).is_some() || lists.problem(url).is_some() {
+                return prompt;
+            }
+            (
+                Cow::Owned(clamp_with(store, m, &lists)),
+                forbids_allow_all(m),
+            )
+        }
     };
-    if egress.unreadable || whitelist.unreadable || managed_host_problem(managed, &host).is_some() {
+    if egress.unreadable || whitelist.unreadable {
         return prompt;
     }
-    if let Some(entry) = egress_whitelist_entry(Some(whitelist), url, managed, ctx) {
+    if let Some(entry) = whitelist_match(Some(whitelist), url, ctx) {
         return EgressDecision {
             entry: Some(entry.clone()),
             ..by(EgressVerdict::Allow, EgressVia::Whitelist)
         };
     }
-    if clamp_posture(whitelist.posture, managed).allow_all {
+    if whitelist.posture.allow_all && !allow_all_forbidden {
         if always_asks(&egress, &host) {
             return prompt;
         }
@@ -469,6 +489,7 @@ fn store_from(v: &Value) -> Option<EgressStore> {
     })
 }
 
+/// Replaces the store file whole, keeping a copy of one that could not be read.
 fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<()> {
     let list = |v: &[String]| Json::Arr(v.iter().map(|x| Json::Str(x.clone())).collect());
     let json = Json::Obj(vec![
@@ -478,12 +499,6 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
     ]);
     let unreadable = store.unreadable || load_egress(path).unreadable;
     write_store_file(path, json.pretty().as_bytes(), unreadable, note)
-}
-
-/// Replaces the store file whole, keeping a copy of one that could not be read. Best effort: a failed write never
-/// breaks a turn.
-pub fn save_egress(path: &Path, store: &EgressStore) {
-    let _ = try_save_egress(path, store, "");
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
@@ -530,13 +545,19 @@ pub fn unreadable_network_files() -> Vec<PathBuf> {
 /// Persists the user's choice (`recordEgress`).
 pub fn record_egress(url: &str, choice: EgressChoice) {
     if let (Some(egress), Some(whitelist)) = (default_egress_path(), default_whitelist_path()) {
-        record_choice(&egress, &whitelist, url, choice);
+        record_egress_at(&egress, &whitelist, url, choice);
     }
 }
 
 /// [`record_egress`] on the given files. When the egress file cannot be read its always-ask pins are not known:
 /// allow-all is turned off first and "danger" is saved for this one site.
-fn record_choice(egress: &Path, whitelist: &Path, url: &str, choice: EgressChoice) {
+///
+/// The egress file has no other public writer: a choice is folded into the store as it is loaded here.
+///
+/// ```compile_fail
+/// use lucid_policy::egress_policy::save_egress;
+/// ```
+pub fn record_egress_at(egress: &Path, whitelist: &Path, url: &str, choice: EgressChoice) {
     if matches!(choice, EgressChoice::AllowOnce | EgressChoice::Deny) {
         return;
     }
@@ -590,12 +611,12 @@ mod tests {
         std::fs::write(&egress, before).expect("write");
 
         for choice in [EgressChoice::AllowOnce, EgressChoice::Deny] {
-            record_choice(&egress, &whitelist, "https://example.com/", choice);
+            record_egress_at(&egress, &whitelist, "https://example.com/", choice);
         }
         assert_eq!(std::fs::read_to_string(&egress).expect("kept"), before);
         assert!(!whitelist.exists());
 
-        record_choice(
+        record_egress_at(
             &egress,
             &whitelist,
             "https://example.com/",
@@ -615,7 +636,7 @@ mod tests {
         assert_eq!(copies, [before]);
 
         // A readable file takes "danger" as chosen.
-        record_choice(
+        record_egress_at(
             &egress,
             &whitelist,
             "https://example.com/",

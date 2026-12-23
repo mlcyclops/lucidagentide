@@ -555,7 +555,10 @@ fn char_egress_policy_the_store_file_round_trips_and_an_unusable_one_prompts() {
         allow_hosts: hosts(&["a.com"]),
         ..danger()
     };
-    save_egress(&path, &store);
+    let whitelist = dir.join("lucid-whitelist.json");
+    for choice in [EgressChoice::AllowSite, EgressChoice::Danger] {
+        record_egress_at(&path, &whitelist, "https://a.com/", choice);
+    }
     assert_eq!(
         std::fs::read_to_string(&path).expect("saved"),
         "{\n  \"dangerMode\": true,\n  \"allowHosts\": [\n    \"a.com\"\n  ],\n  \"alwaysAskHosts\": []\n}"
