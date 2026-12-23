@@ -21,3 +21,16 @@ Differences from the Electron app:
 - The invite cautions leave out the "sign in above" sentences.
 - "Change relay" has a "Keep current relay" button; the Electron dock was closed instead.
 - While live, the status is read every 2.5 s only while the screen is shown.
+
+## Relay on this device and QR code (CO-02)
+
+| TypeScript | Rust |
+|---|---|
+| `app.ts` `shareRelayServeHtml`, the `#shareServeToggle` change handler | `host.rs` |
+| `share_dock.ts` `orderBindAddresses` | `host.rs` `ordered` |
+| `collab/qr.ts` `qrSvg` | `view.rs` `qr`, over `lucid_relay_client::qr::encode_qr` |
+
+Differences from the Electron app:
+
+- A port outside 1 to 65535 is refused with a message. Electron passes it on and the engine binds 8790.
+- The QR code sits under the phone link, not at the foot of the invite.

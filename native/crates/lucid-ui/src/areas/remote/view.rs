@@ -5,12 +5,15 @@
 //! with its invite links and roster.
 
 use egui::{
-    Align, Button, CornerRadius, Frame, Label, Layout, RichText, ScrollArea, Sense, Ui, vec2,
+    Align, Button, Color32, CornerRadius, Frame, Label, Layout, Rect, RichText, Role, ScrollArea,
+    Sense, Ui, Vec2, WidgetInfo, vec2,
 };
 use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
+use lucid_relay_client::qr::encode_qr;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{ToastOpts, button, one_line_label, text_field_hint};
 
+use super::host::Host;
 use super::links::{self, Invite};
 use super::share::{Busy, Share};
 use crate::areas::AreaCtx;
@@ -20,7 +23,7 @@ const WIDTH: f32 = 660.0;
 
 const UNREACHABLE: &str = "Couldn't reach the backend. Is the GUI server running?";
 
-pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share) {
+pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share, host: &mut Host) {
     ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -36,6 +39,9 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share) {
             } else if share.live() {
                 live(ui, ctx, share);
             } else {
+                if share.unread.is_none() {
+                    host.draw(ui, ctx);
+                }
                 idle(ui, ctx, share);
             }
             ui.add_space(6.0);
@@ -210,6 +216,15 @@ fn invite(ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabShareStatus) {
                         "This is a local-network address, so it opens only on a phone on the same Wi-Fi / VPN.",
                     );
                 }
+                qr(ui, phone.url);
+                note(
+                    ui,
+                    if phone.lan_only {
+                        "Scan with a phone on the same Wi-Fi / VPN"
+                    } else {
+                        "Scan with your phone camera"
+                    },
+                );
             }
             None => note(ui, "No phone link yet - this room only has a desktop link."),
         }
@@ -229,6 +244,38 @@ fn invite(ui: &mut Ui, ctx: &AreaCtx<'_>, status: &CollabShareStatus) {
             "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.",
         );
     });
+}
+
+/// The quiet zone around a QR code, in modules (`qrSvg`'s `margin: 2`).
+const QR_MARGIN: usize = 2;
+
+/// Paints `url` as a QR code, black on white whatever the theme. Nothing when it does not fit a
+/// code.
+fn qr(ui: &mut Ui, url: &str) {
+    let Ok(code) = encode_qr(url) else {
+        return;
+    };
+    let cells = code.size + 2 * QR_MARGIN;
+    // Whole physical pixels per module, so no seams appear between them.
+    let scale = ui.pixels_per_point();
+    let module = (4.0 * scale).round() / scale;
+    let at = |n: usize| module * u16::try_from(n).map_or(0.0, f32::from);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(at(cells)), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "QR code of the phone link"));
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+    for (row, modules) in code.modules.iter().enumerate() {
+        for (column, dark) in modules.iter().enumerate() {
+            if *dark {
+                let min = rect.min + vec2(at(column + QR_MARGIN), at(row + QR_MARGIN));
+                ui.painter().rect_filled(
+                    Rect::from_min_size(min, Vec2::splat(module)),
+                    CornerRadius::ZERO,
+                    Color32::BLACK,
+                );
+            }
+        }
+    }
 }
 
 fn link_row(ui: &mut Ui, ctx: &AreaCtx<'_>, url: &str, action: &str, what: &str, then: &str) {
@@ -286,11 +333,11 @@ fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 }
 
 /// A wrapped paragraph in the weak color.
-fn note(ui: &mut Ui, text: &str) {
+pub(super) fn note(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).weak()).wrap());
 }
 
-fn warn(ui: &mut Ui, palette: &Palette, text: &str) {
+pub(super) fn warn(ui: &mut Ui, palette: &Palette, text: &str) {
     let color = palette
         .color("amber")
         .unwrap_or_else(|| ui.visuals().warn_fg_color);
