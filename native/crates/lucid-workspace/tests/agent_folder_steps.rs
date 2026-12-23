@@ -591,7 +591,7 @@ fn steps_a_worktree_record_that_names_another_folder_writes_nothing_there() {
     let again = format!("{root}/again");
     let done = change(&to, &again, FolderMode::Move, &Engine::in_folder(&to)).unwrap();
     assert_eq!(read(&victim, ".git"), line);
-    assert_eq!(done.worktrees_left, ["planted"]);
+    assert_eq!(done.worktrees_left, std::slice::from_ref(&victim));
     assert!(git(&wt, &["status"]).is_ok());
 }
 
@@ -780,4 +780,476 @@ fn steps_the_folder_a_copy_is_built_in_is_private() {
     change(&from, &to, FolderMode::Copy, &engine).unwrap();
     assert_eq!(*seen.lock().unwrap(), [0o700]);
     assert_eq!(mode(&to), 0o755);
+}
+
+// ── a stop, a drive that is away, and what recovery says ──────────────────
+
+/// A repository with one commit at `folder`.
+fn repo(folder: &str) {
+    put(folder, "a.txt", "a\n");
+    git(folder, &["init", "-q", "-b", "main"]).unwrap();
+    git(folder, &["add", "-A"]).unwrap();
+    git(folder, &["commit", "-qm", "init"]).unwrap();
+}
+
+/// Runs a change that is killed at the `nth` host call `at`, and gives the engine to start again with.
+fn killed(
+    from: &str,
+    to: &str,
+    mode: FolderMode,
+    engine: Engine,
+    (at, nth): (&'static str, usize),
+) -> Engine {
+    let seen = AtomicUsize::new(0);
+    let mut engine = engine.on(move |_, name| {
+        assert!(
+            name != at || seen.fetch_add(1, Ordering::SeqCst) + 1 != nth,
+            "killed here"
+        );
+    });
+    let ran = catch_unwind(AssertUnwindSafe(|| change(from, to, mode, &engine)));
+    assert!(ran.is_err(), "{at} {nth} was not reached");
+    engine.on = None;
+    engine.state_fails = false;
+    assert!(engine.journal().is_some(), "killed without a journal");
+    engine
+}
+
+/// Modes stop nobody who is root.
+fn is_root() -> bool {
+    let id = Command::new("id").arg("-u").output().unwrap();
+    id.stdout == b"0\n"
+}
+
+fn recover(engine: &Engine) -> String {
+    recover_folder_change(engine).unwrap().done
+}
+
+#[test]
+fn steps_a_worktree_made_in_the_new_folder_survives_recovery() {
+    for (at, finished) in [("journal clear", true), ("journal commit done", false)] {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let _unlock = Unlock(root.clone());
+        let (from, _) = project(&root);
+        let to = format!("{root}/new");
+        let engine = killed(
+            &from,
+            &to,
+            FolderMode::Copy,
+            Engine::in_folder(&from),
+            (at, 1),
+        );
+        assert_eq!(names_in(&format!("{to}/.git/worktrees")), [""; 0], "{at}");
+        let mine = format!("{root}/mine");
+        git(&to, &["worktree", "add", "-q", "--detach", &mine]).unwrap();
+        // Without a commit nothing but the records differs.
+        if finished {
+            git(&mine, &["commit", "-q", "--allow-empty", "-m", "only here"]).unwrap();
+        }
+        let head = git(&mine, &["rev-parse", "HEAD"]).unwrap();
+        let done = recover(&engine);
+        assert!(done.contains("finished"), "{at}: {done}");
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]), Ok(head), "{at}");
+        assert_eq!(engine.journal(), None);
+    }
+}
+
+#[test]
+fn steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away() {
+    // (mode, killed at, the copy goes to another volume, the folder whose drive is away)
+    let cases = [
+        (FolderMode::Move, ("rename done", 1), false, "vol"),
+        (
+            FolderMode::Move,
+            ("journal committed done", 1),
+            false,
+            "vol",
+        ),
+        (FolderMode::Copy, ("journal landing", 1), false, "vol/new"),
+        (
+            FolderMode::Copy,
+            ("journal copying done", 1),
+            false,
+            "vol/new",
+        ),
+        (FolderMode::Copy, ("journal landing", 1), false, "vol/old"),
+        (
+            FolderMode::Move,
+            ("journal commit done", 1),
+            true,
+            "vol/new",
+        ),
+        (
+            FolderMode::Move,
+            ("journal commit done", 1),
+            true,
+            "vol/old",
+        ),
+        (
+            FolderMode::Move,
+            ("journal committed done", 1),
+            true,
+            "vol/new",
+        ),
+    ];
+    for (mode, at, across, drive) in cases {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let from = format!("{root}/vol/old/app");
+        let to = format!("{root}/vol/new/app");
+        repo(&from);
+        fs::create_dir(format!("{root}/vol/new")).unwrap();
+        let case = format!("{} {at:?} {across} {drive}", mode.as_str());
+        let mut engine = Engine::in_folder(&from);
+        engine.across = across;
+        let engine = killed(&from, &to, mode, engine, at);
+        let (drive, away) = (format!("{root}/{drive}"), format!("{root}/away"));
+        let journal = engine.journal();
+        let workspace = engine.workspace();
+        fs::rename(&drive, &away).unwrap();
+        let said = recover(&engine);
+        assert!(said.contains("cannot find"), "{case}: {said}");
+        assert!(said.contains(&from) && said.contains(&to), "{case}: {said}");
+        assert_eq!(engine.journal(), journal, "{case}");
+        assert_eq!(engine.workspace(), workspace, "{case}");
+        let refused = change(&from, &to, mode, &engine).unwrap_err();
+        assert!(!refused.is_empty(), "{case}");
+        fs::rename(&away, &drive).unwrap();
+        recover(&engine);
+        assert_eq!(engine.journal(), None, "{case}");
+        assert_eq!(read(&engine.workspace(), "a.txt"), "a\n", "{case}");
+        assert!(!there(&stage_for(&to)), "{case}");
+    }
+}
+
+#[test]
+fn steps_a_folder_that_is_gone_for_good_does_not_block_changes_forever() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from),
+        ("rename done", 1),
+    );
+    fs::remove_dir_all(&to).unwrap();
+    let said = recover(&engine);
+    assert!(said.contains(&format!("empty folder at {from}")), "{said}");
+    fs::create_dir(&from).unwrap();
+    recover(&engine);
+    assert_eq!(engine.journal(), None);
+}
+
+#[test]
+fn steps_an_interrupted_undo_does_not_wait_for_folders_it_removed() {
+    // The state write fails, the copy is taken back, and the engine dies as it forgets the change.
+    for across in [false, true] {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/deep/er/new"));
+        repo(&from);
+        let mut engine = Engine::in_folder(&from).state_fails();
+        engine.across = across;
+        let engine = killed(&from, &to, FolderMode::Move, engine, ("journal clear", 1));
+        let done = recover(&engine);
+        assert!(!done.contains("cannot find"), "{done}");
+        assert_eq!(engine.journal(), None);
+        assert_eq!(engine.workspace(), from);
+        assert_eq!(read(&from, "a.txt"), "a\n");
+    }
+}
+
+#[test]
+fn steps_a_stage_without_its_mark_is_named_whatever_the_step() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    // Killed after the copy went back into the stage; the mark is gone.
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from).across().state_fails(),
+        ("rename done", 2),
+    );
+    let stage = stage_for(&to);
+    assert_eq!(engine.journal().unwrap().phase, JournalPhase::Commit);
+    fs::remove_file(format!("{stage}/.lucid-folder-change")).unwrap();
+    let done = recover(&engine);
+    assert!(done.contains(&stage), "{done}");
+    assert_eq!(read(&stage, "folder/a.txt"), "a\n");
+    assert_eq!(engine.journal(), None);
+}
+
+#[test]
+fn steps_a_stage_folder_that_cannot_be_removed_is_named() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let _unlock = Unlock(root.clone());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let stage = stage_for(&to);
+    let locks = stage.clone();
+    let mut engine = Engine::in_folder(&from).on(move |_, name| {
+        if name == "journal commit done" {
+            set_mode(&locks, 0o500);
+        }
+    });
+    if is_root() {
+        return; // root may remove anything
+    }
+    let done = change(&from, &to, FolderMode::Copy, &engine).unwrap();
+    assert_eq!(done.stage_left, Some(stage.clone()));
+    engine.on = None;
+    set_mode(&stage, 0o700);
+    fs::remove_dir_all(&stage).unwrap();
+
+    // The same at the next start.
+    let to = format!("{root}/other");
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Copy,
+        engine,
+        ("journal commit done", 1),
+    );
+    set_mode(&stage_for(&to), 0o500);
+    let done = recover(&engine);
+    assert!(done.contains(&stage_for(&to)), "{done}");
+}
+
+#[test]
+fn steps_recovery_names_the_worktrees_and_files_it_could_not_change() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let _unlock = Unlock(root.clone());
+    let (from, wt) = project(&root);
+    put(&from, "locked/AGENTS.md", &format!("Work in {from}\n"));
+    set_mode(&format!("{from}/locked"), 0o555);
+    let to = format!("{root}/new");
+    let engine = killed(
+        &from,
+        &to,
+        FolderMode::Move,
+        Engine::in_folder(&from),
+        ("rename done", 1),
+    );
+    fs::rename(&wt, format!("{root}/away")).unwrap();
+    let done = recover(&engine);
+    assert!(done.contains(&wt), "{done}");
+    if !is_root() {
+        assert!(done.contains("locked/AGENTS.md"), "{done}");
+    }
+    assert_eq!(engine.workspace(), to);
+}
+
+#[test]
+fn steps_a_drive_with_coarse_times_still_holds_the_same_copy() {
+    // The seconds a file of the copy is off by, beyond the lost fraction.
+    for (off, same) in [(0, true), (3, false)] {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+        repo(&from);
+        let engine = killed(
+            &from,
+            &to,
+            FolderMode::Move,
+            Engine::in_folder(&from).across(),
+            ("journal commit done", 1),
+        );
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(format!("{to}/a.txt"))
+            .unwrap();
+        let at = file.metadata().unwrap().modified().unwrap();
+        let since = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(since + off))
+            .unwrap();
+        drop(file);
+        let done = recover(&engine);
+        let uses = if same { &to } else { &from };
+        assert_eq!(&engine.workspace(), uses, "off by {off}: {done}");
+        assert!(done.contains(&from) && done.contains(&to), "{done}");
+    }
+}
+
+// ── worktrees and submodules, wherever they are ───────────────────────────
+
+#[test]
+fn steps_a_copy_that_would_share_a_worktree_is_refused() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let inner = format!("{from}/trees/y");
+    git(&from, &["worktree", "add", "-q", "-b", "y", &inner]).unwrap();
+    let engine = Engine::in_folder(&from);
+    let refused = change(&from, &to, FolderMode::Copy, &engine).unwrap_err();
+    assert!(refused.contains("trees/y"), "{refused}");
+    // As git writes it with worktree.useRelativePaths.
+    put(&inner, ".git", "gitdir: ../../.git/worktrees/y\n");
+    assert!(git(&inner, &["status"]).is_ok(), "the fixture works");
+    let refused = change(&from, &to, FolderMode::Copy, &engine).unwrap_err();
+    assert!(refused.contains("trees/y"), "{refused}");
+    // A link to a repository elsewhere.
+    fs::remove_file(format!("{inner}/.git")).unwrap();
+    symlink(format!("{from}/.git"), format!("{inner}/.git")).unwrap();
+    let refused = change(&from, &to, FolderMode::Copy, &engine).unwrap_err();
+    assert!(refused.contains("trees/y"), "{refused}");
+    assert_eq!(names_in(&root), ["old"]);
+    assert_eq!(engine.journal(), None);
+    // What leads nowhere shares nothing.
+    fs::remove_file(format!("{inner}/.git")).unwrap();
+    put(&inner, ".git", "gitdir: gone\n");
+    change(&from, &to, FolderMode::Copy, &engine).unwrap();
+}
+
+/// A repository at `folder` with a submodule at `sub`.
+fn with_submodule(root: &str, folder: &str) {
+    let lib = format!("{root}/lib");
+    if !there(&lib) {
+        repo(&lib);
+    }
+    repo(folder);
+    let file = "protocol.file.allow=always";
+    git(
+        folder,
+        &["-c", file, "submodule", "--quiet", "add", &lib, "sub"],
+    )
+    .unwrap();
+}
+
+#[test]
+fn steps_a_submodule_moves_and_copies_with_its_repository_but_not_alone() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let from = format!("{root}/super");
+    with_submodule(&root, &from);
+    let sub = format!("{from}/sub");
+    let alone = change(
+        &sub,
+        &format!("{root}/deep/er/alone"),
+        FolderMode::Move,
+        &Engine::in_folder(&sub),
+    );
+    assert!(alone.unwrap_err().contains("submodule"));
+    assert!(git(&sub, &["status"]).is_ok());
+
+    let copy = format!("{root}/copy");
+    change(&from, &copy, FolderMode::Copy, &Engine::in_folder(&from)).unwrap();
+    let own = git(&format!("{copy}/sub"), &["rev-parse", "--absolute-git-dir"]);
+    assert_eq!(own, Ok(format!("{copy}/.git/modules/sub")));
+
+    let to = format!("{root}/moved");
+    let done = change(&from, &to, FolderMode::Move, &Engine::in_folder(&from)).unwrap();
+    assert_eq!(done.worktrees_left, [""; 0]);
+    assert!(git(&format!("{to}/sub"), &["status"]).is_ok());
+
+    // A folder of the repository that holds the submodule: it is named.
+    let holder = format!("{root}/holder");
+    with_submodule(&root, &holder);
+    git(&holder, &["mv", "sub", "libs"]).unwrap();
+    fs::create_dir(format!("{holder}/in")).unwrap();
+    git(&holder, &["mv", "libs", "in/sub"]).unwrap();
+    let part = format!("{holder}/in");
+    let to = format!("{root}/part/of/it");
+    let done = change(&part, &to, FolderMode::Move, &Engine::in_folder(&part)).unwrap();
+    assert_eq!(done.worktrees_left, [format!("{to}/sub")]);
+}
+
+#[test]
+fn steps_a_worktree_that_is_away_during_a_move_is_named() {
+    let t = Tmp::new("steps");
+    let root = s(t.path());
+    let (from, to) = (format!("{root}/old"), format!("{root}/new"));
+    repo(&from);
+    let (usb, away) = (format!("{root}/usb"), format!("{root}/away"));
+    let wt = format!("{usb}/wt");
+    git(&from, &["worktree", "add", "-q", "-b", "x", &wt]).unwrap();
+    git(&from, &["worktree", "lock", &wt]).unwrap();
+    fs::rename(&usb, &away).unwrap();
+    let done = change(&from, &to, FolderMode::Move, &Engine::in_folder(&from)).unwrap();
+    assert_eq!(done.worktrees_left, std::slice::from_ref(&wt));
+    // What the answer tells the user to do works.
+    fs::rename(&away, &usb).unwrap();
+    assert!(git(&wt, &["status"]).is_err());
+    git(&to, &["worktree", "repair", &wt]).unwrap();
+    assert!(git(&wt, &["status"]).is_ok());
+
+    // The other way round: the worktree moves while its repository is away.
+    fs::rename(&to, &away).unwrap();
+    let moved = format!("{root}/wt2");
+    let done = change(&wt, &moved, FolderMode::Move, &Engine::in_folder(&wt)).unwrap();
+    assert_eq!(done.worktrees_left, [moved]);
+}
+
+#[test]
+fn steps_worktrees_deeper_in_a_moved_folder_are_repaired() {
+    for across in [false, true] {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let main = format!("{root}/main");
+        repo(&main);
+        // A worktree in a worktree, a repository beside its worktree, a bare one with its worktrees
+        // and one whose worktree stays outside.
+        let ws = format!("{root}/ws");
+        git(&main, &["worktree", "add", "-q", "-b", "x", &ws]).unwrap();
+        let add = |repo: &str, branch: &str, at: &str| {
+            git(repo, &["worktree", "add", "-q", "-b", branch, at]).unwrap();
+        };
+        add(&ws, "y", &format!("{ws}/trees/y"));
+        repo(&format!("{ws}/a"));
+        add(&format!("{ws}/a"), "z", &format!("{ws}/a-z"));
+        add(&format!("{ws}/a"), "out", &format!("{root}/out"));
+        let bare = format!("{ws}/b/.bare");
+        git(&ws, &["clone", "-q", "--bare", &main, &bare]).unwrap();
+        put(&ws, "b/.git", "gitdir: ./.bare\n");
+        add(&bare, "w", &format!("{ws}/b/w"));
+
+        let to = format!("{root}/ws2");
+        let mut engine = Engine::in_folder(&ws);
+        engine.across = across;
+        let done = change(&ws, &to, FolderMode::Move, &engine).unwrap();
+        assert_eq!(done.leftover, None);
+        assert_eq!(done.worktrees, Some(Worktrees::Repaired));
+        assert_eq!(done.worktrees_left, [""; 0]);
+        for repo in [main, format!("{to}/a"), format!("{to}/b/.bare")] {
+            git(&repo, &["worktree", "prune", "--expire=now"]).unwrap();
+        }
+        for (tree, branch) in [
+            (to.clone(), "x"),
+            (format!("{to}/trees/y"), "y"),
+            (format!("{to}/a-z"), "z"),
+            (format!("{root}/out"), "out"),
+            (format!("{to}/b/w"), "w"),
+        ] {
+            let head = git(&tree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+            assert_eq!(head.as_deref(), Ok(branch), "{tree}");
+        }
+    }
+}
+
+#[test]
+fn steps_a_worktree_with_an_odd_name_is_repaired() {
+    for name in ["with space", "tail ", "uni-ü", r"we\ird", "quo\"te"] {
+        let t = Tmp::new("steps");
+        let root = s(t.path());
+        let (from, to) = (format!("{root}/old"), format!("{root}/{name}2/new"));
+        repo(&from);
+        let inside = format!("{from}/{name}");
+        let beside = format!("{root}/{name}");
+        git(&from, &["worktree", "add", "-q", "-b", "in", &inside]).unwrap();
+        git(&from, &["worktree", "add", "-q", "-b", "out", &beside]).unwrap();
+        let done = change(&from, &to, FolderMode::Move, &Engine::in_folder(&from)).unwrap();
+        assert_eq!(done.worktrees_left, [""; 0], "{name}");
+        for tree in [format!("{to}/{name}"), beside] {
+            assert!(git(&tree, &["status"]).is_ok(), "{tree}");
+        }
+    }
 }

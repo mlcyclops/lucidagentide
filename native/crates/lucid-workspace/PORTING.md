@@ -203,7 +203,6 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - `acquire` blocks the calling thread (the TS returns a promise). Callers run it off the UI thread.
 - `normalize_checkout_path` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the function there.
 - Stricter than the original: a caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
-- Kept as in the original: a file is known by its path as written.
 - Differences, all from real threads where the TS has one:
   - `on_wait` and the running probe are called outside the lock, so either may call back into the claims.
   - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
@@ -220,17 +219,17 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
   - Redirections (`2>&1`, `>f`, `&>f`), comments and a backslash at the end of a line are read as the shell reads them (`char_git_sweep_a_redirection_is_no_path_and_no_argument`, `..._a_comment_is_not_read`, `..._a_continued_line_is_one_line`).
   - `sweep_decision` quotes the refused command only when it is plain words, flags and paths, else it names the kind of sweep (`char_git_sweep_the_refusal_quotes_only_plain_commands`). `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
 - Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
-- Kept as in the original: the list of wrapper commands (`env`, `command`, `builtin`, `exec`, `nohup`, `time`, `nice`), option names in full, the whole-tree pathspecs (`.`, `./`, `:...`, globs), shell keywords as ordinary words. A `-C ""` drops an earlier `-C` directory; `git commit -ma` reads as `-a`.
+- Kept as in the original: which command lines count as a sweep. `tests/ts_git_sweep.rs` pins them.
 
 ### agent_folder (desktop/agent_folder.ts)
 
 - 42 of 45 TS tests. The other three test `rekeySessions` (`desktop/sessions.ts`) and `relocateLaneLedger` (`desktop/timeline.ts`), which are not ported yet; the host trait takes both. On Linux the TS suite passes 43 of 45: two tests expect backslash spellings of a POSIX folder, which only a Windows folder gets. Their Rust ports expect them on Windows only.
-- `char_` tests: 21, and 18 in `tests/agent_folder_steps.rs`. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
+- `char_` tests: 22, and 31 in `tests/agent_folder_steps.rs`. Differential: `samePathKey`, `within`, `rebase`, `pathSpellings`, `repointText` (700 texts), `isAgentFile`, `treeDiff`, `repointState`, `unsafeFolder`. Its generator imports the TS module, so it needs `bun install` at the root and in `desktop/`.
 - API: `FolderChanges::{run, progress, cancel}`, `recover_folder_change`, the `FolderHost` and `FolderJob` traits (everything outside the folder: lanes, Main, settings, jobs, sessions, ledger, journal, audit), `check_folder_change`, `unsafe_folder` with `Places`, the path helpers, `agent_files`, `rewrite_agent_files`, `tree_diff`, the journal functions. `CLONE_ROOT` is a constant here (`desktop/workspace.ts` is not ported).
 - `run` blocks its thread; `progress` and `cancel` are called from another one. A stop that `cancel` accepts always stops the change.
-- **Whoever implements `FolderHost`**: `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither. The TS writes one after the other and puts the settings back when the second write fails.
+- **Whoever implements `FolderHost`**: `update_state` must change the settings and the jobs in one step against every other writer of either file, and store both or neither. What `recover_folder_change` answers (`Recovered::done`) must be shown to the user, not only logged: it names every folder, worktree and file that was left behind or could not be changed. So must `worktrees_left`, `stage_left`, `leftover` and `unchanged` of a finished change; no UI knows the first two yet. When recovery waits for a drive, it says so at every start until the drive is back.
 - The module doc of `agent_folder` lists every step, what is on disk after it and what the next start does there. `steps_a_stop_anywhere_leaves_a_whole_folder_that_lucid_points_at` stops a change before and after each call it makes, then also stops the recovery.
-- The journal has a field (`id`) and a phase (`landing`) the TS does not know. The TS reads a journal in `landing` as none.
+- The journal has a field (`id`) and a phase (`landing`) the TS does not know.
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 
@@ -246,13 +245,17 @@ Stricter than the original:
 | copied folders keep their mode (unix) | `a_copy_keeps_a_private_folder_private` |
 | a move by copy keeps an old folder in which anything changed, or a lane started, after the copy; it is renamed aside, checked there, then deleted | `a_move_by_copy_keeps_an_old_folder_that_changed_after_the_check`, `steps_the_old_folder_is_kept_when_anything_in_it_changed`, `steps_the_old_folder_is_kept_when_a_lane_starts_in_it_during_the_copy` |
 | recovery leaves a stage folder beside a protected folder alone | `recovery_leaves_a_stage_beside_an_owned_folder_alone` |
-| copied and repointed files are opened without following a link (unix) | none |
 | one change at a time in the app; a copy or move waits until an unfinished one is recovered | `steps_a_second_change_of_other_folders_waits_its_turn`, `steps_a_change_waits_for_the_recovery_of_an_earlier_one` |
-| the stage folder carries the change's id in a marker file, and only a stage with it is deleted | `steps_recovery_keeps_a_stage_folder_lucid_did_not_make` |
+| the stage folder carries the change's id in a marker file that is deleted last, and only a stage with it is deleted; one without it is named | `steps_recovery_keeps_a_stage_folder_lucid_did_not_make`, `steps_a_stage_without_its_mark_is_named_whatever_the_step`, `steps_a_stage_folder_that_cannot_be_removed_is_named` |
 | after a failed state write LUCID stays on the original; the copy is taken back into the stage before it is deleted, and named if it stays | `steps_a_failed_state_write_after_a_copy_leaves_lucid_on_the_original`, `steps_a_copy_that_cannot_be_taken_back_is_named_and_not_used` |
-| recovery finishes a move by copy only while the copy still matches the original; it also settles git's worktree records and names an old folder that is left | `steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at`, `steps_a_stop_anywhere_...` |
+| recovery finishes a move by copy only while the copy still matches the original (times may differ by 2 s, the step some drives store them in); it names what is left and what it could not change | `steps_a_copy_that_no_longer_matches_is_not_what_lucid_points_at`, `steps_a_drive_with_coarse_times_still_holds_the_same_copy`, `steps_recovery_names_the_worktrees_and_files_it_could_not_change`, `steps_a_stop_anywhere_...` |
+| a folder recovery needs and does not find may be on a drive that is not connected: nothing is changed, the journal stays and the user is told | `steps_recovery_waits_for_a_folder_that_may_be_on_a_drive_that_is_away`, `steps_a_folder_that_is_gone_for_good_does_not_block_changes_forever`, `steps_an_interrupted_undo_does_not_wait_for_folders_it_removed` |
+| a journal that cannot be read, or that this version does not know, stops a copy or a move and is told; it is not forgotten | `char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told` |
 | a folder that is itself a link is not moved | `steps_a_link_is_not_moved_in_place_of_its_folder` |
-| git's worktree records are tied to the new folder without running git, and only where the worktree and its record name each other; the others are named in `worktrees_left` | `steps_a_worktree_record_that_names_another_folder_writes_nothing_there`, `steps_a_moved_worktree_changes_only_a_record_that_names_it`, `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired` |
+| after a move git's worktrees are tied to their new places without running git: those of the folder and of every repository in it, submodules' and bare ones included, and only where the worktree and its record name each other. The folders of the others are in `worktrees_left`, one that is not there now included | `steps_a_worktree_record_that_names_another_folder_writes_nothing_there`, `steps_a_moved_worktree_changes_only_a_record_that_names_it`, `steps_worktrees_with_relative_paths_or_inside_the_folder_are_repaired`, `steps_worktrees_deeper_in_a_moved_folder_are_repaired`, `steps_a_worktree_with_an_odd_name_is_repaired`, `steps_a_worktree_that_is_away_during_a_move_is_named` |
+| a submodule is not moved out of its repository alone | `steps_a_submodule_moves_and_copies_with_its_repository_but_not_alone` |
+| a folder that holds a worktree or submodule a copy would share with the original is not copied | `steps_a_copy_that_would_share_a_worktree_is_refused` |
+| the original's worktree records are taken out of a copy before it lands, so nothing in the new folder is deleted | `steps_a_worktree_made_in_the_new_folder_survives_recovery` |
 | the stage folder is private while the copy runs | `steps_the_folder_a_copy_is_built_in_is_private` |
 | read-only folders in a copy, or in the old folder of a move, do not stop their removal | `steps_a_copy_that_cannot_land_is_removed_read_only_folders_included`, `steps_a_move_by_copy_removes_read_only_folders_too` |
 | in a move by copy every file and folder is synced to disk before the old folder goes | none: a lost write cannot be staged here |
@@ -260,26 +263,25 @@ Stricter than the original:
 Other differences:
 
 - Files are copied one at a time (TS: 32 at once).
-- The worktree repair needs no git, so a move with no git installed goes through with it (TS reports a change that already happened as not run).
+- The worktree repair needs no git, so a move with no git installed goes through with it.
 - The answer to a second change is `Another folder change is running. Wait for it to finish.` whatever its folder.
 - A copy does not touch the settings or the jobs (TS reads both and writes neither).
-- A journal file that cannot be read is an error from `read_folder_journal`; a malformed one is `None`, as in TS.
 - A name that is a JavaScript `Object` member (`constructor`) is neither an instruction file nor a skipped folder.
 - An entry whose name is not Unicode refuses the copy with its own message.
 
-Untested: every `cfg(windows)` path (type-checked for `x86_64-pc-windows-gnu`), the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`).
+Untested: every `cfg(windows)` path (type-checked for `x86_64-pc-windows-gnu`), the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`), a real drive with coarse times (the tests change the times of the copy).
 
 ### repo_activity (harness/brief/repo_activity.ts)
 
 - 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
 - API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
 - `RepoRaw::unread` and `RepoActivity::unread` name what could not be read; the annex says so and then makes no claim that there is no remote or no commit. Left out of the JSON when empty.
-- Stricter than the original (`char_repo_activity_`): the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`), though a bare web address stays one; `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
+- Stricter than the original (`char_repo_activity_`): the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
 - Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
 ### repo_collect (desktop/repo_collect.ts)
 
-- 14 of 14 TS tests. `char_` tests: 22.
+- 14 of 14 TS tests. `char_` tests: 23.
 - API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, `report_fetch_dir`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported), the fetch folder and the audit sink; `git` and `gh` default to a lookup on PATH.
 - **Whoever implements `ReportHost`**: `update_report_repos` must be one step against every other writer of the settings.
 - git and gh run through `lucid_base::child::run_bounded`, at most 16 MiB of output each.
@@ -292,7 +294,7 @@ Stricter than the original:
 | git runs with hooks, the file-system monitor and signature display off | `hooks_and_monitors_of_a_repo_are_not_run` |
 | nothing is fetched into the user's repository: its branches, tags, `.git` files and settings are as they were | `a_sync_keeps_every_branch_and_tag_whatever_the_settings_say`, `a_sync_writes_through_no_link_in_the_repo` |
 | the remote's URL is read once; no other setting of the repo reaches the fetch, a change during the report included | `a_repos_own_settings_do_not_reach_the_fetch`, `settings_that_change_before_the_sync_do_not_reach_it` |
-| only `https`, `http`, `ssh`, `git` and `file` are fetched from | `a_url_runs_no_helper_program` |
+| only `https`, `http`, `ssh`, `git` and `file` are fetched from, whatever the user's settings say | `a_url_runs_no_helper_program`, `a_url_runs_no_helper_program_whatever_the_users_settings_allow` |
 | LUCID's own repository is private, bounded in size and gone afterwards | `lucids_own_repository_is_private_and_gone_after_the_report`, `a_fetch_is_bounded_in_size` |
 | inherited `GIT_*` variables reach git only when they say how to reach a remote or where the user's settings are | `inherited_git_variables_do_not_reach_git` |
 | git answers for the listed folder only, not for a parent's repository | `an_empty_git_folder_does_not_answer_for_its_parent` |
@@ -304,9 +306,9 @@ Stricter than the original:
 
 Other differences:
 
-- After a report the repo's own `origin/*` branches are where they were (TS moves them).
+- After a report the repo's own `origin/*` branches are where they were.
 - Credentials, a proxy or an ssh command that only the repo's own settings name are not used: such a fetch fails and local history is read. The user's global settings and `GIT_SSH_COMMAND` are used.
-- Off unix the size of a fetch is checked after it, so only the 25 s bound it while it runs.
+- Every report fetches afresh, where the TS brings only what is new. A large repository on a slow line, or on a server that cannot leave files out, can reach the 25 s or 256 MiB every time; the report then reads local history and says so.
 - A SHA-256 repository is reported (`a_sha256_repo_is_reported`).
 - The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
 - With no git, an entry says `git is not installed`.

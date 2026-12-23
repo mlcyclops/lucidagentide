@@ -126,6 +126,7 @@ enum Fault {
     FolderUnknown,
     SettingsUnreadable,
     StateWrite,
+    JournalUnreadable,
     JournalWrite,
     NoPlaces,
 }
@@ -242,6 +243,9 @@ impl FolderHost for Fake {
         Ok(())
     }
     fn read_journal(&self) -> io::Result<Option<FolderJournal>> {
+        if self.has(Fault::JournalUnreadable) {
+            return Err(denied());
+        }
         Ok(self.seen().journal.clone())
     }
     fn write_journal(&self, journal: Option<&FolderJournal>) -> io::Result<()> {
@@ -1245,7 +1249,7 @@ fn ts_agent_folder_a_move_killed_before_its_rename_changes_nothing() {
 }
 
 #[test]
-fn ts_agent_folder_the_journal_round_trips_through_its_file_and_a_malformed_one_is_ignored() {
+fn ts_agent_folder_the_journal_round_trips_through_its_file() {
     let t = tmp();
     let r = s(t.path());
     let file = t.path().join("j.json");
@@ -1260,14 +1264,50 @@ fn ts_agent_folder_the_journal_round_trips_through_its_file_and_a_malformed_one_
     j.at = 5;
     write_folder_journal(Some(&j), &file).unwrap();
     assert_eq!(read_folder_journal(&file).unwrap(), Some(j));
-    let relative = fs::read_to_string(&file).unwrap().replace(
-        &serde_json::to_string(&join(&r, "a")).unwrap(),
-        "\"relative\"",
-    );
-    fs::write(&file, relative).unwrap();
-    assert_eq!(read_folder_journal(&file).unwrap(), None);
     write_folder_journal(None, &file).unwrap();
     assert!(!file.exists());
+    assert_eq!(read_folder_journal(&file).unwrap(), None);
+}
+
+/// Stricter than the original: what is not a journal this version knows is "cannot tell".
+#[test]
+fn char_agent_folder_a_journal_that_cannot_be_read_blocks_a_move_and_is_told() {
+    let t = tmp();
+    let r = s(t.path());
+    let file = t.path().join("j.json");
+    let j = journal(
+        &join(&r, "a"),
+        &join(&r, "b"),
+        FolderMode::Move,
+        JournalPhase::Commit,
+    );
+    write_folder_journal(Some(&j), &file).unwrap();
+    let whole = fs::read_to_string(&file).unwrap();
+    let old = serde_json::to_string(&join(&r, "a")).unwrap();
+    for text in [
+        whole.replace(&old, "\"relative\""),
+        whole.replace("\"v\":1", "\"v\":2"),
+        whole.replace("commit", "later-step"),
+        whole.split_at(20).0.to_owned(),
+        String::new(),
+    ] {
+        assert_ne!(text, whole);
+        fs::write(&file, text).unwrap();
+        let error = read_folder_journal(&file).unwrap_err().to_string();
+        assert!(error.contains("j.json"), "{error}");
+    }
+    let from = seed_agent(&r);
+    let host = Fake {
+        faults: vec![Fault::JournalUnreadable],
+        ..Fake::default()
+    };
+    let done = recover_folder_change(&host).unwrap().done;
+    assert!(done.contains("could not read its record"), "{done}");
+    matches(
+        run(&from, &join(&r, "new"), FolderMode::Move, &host).err(),
+        "could not read its record",
+    );
+    assert!(exists(&join(&from, "AGENTS.md")));
 }
 
 // ── the copy check ────────────────────────────────────────────────────────

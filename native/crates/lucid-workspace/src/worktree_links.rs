@@ -1,20 +1,22 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The two files that tie a linked git worktree to its repository, after one of the two folders moved.
+//! The two files that tie a linked git worktree to its repository, and what a folder change does to
+//! them.
 //!
 //! The worktree's `.git` file names its record (`gitdir: <repo>/.git/worktrees/<name>`) and the
 //! record's `gitdir` file names that `.git` file. A repository's records are whatever its files say, so
 //! a pair is rewritten only when the two still name each other across the move; no other file is
 //! written, and git is not run.
 
+use std::ffi::OsStr;
 use std::fs::{self, Permissions};
 use std::io;
 use std::path::Path;
 
 use crate::agent_folder::{real_path, rebase, replace_file, resolved_key, same_path_key, within};
 use crate::fsread::{open_itself, read_open};
-use crate::path_rules::{PathRules, resolve};
+use crate::path_rules::{PathRules, is_absolute, resolve};
 
 const MAX_LINE: u64 = 64 * 1024;
 const HOST: PathRules = PathRules::HOST;
@@ -24,52 +26,51 @@ const GITDIR: &str = "gitdir: ";
 /// What a repair did.
 #[derive(Default)]
 pub(crate) struct Repair {
-    /// Worktrees that find their repository again.
+    /// Pairs that name each other again.
     pub(crate) repaired: usize,
-    /// Records left as they are, by name. One whose worktree is not there is not counted.
+    /// The folders of worktrees and submodules that were left as they are and may not work from their
+    /// place; a record that names no worktree is given by its own path. Sorted, each once.
     pub(crate) left: Vec<String>,
 }
 
-impl Repair {
-    fn note(&mut self, name: String, tied: io::Result<bool>) {
-        match tied {
-            Ok(true) => self.repaired += 1,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Ok(false) | Err(_) => self.left.push(name),
-        }
-    }
-}
-
-/// The old folder as it was written and as git, which resolves links, wrote it.
-struct Old([String; 2]);
-
-impl Old {
-    fn new(from: &str) -> Old {
-        Old([
-            real_path(from).unwrap_or_else(|_| from.to_owned()),
-            from.to_owned(),
-        ])
-    }
-    /// What a relative path in a file of the old folder starts from.
-    fn real(&self) -> &str {
-        let [real, _] = &self.0;
-        real
-    }
-    fn is(&self, p: &str, inside: &str) -> bool {
-        self.0.iter().any(|old| same(p, &format!("{old}{inside}")))
-    }
-    /// Where `p` is now.
-    fn follow(&self, p: &str, to: &str) -> String {
-        self.0
-            .iter()
-            .find(|old| within(p, old, HOST))
-            .map_or_else(|| p.to_owned(), |old| rebase(p, old, to, HOST))
+/// `p` with its `from` prefix replaced by `to`; `None` when it is not in `from`. On POSIX a backslash
+/// is a character of a name.
+fn replant(p: &str, from: &str, to: &str) -> Option<String> {
+    match HOST {
+        PathRules::Posix => p
+            .strip_prefix(from)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            .map(|rest| format!("{to}{rest}")),
+        PathRules::Windows => within(p, from, HOST).then(|| rebase(p, from, to, HOST)),
     }
 }
 
 fn same(a: &str, b: &str) -> bool {
-    same_path_key(a, HOST) == same_path_key(b, HOST)
-        || matches!((resolved_key(a), resolved_key(b)), (Ok(a), Ok(b)) if a == b)
+    let written = match HOST {
+        PathRules::Posix => a == b,
+        PathRules::Windows => same_path_key(a, HOST) == same_path_key(b, HOST),
+    };
+    written || matches!((resolved_key(a), resolved_key(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+fn parent(p: &str) -> String {
+    Path::new(p)
+        .parent()
+        .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+}
+
+/// Whether something is at `p`. An error is "cannot tell".
+fn is_there(p: &str) -> io::Result<bool> {
+    match fs::metadata(p) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the git folder at `p` is a worktree's record: only those name a worktree.
+fn is_record(p: &str) -> io::Result<bool> {
+    is_there(&format!("{p}/gitdir"))
 }
 
 /// One of the two files: a prefix and a path on one line.
@@ -94,96 +95,209 @@ fn read_line(file: &Path, prefix: &str) -> io::Result<Line> {
     })
 }
 
-/// Writes `path` into `file` unless `line`, what is there, already says so.
-fn write_line(file: &Path, line: Line, prefix: &str, path: &str) -> io::Result<()> {
-    // Git writes forward slashes on Windows too.
-    let path = if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_owned()
-    };
-    if line.path == path {
+/// Whether `path`, written in a file in `folder`, leads to `target` from there.
+fn leads_to(folder: &str, path: &str, target: &str) -> bool {
+    let folder = real_path(folder).unwrap_or_else(|_| folder.to_owned());
+    same(&resolve(&folder, path, HOST), target)
+}
+
+/// Makes `file` name `target`, unless `line`, what is there, leads there already.
+fn point(file: &str, line: Line, prefix: &str, target: &str) -> io::Result<()> {
+    if leads_to(&parent(file), &line.path, target) {
         return Ok(());
     }
-    let text = format!("{prefix}{path}\n");
-    replace_file(file, line.permissions, text.as_bytes())
-}
-
-/// `from` was a repository and is now at `to`: its linked worktrees, those inside it included.
-pub(crate) fn repair_repository(from: &str, to: &str) -> Repair {
-    let mut repair = Repair::default();
-    let old = Old::new(from);
-    let records = Path::new(to).join(".git").join("worktrees");
-    if !fs::symlink_metadata(&records).is_ok_and(|m| m.is_dir()) {
-        return repair;
-    }
-    for entry in fs::read_dir(records).into_iter().flatten().flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        match entry.file_name().into_string() {
-            Ok(name) => {
-                let tied = tie_record(&old, to, &name);
-                repair.note(name, tied);
-            }
-            Err(name) => repair.left.push(name.to_string_lossy().into_owned()),
-        }
-    }
-    repair.left.sort();
-    repair
-}
-
-/// Whether the worktree of record `name` and the repository, now at `to`, name each other again.
-fn tie_record(old: &Old, to: &str, name: &str) -> io::Result<bool> {
-    let inside = format!("/.git/worktrees/{name}");
-    let record = format!("{to}{inside}");
-    let record_file = Path::new(&record).join("gitdir");
-    let named = read_line(&record_file, "")?;
-    let was = resolve(&format!("{}{inside}", old.real()), &named.path, HOST);
-    let now = old.follow(&was, to);
-    let (Some(before), Some(tree_file)) = (Path::new(&was).parent(), Path::new(&now).file_name())
-    else {
-        return Ok(false);
+    // Git writes forward slashes on Windows too.
+    let target = if cfg!(windows) {
+        target.replace('\\', "/")
+    } else {
+        target.to_owned()
     };
-    if tree_file != ".git" {
-        return Ok(false);
-    }
-    let link = read_line(Path::new(&now), GITDIR)?;
-    let target = resolve(&before.to_string_lossy(), &link.path, HOST);
-    if !old.is(&target, &inside) && !same(&target, &record) {
-        return Ok(false);
-    }
-    write_line(Path::new(&now), link, GITDIR, &record)?;
-    write_line(&record_file, named, "", &now)?;
-    Ok(true)
+    let text = format!("{prefix}{target}\n");
+    replace_file(Path::new(file), line.permissions, text.as_bytes())
 }
 
-/// `from` was a linked worktree and is now at `to`: its record in the repository it belongs to.
-pub(crate) fn repair_worktree(from: &str, to: &str) -> Repair {
-    let mut repair = Repair::default();
-    let old = Old::new(from);
-    let file = Path::new(to).join(".git");
-    let Ok(link) = read_line(&file, GITDIR) else {
-        repair.left.push(".git".to_owned());
-        return repair;
-    };
-    let record = resolve(old.real(), &link.path, HOST);
-    let name = Path::new(&record)
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let tie = || -> io::Result<bool> {
-        let record_file = Path::new(&record).join("gitdir");
-        let named = read_line(&record_file, "")?;
-        let was = resolve(&record, &named.path, HOST);
-        let now = format!("{to}/.git");
-        if !old.is(&was, "/.git") && !same(&was, &now) {
+/// How a `.git` file fares after a move.
+enum Tree {
+    /// It and its record name each other.
+    Tied,
+    /// Nothing to do.
+    Works,
+    Broken,
+}
+
+/// A folder that has moved.
+struct Moved<'a> {
+    /// The old folder with links resolved, as git writes it, and as it was written.
+    from: [String; 2],
+    to: &'a str,
+}
+
+impl Moved<'_> {
+    /// Where `p` is now.
+    fn follow(&self, p: &str) -> String {
+        self.from
+            .iter()
+            .find_map(|from| replant(p, from, self.to))
+            .unwrap_or_else(|| p.to_owned())
+    }
+
+    /// Where `p`, a place of now, was: what a relative path in a file there started from.
+    fn before(&self, p: &str) -> String {
+        let [real, _] = &self.from;
+        replant(p, self.to, real).unwrap_or_else(|| p.to_owned())
+    }
+
+    /// The `.git` file the record at `record` names, where it is now, and the line that says so.
+    fn tree_of(&self, record: &str) -> io::Result<(String, Line)> {
+        let named = read_line(&Path::new(record).join("gitdir"), "")?;
+        let tree = self.follow(&resolve(&self.before(record), &named.path, HOST));
+        Ok((tree, named))
+    }
+
+    /// Whether the record at `record` and the `.git` file `tree` it names, both places of now, name
+    /// each other again.
+    fn tie(&self, record: &str, tree: &str, named: Line) -> io::Result<bool> {
+        let link = read_line(Path::new(tree), GITDIR)?;
+        let target = resolve(&parent(&self.before(tree)), &link.path, HOST);
+        if !same(&self.follow(&target), record) {
             return Ok(false);
         }
-        write_line(&record_file, named, "", &now)?;
-        write_line(&file, link, GITDIR, &record)?;
+        point(tree, link, GITDIR, record)?;
+        point(&format!("{record}/gitdir"), named, "", tree)?;
         Ok(true)
+    }
+
+    /// A repository's record of a worktree.
+    fn record(&self, record: &str, repair: &mut Repair) {
+        let left = match self.tree_of(record) {
+            Ok((tree, named)) if Path::new(&tree).file_name() == Some(OsStr::new(".git")) => {
+                if matches!(self.tie(record, &tree, named), Ok(true)) {
+                    repair.repaired += 1;
+                    return;
+                }
+                parent(&tree)
+            }
+            _ => record.to_owned(),
+        };
+        repair.left.push(left);
+    }
+
+    /// The `.git` file of a worktree or a submodule. One that led nowhere before is not the move's doing.
+    fn tree(&self, file: &str) -> io::Result<Tree> {
+        let link = read_line(Path::new(file), GITDIR)?;
+        let was = resolve(&parent(&self.before(file)), &link.path, HOST);
+        let target = self.follow(&was);
+        let works = |yes| if yes { Tree::Works } else { Tree::Broken };
+        if !is_there(&target)? {
+            // What is elsewhere may only be away: a drive that is not connected.
+            return Ok(works(target != was));
+        }
+        if !is_record(&target)? {
+            return Ok(works(leads_to(&parent(file), &link.path, &target)));
+        }
+        let (tree, named) = self.tree_of(&target)?;
+        let tied = same(&tree, file) && self.tie(&target, file, named)?;
+        Ok(if tied { Tree::Tied } else { Tree::Broken })
+    }
+
+    /// Everything git keeps under `dir`. Links are not followed; a folder that cannot be listed is
+    /// passed over.
+    fn visit(&self, dir: &Path, repair: &mut Repair) {
+        let mut folders = Vec::new();
+        let (mut head, mut objects) = (false, false);
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (Ok(kind), name) = (entry.file_type(), entry.file_name()) else {
+                continue;
+            };
+            if kind.is_dir() {
+                objects |= name == "objects";
+                folders.push(entry);
+            } else if kind.is_file() && name == ".git" {
+                let path = entry.path();
+                match path.to_str().map(|file| self.tree(file)) {
+                    Some(Ok(Tree::Tied)) => repair.repaired += 1,
+                    Some(Ok(Tree::Works)) => {}
+                    _ => repair.left.push(dir.to_string_lossy().into_owned()),
+                }
+            }
+            head |= name == "HEAD";
+        }
+        // A repository, bare ones and those of submodules (`.git/modules`) included.
+        let repository = head && objects;
+        for folder in folders {
+            let (path, name) = (folder.path(), folder.file_name());
+            if !repository || name == "modules" {
+                self.visit(&path, repair);
+            } else if name == "worktrees" {
+                for record in fs::read_dir(path).into_iter().flatten().flatten() {
+                    if record.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        match record.path().to_str() {
+                            Some(record) => self.record(record, repair),
+                            None => repair
+                                .left
+                                .push(record.path().to_string_lossy().into_owned()),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `from` is now at `to`: ties every linked worktree in it, and every one of a repository in it, to
+/// where the two are now.
+pub(crate) fn repair(from: &str, to: &str) -> Repair {
+    let moved = Moved {
+        from: [
+            real_path(from).unwrap_or_else(|_| from.to_owned()),
+            from.to_owned(),
+        ],
+        to,
     };
-    let tied = tie();
-    repair.note(name, tied);
+    let mut repair = Repair::default();
+    moved.visit(Path::new(to), &mut repair);
+    repair.left.sort();
+    repair.left.dedup();
     repair
+}
+
+/// Whether a copy of `root` would share a repository with the original through the `.git` file or link
+/// at `rel` (forward slashes): it leads out of the folder, is a full path, or belongs to a worktree of a
+/// repository in the folder. What leads nowhere in the folder shares nothing.
+pub(crate) fn is_shared_by_a_copy(root: &str, rel: &str) -> io::Result<bool> {
+    let root = real_path(root)?;
+    let file = format!("{root}/{rel}");
+    let path = if fs::symlink_metadata(&file)?.is_symlink() {
+        fs::read_link(&file)?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| io::ErrorKind::InvalidData)?
+    } else {
+        match read_line(Path::new(&file), GITDIR) {
+            // Git cannot use it either.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(false),
+            line => line?.path,
+        }
+    };
+    let target = resolve(&parent(&file), &path, HOST);
+    if replant(&target, &root, "").is_none() {
+        return Ok(true);
+    }
+    Ok(is_there(&target)? && (is_absolute(&path, HOST) || is_record(&target)?))
+}
+
+/// Whether `folder` is a submodule: its `.git` file leads, by a relative path, to a git folder outside
+/// that is no worktree's record. The parent repository knows it by its place, so it cannot be moved
+/// alone.
+pub(crate) fn is_submodule(folder: &str) -> io::Result<bool> {
+    let root = real_path(folder)?;
+    let link = match read_line(&Path::new(folder).join(".git"), GITDIR) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(false),
+        link => link?,
+    };
+    if is_absolute(&link.path, HOST) {
+        return Ok(false);
+    }
+    let target = resolve(&root, &link.path, HOST);
+    Ok(replant(&target, &root, "").is_none() && is_there(&target)? && !is_record(&target)?)
 }
