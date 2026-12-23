@@ -19,6 +19,8 @@ mod ask_lucid_followups;
 mod attention;
 #[path = "differential/browser_snapshot.rs"]
 mod browser_snapshot;
+#[path = "differential/eta_backtest.rs"]
+mod eta_backtest;
 #[path = "differential/turn_progress.rs"]
 mod turn_progress;
 
@@ -80,4 +82,9 @@ fn diff_attention() {
 #[test]
 fn diff_turn_progress() {
     turn_progress::run(&FIXTURE["turn_progress"]);
+}
+
+#[test]
+fn diff_eta_backtest() {
+    eta_backtest::run(&FIXTURE["eta_backtest"]);
 }

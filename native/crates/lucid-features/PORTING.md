@@ -128,3 +128,9 @@ Tests: 7 of the 8 in `call_pulse.test.ts` (the other is `workerProcesses`), plus
 - The client side already has parts of it: `human_ms` in `lucid-ui/src/areas/chat/subagent.rs` and `areas/fleet/lane/transcript.rs`, and the line and aging rules in `areas/fleet/lane/progress.rs` and `areas/chat/hud.rs`. `lucid-api::fleet::ProgressView` is the client's view of the serialized shape.
 
 Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
+
+## eta_backtest (`desktop/eta_backtest.ts`)
+
+- `synthetic_turns` uses the platform `ln`, `cos` and `exp`, then rounds to whole ms; the differential holds four corpora to the TS ones.
+
+Tests: all 3 of `eta_backtest.test.ts`.
