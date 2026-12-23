@@ -1417,7 +1417,7 @@ fn named_check(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
 fn placeholder(ui: &Ui, ctx: &AreaCtx<'_>, r: &Response, text: &str, value: &str) {
     if value.is_empty() {
         ui.painter_at(r.rect).text(
-            r.rect.left_center() + vec2(6.0, 0.0),
+            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
             egui::Align2::LEFT_CENTER,
             text,
             FontId::proportional(12.5),

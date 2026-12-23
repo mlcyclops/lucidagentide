@@ -173,7 +173,7 @@ fn fields(ui: &mut Ui, form: &mut Form) {
                     "Stored in the OS vault"
                 };
                 ui.painter().text(
-                    r.rect.left_center() + vec2(6.0, 0.0),
+                    r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
                     egui::Align2::LEFT_CENTER,
                     hint,
                     egui::TextStyle::Body.resolve(ui.style()),

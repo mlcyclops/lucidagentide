@@ -363,7 +363,9 @@ pub(super) fn hint(ui: &Ui, r: &Response, value: &str, text: &str) {
     }
     let font = TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().weak_text_color();
-    let rect = r.rect.shrink2(vec2(4.0, 0.0));
+    let rect = r
+        .rect
+        .shrink2(vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0));
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     ui.painter().with_clip_rect(rect).galley(
         egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
