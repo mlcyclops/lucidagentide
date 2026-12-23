@@ -8,6 +8,7 @@ engine modules the rows cite. Slice plan: `docs/parity/creator-design.md`, "Crea
 | Slice | Rows | Files |
 | --- | --- | --- |
 | CR-1 | 207 (partial), 208..212, 214, 216, 315, 333..354 | `mod.rs`, `integrations.rs`, `gate.rs` |
+| CR-2 | 213, 215, 217..219, 314, 355..357, 361..372 | `probe.rs`, `endpoint.rs`, `prompt.rs` |
 
 Fixtures in `fixtures/` are the replies of `creatorRegistryStatus` and `probeProvider`, run once
 with fake deps.
@@ -34,3 +35,11 @@ Electron's single boot read does.
   Neither app draws them in this list. Endpoint verdicts show in the Video and CAD tabs (CR-8, CR-11).
 - Creator and Design hide until the engine answers build-info, so a window with no engine lists
   neither.
+- Each row's buttons are named "Probe <provider>" and "Connect <provider>" or "Endpoints <provider>"
+  for screen readers; the visible words are Electron's.
+- Row 355: Electron's dialog has no workflow template and no enabled switch (it always sends
+  `enabled: true`), so this one has neither. The engine route accepts both.
+- Row 362 (probe freshness) is the engine's `ProbeCache`. The row shows the age of the answer.
+- Rows 363..372: every probe sentence is the engine's, shown as sent. The UI adds only the state's
+  name, the age and the latency.
+- A probe or a save that answers after the studio closed still shows its toast.

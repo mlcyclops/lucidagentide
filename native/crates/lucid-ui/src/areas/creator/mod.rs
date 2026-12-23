@@ -7,18 +7,24 @@
 //!
 //! Differences from the Electron app are listed in `PORTING.md`.
 
+mod endpoint;
 mod gate;
 mod integrations;
+mod probe;
+mod prompt;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Frame, Label, RichText, ScrollArea, Stroke, Ui};
 use lucid_api::creator::CreatorStudioView;
-use serde_json::Value;
+use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
+use serde_json::{Value, json};
 
 pub use gate::BuildGate;
-use integrations::Lockdown;
+use integrations::{Action, Lockdown};
+use prompt::{Outcome, Prompt};
 
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
@@ -53,6 +59,16 @@ pub struct CreatorArea {
     inbox: Arc<Mutex<Vec<Landed>>>,
     /// Frame the studio was last drawn in, to see that it was reopened.
     drawn: Option<u64>,
+    /// What replaces the body while a probe runs.
+    busy: Option<String>,
+    /// Number of the newest probe: only its answer ends the busy line.
+    probe_run: u64,
+    /// The open endpoint declaration and its provider.
+    dialog: Option<(String, Prompt)>,
+    /// Number of dialogs opened.
+    dialogs: u64,
+    /// Pinned `now` (epoch ms) for tests; `None` reads the wall clock.
+    clock: Option<f64>,
 }
 
 impl fmt::Debug for CreatorArea {
@@ -61,6 +77,8 @@ impl fmt::Debug for CreatorArea {
             .field("providers", &self.view.as_ref().map(|v| v.providers.len()))
             .field("unreadable", &self.unreadable)
             .field("run", &self.run)
+            .field("busy", &self.busy)
+            .field("dialog", &self.dialog)
             .finish_non_exhaustive()
     }
 }
@@ -69,15 +87,56 @@ impl fmt::Debug for CreatorArea {
 enum Landed {
     /// `GET /api/creator/registry` of read number `run`.
     Registry(u64, Option<Box<CreatorStudioView>>),
+    /// `POST /api/creator/probe` number `run`: how many providers proved something, or the words.
+    Probed(u64, Result<usize, String>),
+    /// `POST /api/creator/endpoint`.
+    Declared(Result<(), String>),
 }
 
-/// The `data` of an `{ok: true, data}` envelope.
-fn envelope_data(reply: Result<String, EngineError>) -> Option<Value> {
-    let mut j = lucid_api::parse_json(&reply.ok()?).ok()?;
-    (j["ok"] == Value::Bool(true)).then(|| j["data"].take())
+/// The `data` of an `{ok: true, data}` envelope; else the engine's words, `refused` when it sent
+/// none, or `unreachable` when nothing readable came back (`bridge.ts`).
+fn answer(
+    reply: Result<String, EngineError>,
+    unreachable: &str,
+    refused: &str,
+) -> Result<Value, String> {
+    let Some(mut j) = reply.ok().and_then(|b| lucid_api::parse_json(&b).ok()) else {
+        return Err(unreachable.to_owned());
+    };
+    if j["ok"] == Value::Bool(true) {
+        Ok(j["data"].take())
+    } else {
+        Err(j["error"].as_str().unwrap_or(refused).to_owned())
+    }
+}
+
+/// A failure the user has to dismiss or wait out.
+fn refusal(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, why: String, timeout: f64) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(tone)
+            .action(ToastAction::new("OK"))
+            .timeout(timeout),
+    );
 }
 
 impl CreatorArea {
+    /// The area with `now` pinned (epoch ms), for tests and stills.
+    pub fn with_clock(now_ms: f64) -> Self {
+        Self {
+            clock: Some(now_ms),
+            ..Self::default()
+        }
+    }
+
+    fn now_ms(&self) -> f64 {
+        self.clock.unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0.0, |d| (d.as_secs_f64() * 1000.0).floor())
+        })
+    }
+
     /// Calls the engine and queues what `landed` makes of the answer for the UI thread.
     fn call(
         &self,
@@ -106,7 +165,8 @@ impl CreatorArea {
             ctx,
             EngineCall::get("/api/creator/registry"),
             move |reply| {
-                let view = envelope_data(reply)
+                let view = answer(reply, "", "")
+                    .ok()
                     .and_then(|data| serde_json::from_value(data).ok())
                     .map(Box::new);
                 Landed::Registry(run, view)
@@ -114,7 +174,54 @@ impl CreatorArea {
         );
     }
 
-    fn drain(&mut self) {
+    /// `runCreatorProbe`: the engine probes; only what an answer proves becomes usable.
+    fn probe(&mut self, ctx: &AreaCtx<'_>, provider: Option<&str>) {
+        self.probe_run += 1;
+        let run = self.probe_run;
+        self.busy = Some(match provider {
+            Some(id) => format!("Probing {id}..."),
+            None => "Probing every declared provider...".to_owned(),
+        });
+        let body = provider.map_or_else(|| json!({}), |id| json!({ "providerId": id }));
+        self.call(
+            ctx,
+            EngineCall::post("/api/creator/probe", body.to_string()),
+            move |reply| {
+                let data = answer(
+                    reply,
+                    "The probe service did not answer.",
+                    "That probe did not run.",
+                );
+                Landed::Probed(
+                    run,
+                    data.map(|d| {
+                        let probes = d["registry"]["probes"].as_array();
+                        probes.map_or(0, |p| p.iter().filter(|r| r["state"] == "ready").count())
+                    }),
+                )
+            },
+        );
+    }
+
+    /// Sends a declaration; the engine validates it and says why when it refuses.
+    fn declare(&self, ctx: &AreaCtx<'_>, body: &Value) {
+        self.call(
+            ctx,
+            EngineCall::post("/api/creator/endpoint", body.to_string()),
+            |reply| {
+                Landed::Declared(
+                    answer(
+                        reply,
+                        "The Creator registry did not answer.",
+                        "That declaration was not accepted.",
+                    )
+                    .map(drop),
+                )
+            },
+        );
+    }
+
+    fn drain(&mut self, ctx: &AreaCtx<'_>) {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for l in landed {
@@ -124,17 +231,81 @@ impl CreatorArea {
                     self.view = view.map(|v| *v);
                 }
                 Landed::Registry(..) => {}
+                Landed::Probed(run, proven) => {
+                    if run == self.probe_run {
+                        self.busy = None;
+                    }
+                    self.load(ctx);
+                    match proven {
+                        Ok(n) => ctx.toast(
+                            ToastOpts::new(
+                                "Probe complete",
+                                format!(
+                                    "{n} provider(s) proved a capability. Anything unproven stays \
+                                     unusable."
+                                ),
+                            )
+                            .timeout(4200.0),
+                        ),
+                        Err(why) => refusal(ctx, ToastTone::Danger, "Probe", why, 5200.0),
+                    }
+                }
+                Landed::Declared(Ok(())) => {
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Declaration saved",
+                            "Stored by reference. Add the secret itself in the vault.",
+                        )
+                        .timeout(2800.0),
+                    );
+                    self.load(ctx);
+                }
+                Landed::Declared(Err(why)) => {
+                    refusal(ctx, ToastTone::Danger, "Refused", why, 5600.0);
+                }
             }
         }
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if let Some(view) = &self.view {
-            integrations::show(ui, ctx, view);
-        } else if self.unreadable {
-            ui.add(Label::new(UNREADABLE).wrap());
-        } else {
-            ui.add(Label::new("Reading the Creator registry\u{2026}").wrap());
+        if let Some(busy) = &self.busy {
+            ui.add(Label::new(busy).wrap());
+            return;
+        }
+        let Some(view) = &self.view else {
+            ui.add(
+                Label::new(if self.unreadable {
+                    UNREADABLE
+                } else {
+                    "Reading the Creator registry\u{2026}"
+                })
+                .wrap(),
+            );
+            return;
+        };
+        match integrations::show(ui, ctx, view, self.now_ms()) {
+            Some(Action::Probe(provider)) => self.probe(ctx, provider.as_deref()),
+            Some(Action::Endpoint(provider)) => {
+                self.dialogs += 1;
+                let prompt = endpoint::dialog(&provider).keyed(self.dialogs);
+                self.dialog = Some((provider, prompt));
+            }
+            None => {}
+        }
+    }
+
+    fn show_dialog(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let Some((provider, prompt)) = &mut self.dialog else {
+            return;
+        };
+        match prompt.show(ui) {
+            Outcome::Open => {}
+            Outcome::Cancelled => self.dialog = None,
+            Outcome::Saved => {
+                let body = endpoint::declaration(provider, prompt);
+                self.dialog = None;
+                self.declare(ctx, &body);
+            }
         }
     }
 }
@@ -171,7 +342,7 @@ impl Area for CreatorArea {
             self.load(ctx);
         }
         self.drawn = Some(frame);
-        self.drain();
+        self.drain(ctx);
 
         ui.horizontal(|ui| {
             ui.heading(AreaId::Creator.title());
@@ -179,6 +350,7 @@ impl Area for CreatorArea {
         });
         // The tab strip lists only ported tabs. Pressing a tab reads again, as in Electron.
         if ui.selectable_label(true, "Integrations").clicked() {
+            self.busy = None;
             self.load(ctx);
         }
         // No banner from an engine that did not say, rather than a guess.
@@ -189,14 +361,18 @@ impl Area for CreatorArea {
         let height = (ui.ctx().content_rect().height() - OVERLAY_CHROME).max(240.0);
         ScrollArea::vertical()
             .max_height(height)
+            // Full height at once inside the overlay's modal (see `prompt.rs`).
+            .min_scrolled_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 lucid_ui_kit::clip::report_clip(ui);
                 self.body(ui, ctx);
             });
+        self.show_dialog(ui, ctx);
     }
 
-    fn background(&mut self, _ctx: &AreaCtx<'_>) {
-        self.drain();
+    /// Answers land, and their toasts show, after the studio was closed too.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.drain(ctx);
     }
 }

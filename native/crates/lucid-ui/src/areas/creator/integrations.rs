@@ -5,13 +5,25 @@
 //! providers by group, each with its posture, state and capabilities as the engine reported them.
 
 use egui::{
-    Color32, Frame, Label, Response, RichText, Role, Sense, Stroke, TextStyle, TextWrapMode, Ui,
-    WidgetInfo, WidgetText, vec2,
+    Align, Color32, Frame, Label, Layout, Response, RichText, Role, Sense, Stroke, TextStyle,
+    TextWrapMode, Ui, WidgetInfo, WidgetText, vec2,
 };
-use lucid_api::creator::{CapabilityView, CreatorStudioView, CuiVerdictView, ProviderStatusView};
-use lucid_ui_kit::widgets::tooltip;
+use lucid_api::creator::{
+    CapabilityView, CreatorStudioView, CuiVerdictView, ProbeResultView, ProviderStatusView,
+};
+use lucid_ui_kit::widgets::{button, tooltip};
 
+use super::probe;
 use crate::areas::AreaCtx;
+
+/// What a press in the list asks the area to do.
+#[derive(Debug)]
+pub(super) enum Action {
+    /// Probe one provider, or every declared one (`None`).
+    Probe(Option<String>),
+    /// Declare an endpoint of this provider.
+    Endpoint(String),
+}
 
 /// The groups in the order they are drawn, with their headings (`GROUP_LABEL`).
 const GROUPS: [(&str, &str); 6] = [
@@ -23,6 +35,7 @@ const GROUPS: [(&str, &str); 6] = [
     ("testing", "Testing"),
 ];
 const EMPTY: &str = "The integration registry is empty in this build.";
+const PROBE_HINT: &str = "A probe reports what a provider PROVED, and only that becomes usable.";
 const FOOT: &str = "A label is a promise about DOCUMENTED surfaces, not a guess. LUCID probes a \
                     provider before it calls one, and it never automates a vendor's web product or \
                     an unofficial reseller.";
@@ -194,9 +207,93 @@ fn capability(ui: &mut Ui, ctx: &AreaCtx<'_>, c: &CapabilityView, usable: &[Stri
     );
 }
 
-fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &ProviderStatusView, lockdown: Lockdown) {
+/// The row's buttons (`data-creator-probe`, `data-creator-endpoint`), then the name in what is left.
+fn header(ui: &mut Ui, p: &ProviderStatusView) -> Option<Action> {
     let refused = p.cui.as_ref().is_some_and(|c| !c.allowed);
-    let edge = if refused {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Declaring stays possible while refused: an enclave declaration is what clears it.
+            if p.state != "built-in" {
+                let text = if p.endpoint_count > 0 {
+                    "Endpoints"
+                } else {
+                    "Connect"
+                };
+                let resp = button(ui, text);
+                let label = format!("{text} {}", p.name);
+                resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+                if resp.clicked() {
+                    action = Some(Action::Endpoint(p.id.clone()));
+                }
+            }
+            let resp = ui.add_enabled_ui(!refused, |ui| button(ui, "Probe")).inner;
+            let label = format!("Probe {}", p.name);
+            resp.widget_info(|| WidgetInfo::labeled(Role::Button, !refused, &label));
+            if resp.clicked() {
+                action = Some(Action::Probe(Some(p.id.clone())));
+            }
+            if refused {
+                resp.on_disabled_hover_text(
+                    "Probe refused: CUI lockdown refuses contacting this provider.",
+                );
+            } else {
+                tooltip(
+                    resp,
+                    "Probe|Ask this provider what it can actually do. Only what the answer PROVES \
+                     becomes usable.",
+                );
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(
+                    Label::new(RichText::new(&p.name).strong())
+                        .truncate()
+                        .show_tooltip_when_elided(true),
+                );
+            });
+        });
+    });
+    action
+}
+
+fn chips(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &ProviderStatusView, lockdown: Lockdown) {
+    ui.horizontal_wrapped(|ui| {
+        let chip_of = posture(p.cui.as_ref(), lockdown);
+        let tone = color(ui, ctx, chip_of.color);
+        tooltip(chip(ui, chip_of.label, tone, Fill::Outline), &chip_of.tip);
+        let tone = color(
+            ui,
+            ctx,
+            match p.state.as_str() {
+                "ready" => "green-txt",
+                "built-in" => "blue-txt",
+                "needs-credential" | "needs-endpoint" => "amber-txt",
+                _ => "txt-2",
+            },
+        );
+        chip(ui, state_label(&p.state), tone, Fill::Outline);
+        if p.endpoint_count > 0 {
+            let tone = color(ui, ctx, "txt-3");
+            let configured = format!("{} configured", p.endpoint_count);
+            chip(ui, &configured, tone, Fill::Outline);
+        }
+        if p.consent_required {
+            let tone = color(ui, ctx, "red-txt");
+            tooltip(chip(ui, "consent", tone, Fill::Outline), CONSENT_TIP);
+        }
+    });
+}
+
+fn row(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    p: &ProviderStatusView,
+    proof: Option<&ProbeResultView>,
+    lockdown: Lockdown,
+    now: f64,
+) -> Option<Action> {
+    let refusal = p.cui.as_ref().filter(|c| !c.allowed);
+    let edge = if refusal.is_some() {
         color(ui, ctx, "amber").gamma_multiply(0.6)
     } else {
         ui.visuals().widgets.noninteractive.bg_stroke.color
@@ -206,53 +303,44 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &ProviderStatusView, lockdown: Lockdow
         .inner_margin(10)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(
-                Label::new(RichText::new(&p.name).strong())
-                    .truncate()
-                    .show_tooltip_when_elided(true),
-            );
-            ui.horizontal_wrapped(|ui| {
-                let chip_of = posture(p.cui.as_ref(), lockdown);
-                let tone = color(ui, ctx, chip_of.color);
-                tooltip(chip(ui, chip_of.label, tone, Fill::Outline), &chip_of.tip);
-                let tone = color(
-                    ui,
-                    ctx,
-                    match p.state.as_str() {
-                        "ready" => "green-txt",
-                        "built-in" => "blue-txt",
-                        "needs-credential" | "needs-endpoint" => "amber-txt",
-                        _ => "txt-2",
-                    },
-                );
-                chip(ui, state_label(&p.state), tone, Fill::Outline);
-                if p.endpoint_count > 0 {
-                    let tone = color(ui, ctx, "txt-3");
-                    let configured = format!("{} configured", p.endpoint_count);
-                    chip(ui, &configured, tone, Fill::Outline);
-                }
-                if p.consent_required {
-                    let tone = color(ui, ctx, "red-txt");
-                    tooltip(chip(ui, "consent", tone, Fill::Outline), CONSENT_TIP);
-                }
-            });
+            let action = header(ui, p);
+            chips(ui, ctx, p, lockdown);
+            if let Some(cui) = refusal {
+                let tone = color(ui, ctx, "amber-txt");
+                let text = format!("Refused under CUI lockdown: {}", cui.reason);
+                ui.add(Label::new(RichText::new(text).color(tone)).wrap());
+            }
             let note = color(ui, ctx, "txt-3");
             ui.add(Label::new(RichText::new(&p.note).color(note)).wrap());
+            probe::line(ui, ctx, proof, now);
             ui.horizontal_wrapped(|ui| {
                 for c in &p.capabilities {
                     capability(ui, ctx, c, &p.usable);
                 }
             });
-        });
+            action
+        })
+        .inner
 }
 
-/// Draws the providers by group, or the empty state.
-pub(super) fn show(ui: &mut Ui, ctx: &AreaCtx<'_>, view: &CreatorStudioView) {
+/// Draws the providers by group, or the empty state. `now` (epoch ms) ages the probe answers.
+pub(super) fn show(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    view: &CreatorStudioView,
+    now: f64,
+) -> Option<Action> {
     if view.providers.is_empty() {
         ui.add(Label::new(EMPTY).wrap());
-        return;
+        return None;
     }
+    let mut action = None;
+    if button(ui, "Probe everything").clicked() {
+        action = Some(Action::Probe(None));
+    }
+    ui.add(Label::new(RichText::new(PROBE_HINT).small().weak()).wrap());
     let lockdown = Lockdown::of(view);
+    let probes = view.probes.as_deref().unwrap_or_default();
     for (group, heading) in GROUPS {
         let mut rows = view
             .providers
@@ -265,10 +353,13 @@ pub(super) fn show(ui: &mut Ui, ctx: &AreaCtx<'_>, view: &CreatorStudioView) {
         ui.add_space(6.0);
         ui.label(RichText::new(heading).strong().weak());
         for p in rows {
+            let proof = probes.iter().find(|r| r.provider_id == p.id);
             // Every provider id is unique, so its chips and tooltips keep their own state.
-            ui.push_id(&p.id, |ui| row(ui, ctx, p, lockdown));
+            let inner = ui.push_id(&p.id, |ui| row(ui, ctx, p, proof, lockdown, now));
+            action = inner.inner.or(action);
         }
     }
     ui.add_space(6.0);
     ui.add(Label::new(RichText::new(FOOT).small().weak()).wrap());
+    action
 }
