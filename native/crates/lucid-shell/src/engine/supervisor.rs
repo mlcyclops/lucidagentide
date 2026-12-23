@@ -33,7 +33,7 @@ const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// One `GET http://127.0.0.1:<port>/api/health` over a plain socket: `(res.ok, body text)`. `main.ts`
 /// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request, as the
-/// TypeScript fetch abort does; the response is capped at [`HEALTH_MAX`] bytes.
+/// TypeScript fetch abort does; the response is capped at `HEALTH_MAX` bytes.
 ///
 /// # Errors
 /// Nothing listening, a timeout, or a response that is not HTTP.
