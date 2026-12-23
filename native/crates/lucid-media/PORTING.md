@@ -6,6 +6,8 @@ Regenerate fixture: `bun native/crates/lucid-media/diff/gen.ts` from repo root.
 
 TS: `desktop/creator_jobs.ts`, sha `e031e42ca72b13dbb591d14d7f29d1dcf901b4ff`.
 
+Ledger lines are read with `lucid_base::json::parse`, so a title cut through an emoji (a lone surrogate escape) keeps its record. A line that cannot be held (`1e999`, nesting past 127) is still skipped, where TS keeps it with `Infinity`.
+
 | TS export | Rust |
 |---|---|
 | `CreatorJobKind`, `CREATOR_JOB_KINDS` | `enum CreatorJobKind` (serde lowercase), `const CREATOR_JOB_KINDS: [CreatorJobKind; 9]` |
@@ -70,6 +72,8 @@ Not ported: nothing (the module is pure plus injected IO). New deps: none.
 ## creator_library
 
 TS: `desktop/creator_library.ts`, sha `36c19343d0547974a1c067a57da3452716ac27d8`.
+
+Ledger lines are read with `lucid_base::json::parse`, so a title cut through an emoji (a lone surrogate escape) keeps its record. A line that cannot be held (`1e999`, nesting past 127) is still skipped, where TS keeps it with `Infinity`.
 
 | TS export | Rust |
 |---|---|

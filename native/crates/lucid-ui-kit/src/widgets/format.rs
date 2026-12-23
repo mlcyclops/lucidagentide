@@ -4,6 +4,8 @@
 //! Tiny presentation helpers (`desktop/renderer/format.ts`): number, money, percent and age text,
 //! the load and good color ramps, HTML escaping.
 
+use lucid_base::number::to_fixed;
+
 /// `f` clamped to 0..=1; NaN and infinities read as 0.
 pub fn clamp01(f: f64) -> f64 {
     if f.is_finite() {
@@ -18,39 +20,6 @@ fn js_round(x: f64) -> f64 {
     let f = x.floor();
     let r = if x - f >= 0.5 { f + 1.0 } else { f };
     if r == 0.0 { 0.0 } else { r } // no "-0"
-}
-
-/// JavaScript `Number.prototype.toFixed` for |x| < 1e21: the exact binary value rounded half up
-/// on its magnitude (Rust's `{:.N}` breaks exact ties to even, so 1.25 would read 1.2, not 1.3).
-fn to_fixed(x: f64, digits: usize) -> String {
-    let exact = format!("{:.1100}", x.abs());
-    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
-    let mut kept: Vec<u8> = int.bytes().chain(frac.bytes().take(digits)).collect();
-    if frac.as_bytes().get(digits).is_some_and(|&d| d >= b'5') {
-        let mut i = kept.len();
-        loop {
-            if i == 0 {
-                kept.insert(0, b'1');
-                break;
-            }
-            i -= 1;
-            if kept[i] == b'9' {
-                kept[i] = b'0';
-            } else {
-                kept[i] += 1;
-                break;
-            }
-        }
-    }
-    let split = kept.len() - digits;
-    let (i, f) = kept.split_at(split);
-    let (i, f) = (String::from_utf8_lossy(i), String::from_utf8_lossy(f));
-    let sign = if x < 0.0 { "-" } else { "" };
-    if digits == 0 {
-        format!("{sign}{i}")
-    } else {
-        format!("{sign}{i}.{f}")
-    }
 }
 
 /// `1.23M`, `4.5k`, or the rounded integer; `-` for a non-finite number.
@@ -152,14 +121,6 @@ mod tests {
     use super::*;
 
     // format.ts has no test file; these characterize it (the golden fixture covers the rest).
-    #[test]
-    fn to_fixed_rounds_exact_ties_up_like_javascript() {
-        assert_eq!(to_fixed(1.25, 1), "1.3");
-        assert_eq!(to_fixed(1.005, 2), "1.00"); // 1.005 is 1.00499.. in binary
-        assert_eq!(to_fixed(-0.001, 2), "-0.00");
-        assert_eq!(to_fixed(9.999, 2), "10.00");
-    }
-
     #[test]
     fn fmt_num_buckets() {
         assert_eq!(fmt_num(1_234_567.0), "1.23M");

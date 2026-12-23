@@ -200,7 +200,7 @@ fn toggle(ui: &mut Ui, on: &mut bool, label: &str, note: &str) {
 /// The stored switches in a `/api/ui/prefs` reply (`{ ok, data: { prefs } }`); a missing key is
 /// the defaults, a reply with no `prefs` object is an error.
 fn prefs_of(body: &str) -> Result<Prefs, String> {
-    let j = lucid_api::parse_json(body)
+    let j = lucid_base::json::parse(body)
         .map_err(|_| "the engine sent an unreadable reply".to_owned())?;
     match j
         .get("data")
