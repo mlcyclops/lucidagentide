@@ -389,6 +389,32 @@ impl ChatArea {
         }
     }
 
+    /// The engine moved Main to another folder and restarted it (`adoptWorkspace`,
+    /// `seedThread`): the thread, its turns and their usage start over. Typed and staged prompts
+    /// stay; staged ones wait for the next turn the user sends.
+    fn reset(&mut self) {
+        self.seq += 1;
+        self.stream = None;
+        self.settle_files(false);
+        self.composer.resume();
+        self.transcript = Transcript::new();
+        self.turns.clear();
+        self.approvals = Approvals::default();
+        self.banner = None;
+        self.turn_id = None;
+        self.saw_snapshot = false;
+        self.rejoined = false;
+        self.lost = false;
+        self.stopping = false;
+        self.refused = None;
+        self.recheck_at = None;
+        self.rechecks = 0;
+        self.turn_done = false;
+        self.was_running = false;
+        self.slow_toasted = false;
+        self.turn_ended_at = None;
+    }
+
     fn live_view(&mut self) -> Option<&mut TurnView> {
         let i = self.transcript.live_index()?;
         self.turns.get_mut(&i)
@@ -748,6 +774,12 @@ fn cursor(ui: &mut Ui, now: f64) {
 impl Area for ChatArea {
     fn id(&self) -> AreaId {
         AreaId::Chat
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
+            self.reset();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
