@@ -13,7 +13,8 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::fleet::activate::takeover::{ALREADY_MOVING, STOP_FAILED};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
+    UiPrefs as _, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -24,6 +25,7 @@ const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const STATUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_populated.json");
 const STATUS_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_empty.json");
 const BOARDS: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
+const BOARDS_TWO: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_two.json");
 const WORKSPACE: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/workspace.json");
 const BUSY: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/busy.json");
 const WORKSPACE_MORE: &str = r#"{"ok":true,"data":{"current":"/home/alex/projects/api","recent":[{"path":"/home/alex/books"},{"path":"/home/alex/projects/api"},{"path":"/home/alex/projects/web"},{"path":"/home/work/api"},{"path":"/home/alex/notes"}]}}"#;
@@ -49,6 +51,7 @@ enum Stop {
 /// Answers each route from a fixed table, synchronously, and records every call.
 struct FakeEngine {
     status: &'static str,
+    boards: &'static str,
     calls: Arc<Mutex<Vec<EngineCall>>>,
     /// Calls to this path wait in `held` unanswered.
     hold: Option<&'static str>,
@@ -92,7 +95,9 @@ impl Engine for FakeEngine {
         }
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") => self.status,
-            (Method::Get, "/api/fleet/boards") => BOARDS,
+            (Method::Get, "/api/fleet/boards") | (Method::Post, "/api/fleet/boards/agents") => {
+                self.boards
+            }
             (Method::Get, "/api/workspace") => self.workspace,
             // The engine answers a bad path with the workspace it kept.
             (Method::Post, "/api/workspace") => WORKSPACE,
@@ -123,6 +128,7 @@ fn clock() -> f64 {
 struct State {
     area: Box<dyn Area>,
     engine: FakeEngine,
+    prefs: MemPrefs,
     palette: &'static Palette,
     applied: bool,
     toasts: Vec<String>,
@@ -156,6 +162,7 @@ fn harness_with(
         area: fleet::area_at(clock),
         engine: FakeEngine {
             status,
+            boards: BOARDS,
             calls: Arc::default(),
             hold: (hold == Hold::Status).then_some("/api/fleet/status"),
             held: Mutex::default(),
@@ -164,6 +171,7 @@ fn harness_with(
             spawn_ok: false,
             stop: Stop::Works,
         },
+        prefs: MemPrefs::default(),
         palette,
         applied: false,
         toasts: Vec::new(),
@@ -175,7 +183,7 @@ fn harness_with(
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
             }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
             egui::Frame::new()
                 .fill(s.palette.color("bg-1").unwrap_or_default())
                 .inner_margin(12)
@@ -388,6 +396,81 @@ fn agents_activate_refusal_reopens_the_module_with_the_reason() {
     );
     h.run_steps(6);
     h.get_by_label("The engine is at its agent limit right now.");
+}
+
+const SHOWN_BOARD: &str = "lucid.fleetBoard.v1";
+
+/// The rail over two boards with Backend (`b1`) remembered as the one shown, and a spawn that
+/// starts `lane-new` once the engine answers it.
+fn on_backend() -> Harness<'static, State> {
+    let mut h = harness("lucid-dark", WIDE);
+    let s = h.state_mut();
+    s.engine.boards = BOARDS_TWO;
+    s.engine.spawn_ok = true;
+    s.prefs = MemPrefs::from_entries([(SHOWN_BOARD.to_owned(), "b1".to_owned())].into());
+    // A new area reads the store and the boards afresh.
+    s.area = fleet::area_at(clock);
+    // The rail stays flipped to Agents in egui's memory.
+    h.run_steps(4);
+    h
+}
+
+fn count(h: &Harness<'_, State>, path: &str) -> usize {
+    let calls = h.state().engine.calls.lock().expect("lock");
+    calls.iter().filter(|c| c.path == path).count()
+}
+
+#[test]
+fn agents_activate_keeps_the_shown_board_and_joins_it() {
+    let mut h = on_backend();
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Start new Fleet session").click();
+    h.run_steps(6);
+    assert_eq!(h.state().prefs.get(SHOWN_BOARD).as_deref(), Some("b1"));
+    let calls = h.state().engine.calls.lock().expect("lock").clone();
+    let adds: Vec<serde_json::Value> = calls
+        .iter()
+        .filter(|c| c.path == "/api/fleet/boards/agents")
+        .map(|c| serde_json::from_str(c.body.as_deref().unwrap_or("")).expect("json"))
+        .collect();
+    assert_eq!(adds, [serde_json::json!({"id": "b1", "add": ["lane-new"]})]);
+}
+
+#[test]
+fn agents_activate_never_prunes_the_new_lane_with_an_older_status() {
+    let mut h = on_backend();
+    h.state_mut().engine.hold = Some("/api/fleet/spawn");
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Start new Fleet session").click();
+    // Past the once-a-minute prune window, then to the frame before a status read.
+    h.run_steps(260);
+    let seen = count(&h, "/api/fleet/status");
+    while count(&h, "/api/fleet/status") == seen {
+        h.step();
+    }
+    for _ in 0..9 {
+        h.step();
+    }
+    let reply = h
+        .state()
+        .engine
+        .held
+        .lock()
+        .expect("lock")
+        .pop()
+        .expect("spawn held");
+    reply(Ok(SPAWN_OK.to_owned()));
+    let before = count(&h, "/api/fleet/status");
+    h.step();
+    assert_eq!(
+        count(&h, "/api/fleet/status"),
+        before + 1,
+        "a status read that frame"
+    );
+    assert_eq!(count(&h, "/api/fleet/boards/agents"), 1, "the reply landed");
+    assert_eq!(count(&h, "/api/fleet/boards/prune"), 0);
 }
 
 #[test]
