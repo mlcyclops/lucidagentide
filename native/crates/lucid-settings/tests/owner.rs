@@ -1,0 +1,710 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The owner: its route, the file, and the secrets.
+
+mod common;
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
+
+use common::*;
+use lucid_settings::FileError;
+use lucid_settings::change::Change;
+use lucid_settings::clock::Clock;
+use lucid_settings::owner::{FollowUp, MAX_BODY, Owner, Request, not_the_owner};
+use lucid_settings::registry::Effect;
+use lucid_settings::settings::{SaveError, Settings};
+use serde_json::{Value, json};
+
+fn open(scratch: &Scratch) -> Arc<Owner> {
+    owner(scratch, &FakeClock::new(), &MemoryVault::with(&[]))
+}
+
+fn theme(id: &str, from: &str, to: &str) -> String {
+    body(
+        id,
+        NOW + 5000,
+        &json!([{"path": ["theme"], "from": from, "to": to}]),
+    )
+}
+
+#[test]
+fn the_checks_run_in_the_order_of_the_document() {
+    let scratch = Scratch::new();
+    let owner = open(&scratch);
+    let ask = |host: &str, origin: Option<&str>, token: Option<&str>, method: &str| {
+        let mut shape = shape();
+        shape.host = Some(host.into());
+        shape.origin = origin.map(Into::into);
+        shape.method = method.into();
+        let request = Request {
+            shape: &shape,
+            port: PORT,
+            token,
+            body: b"{",
+        };
+        (
+            told(&owner.handle(&request)),
+            told(&not_the_owner(&request)),
+        )
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let here = "127.0.0.1:4317";
+    assert_eq!(
+        ask("evil.example:4317", None, Some(TOKEN), "POST"),
+        pair("403 -", "403 -")
+    );
+    assert_eq!(
+        ask(here, Some("https://evil.example"), Some(TOKEN), "POST"),
+        pair("403 -", "403 -")
+    );
+    assert_eq!(ask(here, None, None, "GET"), pair("403 -", "404 -"));
+    assert_eq!(
+        ask(here, None, Some("another"), "POST"),
+        pair("403 -", "404 -")
+    );
+    assert_eq!(ask(here, None, Some(TOKEN), "GET"), pair("405 -", "404 -"));
+    assert_eq!(
+        ask(here, None, Some(TOKEN), "POST"),
+        pair("400 invalid", "404 -")
+    );
+}
+
+#[test]
+fn a_body_over_four_mebibytes_is_no_message() {
+    let scratch = Scratch::new();
+    let owner = open(&scratch);
+    let message = |len: usize| {
+        let mut body = body("x", NOW + 5000, &json!([{"path": ["theme"], "to": ""}]));
+        let at = body.find(r#""to":""#).expect("the value") + 6;
+        body.insert_str(at, &"a".repeat(len - body.len()));
+        body
+    };
+    assert_eq!(told(&post(&owner, &message(MAX_BODY + 1))), "400 invalid");
+    assert_eq!(told(&post(&owner, &message(MAX_BODY))), "200 done");
+}
+
+#[test]
+fn an_id_that_was_decided_gets_the_same_answer_also_after_its_time() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a"}"#);
+    let clock = FakeClock::new();
+    let owner = owner(&scratch, &clock, &MemoryVault::with(&[]));
+    let secret = body(
+        "secret",
+        NOW + 5000,
+        &json!([{"path": ["keys"], "to": {"A": "b"}}]),
+    );
+    assert_eq!(told(&post(&owner, &secret)), "400 invalid");
+    assert_eq!(told(&post(&owner, &theme("no", "x", "b"))), "409 changed");
+    assert_eq!(told(&post(&owner, &theme("yes", "a", "b"))), "200 done");
+    // Back to what it was: a second run of `yes` would write again, and `no` would find its value.
+    assert_eq!(told(&post(&owner, &theme("back", "b", "x"))), "200 done");
+    clock.pass(6000);
+    assert_eq!(told(&post(&owner, &secret)), "400 invalid");
+    assert_eq!(told(&post(&owner, &theme("no", "x", "b"))), "409 changed");
+    assert_eq!(told(&post(&owner, &theme("yes", "a", "b"))), "200 done");
+    assert_eq!(told(&post(&owner, &theme("new", "x", "b"))), "410 expired");
+    // `expired` is no decision.
+    clock.wall.store(NOW, Ordering::SeqCst);
+    assert_eq!(told(&post(&owner, &theme("new", "x", "b"))), "200 done");
+    assert_eq!(scratch.json(), json!({"theme": "b"}));
+    // 256 more ids, and the first ones are forgotten.
+    for i in 0..256 {
+        assert_eq!(
+            told(&post(
+                &owner,
+                &body(
+                    &format!("n{i}"),
+                    NOW + 5000,
+                    &json!([{"path": ["theme"], "to": "b"}])
+                )
+            )),
+            "200 done"
+        );
+    }
+    assert_eq!(told(&post(&owner, &theme("yes", "x", "c"))), "409 changed");
+}
+
+/// A clock on which the time of a message ends after a few looks.
+struct RunsOut(AtomicU32);
+
+impl Clock for RunsOut {
+    fn wall_ms(&self) -> i64 {
+        let left = self.0.load(Ordering::SeqCst);
+        self.0.store(left.saturating_sub(1), Ordering::SeqCst);
+        if left == 0 { NOW + 10_000 } else { NOW }
+    }
+    fn monotonic(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn sleep(&self, _: Duration) {}
+}
+
+#[test]
+fn a_write_is_refused_when_the_time_is_over_right_before_the_rename() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a"}"#);
+    let clock = Arc::new(RunsOut(AtomicU32::new(9)));
+    let owner = owner(&scratch, &clock, &MemoryVault::with(&[]));
+    let mut answers = Vec::new();
+    for looks in 0..5 {
+        clock.0.store(looks, Ordering::SeqCst);
+        answers.push(told(&post(&owner, &theme(&format!("m{looks}"), "a", "b"))));
+        if answers.last().is_some_and(|a| a.starts_with("410")) {
+            assert_eq!(scratch.text(), r#"{"theme":"a"}"#, "after {looks} looks");
+            assert_eq!(scratch.others(), [""; 0]);
+        }
+    }
+    // Every look counts, up to the last one: at the start, for the repair, right before the rename.
+    assert_eq!(
+        answers,
+        [
+            "410 expired",
+            "410 expired",
+            "410 expired",
+            "200 done",
+            "200 done"
+        ]
+    );
+}
+
+/// Work after a change that waits for the test, and then dies when it should.
+struct Slow {
+    started: Arc<Barrier>,
+    go_on: Arc<Barrier>,
+    runs: Arc<AtomicU32>,
+}
+
+impl FollowUp for Slow {
+    fn run(&self, _: Effect, _: &[Change]) -> Result<(), String> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        self.started.wait();
+        self.go_on.wait();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_second_try_waits_for_the_first_and_gets_its_answer() {
+    let scratch = Scratch::new();
+    let (started, go_on, runs) = (
+        Arc::new(Barrier::new(2)),
+        Arc::new(Barrier::new(2)),
+        Arc::<AtomicU32>::default(),
+    );
+    let slow = Slow {
+        started: Arc::clone(&started),
+        go_on: Arc::clone(&go_on),
+        runs: Arc::clone(&runs),
+    };
+    let vault = MemoryVault::with(&[]);
+    let owner = Owner::open(
+        scratch.file(),
+        TOKEN,
+        FakeClock::new(),
+        vault,
+        Box::new(slow),
+        Lines::default().log(),
+    )
+    .expect("an owner");
+    let message = body(
+        "one",
+        NOW + 5000,
+        &json!([{"path": ["asksageOnly"], "to": true}]),
+    );
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| post(&owner, &message));
+        started.wait();
+        // The change is on disk while the agent restarts, and the owner can be asked for it meanwhile.
+        assert_eq!(scratch.json(), json!({"asksageOnly": true}));
+        assert_eq!(
+            owner.load().expect("loaded").values["asksageOnly"],
+            json!(true)
+        );
+        let second = scope.spawn(|| post(&owner, &message));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!second.is_finished(), "the second try waits");
+        go_on.wait();
+        assert_eq!(told(&first.join().expect("an answer")), "200 done");
+        assert_eq!(told(&second.join().expect("an answer")), "200 done");
+    });
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_work_after_a_change_runs_only_for_what_was_written() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"asksageOnly":true}"#);
+    let (followed, lines) = (Followed::default(), Lines::default());
+    let owner = Owner::open(
+        scratch.file(),
+        TOKEN,
+        FakeClock::new(),
+        MemoryVault::with(&[]),
+        Box::new(followed.clone()),
+        lines.log(),
+    )
+    .expect("an owner");
+    let run = |id: &str, changes: Value| {
+        assert_eq!(
+            told(&post(&owner, &body(id, NOW + 5000, &changes))),
+            "200 done"
+        );
+        std::mem::take(&mut *followed.0.lock().expect("no test panicked"))
+    };
+    assert_eq!(
+        run(
+            "a",
+            json!([{"path": ["asksageOnly"], "to": true}, {"path": ["theme"], "to": "b"}])
+        ),
+        []
+    );
+    assert_eq!(
+        run(
+            "b",
+            json!([{"path": ["asksageOnly"], "from": true}, {"path": ["embeddings"], "to": {}}])
+        ),
+        [Effect::Credentials, Effect::Restart]
+    );
+    assert!(lines.text().contains("this error changes nothing"));
+    let keys =
+        json!({"v": 1, "id": "c", "expires": NOW + 5000, "changes": [], "credentials": true});
+    assert_eq!(told(&post(&owner, &keys.to_string())), "200 done");
+    assert_eq!(
+        *followed.0.lock().expect("no test panicked"),
+        [Effect::Credentials, Effect::Restart]
+    );
+}
+
+#[test]
+fn a_file_with_half_a_surrogate_pair_is_changed_and_never_repaired() {
+    let scratch = Scratch::new();
+    scratch.put("{\n  \"username\": \"a\\ud83d\",\n  \"\\udc00\": 1,\n  \"theme\": \"a\"\n}");
+    let owner = open(&scratch);
+    assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "200 done");
+    assert_eq!(
+        scratch.text(),
+        "{\n  \"username\": \"a\\ud83d\",\n  \"\\udc00\": 1,\n  \"theme\": \"b\"\n}"
+    );
+    // What a decoder makes of half a pair is another value.
+    let other = body(
+        "n",
+        NOW + 5000,
+        &json!([{"path": ["username"], "from": "a\u{fffd}", "to": "x"}]),
+    );
+    assert_eq!(told(&post(&owner, &other)), "409 changed");
+    assert_eq!(scratch.others(), [""; 0]);
+}
+
+#[test]
+fn a_file_this_program_cannot_hold_or_read_is_an_error_and_stays_as_it_is() {
+    let scratch = Scratch::new();
+    let deep = format!("{{\"future\":{}1{}}}", "[".repeat(200), "]".repeat(200));
+    for text in [r#"{"future":1e999}"#, &deep] {
+        scratch.put("{}");
+        let owner = open(&scratch);
+        scratch.put(text);
+        assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "500 failed");
+        assert_eq!(scratch.text(), text);
+        assert_eq!(scratch.others(), [""; 0]);
+    }
+    std::fs::remove_file(scratch.file()).expect("removed");
+    std::fs::create_dir(scratch.file()).expect("a folder in its place");
+    let opened = Owner::open(
+        scratch.file(),
+        TOKEN,
+        FakeClock::new(),
+        MemoryVault::with(&[]),
+        Box::new(Followed::default()),
+        Lines::default().log(),
+    );
+    assert!(matches!(opened, Err(FileError::Io(_))));
+}
+
+#[test]
+fn a_damaged_file_is_kept_and_the_copy_comes_back_before_anything_is_compared() {
+    for damage in ["", "{\"theme\":", "[]", "\u{feff}{}"] {
+        let scratch = Scratch::new();
+        scratch.put(r#"{"theme":"a"}"#);
+        let owner = open(&scratch);
+        assert_eq!(told(&post(&owner, &theme("one", "a", "b"))), "200 done");
+        scratch.put(damage);
+        // The copy is one generation old, so a change built on the newest one is refused.
+        assert_eq!(
+            told(&post(&owner, &theme("two", "b", "c"))),
+            "409 changed",
+            "{damage}"
+        );
+        assert_eq!(scratch.json(), json!({"theme": "a"}));
+        assert_eq!(scratch.others(), [format!("lucid-gui.json.corrupt-{NOW}")]);
+        let kept = std::fs::read_to_string(scratch.0.join(&scratch.others()[0])).expect("kept");
+        assert_eq!(kept, damage);
+        // A second one in the same millisecond gets a name of its own.
+        scratch.put(damage);
+        assert_eq!(owner.load().expect("repaired").values["theme"], json!("a"));
+        assert_eq!(scratch.others().len(), 2);
+    }
+}
+
+#[test]
+fn a_damaged_file_without_a_copy_starts_an_empty_profile() {
+    let scratch = Scratch::new();
+    scratch.put("{");
+    let owner = open(&scratch);
+    assert!(owner.load().expect("empty").values.is_empty());
+    assert_eq!(scratch.others(), [format!("lucid-gui.json.corrupt-{NOW}")]);
+}
+
+#[test]
+fn the_file_has_two_spaces_no_last_line_break_and_a_copy_of_the_generation_before() {
+    let scratch = Scratch::new();
+    let owner = open(&scratch);
+    let mut settings = owner.load().expect("empty");
+    settings.values.insert("theme".into(), json!("ä"));
+    settings
+        .values
+        .insert("uiPrefs".into(), json!({"b": 1.0, "a": []}));
+    owner.save(&mut settings).expect("saved");
+    let text = "{\n  \"theme\": \"ä\",\n  \"uiPrefs\": {\n    \"b\": 1,\n    \"a\": []\n  }\n}";
+    assert_eq!(scratch.text(), text);
+    settings.values.insert("theme".into(), json!("c"));
+    owner.save(&mut settings).expect("saved");
+    let copy = scratch.0.join("lucid-gui.json.bak");
+    assert_eq!(std::fs::read_to_string(&copy).expect("the copy"), text);
+    #[cfg(unix)]
+    for path in [scratch.file(), copy] {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(path)
+                .expect("a file")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    // Nothing changed, nothing is written.
+    let before = std::fs::metadata(scratch.file())
+        .expect("a file")
+        .modified()
+        .expect("a time");
+    owner.save(&mut settings).expect("nothing to do");
+    assert_eq!(
+        std::fs::metadata(scratch.file())
+            .expect("a file")
+            .modified()
+            .expect("a time"),
+        before
+    );
+}
+
+#[test]
+fn a_save_writes_only_its_difference_on_top_of_what_came_in_meanwhile() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a","uiPrefs":{"x":1}}"#);
+    let owner = open(&scratch);
+    let mut old = owner.load().expect("loaded");
+    let changes =
+        json!([{"path": ["theme"], "from": "a", "to": "b"}, {"path": ["uiPrefs", "y"], "to": 2}]);
+    assert_eq!(
+        told(&post(&owner, &body("m", NOW + 5000, &changes))),
+        "200 done"
+    );
+    old.values.insert("username".into(), json!("me"));
+    old.values["uiPrefs"]["z"] = json!(3);
+    owner.save(&mut old).expect("saved");
+    assert_eq!(
+        scratch.json(),
+        json!({"theme": "b", "uiPrefs": {"x": 1, "y": 2, "z": 3}, "username": "me"})
+    );
+    assert!(matches!(
+        owner.save(&mut Settings::unloaded(old.values)),
+        Err(SaveError::NotLoaded)
+    ));
+}
+
+#[test]
+fn undo_sets_back_only_what_still_has_the_value() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a","username":"me","uiPrefs":{"x":1}}"#);
+    let owner = open(&scratch);
+    let before = owner.load().expect("loaded");
+    let mut after = before.clone();
+    after.values.insert("theme".into(), json!("b"));
+    after.values["uiPrefs"]["x"] = json!(2);
+    after.values.shift_remove("username");
+    owner.save(&mut after).expect("saved");
+    assert_eq!(told(&post(&owner, &theme("m", "b", "c"))), "200 done");
+    owner.undo(&before.values, &after.values).expect("undone");
+    assert_eq!(
+        scratch.json(),
+        json!({"theme": "c", "uiPrefs": {"x": 1}, "username": "me"})
+    );
+}
+
+fn server(settings: &mut Settings) -> &mut Value {
+    &mut settings.values["mcpServers"][0]
+}
+
+#[test]
+fn each_new_secret_gets_a_new_name_and_the_old_one_goes() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a","url":"u"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "k")]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let mut settings = owner.load().expect("loaded");
+    assert_eq!(server(&mut settings)["token"], "old");
+    assert_eq!(settings.values["keys"], json!({"K": "k"}));
+    // Another address with the same secret: the name stays.
+    server(&mut settings)["url"] = json!("v");
+    owner.save(&mut settings).expect("saved");
+    assert_eq!(
+        scratch.json(),
+        json!({"mcpServers": [{"id": "a", "url": "v"}]})
+    );
+    // Another secret.
+    server(&mut settings)["token"] = json!("new");
+    settings.values["keys"] = json!({"L": "l"});
+    owner.save(&mut settings).expect("saved");
+    let name = scratch.json()["mcpServers"][0]["tokenRef"]
+        .as_str()
+        .expect("a name")
+        .to_owned();
+    let hex = name.strip_prefix("mcp:a@").expect("its own name");
+    assert!(
+        hex.len() == 8 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{name}"
+    );
+    assert_eq!(vault.names(), ["key:L", name.as_str()]);
+    assert!(!scratch.text().contains("new"));
+    assert_eq!(server(&mut owner.load().expect("loaded"))["token"], "new");
+    // No secret any more, and that is written down.
+    server(&mut settings)
+        .as_object_mut()
+        .expect("an entry")
+        .remove("token");
+    owner.save(&mut settings).expect("saved");
+    assert_eq!(scratch.json()["mcpServers"][0]["tokenRef"], "");
+    assert_eq!(vault.names(), ["key:L"]);
+}
+
+#[test]
+fn a_change_from_outside_takes_the_secret_with_it_that_it_no_longer_names() {
+    let scratch = Scratch::new();
+    let old = json!([{"id": "a", "tokenRef": "mcp:a@11111111"}, {"id": "b"}]);
+    scratch.put(&json!({"mcpServers": old}).to_string());
+    let vault = MemoryVault::with(&[
+        ("mcp:a@11111111", "1"),
+        ("mcp:a@22222222", "2"),
+        ("mcp:b", "b"),
+    ]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let new = json!([{"id": "a", "tokenRef": "mcp:a@22222222"}]);
+    let change = json!([{"path": ["mcpServers"], "from": old, "to": new}]);
+    assert_eq!(
+        told(&post(&owner, &body("m", NOW + 5000, &change))),
+        "200 done"
+    );
+    assert_eq!(vault.names(), ["mcp:a@22222222"]);
+}
+
+#[test]
+fn an_entry_only_gets_a_secret_with_its_own_name() {
+    let scratch = Scratch::new();
+    scratch.put(
+        &json!({
+            "mcpServers": [{"id": "a", "tokenRef": "mcp:b@1"}, {"id": "b", "tokenRef": ""}, {"id": "c", "tokenRef": "mcp:c"}],
+            "accounts": {"p": [{"id": "x"}, {"id": "y", "keyRef": "account:y@1"}, {"label": "no id"}]},
+            "collabTurnCredentialRef": "turn:credential@1"
+        })
+        .to_string(),
+    );
+    let vault = MemoryVault::with(&[
+        ("mcp:b@1", "no"),
+        ("mcp:b", "no"),
+        ("mcp:c", "no"),
+        ("account:x", "x"),
+        ("account:y@1", "y"),
+        ("turn:credential@1", "t"),
+    ]);
+    let values = owner(&scratch, &FakeClock::new(), &vault)
+        .load()
+        .expect("loaded")
+        .values;
+    let tokens: Vec<_> = values["mcpServers"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|s| s.get("token"))
+        .collect();
+    assert!(tokens.is_empty(), "{tokens:?}");
+    assert_eq!(values["accounts"]["p"][0]["key"], "x");
+    assert_eq!(values["accounts"]["p"][1]["key"], "y");
+    assert_eq!(values["collabTurnCredential"], "t");
+}
+
+#[test]
+fn the_owner_moves_the_secrets_of_the_file_into_the_vault() {
+    let scratch = Scratch::new();
+    let file = json!({
+        "keys": {"K": "secret-k"}, "accounts": {"p": [{"id": "x", "key": "secret-x"}]},
+        "mcpServers": [{"id": "a", "token": "secret-a"}], "collabTurnCredential": "secret-t"
+    });
+    scratch.put(&file.to_string());
+    // The file wins over what the vault has under the old name.
+    let vault = MemoryVault::with(&[("mcp:a", "older"), ("key:K", "older")]);
+    vault.locked.store(true, Ordering::SeqCst);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    assert_eq!(scratch.json(), file, "without a vault they stay");
+    assert_eq!(
+        owner.load().expect("loaded").values,
+        *file.as_object().expect("an object")
+    );
+    vault.locked.store(false, Ordering::SeqCst);
+    let mut settings = owner.load().expect("loaded");
+    for text in [
+        scratch.text(),
+        std::fs::read_to_string(scratch.0.join("lucid-gui.json.bak")).expect("the copy"),
+    ] {
+        assert!(
+            !text.contains("secret-") && !text.contains("\"keys\""),
+            "{text}"
+        );
+    }
+    assert_eq!(settings.values["keys"]["K"], "secret-k");
+    assert_eq!(settings.values["accounts"]["p"][0]["key"], "secret-x");
+    assert_eq!(server(&mut settings)["token"], "secret-a");
+    assert_eq!(settings.values["collabTurnCredential"], "secret-t");
+    assert!(!format!("{settings:?}").contains("secret-"));
+}
+
+#[test]
+fn without_a_vault_a_new_secret_is_an_error_and_everything_else_is_saved() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a","tokenRef":"mcp:a@1"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a@1", "t")]);
+    vault.locked.store(true, Ordering::SeqCst);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let mut settings = owner.load().expect("loaded");
+    server(&mut settings)["url"] = json!("v");
+    owner.save(&mut settings).expect("saved");
+    assert_eq!(
+        scratch.json(),
+        json!({"mcpServers": [{"id": "a", "url": "v", "tokenRef": "mcp:a@1"}]})
+    );
+    server(&mut settings)["token"] = json!("new");
+    assert!(matches!(
+        owner.save(&mut settings),
+        Err(SaveError::Vault(_))
+    ));
+    assert_eq!(vault.get("mcp:a@1").as_deref(), Some("t"));
+}
+
+#[test]
+fn a_save_that_cannot_write_takes_its_secrets_back() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "old")]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let mut settings = owner.load().expect("loaded");
+    server(&mut settings)["token"] = json!("new");
+    settings.values["keys"] = json!({"K": "new", "L": "new"});
+    std::fs::remove_file(scratch.file()).expect("removed");
+    std::fs::create_dir(scratch.file()).expect("a folder in its place");
+    assert!(matches!(owner.save(&mut settings), Err(SaveError::File(_))));
+    assert_eq!(vault.names(), ["key:K", "mcp:a"]);
+    assert_eq!(vault.get("key:K").as_deref(), Some("old"));
+}
+
+#[test]
+fn older_copies_beside_the_file_lose_the_secrets_the_vault_holds() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a","token":"secret-\"a"}],"theme":"a"}"#);
+    let damaged = scratch.0.join("lucid-gui.json.corrupt-1");
+    std::fs::write(&damaged, b"\xff{\"token\":\"secret-\\\"a\",\"theme\":").expect("written");
+    let copy = scratch.0.join("lucid-gui.json.corrupt-2");
+    std::fs::write(&copy, r#"{"keys":{"K":"secret-k"},"theme":"b"}"#).expect("written");
+    let other = scratch.0.join("lucid-gui.json.mine");
+    std::fs::write(&other, "secret-a").expect("written");
+    let vault = MemoryVault::with(&[]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    assert_eq!(vault.get("mcp:a").as_deref(), Some("secret-\"a"));
+    assert_eq!(
+        scratch.json(),
+        json!({"mcpServers": [{"id": "a"}], "theme": "a"})
+    );
+    let read = |path| std::fs::read(path).expect("a file");
+    assert_eq!(
+        read(&damaged),
+        b"\xff{\"token\":\"[moved to OS vault]\",\"theme\":"
+    );
+    assert_eq!(read(&copy), b"{\n  \"theme\": \"b\"\n}");
+    assert_eq!(read(&other), b"secret-a");
+    assert_eq!(
+        server(&mut owner.load().expect("loaded"))["token"],
+        "secret-\"a"
+    );
+}
+
+#[test]
+fn a_copy_that_cannot_be_written_does_not_stop_a_save() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a"}"#);
+    std::fs::create_dir(scratch.0.join("lucid-gui.json.bak")).expect("a folder in its place");
+    let owner = open(&scratch);
+    assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "200 done");
+    assert_eq!(scratch.json(), json!({"theme": "b"}));
+}
+
+/// A full disk, on a system that has one to offer.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_failed_and_changes_nothing() {
+    // `ulimit -f 0` gives the same as a full disk to every write of a process, but it needs a process of its own.
+    const CHILD: &str = "LUCID_SETTINGS_TEST_FULL";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let scratch = Scratch(dir.into());
+        let clock = FakeClock::new();
+        let owner = owner(&scratch, &clock, &MemoryVault::with(&[]));
+        assert_eq!(told(&post(&owner, &theme("m", "a", "b"))), "500 failed");
+        assert_eq!(scratch.text(), r#"{"theme":"a"}"#);
+        assert_eq!(scratch.others(), ["damaged"]);
+        // A damaged file cannot be repaired: its copy still counts, and nothing is written over it.
+        assert_eq!(
+            std::fs::rename(scratch.0.join("damaged"), scratch.file()).ok(),
+            Some(())
+        );
+        assert_eq!(
+            owner.load().expect("the copy").values["theme"],
+            json!("copy")
+        );
+        assert_eq!(told(&post(&owner, &theme("n", "copy", "b"))), "500 failed");
+        assert_eq!(scratch.text(), "{");
+        assert_eq!(scratch.others(), [""; 0]);
+        std::mem::forget(scratch);
+        return;
+    }
+    let scratch = Scratch::new();
+    scratch.put(r#"{"theme":"a"}"#);
+    std::fs::write(scratch.0.join("damaged"), "{").expect("written");
+    std::fs::write(scratch.0.join("lucid-gui.json.bak"), r#"{"theme":"copy"}"#).expect("written");
+    let me = std::env::current_exe().expect("this program");
+    // SIGXFSZ is ignored, so a write fails instead of ending the process. The output goes through a pipe.
+    let out = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" --exact a_full_disk_is_failed_and_changes_nothing"])
+        .arg(me)
+        .env(CHILD, &scratch.0)
+        .output()
+        .expect("sh runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let owner = open(&scratch);
+    assert_eq!(told(&post(&owner, &theme("m", "copy", "b"))), "200 done");
+    assert_eq!(scratch.others(), [format!("lucid-gui.json.corrupt-{NOW}")]);
+}
