@@ -14,4 +14,5 @@ pub mod loop_estimate;
 pub mod loop_preflight;
 pub mod loop_report;
 pub mod loop_runlog;
+mod plain_dir;
 pub mod report_store;

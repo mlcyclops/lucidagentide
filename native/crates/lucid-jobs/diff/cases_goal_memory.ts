@@ -7,8 +7,10 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as g from "../../../../desktop/goal_memory.ts";
 import { words } from "./cases_common.ts";
+
+// The rules of ADR-0845 are not in this branch's desktop/ yet: GOAL_MEMORY_TS names the file at commit 8a556f345.
+const g: typeof import("../../../../desktop/goal_memory.ts") = await import(process.env.GOAL_MEMORY_TS ?? "../../../../desktop/goal_memory.ts");
 
 const PARSE = [
   "", "just some markdown, not a loop", "# Goal loop: x\n\n## Result\nGoal met in 2 iterations: all pass\n", "# Goal loop:x", "#Goal loop: x", "#\n\nGoal loop: split", "# Goal loop:\nnext line", "# Goal loop:   ", "# Goal loop:   \n\n", "# Goal loop: \r\n- condition: c\r\n",
@@ -31,6 +33,10 @@ const OPS: Ops[] = [
   [["resume", ".omp/loops/a-g.md"], ["resume", ".omp/loops/a-g.md"], ["resume", ".omp/loops/missing.md"]],
   [["delete", ".omp/loops/archived/../a-g.md.bak"]], [["delete", "archived/a"]], [["read", ".omp/loops/a-g.report.md"]], [["archive", ".omp/loops/a-g.report.md"], ["list", "archived"]], [["restore", ".omp/loops/a-g.report.md"]], [["read", "../../outside.txt"]],
   [["archive", ".omp/loops/a-g.report.md///"], ["restore", ".omp/loops/archived/a-g.report.md"], ["delete", ".omp/loops/archived"], ["delete", ".omp/loops/archived/"], ["archive", ".omp/loops/missing.report.md"]],
+  [["read", ".omp\\loops\\a-g.report.md"], ["read", ".omp//loops/\\/a-g.report.md"], ["read", "./.omp/loops/a-g.report.md"], ["read", ".omp/./loops/a-g.report.md"], ["read", ".omp/loops/./a-g.report.md"], ["read", ".omp/loops/archived/../a-g.report.md"], ["read", ".omp/loops/a-g.report.md/"], ["read", ".omp/loops/.."], ["read", ".omp/loops/."], ["read", ".omp/loops/archived"], ["read", ".omp/loops/archived/"], ["read", ".omp/loops/a-g.md"], ["read", ".omp/loops/a-g.report.md\0"], ["read", ".omp/loops/" + "a".repeat(5000) + ".report.md"]],
+  [["read", ".OMP/loops/a-g.report.md"], ["read", ".omp/LOOPS/a-g.report.md"], ["archive", ".omp/loops/a-g.REPORT.md"], ["archive", ".omp/loops/\u0430-g.report.md"], ["archive", ".omp/loops/a\u2010g.report.md"], ["archive", " .omp/loops/a-g.report.md"], ["archive", ".omp/loops/a-g.report.md "], ["list", ""]],
+  [["archive", ".omp\\loops//a-g.report.md"], ["archive", ".omp/loops/archived/a-g.report.md"], ["restore", ".omp/loops/a-g.report.md"], ["delete", ".omp/loops/archived/../archived/a-g.report.md"], ["delete", ".omp/loops/archived/sub/a-g.report.md"], ["delete", ".omp/loops/Archived/a-g.report.md"], ["resume", ".omp/loops/archived/a-g.report.md"], ["restore", ".omp\\loops\\archived\\a-g.report.md"], ["list", ""]],
+  [["archive", ".omp/loops/a-g.md"], ["restore", ".omp/loops/archived/a-g.md"], ["delete", ".omp/loops/archived/a-g.md"], ["resume", ".omp/loops/a-g.report.md"], ["resume", ".omp//loops//a-g.md"], ["resume", ".omp/loops/../loops/a-g.md"]],
 ];
 
 const files = (ws: string) => ["", "archived"].flatMap((d) => {
@@ -55,7 +61,10 @@ const FILES = [
   { id: "../x", goal: "escape", condition: "c", command: null, iterations: [], result: "r" },
   { id: "../../../x", goal: "escape", condition: "c", command: null, iterations: [], result: "r" },
   { id: "sub/dir", goal: "nested", condition: "c", command: null, iterations: [], result: "r" },
-  { id: "a/../b", goal: "normalized", condition: "c", command: null, iterations: [], result: "r" },
+  { id: "a\\b", goal: "backslash", condition: "c", command: null, iterations: [], result: "r" },
+  { id: "", goal: "no id", condition: "c", command: null, iterations: [], result: "r" },
+  { id: "x".repeat(300), goal: "too long", condition: "c", command: null, iterations: [], result: "r" },
+  { id: "\u65e5\u672c \u0430", goal: "script", condition: "c", command: null, iterations: [], result: "r" },
 ];
 
 export default function (): Record<string, unknown[]> {

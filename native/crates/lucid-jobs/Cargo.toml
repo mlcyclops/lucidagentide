@@ -12,5 +12,12 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 lucid-base.workspace = true
 lucid-policy.workspace = true
 
+# Folder-relative file calls and link counts, which std does not have. Both were already in the lock file.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
 [lints]
 workspace = true
