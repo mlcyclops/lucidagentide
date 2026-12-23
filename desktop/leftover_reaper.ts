@@ -205,8 +205,10 @@ export function currentEngineTargets(o: {
   selfPid: number; platform: string; listedAt: number;
 }): { targets: LeftoverTarget[]; unproven: LeftoverTarget[]; walked: boolean } {
   if (!o.stillRunning) {
+    // The listing may predate the exit (the engine still our child in it), so it cannot vouch for what
+    // was left: whatever the ledger rules find is handled, and the stop is never verified.
     const plan = planLeftovers(o.rows, o.ledgerEngine, { selfPid: o.selfPid, platform: o.platform, listedAt: o.listedAt });
-    return { targets: plan.targets, unproven: plan.unproven ?? [], walked: true };
+    return { targets: plan.targets, unproven: plan.unproven ?? [], walked: false };
   }
   const root = o.rows.find((r) => r.pid === o.childPid);
   if (!root || root.startedAt === null) return { targets: [], unproven: [], walked: false };
@@ -257,12 +259,13 @@ export function processListSpec(platform: string, pid?: number): { cmd: string; 
     return { cmd: powershellExe(), args: ["-NoProfile", "-NonInteractive", "-Command", script] };
   }
   const sel = pid !== undefined ? ["-p", String(pid)] : ["-e"];
-  return { cmd: "ps", args: [...sel, "-o", "pid=,ppid=,lstart=,args="], env: { LC_ALL: "C" } };
+  // TZ=UTC0: start times in UTC, so a zone change while the app runs never shifts them.
+  return { cmd: "ps", args: [...sel, "-o", "pid=,ppid=,lstart=,args="], env: { LC_ALL: "C", TZ: "UTC0" } };
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 /** `ps` line: pid, ppid, five lstart tokens (weekday month day hh:mm:ss year), then the command. */
-const PS_LINE = /^\s*(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})\s+(\S.*)$/;
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})(?:\s+(.*))?$/;
 
 export function parseProcessList(platform: string, stdout: string): ProcRow[] {
   const text = stdout.trim();
@@ -294,8 +297,8 @@ export function parseProcessList(platform: string, stdout: string): ProcRow[] {
     const m = PS_LINE.exec(line);
     if (!m) continue;
     const month = MONTHS.indexOf(m[3]!.toLowerCase());
-    const started = month < 0 ? NaN : new Date(Number(m[8]), month, Number(m[4]), Number(m[5]), Number(m[6]), Number(m[7])).getTime();
-    const command = m[9]!.trim();
+    const started = month < 0 ? NaN : Date.UTC(Number(m[8]), month, Number(m[4]), Number(m[5]), Number(m[6]), Number(m[7]));
+    const command = (m[9] ?? "").trim(); // a blank command keeps its row, with an empty name
     const first = command.split(/\s+/)[0] ?? "";
     rows.push({
       pid: Number(m[1]),
@@ -396,12 +399,16 @@ export async function stopProcesses(
   let left: ProcRow[] | null = targets.filter((t) => t.startedAt !== null);
   if (left.length === 0) return fate;
   const known = left;
+  const moved = new Set<number>();
   if (platform === "win32") {
     // taskkill exits non-zero when any one pid was already gone; the survivor check is the truth.
     try { await run(system32Exe("taskkill.exe"), taskkillArgs(known.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
   } else {
-    left = await survivors(list, known);
-    if (left === null) return fate;
+    let now: ProcRow[];
+    try { now = await list(); } catch { return fate; }
+    left = known.filter((t) => now.some((r) => same(r, t)));
+    // Still running under another start time: not ours to signal, and not observed stopped either.
+    for (const t of known) if (!left.includes(t) && now.some((r) => r.pid === t.pid)) moved.add(t.pid);
     for (const t of left) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
   }
   let seen = await survivors(list, left);
@@ -410,16 +417,18 @@ export async function stopProcesses(
     await pause(250);
     seen = await survivors(list, seen ?? left);
   }
+  let observed = seen !== null;
   if (seen !== null) left = seen;
   if (left.length && platform !== "win32") {
     const fresh = await survivors(list, left);
     if (fresh !== null) {
       for (const t of fresh) { try { process.kill(t.pid, "SIGKILL"); } catch { /* gone */ } }
       await pause(300);
-      left = (await survivors(list, fresh)) ?? fresh;
+      const after = await survivors(list, fresh);
+      observed = after !== null;
+      left = after ?? fresh;
     }
   }
-  const unobserved = seen === null;
-  for (const t of known) fate.set(t.pid, unobserved || left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
+  for (const t of known) fate.set(t.pid, !observed || moved.has(t.pid) || left.some((l) => same(l, t)) ? "stop-failed" : "stopped");
   return fate;
 }

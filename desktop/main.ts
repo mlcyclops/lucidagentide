@@ -396,12 +396,13 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
   let targets: Array<ProcRow & { role: string }> = [];
   let unproven: Array<ProcRow & { role: string }> = [];
   let walked = false;
+  let runningAfterListing = wasRunning;
   try {
     const rows = await listProcesses(process.platform);
     // The handle is read again AFTER the listing: only an engine running through the whole listing makes
     // its pid's row ours; otherwise the ledger rules apply (currentEngineTargets).
     ({ targets, unproven, walked } = currentEngineTargets({
-      rows, childPid: child.pid, stillRunning: wasRunning && running(), ledgerEngine: runLedger?.engine ?? null,
+      rows, childPid: child.pid, stillRunning: (runningAfterListing = wasRunning && running()), ledgerEngine: runLedger?.engine ?? null,
       selfPid: process.pid, platform: process.platform, listedAt: Date.now(),
     }));
   } catch { /* fall through to the handle kill; nothing is verified */ }
@@ -415,12 +416,12 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
   const stopped = processes.filter((p) => p.action === "stopped").length;
   events.push({
     at: Date.now(),
-    what: !wasRunning
-      ? `The engine process had already exited.${targets.length ? ` Stopped ${stopped} of ${targets.length} process(es) it left running.` : ""}${unproven.length ? ` ${unproven.length} process(es) naming its process id as parent could not be proven to be ${BUILD.productName}'s and were left running.` : ""}`
-      : running() ? "The engine process did not exit when stopped." : `Stopped the engine and ${Math.max(0, stopped - 1)} process(es) under it.`,
+    what: !runningAfterListing
+      ? `The engine process had already exited.${walked ? "" : " What it left could not be checked fully, so the stop is not verified."}${targets.length ? ` Stopped ${stopped} of ${targets.length} process(es) it left running.` : ""}${unproven.length ? ` ${unproven.length} process(es) could not be proven to be ${BUILD.productName}'s and were left running.` : ""}`
+      : running() ? "The engine process did not exit when stopped." : `Stopped the engine and ${Math.max(0, stopped - 1)} process(es) under it.${unproven.length ? ` ${unproven.length} process(es) under it started after the process list was read and were left running.` : ""}`,
   });
   appendEngineLog(processes.map((p) => `- ${p.action}: pid ${p.pid} ${p.name} (${p.role})\n`).join("")
-    || (wasRunning ? `- Stopped engine pid ${child.pid} by its process handle.\n` : `- Engine pid ${child.pid} had already exited; nothing it started was found running.\n`));
+    || (runningAfterListing ? `- Stopped engine pid ${child.pid} by its process handle.\n` : `- Engine pid ${child.pid} had already exited; nothing it started was found running.\n`));
   return { processes, verified: walked && !running() && processes.every((p) => p.action === "stopped") };
 }
 
