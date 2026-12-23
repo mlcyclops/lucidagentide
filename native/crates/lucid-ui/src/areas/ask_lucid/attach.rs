@@ -10,6 +10,7 @@
 //! and only a file the engine accepted rides the next question by id (`attachments`). Whether
 //! attachments are allowed at all is the managed policy the engine reports; this module shows it.
 
+use lucid_base::number::to_fixed;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -186,18 +187,12 @@ pub fn format_bytes(n: f64) -> String {
     if !n.is_finite() || n < 0.0 {
         return String::new();
     }
-    // Whole tenths, half up; exact for byte counts, where `{:.1}` would round half to even.
-    let tenths = |unit: f64| (n * 10.0 / unit + 0.5).floor();
     if n < KB {
         format!("{n} B")
-    } else if n < 10.0 * KB {
-        let t = tenths(KB);
-        format!("{}.{} KB", t.div_euclid(10.0), t.rem_euclid(10.0))
     } else if n < MB {
-        format!("{} KB", (n / KB + 0.5).floor())
+        format!("{} KB", to_fixed(n / KB, usize::from(n < 10.0 * KB)))
     } else {
-        let t = tenths(MB);
-        format!("{}.{} MB", t.div_euclid(10.0), t.rem_euclid(10.0))
+        format!("{} MB", to_fixed(n / MB, 1))
     }
 }
 
