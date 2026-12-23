@@ -4,6 +4,7 @@
 //! Geometry of the Design editor: path data, curve fitting, freehand outlines, brush masks and raster
 //! tracing (`path.ts`, `fit.ts`, `freehand.ts`, `mask.ts`, `trace.ts`).
 
+pub mod fit;
 pub mod path;
 
 /// `Math.max` of two numbers: NaN wins, where `f64::max` drops it.
