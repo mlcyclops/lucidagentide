@@ -1,6 +1,7 @@
 # One lock for the Electron app and the Rust app
 
-Status: designed and tested, called by nothing. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
+Status: designed and tested. The group locks are used while both engines run side by side ([README.md](README.md), "Engine
+owners"); nothing calls the app lock yet. Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
 
@@ -194,14 +195,17 @@ None of this is in the code yet, because it depends on which old versions have t
 
 ## Order of work
 
-1. This change: both sides and tests, no caller. `desktop/package.json` keeps the TypeScript side out of the packages.
+1. Both sides and tests, no caller. Done.
 2. The Rust app takes the new lock, then its old one, then Electron's, the last after the tests on Windows and macOS. All
    rules under "Old versions" come with it. No Rust app from before this step is released. If one has been by then, step 3
    takes its old lock too (`lucid-instance.sock`, on Windows `lucid-instance.lock`).
 3. Electron takes the new lock, then its old one. From here on both apps know each other, if step 2 is complete.
-4. Both engines take the group locks they own according to the table, at first with only a log line when one is refused.
-   A log without refusals is the condition for the next step.
-5. A refused group lock means no writes to that group. Only now may a route move to the Rust engine.
+4. Both engines take the locks of the groups they own for their whole run. Done, in the data folder
+   (`desktop/engine_owners.ts`, `native/crates/lucid-engine/src/owner_switch.rs`), and only in an engine that the Rust
+   program in front has started.
+5. A refused group lock means no writes to that group. Done, and stricter: an engine that does not get all of them does not
+   start. Still to do before a group with files under `~/.omp` moves: the lock around each write there, for instances with
+   other data folders.
 6. When no supported version is without the new lock, the old locks go.
 
 To take a step back, release a version without the call. The files left behind do no harm and need no migration. Steps 4
@@ -223,10 +227,7 @@ For the later pull request on `master`; nothing of it is in this change:
   with the process. After a relaunch the next process tries until the old one has ended.
 - On macOS, deep links arrive as the `open-url` event of the running app and not as arguments. Electron stays the app
   registered for `lucid://` until the Rust app is the released one.
-- Put `desktop/common_lock.ts` into the packaged main process, and take the line that keeps it out of the packages from
-  `desktop/package.json` if the engine uses it from there.
-
-The Bun engine takes the group locks at its start (those under `~/.omp` around each write) and answers with an error on routes whose group it was refused.
+- Put `desktop/common_lock.ts` into the packaged main process.
 
 ## Tested on
 

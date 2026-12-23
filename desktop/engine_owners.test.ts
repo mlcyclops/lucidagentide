@@ -1,0 +1,392 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Groups this engine gives up (engine_owners.ts) and the calls the Rust engine makes to it (internal_routes.ts): the
+// rules alone, every kind of writer in a process of its own, and the REAL engine (desktop/dev.ts) on a socket file with a
+// start line. Home, data root and workspace are temporary folders; the agent is the house fake one; nothing leaves the
+// machine.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { groupLock } from "./common_lock.ts";
+import { readDiscovery } from "./engine_discovery.ts";
+import { type EngineHandoff, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
+import { _resetOwnersForTest, lockGroups, mustOwn, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { AGENT_RESTART, BLOCK_RECORD, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
+import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
+
+const REPO = join(import.meta.dir, "..");
+const TABLE_TEXT = readOwnerTable(REPO);
+const TABLE = parseTable(TABLE_TEXT).table!;
+const ALL = TABLE.groups.map((g) => g.name);
+/** The owners of a run in which the Rust engine has `lost`. */
+const without = (...lost: string[]): Record<string, string> => Object.fromEntries(ALL.map((g) => [g, lost.includes(g) ? "rust" : "typescript"]));
+const GIVEABLE = ALL.filter((g) => g !== "center");
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => { _resetOwnersForTest(); while (cleanup.length) await cleanup.pop()!(); });
+function folder(): string {
+  const root = mkdtempSync(join(tmpdir(), "lucid-owners-"));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  return root;
+}
+async function until<T>(what: string, probe: () => T | null | undefined | false, ms = 60_000): Promise<T> {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) { const v = probe(); if (v) return v; }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("the part an engine is given", () => {
+  const refusal = (owners: Record<string, string>, table = TABLE_TEXT): string => {
+    try { takeOwners(owners, table); } catch (e) { expect(e).toBeInstanceOf(OwnersError); return (e as Error).message; }
+    return "";
+  };
+
+  test("without one it owns everything", () => {
+    expect(owns("skills")).toBe(true);
+    expect(() => mustOwn("skills")).not.toThrow();
+    expect(refusedRequest("POST", "/api/skills/remove")).toBeNull();
+  });
+
+  test("a group that went away is refused by name, the others are not", () => {
+    takeOwners(without("skills"), TABLE_TEXT);
+    expect([owns("skills"), owns("usage"), owns("center")]).toEqual([false, true, true]);
+    expect(() => mustOwn("skills")).toThrow(new NotOwner("skills", "rust"));
+    expect(refusedRequest("POST", "/api/skills/remove")).toMatchObject({ group: "skills", owner: "rust" });
+    expect(refusedRequest("GET", "/api/usage")).toBeNull();
+    expect(owns("no-such-group")).toBe(false);
+  });
+
+  test("it is refused as a whole when a group is unknown, missing or nobody's, or the table cannot be used", () => {
+    expect(refusal({ ...without(), games: "typescript" })).toContain('names the group "games"');
+    const { skills: _, ...short } = without();
+    expect(refusal(short)).toContain('"skills" to no engine');
+    expect(refusal({ ...without(), skills: "nobody" })).toContain('"skills" to no engine');
+    expect(refusal({})).toContain("to no engine");
+    expect(refusal(without(), "{")).toContain("cannot be used");
+    expect(refusal(without(), TABLE_TEXT.replace('"owner": "typescript"', '"owner": "nobody"'))).toContain("cannot be used");
+    expect(refusal(without("center"))).toContain('without the group "center"');
+    expect(() => readOwnerTable(join(REPO, "no-such-folder"))).toThrow(OwnersError);
+    expect(owns("skills")).toBe(true); // nothing of a refused part counts
+  });
+
+  test("the locks of its groups are held, those of the others are free, and a taken one is an error that keeps none", async () => {
+    const data = folder();
+    const free = async (g: string): Promise<boolean> => { const l = await groupLock(data, g, 0); l?.release(); return l !== null; };
+    takeOwners(without("skills"), TABLE_TEXT);
+    const other = (await groupLock(data, "usage", 0))!;
+    await expect(lockGroups(data, 50)).rejects.toThrow('still holds the group "usage"');
+    expect(await free("bundled")).toBe(true);
+    other.release();
+    const began = performance.now();
+    await lockGroups(data, 1_000);
+    console.log(`${ALL.length - 1} locks in ${(performance.now() - began).toFixed(1)} ms`);
+    // The locks last as long as the process, so the rest of this test asks another one.
+    const probe = `const { groupLock } = await import(${JSON.stringify(join(import.meta.dir, "common_lock.ts"))}); console.log(JSON.stringify(await Promise.all(["usage", "center", "skills"].map(async (g) => (await groupLock(${JSON.stringify(data)}, g, 0)) !== null))));`;
+    const { stdout } = Bun.spawnSync([process.execPath, "-e", probe]);
+    expect(JSON.parse(stdout.toString())).toEqual([false, false, true]);
+  });
+});
+
+/** Path to content, for every file under the folders. */
+function snapshot(...dirs: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const dir of dirs) for (const f of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    const p = join(dir, f);
+    try { if (statSync(p).isFile()) out.set(p.replaceAll("\\", "/"), createHash("sha256").update(readFileSync(p)).digest("hex")); } catch { /* gone or in use */ }
+  }
+  return out;
+}
+const changed = (a: Map<string, string>, b: Map<string, string>): string[] => [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).sort();
+/** What an engine may write whatever it owns. */
+const ALWAYS = /\/(lucid-(events\.ndjson|audit\.jsonl|blocks\.jsonl)|incidents\/[^/]+|locks\/[a-z-]+\.lock)$/;
+
+interface Home { root: string; data: string; home: string; ws: string; env: Record<string, string> }
+function newHome(settings: Record<string, unknown> = {}): Home {
+  const root = folder();
+  const [data, home, ws] = ["data", "home", "ws"].map((d) => { const p = join(root, d); mkdirSync(p); return p; }) as [string, string, string];
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$|NODE_ENV$)/i.test(k)) env[k] = v;
+  const file = join(data, "gui.json");
+  writeFileSync(file, JSON.stringify({ workspace: ws, ...settings }));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }); // the fake agent needs this checkout and bun
+  const record = `require("node:fs").writeFileSync(${JSON.stringify(join(root, "child-"))} + process.pid + ".json", JSON.stringify({ argv: process.argv.slice(1), env: process.env }));`;
+  Object.assign(env, isolatedHome(home), {
+    LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: file, LUCID_OMP_BIN: buildFakeOmp(join(root, "shim"), REPO, record), LUCID_JOB_OS_TASKS: "0",
+    LUCID_BUILD_FLAVOR: "creator", LUCID_MAIN_PID: String(process.pid),
+  });
+  const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  env[path] = [bin, dirname(process.execPath), env[path]].join(delimiter);
+  return { root, data, home, ws, env };
+}
+
+/** Run a writer of every group's files in `h`, with `lost` given to the Rust engine. */
+function writers(h: Home, lost: string[], more: Record<string, string> = {}): Record<string, string> {
+  const p = Bun.spawnSync([process.execPath, join(import.meta.dir, "scripts", "engine_owner_writers.ts"), ...lost], { env: { ...h.env, TEST_WORKSPACE: h.ws, TEST_INCIDENT: "none", TEST_ASSET: "none", ...more } });
+  if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+  return JSON.parse(p.stdout.toString().trim().split("\n").at(-1)!) as Record<string, string>;
+}
+/** Something for every writer to change. */
+function seed(h: Home): Record<string, string> {
+  const omp = join(h.home, ".omp");
+  const at = (p: string, text: string): void => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
+  at(join(omp, "lucid-briefs", "seed-evals.md"), "# seed");
+  at(join(omp, "lucid-briefs", "archived", "old-evals.md"), "# old");
+  at(join(omp, "lucid-briefs", "archived", "gone-evals.md"), "# gone");
+  at(join(h.ws, ".omp", "commands", "seeded.json"), "{}");
+  at(join(omp, "agent", "sessions", "p", "s.jsonl"), `${JSON.stringify({ type: "message", message: { role: "assistant", model: "m", usage: { input: 1, output: 1 } } })}\n`);
+  at(join(omp, "lucid-cui.kg.enc"), "not opened here");
+  at(join(h.data, "vault-env-materialized.json"), "[ ]");
+  return {};
+}
+
+test("a writer of a group that went away changes nothing, also where its caller hides the error", () => {
+  const h = newHome({ personalizationEnabled: true });
+  seed(h);
+  const control = newHome({ personalizationEnabled: true });
+  seed(control);
+
+  // First with everything owned, which leaves more to change.
+  const first = writers(h, []);
+  const asset = (JSON.parse(first["knowledge: asset"]!) as { asset: { id: string } }).asset.id;
+  const incident = readdirSync(join(h.data, "incidents")).find((f) => f.endsWith(".json"))!.replace(".json", "");
+  rmSync(join(h.home, ".omp", "lucid-personal.kg.protectors.json")); // so that opening the store would write it again
+  const more = { TEST_ASSET: asset, TEST_INCIDENT: incident };
+
+  const before = snapshot(h.data, h.home, h.ws);
+  const lost = writers(h, GIVEABLE, more);
+  const after = snapshot(h.data, h.home, h.ws);
+  expect(changed(before, after).filter((f) => !ALWAYS.test(f))).toEqual([]);
+  expect(after.get(join(h.data, "incidents", `${incident}.json`).replaceAll("\\", "/"))).toBe(before.get(join(h.data, "incidents", `${incident}.json`).replaceAll("\\", "/"))!);
+  expect(readdirSync(join(h.data, "incidents")).length).toBeGreaterThan(before.size ? 2 : 0); // the new one is there
+  for (const f of ["lucid-events.ndjson", "lucid-audit.jsonl", "lucid-blocks.jsonl"]) expect(changed(before, after).some((c) => c.endsWith(`/${f}`))).toBe(true);
+  expect(JSON.stringify(lost)).not.toContain("asked the network");
+
+  // The same calls on the same files while this engine owns them: every group has something to show.
+  const start = snapshot(control.data, control.home, control.ws);
+  writers(control, []);
+  const names = changed(start, snapshot(control.data, control.home, control.ws)).join("\n");
+  for (const f of ["mine.json", "seeded.json", "lucid-skill-enabled.json", "lucid-skill-scans.jsonl", "artifact.json", "lucid-usage-ledger.json", "lucid-code-activity.json", "b1-executive.md", "seed-evals.md", "archived/old-evals.md", "archived/gone-evals.md",
+    "kg_registry.json", "kb_graph.duckdb", "kb_graph_vec.duckdb", "assets.json", "kgw/imports/", "lucid-kbpack.jsonl", "lucid-personal.kg.enc", "lucid-personal-2.kg.enc", "p.protectors.json", "lucid-cui.kg.enc", "trainer.duckdb",
+    "lucid-chatbg.json", "lucid-agents.json", ".gitignore", "vault-env-materialized.json"]) expect(names).toContain(f);
+}, 120_000);
+
+const token = (): string => randomBytes(32).toString("hex");
+const PORT = 45_319; // only a name here: nobody listens on it, every request goes to the socket file
+interface Engine { proc: Bun.Subprocess<Blob | "ignore", "pipe", "pipe">; socket: string; ui: string; internal: string; out: () => string; err: () => string }
+let sockets = 0;
+function spawnEngine(h: Home, line: EngineHandoff): Engine {
+  const proc = Bun.spawn([process.execPath, "--preload", join(import.meta.dir, "scripts", "settings_no_key_store.ts"), join(import.meta.dir, "dev.ts")], {
+    cwd: REPO, env: { ...h.env, PORT: "0", [HANDOFF_ENV]: "stdin" }, stdin: new Blob([handoffLine(line)]), stdout: "pipe", stderr: "pipe",
+  });
+  cleanup.push(async () => { proc.kill("SIGKILL"); await proc.exited; });
+  const text = { out: "", err: "" };
+  const drain = async (s: ReadableStream<Uint8Array>, k: "out" | "err"): Promise<void> => { const d = new TextDecoder(); for await (const c of s) text[k] += d.decode(c, { stream: true }); };
+  void drain(proc.stdout, "out");
+  void drain(proc.stderr, "err");
+  return { proc, socket: line.engineSocket ?? "", ui: line.mainToken, internal: line.internalToken ?? "", out: () => text.out, err: () => text.err };
+}
+const startLine = (h: Home, more: Partial<EngineHandoff> = {}): EngineHandoff => ({ mainToken: token(), publicPort: PORT, engineSocket: join(h.root, `${++sockets}.sock`), internalToken: token(), ...more });
+async function boot(h: Home, more: Partial<EngineHandoff> = {}): Promise<Engine> {
+  const e = spawnEngine(h, startLine(h, more));
+  await until("the engine", () => { if (e.proc.exitCode !== null) throw new Error(`the engine exited: ${e.err()}`); return e.out().includes("→ http://localhost:"); });
+  return e;
+}
+async function refuses(h: Home, more: Partial<EngineHandoff>): Promise<string> {
+  const e = spawnEngine(h, startLine(h, more));
+  expect(await e.proc.exited).toBe(1);
+  await until("its reason", () => e.err().includes("not started"));
+  return e.err();
+}
+
+interface Reply { status: number; text: string; json: any }
+/** One request on the engine's socket file. */
+function ask(e: Engine, method: string, path: string, headers: Record<string, string>, body?: unknown): Promise<Reply> {
+  const { promise, resolve, reject } = Promise.withResolvers<Reply>();
+  const payload = method === "GET" || method === "HEAD" ? "" : JSON.stringify(body ?? {});
+  const lines = [`${method} ${path} HTTP/1.1`, `Host: 127.0.0.1:${PORT}`, "Connection: close", ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), ...(payload ? ["Content-Type: application/json", `Content-Length: ${Buffer.byteLength(payload)}`] : [])];
+  const s = connect(e.socket, () => s.write(`${lines.join("\r\n")}\r\n\r\n${payload}`));
+  let got = "";
+  s.setEncoding("utf8");
+  s.on("data", (d) => { got += d; });
+  s.on("error", reject);
+  s.on("close", () => {
+    const [head = "", ...rest] = got.split("\r\n\r\n");
+    let text = rest.join("\r\n\r\n");
+    if (/transfer-encoding: chunked/i.test(head)) text = text.replace(/(^|\r\n)[0-9a-f]+\r\n/gi, "");
+    let json: unknown = null;
+    try { json = JSON.parse(text); } catch { /* not JSON */ }
+    resolve({ status: Number(head.split(" ")[1]), text, json });
+  });
+  return promise;
+}
+const ui = (e: Engine, method: string, path: string, body?: unknown): Promise<Reply> => ask(e, method, path, { "x-lucid-token": e.ui }, body);
+
+describe("the real engine", () => {
+  test("answers nothing for the groups it gave up, keeps their files through 1,000 requests and starts none of their timers", async () => {
+    const mailbox = (h: Home): void => { const dir = join(h.home, ".omp", "creator_endpoints"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "broken.json"), "x"); };
+    const sttBusy = await fetch("http://127.0.0.1:9111/health", { signal: AbortSignal.timeout(1_000) }).then(() => true, () => false);
+    /** Programs that note that they were started. */
+    const fakes = (h: Home): void => {
+      if (process.platform === "win32") return; // a script cannot stand in for them there
+      const noted = (name: string): string => `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(h.root, "started-"))} + ${JSON.stringify(name)} + "-" + process.argv[2], ""); process.exit(1);\n`;
+      mkdirSync(join(h.home, ".local", "bin"), { recursive: true });
+      writeFileSync(join(h.home, ".local", "bin", "headroom"), noted("headroom"), { mode: 0o755 });
+      // An engine that starts whisper ends whoever listens on its port: never while somebody does.
+      if (sttBusy) return;
+      writeFileSync(join(h.root, "whisper"), noted("whisper"), { mode: 0o755 });
+      h.env.LUCID_WHISPER_BIN = join(h.root, "whisper");
+      mkdirSync(join(h.home, ".omp", "whisper"), { recursive: true });
+      for (const tier of ["tiny", "tiny.en", "base", "base.en", "small", "small.en"]) writeFileSync(join(h.home, ".omp", "whisper", `ggml-${tier}.bin`), "x");
+    };
+    const settings = { personalizationEnabled: true, headroomEnabled: true, sttProvider: "whisper" };
+    const started = (h: Home): string[] => readdirSync(h.root).filter((f) => f.startsWith("started-")).sort();
+
+    const h = newHome(settings);
+    seed(h);
+    writers(h, []);
+    mailbox(h);
+    fakes(h);
+    // Another program writes the settings, and is away.
+    Object.assign(h.env, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: "http://127.0.0.1:9/internal/settings/change" });
+    const before = snapshot(h.data, h.home, h.ws);
+    const e = await boot(h, { owners: without(...GIVEABLE), settingsToken: token() });
+
+    const requests: [string, string][] = TABLE.groups.filter((g) => g.name !== "center").flatMap((g) => g.routes.filter((r) => !r.includes(" /internal/")).flatMap((r): [string, string][] => {
+      const [method, path] = r.split(" ") as [string, string];
+      const real = path.replace(/\*+$/, "x").replaceAll("*", "x");
+      return method === "ANY" ? [["GET", real], ["POST", real]] : [[method, real]];
+    }));
+    let asked = 0;
+    const wrong: string[] = [];
+    while (asked < 1_000) {
+      // 25 at a time.
+      const batch = Array.from({ length: 25 }, () => requests[asked++ % requests.length]!);
+      for (const [i, r] of (await Promise.all(batch.map(([m, p]) => ui(e, m, p, { id: "x", name: "a-skill", path: h.ws, text: "x" })))).entries()) {
+        if (r.status !== 409 || r.json?.code !== "not_owner" || r.json.owner !== "rust" || !r.json.error.includes("The Rust engine does")) wrong.push(`${batch[i]!.join(" ")}: ${r.status} ${r.text.slice(0, 100)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    // What it still owns works, and reaches some of the files from its side.
+    for (const p of ["/api/health", "/api/security", "/api/fleet/status", "/api/processes", "/api/workspace", "/api/build-info", "/api/sessions"]) expect(`${p} ${(await ui(e, "GET", p)).status}`).toBe(`${p} 200`);
+    // Without a token the answer is the usual one.
+    expect((await ask(e, "POST", "/api/skills/remove", {})).status).toBe(403);
+    expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');
+
+    const groupFiles = /lucid-(usage-ledger|code-activity|briefs|skill|personal|cui|kbpack|chatbg|agents)|\/(kg_|kb_|kgw\/|whisper|whistle|trainer|creator|skill-registry\/|gui\.json|commands\/|\.gitignore|vault-env|incidents\/)/;
+    expect(changed(before, snapshot(h.data, h.home, h.ws)).filter((f) => groupFiles.test(f))).toEqual([]);
+
+    // The same start with every group shows what did not happen above.
+    const own = newHome(settings);
+    mailbox(own);
+    fakes(own);
+    const all = await boot(own, { owners: without() });
+    await until("the mailbox", () => all.out().includes("[creator] mailbox: imported nothing; rejected broken.json"));
+    if (process.platform !== "win32") await until("headroom", () => started(own).some((f) => f.startsWith("started-headroom")));
+    if (process.platform !== "win32" && !sttBusy) await until("whisper", () => started(own).some((f) => f.startsWith("started-whisper")));
+    expect((await ui(all, "GET", "/api/skills")).status).toBe(200);
+    expect(e.out()).not.toContain("[creator] mailbox");
+    expect(started(h)).toEqual([]);
+  }, 240_000);
+
+  test("does not start with a part it cannot take", async () => {
+    const h = newHome();
+    expect(await refuses(h, { owners: { ...without(), games: "typescript" } })).toContain('"games"');
+    expect(await refuses(h, { owners: { bundled: "typescript" } })).toContain("to no engine");
+    expect(await refuses(h, { owners: without("center") })).toContain('"center"');
+    expect(await refuses(h, { owners: without("settings") })).toContain("LUCID_SETTINGS_ROLE"); // nobody said who writes them
+    const other = (await groupLock(h.data, "usage", 0))!;
+    expect(await refuses(h, { owners: without() })).toContain('still holds the group "usage"');
+    other.release();
+    expect(existsSync(join(h.data, `engine-discovery-${PORT}.json`))).toBe(false);
+  }, 120_000);
+
+  test("a second one on the same data folder does not start while the first runs, and does right after it is killed", async () => {
+    const h = newHome();
+    const first = await boot(h, { owners: without("skills") });
+    expect(await refuses(h, { owners: without("skills") })).toContain("still holds the group");
+    first.proc.kill("SIGKILL");
+    await first.proc.exited;
+    await boot(h, { owners: without("skills") });
+  }, 180_000);
+
+  test("without owners in the line it is as before: every group answers and no lock is taken", async () => {
+    const h = newHome();
+    const e = await boot(h, { internalToken: undefined });
+    expect((await ui(e, "GET", "/api/skills")).status).toBe(200);
+    expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
+    expect(existsSync(join(h.data, "locks"))).toBe(false);
+    for (const p of [AGENT_RESTART, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+  }, 120_000);
+});
+
+describe("internal calls", () => {
+  test("each one needs its own token, does its work and takes no other method", async () => {
+    const h = newHome({ asksageBaseUrl: "http://127.0.0.1:9/one", asksagePersona: "7" });
+    // A repository to clone, under an address that git finds on this disk.
+    const origin = join(h.root, "origin", "repo.git");
+    const git = (...a: string[]): void => { const p = Bun.spawnSync(["git", ...a], { env: h.env }); if (p.exitCode !== 0) throw new Error(p.stderr.toString()); };
+    git("init", "-q", "--bare", origin);
+    Object.assign(h.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(h.root, "origin").replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://git.invalid/" });
+    const e = await boot(h, { owners: without("reports") });
+    const call = (path: string, body?: unknown, key = e.internal): Promise<Reply> => ask(e, "POST", path, { [INTERNAL_HEADER]: key }, body);
+    const agents = (): { env: Record<string, string> }[] => readdirSync(h.root).filter((f) => f.startsWith("child-")).map((f) => JSON.parse(readFileSync(join(h.root, f), "utf8")) as { env: Record<string, string> }).filter((c) => c.env.LUCID_INTERJECT_TARGET);
+    const chat = async (): Promise<void> => { expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"'); };
+
+    expect((await call(CURRENT_SESSION)).json).toEqual({ ok: true, data: { sessionId: null } });
+    await chat();
+    const session = (await call(CURRENT_SESSION)).json.data.sessionId as string;
+    expect(session).toBeTruthy();
+    const agentToken = new URL(agents()[0]!.env.LUCID_INTERJECT_URL!).searchParams.get("t")!;
+    expect(agentToken).toBeTruthy();
+
+    // Nobody else opens them: nothing below counts as a call.
+    const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }]] as [string, unknown?][]) {
+      const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
+      for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
+      expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);
+      expect((await ask(e, "GET", path, { [INTERNAL_HEADER]: e.internal })).status).toBe(405);
+      expect((await call(path, [])).status).toBe(400);
+    }
+    // And its token opens nothing else.
+    for (const headers of [{ "x-lucid-token": e.internal }, { [INTERNAL_HEADER]: e.internal }]) expect((await ask(e, "GET", "/api/security", headers as Record<string, string>)).status).toBe(403);
+    expect((await call(CURRENT_SESSION)).json.data.sessionId).toBe(session); // it was not restarted
+    expect(existsSync(join(h.home, ".omp", "lucid-workspaces"))).toBe(false);
+    const quarantined = async (): Promise<any[]> => (await ui(e, "GET", "/api/security")).json.data.live.quarantined;
+    expect(await quarantined()).toEqual([]);
+
+    const id = (await call(BLOCK_RECORD, block)).json.data.id as string;
+    expect(await quarantined()).toEqual([expect.objectContaining({ id, ...block })]);
+    expect(readFileSync(join(h.home, ".omp", "lucid-blocks.jsonl"), "utf8")).toContain(id);
+    for (const bad of [{}, { ...block, tool: 1 }, { ...block, reason: "" }, { ...block, sessionId: 1 }]) expect((await call(BLOCK_RECORD, bad)).status).toBe(400);
+    expect((await quarantined()).length).toBe(1);
+
+    // Another program changed one stored value and removed one.
+    expect(agents()[0]!.env).toMatchObject({ ASKSAGE_BASE_URL: "http://127.0.0.1:9/one", ASKSAGE_PERSONA: "7" });
+    writeFileSync(join(h.data, "gui.json"), JSON.stringify({ workspace: h.ws, asksageBaseUrl: "http://127.0.0.1:9/two" }));
+    expect((await call(CREDENTIALS_RELOAD)).json).toEqual({ ok: true, data: null });
+    const seen = agents().length;
+    expect((await call(AGENT_RESTART)).json).toEqual({ ok: true, data: null });
+    expect((await call(CURRENT_SESSION)).json.data.sessionId).toBeNull();
+    await chat();
+    const fresh = agents().filter((c) => c.env.ASKSAGE_BASE_URL === "http://127.0.0.1:9/two");
+    expect(agents().length).toBeGreaterThan(seen);
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.map((c) => c.env.ASKSAGE_PERSONA)).toEqual(fresh.map(() => undefined as unknown as string));
+
+    const cloned = (await call(REPO_CLONE, { url: "https://git.invalid/repo.git" })).json;
+    expect(cloned.ok).toBe(true);
+    expect(existsSync(join(cloned.path, ".git"))).toBe(true);
+    expect((await call(REPO_CLONE, { url: "/etc" })).json).toMatchObject({ ok: false });
+    expect((await call(REPO_CLONE, {})).status).toBe(400);
+    expect((await call("/internal/other")).status).toBe(404);
+    for (const text of [e.out(), e.err(), readFileSync(join(h.data, `engine-discovery-${PORT}.json`), "utf8"), ...agents().map((c) => JSON.stringify(c))]) expect(text).not.toContain(e.internal);
+    expect(readDiscovery(join(h.data, `engine-discovery-${PORT}.json`))?.token).toBe(e.ui);
+  }, 180_000);
+});

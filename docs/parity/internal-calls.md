@@ -1,0 +1,27 @@
+# What the Rust engine asks the TypeScript engine to do
+
+While both engines run side by side, a group in Rust sometimes needs something from a group that is still TypeScript. These calls replace a function call in one process. TypeScript: `desktop/internal_routes.ts`. Rust: `InternalCalls` in `native/crates/lucid-engine/src/internal.rs`.
+
+**Who may call.** The calls exist only on the engine's socket file, and only in an engine that got an `internalToken` in its start line ([engine-start-line.md](engine-start-line.md)). The token is new for each start of `lucid-engine-rs` and goes into the header `x-lucid-internal`. The tokens of the page, of the agents and of the settings path are refused, and this one opens nothing else. `lucid-engine-rs` answers 403 to every `/internal/` path on the port the app knows. It makes a call only to the process that it started itself.
+
+**Form.** `POST` with a JSON object as body, at most 64 KiB.
+
+| Path | Body | Answer |
+|---|---|---|
+| `/internal/agent/restart` | `{}` | `{"ok": true, "data": null}`. The agent program ends; the next message starts a new one with what is stored then |
+| `/internal/credentials/reload` | `{}` | `{"ok": true, "data": null}`. The stored keys are read again; ones that are gone are removed. Running agents keep theirs until a restart |
+| `/internal/security/block` | `tool`, `severity`, `findings`, `reason`, optional `sessionId`, all text | `{"ok": true, "data": {"id": "..."}}`. The block is in the Security panel and in the audit. Never the blocked content |
+| `/internal/session` | `{}` | `{"ok": true, "data": {"sessionId": "..."}}`, `null` without a session |
+| `/internal/workspace/clone` | `url` | `{"ok": true, "path": "..."}` or `{"ok": false, "error": "..."}`. Clones into LUCID's folder for clones or finds the repository there |
+
+| Status | Meaning |
+|---|---|
+| 400 | not a JSON object, or a field is missing or of the wrong kind. Nothing was done |
+| 403 | no token or a wrong one |
+| 404 | this engine takes no internal calls, or there is no such call |
+| 405 | another method |
+| 500 | it failed; the reason is in the engine's log |
+
+**Once.** A call is sent at most once. The Rust side tells three failures apart: the engine did not get it, the engine refused it, and no answer came, so that nobody knows whether it was done. It waits 30 seconds for an answer, and for a clone as long as git takes.
+
+A call of a new kind gets a row here, a case in `handleInternal`, an entry in the group `center` of `engine-owners.json` and its cases in `desktop/engine_owners.test.ts` and `native/crates/lucid-engine/tests/owner_switch.rs`.

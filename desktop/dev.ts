@@ -3123,12 +3123,6 @@ if (BUILD.creatorBuild && owns("creator")) {
 // was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
 enforceOneActiveAccounts();
 
-// P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
-// already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
-// module evaluation and engine.log got a bare "[Uncaught Exception] ... Is port 5319 in use?" stack while
-// the window sat behind a dialog blaming the install. Catch it, say what happened in one line a human can
-// act on, and exit with ENGINE_EXIT_PORT_BUSY so main names the owning process instead of guessing.
-// The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
 /** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
 const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
   token: HANDOFF.internalToken,
@@ -3138,6 +3132,13 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
 } : null;
+
+// P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
+// already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
+// module evaluation and engine.log got a bare "[Uncaught Exception] ... Is port 5319 in use?" stack while
+// the window sat behind a dialog blaming the install. Catch it, say what happened in one line a human can
+// act on, and exit with ENGINE_EXIT_PORT_BUSY so main names the owning process instead of guessing.
+// The body stays at its original indentation on purpose: the wrapper is 4 lines, not a 3300-line reflow.
 const server = startEngineServer();
 function startEngineServer() {
 // Bun reads idleTimeout with a socket file too; its types leave it out, hence the cast.

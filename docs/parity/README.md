@@ -138,6 +138,28 @@ File roots: `data` is `LUCID_DATA_ROOT`, `settings` the folder of `LUCID_GUI_SET
 the folder a session or agent works in; `temp` the system temp folder; `os` a place the operating system reads,
 such as scheduled tasks; `user` a folder the user picks.
 
+### While both engines run
+
+`lucid-engine-rs` decides who owns what and tells the TypeScript engine in its start line. Only that program sends the
+field; an engine started by the Electron app owns everything and does nothing of the following.
+
+| What | The TypeScript engine, for a group it does not own (`desktop/engine_owners.ts`) |
+| --- | --- |
+| requests | answers 409 with `{"ok": false, "error": ..., "code": "not_owner", "group": ..., "owner": "rust"}`, reads as well |
+| files | the modules under `by` ask `mustOwn("<group>")` before they write, and refuse. A database of the group is not opened at all, because DuckDB lets one process in |
+| timers and programs it starts by itself | ask `owns("<group>")` and do not start |
+| appending to the events, audit and blocks files, recording a new incident | always allowed; deleting old incidents is the owner's work |
+
+`bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
+([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `center` cannot be
+given up yet; an engine that is told to do so does not start.
+
+**Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
+counts before the table, at the start and again for each line `owners` on standard input. It then refuses new requests,
+gives those on their way 3 seconds, ends the TypeScript engine, takes or gives the locks and starts the engine again. A
+running chat turn that is not over by then is cut. A request in between gets an error and is not kept; nothing is sent
+twice. Measured on Linux with the real engine: the other groups were away for about a second.
+
 ## What the gate does not cover
 
 Herd, the relay and the lane holder are separate programs and are out of scope.
