@@ -30,6 +30,10 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
 | `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
 | `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
+| `desktop/collab/turn_journal.ts` | `2345cf26fd73d4464020071df9c7c9d02608d10d` | `src/turn_journal.rs` |
+| `desktop/collab/pwa_history.ts` | `d692c99a46acd19a5d39d8506cc20b7a7a03c487` | `src/pwa_history.rs` |
+| `desktop/collab/remote_entitlement.ts` | `39bfbc142fec0635d8f9acb7f590a1d898c06520` | `src/remote_entitlement.rs` |
+| `desktop/collab/fanout_host.ts` | `fec852b5d18e8ad7793df433467f28e42cb71888` | `src/fanout_host.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -89,6 +93,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 - `headed_browser_reveal`: `HeadedBrowserRevealer`, the user32, kernel32 and ntdll bindings (`bun:ffi`, Windows only, timers).
   `is_headed_omp_browser`, `windows_to_reveal` and the constants are ported.
 - `@oh-my-pi/pi-wire`: only the two size constants used by `link` (32 and 16) are mirrored.
+- `collab/webrtc_coordinator.ts`: wiring only, over `relay_client.ts`, `host.ts`, `guest.ts`, `prefer_p2p.ts` and
+  `webrtc_transport.ts` (browser `RTCPeerConnection`), none of which is ported. It waits for them.
 - `relay_auth_gate.test.ts`: its 13 tests drive `relay_server` and `CollabSocket` (other crate).
 - Not differentially checkable: see the per-module mapping below (random output, clocks, the WebSocket gate).
 
@@ -622,3 +628,86 @@ non-finite window and label order).
 
 Differential (diff/sync_state.ts): planSync 200 seeded cases (non-finite, negative and fractional lengths, every
 away and window edge, ties broken by plain ASCII labels).
+
+# turn_journal mapping
+
+Source: desktop/collab/turn_journal.test.ts (12 `it`) -> tests/ts_turn_journal.rs (12 tests plus UTF-16 clipping
+and `Debug` redaction).
+
+- The `ChatEvent` union is read through `JournalEvent`, the cases `fold` switches on. The caller maps its event
+  type to it (`lucid-api/src/event.rs` has a `ChatEvent`, which this crate may not depend on).
+- `CollabTranscriptTurn` and `CollabToolRecord` (`collab/frames.ts`, not ported) are `TranscriptTurn` and
+  `ToolRecord` here; `to_json` writes the TS key order. The code object is `lane_transcript::LaneToolCode`.
+  `copyTool` and `copyTurn` are `Clone`.
+- `since` takes `Option<u64>`: `host.ts` already passes only a non-negative integer or `undefined`.
+- A clip inside a surrogate pair shows U+FFFD, so `bound_transcript` counts its 3 bytes where JS keeps an
+  escaped lone surrogate.
+- `bound_transcript` measures a shed code body by its own JSON instead of re-serializing the turn; same sizes.
+
+Kept as in the original: `no-response` settles an empty answer even after streamed text.
+
+Stricter than the original: at most `MAX_BLOCKS_PER_TURN` gate blocks per turn; block texts, tool names,
+intents, paths and author names are clipped to 1024 units and a longer tool call id is dropped; an in-flight
+answer holds no more than its clip needs; `bound_transcript` counts its budget in UTF-8 bytes. Tests
+`stricter_than_the_original_*` in tests/ts_turn_journal.rs, the in-flight one in `turn_journal.rs`.
+
+Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
+exact size; the original counts bytes there). Long strings are written as repeats and long outputs compared by
+SHA-256.
+
+# pwa_history mapping
+
+Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (7 tests plus a lone surrogate and
+`Debug` redaction).
+
+- `ViewItem` (`collab/pwa_view.ts`, not ported) is its JSON object. `posture` is the raw JSON too, so anything
+  but `cui: false` refuses.
+- `Date.now()` is a `saved_at_ms` argument.
+- The envelope is assembled from each item's JSON once; the TS re-serializes everything after every shed or
+  drop. Same bytes.
+- `parse_history` reads with `lucid_policy::json` (`JSON.parse` rules), which stops at 512 levels of nesting. A
+  lone surrogate becomes U+FFFD and a non-finite number inside a kept item becomes `null`.
+- A `null` in the list given to `serialize_history` is skipped; the TS throws.
+- Stricter than the original: `parse_history` does not parse an envelope over `HISTORY_MAX_BYTES`.
+- An envelope with very many keys is slow to parse until PR #1109 indexes them in `lucid_policy::json`; the
+  ignored test `an_envelope_of_many_keys_parses_in_time` is for then.
+
+Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
+shedding and dropping), parse 28.
+
+# remote_entitlement mapping
+
+Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_entitlement.rs (21 tests plus
+`Debug` redaction). No network: `Fetch` is a script.
+
+- `RELAY_NOT_ENTITLED_REASON` is defined here until `relay_client.ts` is ported; the differential pins it to the
+  TS export.
+- `remoteGate(bool, bool)` takes `Account` and `Admission`.
+- Stricter than the original: checkout sends only a token of printable ASCII; it needs an `https://` base URL
+  and returns only an `https://` URL, each with a host; any `error` member refuses; a reply over 64 KiB is
+  refused; the request has a 30 s timeout. Tests `stricter_than_the_original_*` in
+  tests/ts_remote_entitlement.rs.
+- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at.
+- A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
+
+Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
+checkout 40 with every recorded request.
+
+# fanout_host mapping
+
+Source: desktop/collab/fanout_host.test.ts (5 `it`) -> tests/ts_fanout_host.rs (5 tests plus a re-entrant
+handler, a broadcast cut short, `reconcile` and a torn-down pipe).
+
+- The frame type is a parameter: the fan-out never reads a frame.
+- `GuestLink` is one trait (transport and the two relay feeds); the callbacks are `set_on_*`. `onOpen`, which the
+  TS never calls here, is left out.
+- Methods take `&self` and release every borrow before calling out, so a handler may send or close.
+  A broadcast goes to the pipes that existed when it started and are still up.
+- `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
+
+- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)`
+  sets the pipes to the live guests after a relay reconnect. The coordinator port must call it: with the
+  guests that were there before and still are, or with none for a room the relay made anew.
+- Kept as in the original: a unicast to a peer without a pipe builds one.
+
+Differential (diff/fanout_host.ts): 30 op scripts; the log of pipe calls and callbacks is compared.

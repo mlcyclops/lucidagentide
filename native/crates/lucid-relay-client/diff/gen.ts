@@ -26,6 +26,10 @@ import { cases as tool_describe } from "./tool_describe.ts";
 import { cases as lane_transcript } from "./lane_transcript.ts";
 import { cases as netdiag } from "./netdiag.ts";
 import { cases as sync_state } from "./sync_state.ts";
+import { cases as turn_journal } from "./turn_journal.ts";
+import { cases as pwa_history } from "./pwa_history.ts";
+import { cases as remote_entitlement } from "./remote_entitlement.ts";
+import { cases as fanout_host } from "./fanout_host.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -50,6 +54,10 @@ const modules = {
   lane_transcript,
   netdiag,
   sync_state,
+  turn_journal,
+  pwa_history,
+  remote_entitlement,
+  fanout_host,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();

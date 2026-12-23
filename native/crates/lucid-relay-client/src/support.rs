@@ -31,6 +31,8 @@ pub struct HttpRequest {
     pub body: Option<String>,
     /// Abort the request after this many milliseconds; `None` waits indefinitely.
     pub timeout_ms: Option<u64>,
+    /// Stop reading and fail the request once the response body passes this many bytes; `None` reads it all.
+    pub max_body_bytes: Option<usize>,
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -41,6 +43,7 @@ impl std::fmt::Debug for HttpRequest {
             .field("url", &self.url)
             .field("headers", &names)
             .field("timeout_ms", &self.timeout_ms)
+            .field("max_body_bytes", &self.max_body_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -87,12 +90,12 @@ impl HttpResponse {
 
 /// Blocking HTTP seam. `Err` is a transport failure (the TS fetch rejection).
 pub trait Fetch {
-    /// Send `req` and wait for the whole response.
+    /// Send `req` and wait for the whole response, reading no more than [`HttpRequest::max_body_bytes`].
     ///
     /// # Errors
     ///
     /// Returns the failure text when the request never produced a response (DNS, connect, timeout),
-    /// where the TS `fetch` promise rejects. HTTP error statuses are `Ok`.
+    /// where the TS `fetch` promise rejects, or when the body passes the request's limit. HTTP error statuses are `Ok`.
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
