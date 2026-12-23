@@ -21,6 +21,12 @@
    },
    {
     "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Azure · OpenAI",
+     "role": "Button"
+    }
    }
   ]
  },

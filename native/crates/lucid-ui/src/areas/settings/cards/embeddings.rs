@@ -453,8 +453,8 @@ impl Card for Embeddings {
                 };
                 let again = Button::new(label).icon("refresh").icon_size(13.0);
                 reindex = ui.add_enabled(!busy, again).clicked();
-                let text = "Rebuild every KG's semantic index from its compiled pages.";
-                CAPTION.weight(600.0).line_label(ui, text, quiet);
+                let about = "Rebuild every KG's semantic index from its compiled pages.";
+                CAPTION.weight(600.0).line_label(ui, about, quiet);
             });
         }
         CAPTION.weight(600.0).label(

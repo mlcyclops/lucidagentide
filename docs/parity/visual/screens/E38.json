@@ -21,6 +21,18 @@
    },
    {
     "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Developer tools",
+     "role": "Button"
+    }
+   },
+   {
+    "click": {
+     "label": "Connect",
+     "role": "Button"
+    }
    }
   ]
  },

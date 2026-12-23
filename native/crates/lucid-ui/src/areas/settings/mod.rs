@@ -282,6 +282,7 @@ impl SettingsArea {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one column, top to bottom")]
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         match self.flash {

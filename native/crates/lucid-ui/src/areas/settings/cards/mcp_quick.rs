@@ -186,6 +186,7 @@ impl Card for Quick {
 }
 
 impl Quick {
+    #[expect(clippy::too_many_lines, reason = "one card, top to bottom")]
     fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Act> {
         let mut act = None;
         let org = self.org.as_deref().unwrap_or_default();

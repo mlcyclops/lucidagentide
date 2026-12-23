@@ -1,6 +1,6 @@
 {
  "id": "E39",
- "title": "Credential vault with seeded provider keys: list, status, last 4, remove confirm and result",
+ "title": "Credential vault with keys",
  "old": {
   "manifest": "SETTINGS",
   "entry": "SETTINGS-VAULTLIST"
@@ -17,7 +17,7 @@
     "type": {
      "label": "Search settings"
     },
-    "text": "Providers"
+    "text": "Credential vault"
    },
    {
     "key": "Enter"

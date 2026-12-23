@@ -993,12 +993,12 @@ impl Card for Voice {
 impl Voice {
     /// The auto-speak, conversation and digest rows (`applyVoicePatch` for the flags).
     fn read_aloud(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, flags: Flags) {
-        let mut f = flags;
-        let mut fp = FlagPatch::default();
         const AUTO: &str =
             "Read every reply aloud as it streams - the composer's voice button toggles this too.";
         const CONV: &str = "Hands-free turn-taking: the mic opens when the reply finishes speaking, and a few seconds of silence sends your turn. Needs auto-speak.";
         const DIGEST: &str = "Speak the first sentence, then a short digest of the reply instead of every word - made for slow self-hosted engines like dots.tts (5-10s a clip over the VPN). The full text stays in the chat. Needs auto-speak.";
+        let mut f = flags;
+        let mut fp = FlagPatch::default();
         if check_row(ui, "Auto-speak", &mut f.auto, AUTO).changed() {
             fp.auto = Some(f.auto);
         }

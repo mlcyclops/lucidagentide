@@ -10,9 +10,7 @@ use std::collections::BTreeMap;
 use egui::{Align, Color32, Layout, Response, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, note_rich};
-use lucid_ui_kit::parts::{
-    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge,
-};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge};
 use lucid_ui_kit::type_scale::NOTE;
 use serde_json::Value;
 
@@ -251,7 +249,8 @@ impl AcctEdit {
 fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
     let active = a.active;
     let p = ctx.palette();
-    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    // `.acct-switch`: the 13px dot with 2px around it.
+    let (rect, resp) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::click());
     let name = if active {
         "Active: omp is using this account"
     } else {
@@ -261,12 +260,16 @@ fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let green = p.color("green").unwrap_or(Color32::GREEN);
     let line = p.color("line-strong").unwrap_or(Color32::GRAY);
-    if active {
-        ui.painter().circle_filled(rect.center(), 4.5, green);
+    let rim = if active {
+        ui.painter().circle_filled(rect.center(), 3.3, green);
+        green
+    } else if resp.hovered() || resp.has_focus() {
+        p.color("accent").unwrap_or(line)
     } else {
-        ui.painter()
-            .circle_stroke(rect.center(), 4.5, Stroke::new(1.5, line));
-    }
+        line
+    };
+    ui.painter()
+        .circle_stroke(rect.center(), 5.75, Stroke::new(1.5, rim));
     let tip = if active {
         "Active|omp is using this account"
     } else {
@@ -295,8 +298,10 @@ pub fn accounts_block(
     // `.acct-add`: the name and the key share the row with the button.
     let add_w = Button::new("Add account").icon("plus").measure(ui);
     let fields_w = ui.available_width() - add_w - 2.0 * COL_GAP;
-    let name_w = (fields_w * 0.45).clamp(60.0, 150.0);
-    let key_w = (fields_w - name_w).max(60.0);
+    let name_w = (fields_w / 2.0).max(60.0);
+    let key_w = name_w;
+    let gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 6.0;
     for a in accts {
         if let Some((id, text)) = edit.renaming.as_mut().filter(|(id, _)| *id == a.id) {
             let id = id.clone();
@@ -340,12 +345,9 @@ pub fn accounts_block(
             continue;
         }
         row(ui, |ui| {
-            let small = |icon, tip| {
-                IconButton::new(icon, tip)
-                    .kind(IconButtonKind::Boxed)
-                    .glyph_size(12.0)
-            };
-            if a.removable && ui.add(small("trash", "Remove this account")).clicked() {
+            let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
+            let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
+            if a.removable && ui.add(trash).clicked() {
                 edit.renaming = None;
                 edit.removing = Some(a.id.clone());
             }
@@ -361,20 +363,24 @@ pub fn accounts_block(
                     act = Some(AcctAction::Switch(a.id.clone()));
                 }
                 let suffix = account_suffix(a);
-                let line = if suffix.is_empty() {
-                    a.name.clone()
-                } else {
-                    format!("{} \u{b7} {suffix}", a.name)
-                };
                 let (style, ink) = if a.active {
                     (NOTE.weight(600.0), l.txt)
                 } else {
                     (NOTE, l.txt_2)
                 };
-                style.line_label(ui, &line, ink);
+                let mut job = style.job(ui.ctx(), &a.name, ink, f32::INFINITY);
+                if !suffix.is_empty() {
+                    let text = format!(" \u{b7} {suffix}");
+                    job.append(&text, 0.0, style.format(ui.ctx(), l.txt_4));
+                }
+                ui.add(egui::Label::new(job).truncate());
             });
         });
     }
+    if !accts.is_empty() {
+        ui.add_space(2.0);
+    }
+    ui.spacing_mut().item_spacing.y = gap;
     if !p.env.is_empty() {
         let hint = format!("Paste {}\u{2026}", p.env);
         let (name, key) = (&mut edit.add_name, &mut edit.add_key);
@@ -410,9 +416,12 @@ pub fn accounts_block(
     act
 }
 
+/// `.acct-ico { padding: 3px 6px }`.
+const ICO_PAD: egui::Vec2 = vec2(6.0, 3.0);
+
 /// One row of the block, filled from the right.
 fn row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    let size = vec2(ui.available_width(), 26.0);
+    let size = vec2(ui.available_width(), 20.0);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.set_min_height(size.y);
         ui.spacing_mut().item_spacing.x = COL_GAP;

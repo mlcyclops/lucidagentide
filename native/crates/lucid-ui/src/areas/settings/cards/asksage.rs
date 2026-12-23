@@ -284,6 +284,10 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the card remembers"
+)]
 struct AskSage {
     cfg: Fetch,
     auth: Fetch,
@@ -491,6 +495,7 @@ impl AskSage {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one section, top to bottom")]
     fn datasets_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, a: &Value) {
         let l = look(ui.ctx());
         let Some(list) = ready_data(self.datasets.poll(ctx))

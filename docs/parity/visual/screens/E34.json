@@ -1,6 +1,6 @@
 {
  "id": "E34",
- "title": "OpenAI provider accordion: OAuth, device code, key field, named accounts",
+ "title": "OpenAI row open with a key and a named account",
  "old": {
   "manifest": "SETTINGS",
   "entry": "SETTINGS-PROVACCOUNT"
@@ -21,6 +21,12 @@
    },
    {
     "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "OpenAI · ChatGPT",
+     "role": "Button"
+    }
    }
   ]
  },
