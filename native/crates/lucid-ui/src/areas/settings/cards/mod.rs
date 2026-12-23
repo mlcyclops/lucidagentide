@@ -40,6 +40,7 @@ mod sovereignty;
 mod subagents;
 mod theme;
 mod trivia;
+mod vault;
 mod voice;
 mod whitelist;
 mod working_status;
@@ -109,6 +110,9 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
         "agents" => agents::create(),
         "browserRelay" => browser_relay::create(),
         "embeddings" => embeddings::create(),
+        "vault" => vault::credentials(),
+        "vaultDest" => vault::destinations(),
+        "vaultEnv" => vault::env_import(),
         "whitelist" => whitelist::create(),
         "voice" => voice::create(),
         "theme" => theme::create(),
@@ -120,8 +124,7 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
         "floatingAgents" => floating_agents::create(),
         "trivia" => trivia::create(),
         "developer" => developer::create(),
-        // vault, vaultDest, vaultEnv: the vault area module ports them; settingsLayout is drawn
-        // from the area's own state.
+        // settingsLayout is drawn from the area's own state.
         _ => return None,
     })
 }

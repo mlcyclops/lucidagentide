@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of six `desktop/*.ts` modules: `device_code`, `market_token`, `oauth_failure`, `oscrypt_seed`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `market_token`, `meetings_hub`, `oauth_failure`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## TypeScript copied
 
@@ -20,11 +20,18 @@ commit in the last column, the one that brought the port in.
 
 | Crate | Why |
 | --- | --- |
+| `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
+| `rusqlite` (`bundled`) | `auth_vault::sqlite` (owner approved). SQLite 3.55.0 is compiled in: omp writes `agent.db` too, a system library can carry the WAL-reset bug (3.7.0 to 3.51.2), and Windows has no standard one. SQLite updates are ours to follow. |
+| `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
+| `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
+| `url` | `meetings_hub`: `new URL` for the operator's Hub URL, and `URLSearchParams` encoding. |
+| `hmac`, `sha2` | `meetings_hub`: the `/ext/hello` proof (std has no SHA-256; `lucid-relay-client` already uses both). |
+| `base64` | `meetings_hub`: the base64url nonce. |
 | `regex` | `device_code`, `oauth_failure`: the JS regexes are ported verbatim. JS `\b`, `\w`, `\d` and the `i` flag are ASCII-only without the `u` flag, so those parts use `(?i-u:...)` and explicit classes. JS `\s` is spelled out as an explicit set (includes U+FEFF, excludes U+0085). |
 | `serde_json` (`preserve_order`) | `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
 
-No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
+`device_code` does not use the `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
 
 ## API deltas from TS
 
@@ -58,7 +65,7 @@ No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/
 
 ## Test mapping (TS test to Rust test)
 
-Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: `ts_<file>_<describe>_<test>` in snake_case,
+Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wave) and call only the public API. Name rule: `ts_<file>_<describe>_<test>` in snake_case,
 `char_<module>_<behavior>` for modules with no TS tests, `diff_<function>` for the differential replay.
 
 | TS file | TS tests | Rust file | Rust tests |
@@ -67,9 +74,14 @@ Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: 
 | oauth_failure.test.ts | 11 | tests/oauth_failure.rs | 11 `ts_oauth_failure_*` (card names from `MAJORS` pinned as constants: auth_status.ts is outside the crate) |
 | oscrypt_seed.test.ts | 11 | tests/oscrypt_seed.rs | 11 `ts_oscrypt_seed_*` |
 | vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
+| cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
+| secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 17 `char_secret_fallback_*`, plus one unit test in `src/secret_fallback.rs` (the swap between the sweep's check and its open). No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
+| meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 16 `char_meetings_hub_*` |
+| (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 7 `char_cred_env_*` |
+| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` and 25 `char_auth_vault_*` over real temporary database files; `tests/auth_vault_bun.rs` shares one WAL database with Bun (needs `bun` on PATH) |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| gen.ts fixtures | n/a | tests/differential.rs | 18 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -88,6 +100,91 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 `secret_manager_label` has only 6 possible inputs, so its differential test covers all 6 instead of the >= 10 cases rule.
 
+## cred_vault
+
+- `SafeStorage` and `VaultIo` are traits, as in TS (main.ts wires Electron and `node:fs`); no real implementation here. `SafeStorage` errors carry no detail. `VaultIo` methods return `io::Result`; `exists` is gone: a missing file is `NotFound` from `read_file` or `remove`, so nothing is checked by name before it is opened.
+- `derive_last4` counts UTF-16 units like `slice(-4)`, but drops a surrogate half the cut would leave (JS keeps a lone surrogate).
+- `CredMeta.kind` is `Option<AuthKind>`: a metadata file naming no known kind lists with `None` (TS passes the string through). Other fields of the wrong JSON type read as absent.
+- Stricter than the original: `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object.
+- A lone surrogate escape in stored metadata reads as U+FFFD and is rewritten as that character.
+- A ref minted from a fractional `created_at` truncates it (TS mints a ref with a `.` and then throws `invalid-ref`). `created_at` is `Date.now()` in every caller.
+- `CredMeta`'s `Debug` omits `last4`.
+
+## secret_fallback
+
+- `process.env`, `os.homedir()` and `process.platform` are the `HostEnv` value. `os.tmpdir()` is reimplemented over it (TMPDIR, TMP, TEMP on POSIX; TEMP, TMP, SystemRoot on Windows), because `std::env::temp_dir` reads only TMPDIR.
+- The TS promise and `setInterval` are a `FallbackSession` with a timer thread: `wait` / `try_wait` hand the value out once, `poll` is one tick, `Ticker::Manual` is the TS `ticker` seam, and dropping the session disposes it. `timeoutMs` is `timeout`.
+- The default editor is spawned and reaped on a thread. No shell.
+- Stricter than TS, on purpose:
+  - A directory owned by another user is never entered by the sweep (counted `kept`).
+  - A file in an orphan directory is wiped only if the opened handle is the same file (`dev`, `ino`) the `lstat` saw.
+  - The workspace check compares path components.
+  - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD).
+  - `Debug` of the session and of `UserOnlyFile` prints no path, since the path never reaches the agent.
+- Stricter than the original: when a file or folder cannot be removed as the session ends, the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
+- `create_user_only_dir` and `create_user_only_file` ignore a failure to remove what they created before refusing: the files are still empty.
+- Kept as in the original: a session end zeroes the named file and deletes the rest of its folder; the orphan sweep zeroes every regular file.
+- `HostEnv::current` reads text that is not UTF-8 lossily, as JS does, and never includes `LUCID_MEETING_HUB_TOKEN`.
+- Not tested: the sweep's refusal of another user's directory needs a second uid.
+- UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
+- A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
+- The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. CI runs Linux and macOS only, so it needs one manual Windows run before a Windows build uses it. Stricter than the original: `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
+
+## meetings_hub
+
+- The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe, where the 3xx itself proves the Hub is there.
+- Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot (in any letter case on Windows, as Node reads `process.env`); the endpoint file is read per call.
+- TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the process that receives the credential env (the future Rust engine) must call `unsafe take_env_token()` as the first statement of a synchronous `main`: before `HostEnv::current()`, logging setup, any thread and any child, and not inside `#[tokio::main]`, whose workers already run. Nothing calls it yet.
+- Stricter than the original: a reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable. The endpoint file is read once, bounded to 64 KiB, regular files only.
+- Stricter than the original: `meeting_detail` also refuses the ids `.` and `..`.
+- A lone surrogate escape in a reply or the endpoint file reads as U+FFFD; a `q` cut through a surrogate pair drops the pair.
+- Stricter than the original: a 200 open-items reply that does not parse gives `open_todos: None` (unknown). `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
+- A panic in any of the three view calls, or a thread the OS refuses, reads as no answer. `MeetingsQuery`'s `Debug` omits the search text.
+- `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
+- Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
+
+## cred_env
+
+- `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
+- The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
+- When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
+- The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
+
+## delete_credential
+
+Kept as in the original: `delete_credential` answers `true` and deletes the metadata also when removing the blob failed.
+
+## auth_vault
+
+Every decision the TS makes is over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`. `auth_vault::sqlite::SqliteAuthStore` implements it over `agent.db`. Nothing calls it yet; the TS engine still owns these calls.
+
+The adapter:
+
+- Opens one connection per call with `SQLITE_OPEN_NO_MUTEX`: `rows`, `active_oauth` and `prints` read-only (closing then never checkpoints a WAL into `agent.db`), the writes read-write. Neither creates a missing file. `busy_timeout` is 2000 ms on each.
+- The bundled SQLite is built with `SQLITE_USE_URI`, so a path starting with `file:` is read as a URI. `vault_path` gives an absolute path.
+- `update` and `update_active` read, plan and write inside `BEGIN IMMEDIATE`; any failure rolls back. `delete_oauth` is one `delete` statement with `secure_delete` on.
+- Every function blocks (up to 2 s per lock wait, and two opens in `clear_disabled_credential` and `enforce_one_active_oauth`): a caller runs it off the UI thread. Check this when it is wired in.
+- Errors are fixed texts: `vault not found` (nothing is at the path), `vault could not be opened` (something is, asked only after the open failed), `database is locked`, `file is not a database`, `vault could not be read or written`. SQLite's message can hold the path.
+- The token blob is read by `prints` only and hashed from SQLite's buffer.
+- A column holding an unexpected type does not fail the statement: text columns read lossily, a NULL or non-numeric `updated_at` reads as 0.
+- `AuthRow`'s `Debug` prints neither the identity nor `disabled_cause` (omp stores a sign-in server's response there), only active, parked by LUCID or disabled by omp.
+
+Differences from TS:
+
+- Error texts other than `vault not found` differ from TS, which passes SQLite's message through.
+- A disconnect that matches nothing answers the reason `no matching sign-in` (TS: `removed: 0` alone). A real case: omp fills in a missing `identity_key` later, so a row listed without identity no longer matches `None`. Re-read after a disconnect.
+- Every read is read-only; TS opens the reads of `clear_disabled_credential` and `enforce_one_active_oauth` read-write. A crashed writer's pending rollback journal (not WAL, which omp uses) then fails the read instead of being recovered.
+- Stricter than the original: `secure_delete` is on for deletes.
+- Foreign keys are on in the bundled SQLite (`SQLITE_DEFAULT_FOREIGN_KEYS=1`) and off in Bun's. omp declares none today; a future one would make the two delete differently.
+- `rows` returns `id`, `credential_type`, `identity_key`, `disabled_cause` of one provider; the rest of each TS `WHERE` clause is a Rust predicate. Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
+- `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
+- `exitedOk: boolean` is `BrokerExit`.
+- Kept as in the original: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider. After a login, `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
+- `vault_path` takes the home directory from the caller.
+
+`diff/cases_auth_vault.ts` runs the TS against real SQLite files and `tests/differential.rs` runs the adapter against files seeded the same way, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
+
 ## Gitignore trap
 
-The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `native/crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs`. Verify a port with `git ls-files` or a clean-clone build, not only a local test run.
+The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `native/crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs` (and `secret_fallback.rs`, `ts_secret_fallback.rs`). Verify a port with `git ls-files` or a clean-clone build, not only a local test run.

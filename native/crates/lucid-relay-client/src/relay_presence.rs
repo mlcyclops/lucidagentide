@@ -480,6 +480,7 @@ impl FirestoreRelayPresence {
             ],
             body: Some(json!({ "fields": write.fields }).to_string()),
             timeout_ms: Some(self.timeout_ms()),
+            max_body_bytes: None,
         };
         let resp = self.fetch.fetch(&req).map_err(|_| ())?;
         if resp.ok() { Ok(()) } else { Err(()) }

@@ -91,10 +91,11 @@ impl LibraryIo for FakeIo {
     fn read_text(&mut self, path: &str) -> String {
         self.store.get(path).cloned().unwrap_or_default()
     }
-    fn append_line(&mut self, path: &str, line: &str) {
+    fn append_line(&mut self, path: &str, line: &str) -> std::io::Result<()> {
         let e = self.store.entry(path.to_string()).or_default();
         e.push_str(line);
         e.push('\n');
+        Ok(())
     }
     fn copy_in(&mut self, src: &str, dest: &str) -> std::io::Result<u64> {
         let Some(data) = self.store.get(src).cloned() else {

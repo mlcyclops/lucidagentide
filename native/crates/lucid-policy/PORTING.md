@@ -39,7 +39,7 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 ## Kept quirks (TS behavior reproduced)
 
-- account_policy: an OAuth identity literally named `unknown` collapses to the null identity. `""` is falsy for `legacyKey`, `activeId`, `identityKey`. `keyLast4` slices UTF-16 units. `validAccountName` counts UTF-16 units and uses the JS whitespace set (U+FEFF yes, U+0085 no).
+- account_policy: identity, label and account name handling is kept as in the original. String lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
 - gate_audit: `Some("")` option id means "turn ended".
 - judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
 - lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
@@ -124,6 +124,7 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 ## Hardening and review follow-ups
 
 - Incident files are created with mode 0600 at open time (`OpenOptionsExt`, unix). The incident tmp file is 0600 and removed when the rename fails. TS wrote then chmod-ed.
+- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which every writer of the file takes. Whoever changes what is there without the user asking uses `update_whitelist`, which leaves a file that cannot be read as it is. Another process is not kept out, kept as in the original.
 - `os_home` and `default_whitelist_path` use `std::env::home_dir()` (HOME with passwd fallback on unix, USERPROFILE on Windows), as node `os.homedir()`; not deprecated on this toolchain (1.100).
 - `redact`: the key=value rule counts its 8-character minimum in UTF-16 units like JS (done in a closure, the class matches with `+`).
 - `http_host` delegates domain to ASCII to the `idna` crate (WHATWG config: non-transitional UTS46, CheckBidi, CheckJoiners, no STD3); errors return None (callers deny). Percent-decoding, forbidden code points, IPv4 and IPv6 stay local.

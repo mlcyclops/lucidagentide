@@ -659,7 +659,7 @@ fn verdict_scanning_skips_what_is_not_json_and_is_bounded() {
     assert!(!passed(
         r#"{"checks":[{"id":"k1"},{"id":"k1","pass":true}]}"#
     ));
-    // Opening braces that never close cannot make the scan quadratic: past its budget, it fails closed.
+    // Stricter than the original: past its budget the scan fails closed.
     let flood = format!("{}{pass}", "{".repeat(200_000));
     assert!(!passed(&flood));
     let v = parse_check_verdict(

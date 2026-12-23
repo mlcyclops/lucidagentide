@@ -28,7 +28,7 @@ const NO_RELAY_CHOSEN: &str = "Enter a self-hosted wss:// URL, or tick the publi
 const NOT_A_WS_URL: &str = "The relay URL must start with wss:// (or ws:// for a local test).";
 
 /// A reply's `data`, or why there is none.
-type Answer = Result<Value, String>;
+pub(super) type Answer = Result<Value, String>;
 
 /// A reply as it waits to be applied. It is parsed before it gets here: the engine's raw answer
 /// holds the room key, and only `CollabShareStatus` redacts it from `Debug`.
@@ -78,7 +78,7 @@ pub(super) struct Share {
     inbox: Arc<Mutex<Vec<Reply>>>,
 }
 
-fn answer(reply: Result<String, EngineError>) -> Answer {
+pub(super) fn answer(reply: Result<String, EngineError>) -> Answer {
     let body = reply.map_err(|e| e.to_string())?;
     let mut v =
         lucid_base::json::parse(&body).map_err(|_| "The engine did not answer.".to_owned())?;
@@ -292,6 +292,19 @@ impl Share {
     /// An action was answered: read the status again at once.
     fn done(&mut self) {
         self.busy = None;
+        self.next_poll = 0.0;
+    }
+
+    /// Hosting here replaced the relay: the form that was changing it is done with.
+    pub(super) fn close_form(&mut self) {
+        self.form.changing = false;
+        self.form.error = None;
+    }
+
+    /// The relay changed under the screen: drops what was read and any read under way.
+    pub(super) fn refresh(&mut self) {
+        self.generation += 1;
+        self.polling = false;
         self.next_poll = 0.0;
     }
 

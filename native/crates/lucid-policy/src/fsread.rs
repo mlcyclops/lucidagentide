@@ -117,7 +117,12 @@ fn read_capped(path: &Path, cap: u64) -> Result<File, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(O_NONBLOCK);
     }
-    let file = options.open(path).map_err(Failure::Open)?;
+    // Windows refuses the open for a moment while the file is being replaced.
+    #[cfg(windows)]
+    let file = lucid_base::atomic_file::with_retry(|| options.open(path));
+    #[cfg(not(windows))]
+    let file = options.open(path);
+    let file = file.map_err(Failure::Open)?;
     let meta = file.metadata().map_err(Failure::Read)?;
     if !meta.is_file() {
         return Err(Failure::NotRegular);
