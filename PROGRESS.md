@@ -7190,5 +7190,5 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** none.
 - **next:** the same two rules in the Rust policy port, on its own branch.
 - **shipped (2026-12-23):** P-POLICY.4 (ADR-0843): one host function and one managed-list check for websites, plugin downloads, image edits and the subprocess proxy; a store file that cannot be read makes every host ask.
-- **stubbed:** IPv6 CIDR blocks on host lists count as unreadable; DNS answers are not checked.
+- **stubbed:** IPv6 CIDR blocks on host lists count as unreadable.
 - **next:** the Rust policy port reads the same case file, `desktop/fixtures/policy_cases/network.json`.
