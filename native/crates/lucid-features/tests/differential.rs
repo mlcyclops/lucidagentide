@@ -15,6 +15,8 @@ mod ask_lucid_actions;
 mod ask_lucid_features;
 #[path = "differential/ask_lucid_followups.rs"]
 mod ask_lucid_followups;
+#[path = "differential/browser_snapshot.rs"]
+mod browser_snapshot;
 
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     let p = concat!(
@@ -54,6 +56,11 @@ fn diff_ask_lucid_actions() {
 #[test]
 fn diff_ask_lucid_features() {
     ask_lucid_features::run(&FIXTURE["ask_lucid_features"]);
+}
+
+#[test]
+fn diff_browser_snapshot() {
+    browser_snapshot::run(&FIXTURE["browser_snapshot"]);
 }
 
 #[test]

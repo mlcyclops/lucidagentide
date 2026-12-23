@@ -58,3 +58,13 @@ Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of 
 - New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
 
 Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
+
+## browser_snapshot (`desktop/browser_snapshot.ts`)
+
+- The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
+- `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
+- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
+- `Debug` of actions, pages and freshness prints no label, value, address or text.
+
+Tests: all 12 of `browser_snapshot.test.ts`. The 2 "parses as a JS expression" tests are covered by holding the scripts to the TS bytes, which the TS tests parse; no JavaScript engine runs here. Untested: behaviour inside a live page (the TS leaves it to its smoke run).
