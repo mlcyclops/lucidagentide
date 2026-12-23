@@ -29,6 +29,15 @@ const OTHERS_MAX: usize = 3;
 /// The notice that a read gave no valid answer.
 const UNREAD_NOTICE: &str = "startupUnread";
 
+/// Whether the conversation started, stopped or left a turn since launch.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Thread {
+    #[default]
+    Untouched,
+    /// It did: the startup recovery leaves its thread alone.
+    Used,
+}
+
 /// Where the startup recovery stands.
 #[derive(Debug, Default)]
 pub(super) enum Startup {
@@ -99,14 +108,28 @@ fn answer(r: Result<String, EngineError>) -> Option<Json> {
     j.get_mut("data").map(Json::take)
 }
 
-/// What a slot holds: `None` while waiting, `Some(None)` for no valid answer in time.
+/// `data` of `/api/chat/status`, the one route here that answers without an `ok` (`dev.ts`).
+fn status_answer(r: Result<String, EngineError>) -> Option<Json> {
+    let mut j = lucid_api::parse_json(&r.ok()?).ok()?;
+    if j.get("ok").is_some_and(|ok| ok != &Json::Bool(true)) {
+        return None;
+    }
+    j.get_mut("data").map(Json::take)
+}
+
+/// What a slot holds, read with `read`: `None` while waiting, `Some(None)` for no valid answer in time.
 #[expect(
     clippy::option_option,
     reason = "waiting and no valid answer are two outcomes"
 )]
-fn poll(slot: &Slot, deadline: i64, now: i64) -> Option<Option<Json>> {
+fn poll(
+    slot: &Slot,
+    deadline: i64,
+    now: i64,
+    read: fn(Result<String, EngineError>) -> Option<Json>,
+) -> Option<Option<Json>> {
     match take(slot) {
-        Some(r) => Some(answer(r)),
+        Some(r) => Some(read(r)),
         None if now >= deadline => Some(None),
         None => None,
     }
@@ -158,7 +181,7 @@ impl RecoverySupervisor {
                     slot,
                     deadline,
                     grace,
-                } => match poll(&slot, deadline, now) {
+                } => match poll(&slot, deadline, now, answer) {
                     None => {
                         self.startup = Startup::State {
                             slot,
@@ -184,7 +207,7 @@ impl RecoverySupervisor {
                     deadline,
                     session,
                     job,
-                } => match poll(&slot, deadline, now) {
+                } => match poll(&slot, deadline, now, status_answer) {
                     None => {
                         self.startup = Startup::Turn {
                             slot,
@@ -201,7 +224,7 @@ impl RecoverySupervisor {
                     deadline,
                     session,
                     job,
-                } => match poll(&slot, deadline, now) {
+                } => match poll(&slot, deadline, now, answer) {
                     None => {
                         self.startup = Startup::Resume {
                             slot,
@@ -218,7 +241,7 @@ impl RecoverySupervisor {
                     deadline,
                     lead,
                     job,
-                } => match poll(&slot, deadline, now) {
+                } => match poll(&slot, deadline, now, answer) {
                     None => {
                         self.startup = Startup::Settle {
                             slot,
@@ -254,12 +277,18 @@ impl RecoverySupervisor {
         let inc = others.list.remove(at);
         let job = Box::new(Job { inc, others });
         match previous {
-            Ok(Some(session)) => Startup::Turn {
-                slot: send(ctx, EngineCall::get("/api/chat/status")),
-                deadline: now + READ_TIMEOUT_MS,
-                session,
-                job,
-            },
+            Ok(Some(_)) if self.thread == Thread::Used => thread_kept(ctx, now, job),
+            Ok(Some(session)) => {
+                // Held from here: a prompt sent after the status was read would be stopped by the
+                // resume. One sent before says so itself ([`Thread::Used`]).
+                ctx.raise(ShellEvent::SessionSwitching);
+                Startup::Turn {
+                    slot: send(ctx, EngineCall::get("/api/chat/status")),
+                    deadline: now + READ_TIMEOUT_MS,
+                    session,
+                    job,
+                }
+            }
             Ok(None) => {
                 let lead = job.headline().to_owned();
                 let note = "There was no previous chat session to restore.";
@@ -291,11 +320,14 @@ impl RecoverySupervisor {
             Some(d) => d.get("running").and_then(Json::as_bool),
             None => None,
         };
+        if running != Some(false) || self.thread == Thread::Used {
+            ctx.raise(ShellEvent::SessionKept);
+        }
         match running {
+            _ if self.thread == Thread::Used => thread_kept(ctx, now, job),
             Some(false) => {
                 let text = format!("{} Restoring your previous session\u{2026}", job.headline());
                 self.notice(RUN_NOTICE.to_owned(), text, Vec::new(), None, None);
-                ctx.raise(ShellEvent::SessionSwitching);
                 let body = json!({ "sessionId": session }).to_string();
                 Startup::Resume {
                     slot: send(ctx, EngineCall::post("/api/recovery/resume", body)),
@@ -304,12 +336,7 @@ impl RecoverySupervisor {
                     job,
                 }
             }
-            Some(true) => {
-                let lead = job.headline().to_owned();
-                let note =
-                    "A live turn was open at launch, so the previous session was not restored.";
-                settle(ctx, now, "not-recovered", note, lead, job)
-            }
+            Some(true) => thread_kept(ctx, now, job),
             None => {
                 let lead = format!(
                     "{} LUCID could not check for a running turn, so your previous session was not restored.",
@@ -397,6 +424,14 @@ fn ask_state(ctx: &AreaCtx<'_>, now: i64, grace: i64) -> Startup {
         deadline: now + READ_TIMEOUT_MS,
         grace,
     }
+}
+
+/// A turn runs, or the user already sent or opened something: the old session never takes the
+/// thread from it.
+fn thread_kept(ctx: &AreaCtx<'_>, now: i64, job: Box<Job>) -> Startup {
+    let lead = job.headline().to_owned();
+    let note = "A live turn was open at launch, so the previous session was not restored.";
+    settle(ctx, now, "not-recovered", note, lead, job)
 }
 
 /// `bridge.incidentUpdate`: the notice waits for its answer, so the report it opens is the settled

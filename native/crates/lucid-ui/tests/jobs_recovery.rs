@@ -31,8 +31,13 @@ const GOOD_URL: &str = "https://github.com/mlcyclops/lucidagentide/issues/new?ti
 
 const IDLE_HEALTH: &str = r#"{"ok":true,"data":{"master":{"dead":false,"exhausted":false}}}"#;
 const DEAD_HEALTH: &str = r#"{"ok":true,"data":{"master":{"dead":true,"exhausted":false}}}"#;
-const IDLE: &str = r#"{"ok":true,"data":{"running":false}}"#;
-const RUNNING: &str = r#"{"ok":true,"data":{"running":true}}"#;
+/// `/api/chat/status` answers without an `ok` (`desktop/dev.ts`): `TurnStatus`, or null when no
+/// turn ever ran.
+const IDLE: &str =
+    r#"{"data":{"turnId":"t1","sessionId":"s1","startedAt":1800000000000,"running":false}}"#;
+const RUNNING: &str =
+    r#"{"data":{"turnId":"t1","sessionId":"s1","startedAt":1800000000000,"running":true}}"#;
+const NO_TURN: &str = r#"{"data":null}"#;
 const NO_INCIDENTS: &str = r#"{"ok":true,"data":[]}"#;
 
 fn incident_json(url: &str) -> serde_json::Value {
@@ -312,8 +317,7 @@ fn workspace_629_632_probes_every_3s_reattaches_twice_then_gives_up() {
 fn workspace_629_633_resync_then_success_auto_hides_after_10s() {
     let mut h = harness();
     h.state().route("/api/session-health", IDLE_HEALTH);
-    h.state()
-        .route("/api/chat/status", r#"{"ok":true,"data":null}"#);
+    h.state().route("/api/chat/status", NO_TURN);
     trigger(&mut h, Trigger::Reconnecting, WAIT);
     let run = resync(&mut h);
     assert!(has(
@@ -872,8 +876,7 @@ fn workspace_629_a_late_answer_for_a_dropped_run_is_ignored() {
     h.run_steps(2);
     assert!(!h.state().sup.is_active(), "run A dropped");
     h.state_mut().turn = Turn::Current;
-    h.state()
-        .route("/api/chat/status", r#"{"ok":true,"data":null}"#);
+    h.state().route("/api/chat/status", NO_TURN);
     trigger(&mut h, Trigger::Reconnecting, WAIT);
     let b = resync(&mut h);
     assert_ne!(a, b);
@@ -1038,6 +1041,7 @@ fn ok(data: &serde_json::Value) -> String {
 }
 
 const STATE: &str = "/api/recovery/state";
+const STATUS: &str = "/api/chat/status";
 const RESUME: &str = "/api/recovery/resume";
 const UPDATE: &str = "/api/incidents/update";
 const SEEN: &str = "/api/incidents/seen";
@@ -1069,7 +1073,7 @@ fn previous() -> serde_json::Value {
 fn unclean(resume: &str) -> Vec<(&'static str, String)> {
     vec![
         (STATE, state(&previous(), &[view_of("unclean-shutdown")])),
-        ("/api/chat/status", ok(&serde_json::Value::Null)),
+        (STATUS, NO_TURN.to_owned()),
         (RESUME, resume.to_owned()),
         (UPDATE, ok(&golden()["settled"]["recovered"])),
     ]
@@ -1246,7 +1250,6 @@ fn security_214_a_refused_settle_keeps_the_pending_report() {
 #[test]
 fn security_216_the_restore_is_skipped() {
     let null = serde_json::Value::Null;
-    let running = serde_json::json!({ "running": true });
     let headline = "LUCID did not close cleanly last time.";
     let unknown_turn = format!(
         "{headline} LUCID could not check for a running turn, so your previous session was not restored."
@@ -1255,24 +1258,30 @@ fn security_216_the_restore_is_skipped() {
         "{headline} Your previous session could not be identified, so it was not restored."
     );
     let cases = [
-        (null.clone(), ok(&null), "recovered", headline),
-        (previous(), ok(&running), "not-recovered", headline),
+        (null, NO_TURN, "recovered", headline),
+        (previous(), RUNNING, "not-recovered", headline),
         // Not in the TypeScript: what could not be read is said, never taken for "none".
         (
             previous(),
-            r#"{"ok":false}"#.to_owned(),
+            r#"{"ok":false,"data":null}"#,
             "not-recovered",
             &unknown_turn,
         ),
         (
             previous(),
-            ok(&serde_json::json!({ "running": "no" })),
+            r#"{"error":"no"}"#,
+            "not-recovered",
+            &unknown_turn,
+        ),
+        (
+            previous(),
+            r#"{"data":{"turnId":"t1","running":"no"}}"#,
             "not-recovered",
             &unknown_turn,
         ),
         (
             serde_json::json!({ "cwd": "/work" }),
-            ok(&null),
+            NO_TURN,
             "not-recovered",
             &unknown_session,
         ),
@@ -1280,14 +1289,62 @@ fn security_216_the_restore_is_skipped() {
     for (previous, status, outcome, lead) in cases {
         let mut routes = unclean(HANG);
         routes[0].1 = state(&previous, &[view_of("unclean-shutdown")]);
-        routes[1].1 = status;
+        routes[1].1 = status.to_owned();
         let h = launch(&routes);
         assert!(h.state().calls(RESUME).is_empty(), "{lead}");
-        assert!(h.state().events.is_empty(), "the thread is left alone");
+        let events = &h.state().events[..];
+        if h.state().calls(STATUS).is_empty() {
+            assert_eq!(events, [], "Send was never held");
+        } else {
+            assert_eq!(
+                events,
+                [ShellEvent::SessionSwitching, ShellEvent::SessionKept],
+                "{lead}: Send is free again"
+            );
+        }
         assert_eq!(body(&h, UPDATE)["outcome"], outcome, "{lead}");
         let text = format!("{lead} An incident report was saved.");
         assert_eq!(h.query_all_by_label(&text).count(), 1, "{text}");
         assert_eq!(seen(&h).len(), 1);
+    }
+}
+
+/// A stale "no turn" never lets the restore stop a turn this window started or opened.
+#[test]
+fn security_216_send_waits_for_the_status_and_a_used_thread_is_kept() {
+    let mut routes = unclean(HANG);
+    routes[1].1 = HANG.to_owned();
+    let mut h = launch(&routes);
+    assert_eq!(
+        h.state().events,
+        [ShellEvent::SessionSwitching],
+        "held before the status is read"
+    );
+    assert!(h.state().calls(RESUME).is_empty(), "not asked yet");
+    release(&mut h, NO_TURN);
+    assert_eq!(h.state().calls(RESUME).len(), 1);
+
+    // The user sent while the recovery state (0) or the turn status (1) was being read.
+    for (out, answer) in [
+        (0, state(&previous(), &[view_of("unclean-shutdown")])),
+        (1, NO_TURN.to_owned()),
+    ] {
+        let mut routes = unclean(HANG);
+        routes[out].1 = HANG.to_owned();
+        let mut h = launch(&routes);
+        h.state_mut().turn = Turn::MovedOn;
+        h.run_steps(1);
+        h.state_mut().turn = Turn::Current;
+        release(&mut h, &answer);
+        assert!(h.state().calls(RESUME).is_empty(), "the turn is left alone");
+        assert_eq!(body(&h, UPDATE)["outcome"], "not-recovered");
+        assert!(has(&h, "LUCID did not close cleanly last time."));
+        let want: &[ShellEvent] = if out == 0 {
+            &[]
+        } else {
+            &[ShellEvent::SessionSwitching, ShellEvent::SessionKept]
+        };
+        assert_eq!(h.state().events, want);
     }
 }
 
@@ -1323,6 +1380,21 @@ fn security_217_up_to_three_other_incidents_after_the_startup_one() {
         assert_eq!(h.query_all_by_label(&text).count(), 1, "{text}");
     }
     assert_eq!(h.query_all_by_label("Submit report").count(), 4);
+    let mut described: Vec<_> = h
+        .query_all_by_label("Submit report")
+        .filter_map(|n| n.accesskit_node().description())
+        .collect();
+    described.sort_unstable();
+    assert_eq!(
+        described,
+        [
+            "A previous chat session could not be restored.",
+            "LUCID did not close cleanly last time. Your previous session was restored.",
+            "The agent process failed and could not be restarted.",
+            "The engine stopped answering and was restarted.",
+        ],
+        "a screen reader hears which incident each button is for"
+    );
     let want = [
         "unclean-shutdown",
         "session-unrecoverable",

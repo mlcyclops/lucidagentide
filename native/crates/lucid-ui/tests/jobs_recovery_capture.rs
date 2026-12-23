@@ -6,13 +6,15 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use egui::Vec2;
 use egui::accesskit::Role;
+use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply};
+use lucid_ui::areas::{
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 use serde_json::{Value as Json, json};
@@ -21,10 +23,18 @@ const EVIDENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parit
 const INCIDENTS: &str = include_str!("../../../fixtures/lucid-ui/jobs/recovery/incidents.json");
 const UNCLEAN: &str = "LUCID did not close cleanly last time.";
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Answers `routes`; a `null` route never answers and any other path is refused.
+#[derive(Clone, Default)]
 struct Fake {
     routes: HashMap<&'static str, Json>,
     held: Arc<Mutex<Vec<EngineReply>>>,
+    /// Paths asked, in order; a sent prompt is `/api/chat`.
+    calls: Arc<Mutex<Vec<String>>>,
+    sinks: Arc<Mutex<Vec<StreamSink>>>,
 }
 
 impl fmt::Debug for Fake {
@@ -36,12 +46,13 @@ impl fmt::Debug for Fake {
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.split('?').next().unwrap_or_default();
+        lock(&self.calls).push(path.to_owned());
         match self.routes.get(path) {
-            Some(Json::Null) => self
-                .held
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(reply),
+            Some(Json::Null) => lock(&self.held).push(reply),
+            // The one route here that answers without an `ok` (`desktop/dev.ts`).
+            Some(data) if path == "/api/chat/status" => {
+                reply(Ok(json!({ "data": data }).to_string()));
+            }
             Some(data) => reply(Ok(json!({ "ok": true, "data": data }).to_string())),
             None => reply(Err(EngineError::Failed("HTTP 500".into()))),
         }
@@ -49,6 +60,13 @@ impl Engine for Fake {
 
     fn is_running(&self) -> bool {
         true
+    }
+
+    fn stream(&self, _call: StreamCall) -> EngineStream {
+        lock(&self.calls).push("/api/chat".to_owned());
+        let (stream, sink) = EngineStream::new();
+        lock(&self.sinks).push(sink);
+        stream
     }
 }
 
@@ -75,7 +93,10 @@ fn launch(
             "/api/recovery/state",
             json!({ "previous": previous, "currentSessionId": null, "incidents": incidents }),
         ),
-        ("/api/chat/status", json!({ "running": false })),
+        (
+            "/api/chat/status",
+            json!({ "turnId": "t1", "sessionId": "s1", "startedAt": 1_800_000_000_000_u64, "running": false }),
+        ),
         ("/api/recovery/resume", resume.clone()),
         (
             "/api/incidents/update",
@@ -93,10 +114,18 @@ fn launch(
             }),
         ),
     ]);
-    let mut shell = Shell::new(Box::new(Fake {
-        routes,
-        held: Arc::default(),
-    }));
+    open(
+        Fake {
+            routes,
+            ..Fake::default()
+        },
+        theme,
+        size,
+    )
+}
+
+fn open(fake: Fake, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(fake));
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
@@ -215,6 +244,7 @@ fn security_217_other_incidents() {
             size,
         );
         assert_eq!(h.query_all_by_label("Submit report").count(), 4);
+        h.get_by_label_contains("Your previous session was restored.");
         h
     });
 }
@@ -237,4 +267,57 @@ fn security_227_report_dialog() {
         h.get_by_label_contains("- Outcome: Recovery in progress");
         h
     });
+}
+
+/// Types a prompt and presses Enter.
+fn send(h: &mut Harness<'static, Shell>) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run_steps(2);
+    h.get_by_role(Role::MultilineTextInput).type_text("hello");
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+}
+
+/// The whole window: a prompt sent before the restore keeps its turn, and one typed while the turn
+/// status is read is not sent.
+#[test]
+fn security_216_a_prompt_and_the_restore_never_cross() {
+    let state = json!({
+        "previous": previous(), "currentSessionId": null, "incidents": [view_of("unclean-shutdown")],
+    });
+    let idle = json!({ "turnId": "t1", "sessionId": "s1", "startedAt": 1, "running": false });
+    let window = |state: Json, status: Json| {
+        let fake = Fake {
+            routes: HashMap::from([
+                ("/api/recovery/state", state),
+                ("/api/chat/status", status),
+                ("/api/recovery/resume", Json::Null),
+            ]),
+            ..Fake::default()
+        };
+        (
+            open(fake.clone(), "lucid-dark", Vec2::new(1320.0, 860.0)),
+            fake,
+        )
+    };
+    let asked = |f: &Fake, path: &str| lock(&f.calls).iter().filter(|c| *c == path).count();
+
+    let (mut h, fake) = window(Json::Null, idle);
+    send(&mut h);
+    assert_eq!(asked(&fake, "/api/chat"), 1, "sent");
+    let reply = lock(&fake.held).pop().expect("the state read is out");
+    reply(Ok(json!({ "ok": true, "data": state }).to_string()));
+    h.run_steps(4);
+    assert_eq!(asked(&fake, "/api/recovery/resume"), 0, "the turn is kept");
+    h.get_by_label("Stop");
+
+    let (mut h, fake) = window(state, Json::Null);
+    send(&mut h);
+    assert_eq!(asked(&fake, "/api/chat"), 0, "Send waits");
+    let reply = lock(&fake.held).pop().expect("the status read is out");
+    reply(Ok(json!({ "data": null }).to_string()));
+    h.run_steps(4);
+    assert_eq!(asked(&fake, "/api/recovery/resume"), 1);
+    assert_eq!(asked(&fake, "/api/chat"), 0, "and through the restore");
 }

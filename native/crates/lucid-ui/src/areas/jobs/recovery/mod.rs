@@ -246,6 +246,7 @@ pub struct RecoverySupervisor {
     refocus: Option<egui::Id>,
     out: Vec<RecoveryRequest>,
     startup: startup::Startup,
+    thread: startup::Thread,
 }
 
 impl RecoverySupervisor {
@@ -394,6 +395,9 @@ impl RecoverySupervisor {
     /// Advances the run without drawing and returns what the host must do. `turn` says whether
     /// the run's turn view is still on screen. A host calls it every frame, whatever it shows.
     pub fn tick(&mut self, ctx: &AreaCtx<'_>, now_ms: i64, turn: Turn) -> Vec<RecoveryRequest> {
+        if turn == Turn::MovedOn {
+            self.thread = startup::Thread::Used;
+        }
         self.advance_startup(ctx, now_ms);
         self.advance(ctx, now_ms, turn);
         self.notices
@@ -698,6 +702,11 @@ impl RecoverySupervisor {
                                 RichText::new(act.label())
                             };
                             let resp = ui.button(label);
+                            // Several notices stack: say which one the button is for.
+                            let about = n.text.strip_suffix(REPORT_SAVED).unwrap_or(&n.text);
+                            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                                node.set_description(about.trim_end());
+                            });
                             if resp.clicked() {
                                 pressed.push((n.id.clone(), act, resp.id));
                             }

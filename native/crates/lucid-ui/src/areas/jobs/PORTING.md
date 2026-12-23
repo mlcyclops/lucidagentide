@@ -112,9 +112,11 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
 - A `previous` that cannot be read is settled as not recovered, with a notice that says so. The TypeScript takes
   it for "no previous session" and settles the incident as recovered.
 - "A live turn was open" is the engine's `/api/chat/status`, since the supervisor does not see the conversation's
-  view. When that read gives no valid answer the restore is skipped and the notice says so.
-- Send waits while the previous session loads (`SessionSwitching`, then `SessionOpened` or `SessionKept`). In the
-  TypeScript it waits only for the transcript that follows.
+  view, or a prompt sent or session opened in this window since launch, which the conversation reports
+  (`recovery_moved_on`). When the status gives no valid answer the restore is skipped and the notice says so.
+- Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
+  `SessionOpened` or `SessionKept`), so no prompt can start a turn the resume would stop. In the TypeScript it
+  waits only for the transcript that follows.
 - After an engine restart the state is read again, as the reloaded page does.
 - The spin-up walker over the composer during the restore (FLEET-471, APPA-541) is not drawn: the walker of
   `fleet/activate/spinup.rs` is tied to lane cards.
@@ -122,4 +124,5 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
 - SECURITY-226 to 229: the store, the report text, redaction and pruning run in the engine (and
   `lucid-policy`, which no crate in the app build uses, ADR-R001). `tests/jobs_recovery.rs` shows the engine's own
   output (`fixtures/lucid-ui/jobs/recovery/incidents.json`, from `export_incidents.ts`) in the dialog and copies it.
-- Up to four notices stack above the composer, one line each, ellipsized with the whole text on hover.
+- Up to five notices stack above the composer (the startup one, three others and "Some incident reports could
+  not be read."), one line each, ellipsized with the whole text on hover.
