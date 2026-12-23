@@ -52,6 +52,11 @@ pub fn is_plain_record(v: &Value) -> Option<&Map<String, Value>> {
         .filter(|o| !FORBIDDEN_KEYS.iter().any(|k| o.contains_key(*k)))
 }
 
+/// A buffer offset from arithmetic whose operands were already clipped to the buffer.
+pub(crate) fn index(v: i64) -> usize {
+    usize::try_from(v).expect("clipped to the buffer")
+}
+
 /// `String.prototype.trim`: unlike [`str::trim`] it strips U+FEFF and keeps U+0085.
 pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
