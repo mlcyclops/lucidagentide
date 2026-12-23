@@ -2467,6 +2467,7 @@ dependencies = [
  "ring",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]

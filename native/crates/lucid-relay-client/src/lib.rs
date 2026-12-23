@@ -6,6 +6,7 @@
 pub mod answer_chips;
 pub mod browser_keys;
 pub mod cli_forwarder;
+pub mod crypto;
 pub mod device_stt_policy;
 pub mod drive_file;
 pub mod drive_relay_codes;
@@ -23,6 +24,8 @@ pub mod preview_snapshot;
 pub mod pwa_history;
 pub mod qr;
 pub mod relay_auth;
+pub mod relay_client;
+pub mod relay_policy;
 pub mod relay_presence;
 pub mod relay_token_cache;
 pub mod remote_entitlement;
