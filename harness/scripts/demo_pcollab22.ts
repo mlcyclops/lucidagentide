@@ -5,7 +5,7 @@
 //
 // P-COLLAB.22 (ADR-0847): hosting a share follows the managed relay policy. Boots the REAL engine from this
 // checkout (temp HOME, its own port, a temp LUCID_MANAGED_CONFIG with allowedRelays) and calls the real
-// /api/collab/* routes: a relay outside allowedRelays is refused with the join path's reason (relay host and
+// /api/collab/* routes (and a second engine whose policy file is not JSON): a relay outside allowedRelays is refused with the join path's reason (relay host and
 // direct peer-to-peer status alike), a listed relay is accepted, and this device's own loopback relay hosts.
 //
 // Run: bun run harness/scripts/demo_pcollab22.ts
@@ -104,6 +104,35 @@ try {
   engine.kill();
   await engine.exited;
   rmSync(root, { recursive: true, force: true });
+}
+
+console.log("\n[5] a policy file that is present but not JSON (its own engine)");
+{
+  const root2 = mkdtempSync(join(tmpdir(), "lucid-pcollab22b-"));
+  const bad = join(root2, "managed.json");
+  writeFileSync(bad, "{ not json");
+  const port2 = free();
+  const token2 = crypto.randomUUID().replaceAll("-", "");
+  const engine2 = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {
+    cwd: REPO,
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LUCID_"))), HOME: join(root2, "home"), USERPROFILE: join(root2, "home"), PORT: String(port2), LUCID_MAIN_TOKEN: token2, LUCID_MANAGED_CONFIG: bad, LUCID_DATA_ROOT: join(root2, "data"), LUCID_RELAY_PORT: String(free()) },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const call2 = async (path: string, body?: unknown): Promise<Res> => (await (await fetch(`http://127.0.0.1:${port2}${path}`, { method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/json", "x-lucid-token": token2 }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json()) as Res;
+  try {
+    let up = false;
+    for (let i = 0; i < 360 && !up && engine2.exitCode === null; i++) { try { up = (await call2("/api/collab/status")).ok; } catch { await Bun.sleep(250); } }
+    check(up, "the engine boots with the unreadable policy");
+    await call2("/api/collab/relay", { url: "wss://relay.corp.example" });
+    const s = await call2("/api/collab/start", {});
+    check(!s.ok && /cannot be read/.test(s.error ?? ""), "/api/collab/start refuses with a reason", s.error);
+    const st5 = await call2("/api/collab/status");
+    check(st5.data?.relay === null && /cannot be read/.test(String(st5.data?.relayRefused ?? "")), "/api/collab/status withholds the relay with the reason", String(st5.data?.relayRefused));
+    const h = await call2("/api/collab/authorize-host", { wsBase: "wss://relay.corp.example" });
+    check(!h.ok && /cannot be read/.test(h.error ?? ""), "/api/collab/authorize-host refuses with the reason", h.error);
+  } catch (e) { failed++; console.log(`  FAIL  ${(e as Error).message}`); }
+  finally { engine2.kill(); await engine2.exited; rmSync(root2, { recursive: true, force: true }); }
 }
 
 if (failed) { console.error(`\nP-COLLAB.22 demo: ${failed} check(s) failed.`); process.exit(1); }
