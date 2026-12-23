@@ -69168,7 +69168,7 @@
     },
     {
       "fn": "patchLineType",
-      "input": "–x",
+      "input": "‒x",
       "output": "ctx"
     },
     {
@@ -69279,7 +69279,7 @@
     },
     {
       "fn": "patchStat",
-      "input": "\n+\n-\n−x\n–x\n[a#1]\n [a]\nSWAP 1.=1:\nSWAPPED\nKEEP\nDEL\nDELTA\nINS\nMOVE\nREPL\n@@\n@\nswap\n +x\n+-\n-+\n@x\nx",
+      "input": "\n+\n-\n−x\n‒x\n[a#1]\n [a]\nSWAP 1.=1:\nSWAPPED\nKEEP\nDEL\nDELTA\nINS\nMOVE\nREPL\n@@\n@\nswap\n +x\n+-\n-+\n@x\nx",
       "output": {
         "add": 2,
         "del": 3

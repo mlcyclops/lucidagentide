@@ -20,7 +20,7 @@ export async function cases(): Promise<unknown[]> {
     const rows = lineDiff(a, b);
     out.push({ fn: "lineDiff", input: [a, b], output: { rows, stat: diffStat(rows) } });
   }
-  const lines = ["", "+", "-", "\u2212x", "\u2013x", "[a#1]", " [a]", "SWAP 1.=1:", "SWAPPED", "KEEP", "DEL", "DELTA", "INS", "MOVE", "REPL", "@@", "@", "swap", " +x", "+-", "-+", "@x", "x"];
+  const lines = ["", "+", "-", "\u2212x", "\u2012x", "[a#1]", " [a]", "SWAP 1.=1:", "SWAPPED", "KEEP", "DEL", "DELTA", "INS", "MOVE", "REPL", "@@", "@", "swap", " +x", "+-", "-+", "@x", "x"];
   for (const l of lines) out.push({ fn: "patchLineType", input: l, output: patchLineType(l) });
   for (const p of ["", "\n", lines.join("\n"), "+a\r\n-b\r\n", "[f#1]\nSWAP 1.=2:\n+a\n+b\n-c"]) {
     out.push({ fn: "patchStat", input: p, output: patchStat(p) });
