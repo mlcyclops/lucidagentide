@@ -9,4 +9,6 @@ pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;
 pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
+pub mod fleet_goal;
 mod js;
+mod state_file;

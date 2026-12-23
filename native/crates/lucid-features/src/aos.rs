@@ -8,7 +8,7 @@
 //!
 //! This is the pure half: the closed lifecycles, goal and task validation, the per-tick evaluation (beat,
 //! observe, reap, verify, budget check, dispatch) and the liveness rule. No I/O, no clock. The engine
-//! half (timer and disk) is `desktop/fleet_goal.ts`.
+//! half is [`crate::fleet_goal`].
 //!
 //! A command check is run by the agent in a separate verification turn that may not modify files and must
 //! answer in strict JSON; anything it does not answer with `"pass": true` fails. A human check is ticked
@@ -218,6 +218,12 @@ pub enum AosMark {
     Yes,
     /// Not met, or rejected.
     No,
+}
+
+impl From<bool> for AosMark {
+    fn from(yes: bool) -> Self {
+        if yes { Self::Yes } else { Self::No }
+    }
 }
 
 /// One acceptance check. `Debug` prints no command text or detail.

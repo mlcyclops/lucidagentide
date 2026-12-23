@@ -46,3 +46,15 @@ Tests: 15 of the 24 in `ask_lucid_features.test.ts` are ported (one more, "the b
 - `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
 
 Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of up to 36 operations each, compared step by step including the goal file text.
+
+## fleet_goal (`desktop/fleet_goal.ts`)
+
+- No timer and no promises: the engine that owns a `FleetGoal` calls `beat()` at start and every `AOS_INTERVAL_S`, `dispatch` starts a turn and returns at once with a `DispatchTicket`, and the engine reports the end with `turn_ended` (as `chat_stream` leaves `tick` to its caller).
+- `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors`).
+- The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
+- The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
+- Dismissing reports a failed delete other than "not found"; TS ignores it and the goal returns at the next start.
+- On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
+- New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
+
+Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
