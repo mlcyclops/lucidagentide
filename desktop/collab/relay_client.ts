@@ -102,6 +102,9 @@ export interface CollabSocketOptions {
    *  and the socket sends `{"t":"auth","token"}` as its FIRST frame, holding all traffic until the relay
    *  answers `auth-ok`. Returning null is TERMINAL ("sign in"), never an unauthenticated retry loop. */
   authToken?: () => Promise<string | null> | string | null;
+  /** P-COLLAB.22: asked before every dial (the first, a retry, a rotation); a reason refuses the dial and ends the
+   *  socket with that reason. */
+  authorizeDial?: () => string | null;
   /** Keepalive cadence in ms; 0 disables. Default 45s (under the relay's 120s idle ceiling). */
   keepaliveMs?: number;
   /** P-REMOTE.16 (ADR-0431): replace the socket on purpose after this long (jittered +-2 min), ahead of the
@@ -290,6 +293,8 @@ export class CollabSocket {
 
   /** First connect / backoff retry: the dialed socket IS the live one from the start (as before). */
   #openSocket(): void {
+    const refused = this.#opts.authorizeDial?.();
+    if (refused) { this.#failFatal(refused); return; }
     this.#ws = this.#dial();
   }
 
@@ -505,6 +510,8 @@ export class CollabSocket {
       this.#handleClose(1000, reason);
       return;
     }
+    const refused = this.#opts.authorizeDial?.();
+    if (refused) { this.#failFatal(refused); return; }
     this.#ready = false; // buffer sends until the replacement (or, on failure, the survivor) is confirmed
     const ws = this.#dial();
     this.#rotation = {

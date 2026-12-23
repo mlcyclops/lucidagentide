@@ -928,8 +928,8 @@ const collabManager = new CollabManager({
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
   // auth-ok). Gated + empty cache -> null -> the relay refuses, never a silent unauthenticated session.
-  makeTransport: ({ wsUrl, key, relay }) => new CollabSocket({
-    wsUrl, role: "host", key,
+  makeTransport: ({ wsUrl, key, relay, authorizeDial }) => new CollabSocket({
+    wsUrl, role: "host", key, authorizeDial,
     ...(relay.gated ? { authToken: () => relayTokenCache.get() } : {}),
   }),
   now: () => Date.now(),

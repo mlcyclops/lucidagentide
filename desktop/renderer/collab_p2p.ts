@@ -174,7 +174,7 @@ export async function startP2PHost(opts: StartP2PHostOpts): Promise<P2PHostStatu
     let opened = false;
     const prevClose = coord.socket.onClose;
     coord.socket.onOpen = () => { if (opened) void recheck(); opened = true; };
-    coord.socket.onClose = (reason, willReconnect) => { prevClose?.(reason, willReconnect); if (willReconnect) void recheck(); };
+    coord.socket.onClose = (reason, willReconnect) => { prevClose?.(reason, willReconnect); if (willReconnect) { opened = true; void recheck(); } }; // after a close, the next open is a reconnect
   }
   return p2pHostStatus()!;
 }

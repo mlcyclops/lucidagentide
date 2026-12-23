@@ -58,7 +58,12 @@ export function tokenTransportOk(wsBase: string): boolean {
 
 /** A relay address the socket can dial: ws or wss with a host. */
 export function isRelayWsUrl(url: string): boolean {
-  try { const u = new URL(url); return (u.protocol === "ws:" || u.protocol === "wss:") && !!u.hostname; } catch { return false; }
+  try { const u = new URL(url); return (u.protocol === "ws:" || u.protocol === "wss:") && !!u.hostname && isRelayOrigin(url); } catch { return false; }
+}
+
+/** No user name, password, query or fragment in a relay address. */
+function isRelayOrigin(url: string): boolean {
+  try { const u = new URL(url); return !u.username && !u.password && !u.search && !u.hash && !/[?#]/.test(url); } catch { return false; }
 }
 
 /** P-COLLAB.22: the collab setting of `mc` that has the wrong type, as a reason naming it, or null. */
@@ -80,6 +85,8 @@ function collabSettingProblem(mc: ManagedConfig | null): string | null {
  *  allowServe + allowedBinds instead: loopback is allowed, any other bind only when allowedBinds lists it. */
 export function hostingRelayAuthz(relay: RelayTarget, mc: ManagedConfig | null, damaged: string | null = null): RelayAuthz {
   if (damaged) return { ok: false, reason: "the organization's policy is present but cannot be read, so sharing is turned off" };
+  if (Array.isArray(mc) || (mc !== null && typeof mc !== "object")) return { ok: false, reason: "the organization's policy is not a set of settings, so sharing is turned off" };
+  if (!isRelayOrigin(relay.wsBase)) return { ok: false, reason: "a relay address is a scheme, a host and a port, without a user name, password, query or fragment" };
   const shape = collabSettingProblem(mc);
   if (shape) return { ok: false, reason: shape };
   if (relay.source !== "embedded") return authorizeRelayConnect(relay.wsBase, mc);
@@ -103,7 +110,7 @@ export interface CollabManagerDeps {
   /** Session metadata for the welcome header (never credentials or file paths). */
   sessionInfo(): { sessionId: string; title: string; model: string; hostName: string };
   /** Build the host's relay transport for a room. Real = a `CollabSocket`; test = a mock. */
-  makeTransport(opts: { wsUrl: string; key: CryptoKey; relay: RelayTarget }): HostTransport;
+  makeTransport(opts: { wsUrl: string; key: CryptoKey; relay: RelayTarget; authorizeDial: () => string | null }): HostTransport;
   /** Injected clock (the workflow/test host forbids Date.now()); UNIX ms. */
   now(): number;
   /** P-COLLAB.12: run an EDIT guest's prompt in the host's session (through the host's fail-closed gate).
@@ -197,7 +204,7 @@ export class CollabManager {
     if (!again.ok) throw new RelayRefusedError(again.reason ?? "this relay is not approved");
 
     const wsUrl = `${relay.wsBase.replace(/\/+$/, "")}/r/${roomId}`;
-    const transport = this.#deps.makeTransport({ wsUrl, key, relay });
+    const transport = this.#deps.makeTransport({ wsUrl, key, relay, authorizeDial: () => { const a = this.#deps.authorizeRelay(relay); return a.ok ? null : (a.reason ?? "this relay is not approved"); } });
     // P-COLLAB.22: every reconnect (drop + resume, or a planned rotation that only re-opens) re-checks policy;
     // the first open is the one start() just checked. Refused -> the share ends.
     let opened = false;
@@ -210,7 +217,9 @@ export class CollabManager {
       this.#deps.onRelayEnded?.(a.reason ?? "this relay is not approved", share);
     };
     transport.onOpen = () => { if (opened) recheck(); opened = true; };
-    transport.onClose = (_reason, willReconnect) => { if (willReconnect) recheck(); };
+    // After a close the next open is a reconnect, also when the first dial never opened. A terminal close (the
+    // socket refused a dial) is checked too, so the share ends with the reason.
+    transport.onClose = (_reason, willReconnect) => { if (willReconnect) opened = true; recheck(); };
 
     const info = this.#deps.sessionInfo();
     const startedAt = this.#deps.now();
@@ -241,6 +250,7 @@ export class CollabManager {
     });
     this.#host = host;
     try { host.start(); } catch (e) { this.#host = null; try { transport.close(); } catch { /* never opened */ } throw e; }
+    if (this.#host !== host) throw new RelayRefusedError(this.#deps.authorizeRelay(relay).reason ?? "this relay is not approved"); // its first dial was refused
     this.#allowEdit = allowEdit;
 
     // P-COLLAB.10: the shared links CARRY the relay endpoint (`<wss://relay>/r/roomId.secret`), so a guest who
@@ -265,8 +275,9 @@ export class CollabManager {
   /** End the current share (idempotent). */
   stop(reason = "host ended the session"): ShareStatus {
     this.#gen++;
-    this.#host?.stop(reason);
-    this.#host = null;
+    const host = this.#host;
+    this.#host = null; // first, so the transport's close during host.stop is not taken for a reconnect
+    host?.stop(reason);
     this.#room = null;
     this.#allowEdit = false;
     return IDLE;

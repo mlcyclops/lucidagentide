@@ -187,3 +187,30 @@ describe("the dock remembers whether the LUCID relay is approved, per refusal re
     expect(keep!("r", { ok: false, unreachable: true })).toBeNull();
   });
 });
+
+describe("direct share whose first dial failed", () => {
+  it("the open that follows is checked, and a refusal ends the share", async () => {
+    jest.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const asked: Promise<{ ok: boolean; error?: string }>[] = [];
+      let ok = true;
+      await startP2PHost({
+        relayWsBase: "wss://relay.example.org", relayHttpBase: "https://relay.example.org", relayLabel: "relay.example.org", relaySource: "self-hosted",
+        header: { sessionId: "s", title: "t", model: "m", hostName: "h" }, allowEdit: false, ice: null,
+        wsFactory: () => { const ws = new FakeWs(); sockets.push(ws); return ws; },
+        authorizeRelay: () => { const a = Promise.resolve(ok ? { ok: true } : { ok: false, error: "relay relay.example.org is not in the approved relay list (Acme)" }); asked.push(a); return a; },
+        onRelayRefused: () => {},
+      });
+      sockets[0]!.drop(); // the first dial never opened
+      await settle(asked);
+      ok = false;
+      jest.advanceTimersByTime(60_000);
+      expect(sockets.length).toBe(2);
+      sockets[1]!.open();
+      await settle(asked);
+      expect(asked.length).toBe(2);
+      expect(p2pHostActive()).toBe(false);
+    } finally { jest.useRealTimers(); }
+  });
+});
