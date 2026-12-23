@@ -1,10 +1,12 @@
 # APPC triage
 
+**Rule for applying this table:** a `DUP` of a `parity` row is closed only after a named check; a target row that is narrower gets a "carry" note. Carry notes here cover the rows the PR #1092 review compared; the other `DUP` rows were not compared for this.
+
 One verdict for every `missing` or `partial` APPC row in [`../inventory.md`](../inventory.md), read at `origin/staging/rust-integration` d19c2619. The 15 deferred rows are not listed. No status was changed.
 
 - `DUP <ROW>`: another area's row covers the same feature; close both together. The evidence gives this row's source, then the other row's source and its current status.
 - `IN-RUST`: in the Rust app, with the proposed status.
-- `MISSING`: no row outside the APP areas covers it and it is not in the Rust app. The slice id is in the second table. APPA and APPD rows that only wire the same control are not used as `DUP` targets, so two APP triages cannot point at each other.
+- `MISSING`: no row outside the APP areas covers it and it is not in the Rust app. The slice id is in the second table. APPA and APPD rows that only wire the same control are not used as `DUP` targets, so two APP triages cannot point at each other. The one exception is APPC-193, which points at APPA-311 and APPA-309 (both `MISSING` there, so no cycle).
 
 Paths under `lucid-*` are below `native/crates/`. Where a `DUP` note says the Rust app has a string, only its presence was seen: the other area's row still needs its own check.
 
@@ -12,12 +14,12 @@ Paths under `lucid-*` are below `native/crates/`. Where a `DUP` note says the Ru
 
 | Verdict | Rows |
 | --- | --- |
-| DUP | 262 |
+| DUP | 259 |
 | IN-RUST | 5 |
-| MISSING | 143 |
+| MISSING | 146 |
 | Total | 410 |
 
-`DUP` targets by their current status: 224 missing, 21 parity, 17 partial. `IN-RUST` proposals: 1 parity, 4 partial.
+`DUP` targets by their current status: 221 missing, 21 parity, 17 partial. `IN-RUST` proposals: 0 parity, 5 partial. A `DUP` naming several rows (`A + B`) closes only when all of them are done and counts under the least done.
 
 Agent Builder rows (054-094) point at FLEET rows. The builder is already ported in `lucid-ui/src/areas/fleet/builder/`, although many of those FLEET rows still read `missing`.
 
@@ -47,7 +49,7 @@ Agent Builder rows (054-094) point at FLEET rows. The builder is already ported 
 | APPC-020 | MISSING (APPC-S01) | `app.ts:11874` |
 | APPC-021 | MISSING (APPC-S01) | `app.ts:11920` |
 | APPC-022 | MISSING (APPC-S01) | `app.ts:11921` |
-| APPC-023 | DUP WORKSPACE-204 | here `app.ts:11904-11917`; WORKSPACE-204 `preview_tabs.ts:115-136`, `app.ts:11890-11920` (missing) |
+| APPC-023 | DUP WORKSPACE-199 + WORKSPACE-204 | here `app.ts:11904-11917`; WORKSPACE-199 `preview_tabs.ts:33-47` (lane name on the tab, missing); WORKSPACE-204 `preview_tabs.ts:115-136`, `app.ts:11890-11920` (icon and tooltip, missing). carry: the label stays on one line and ellipsizes |
 | APPC-024 | DUP WORKSPACE-205 | here `app.ts:11914`, `app.ts:11959-11969`; WORKSPACE-205 `preview_tabs.ts:74-77`, `app.ts:11916`, `app.ts:11959` (missing) |
 | APPC-025 | DUP WORKSPACE-202 | here `app.ts:11905-11914`, `app.ts:11960-11963`; WORKSPACE-202 `preview_tabs.ts:54-59`, `app.ts:11908-11916` (missing) |
 | APPC-026 | DUP ASK-092 | here `app.ts:11896-11902`; ASK-092 `app.ts:11899-11901`, `app.ts:12027-12040` (missing) |
@@ -215,7 +217,7 @@ Agent Builder rows (054-094) point at FLEET rows. The builder is already ported 
 | APPC-190 | IN-RUST, propose `partial` | `lucid-ui/src/areas/chat/transcript.rs:588` `stick_to_bottom(true)` on the thread. Gap: no test opens a session and asserts the newest message is in view, no after still |
 | APPC-191 | MISSING (APPC-S06) | `app.ts:13978-13981` |
 | APPC-192 | DUP CHAT-131 | here `app.ts:13923-13929`, `app.ts:13992`; CHAT-131 `turn_recovery.ts:35-118`, `turn_restore.ts:6-23` (missing) |
-| APPC-193 | DUP CHAT-132 | here `app.ts:13998-14007`; CHAT-132 `turn_restore.ts:25-31` (missing) |
+| APPC-193 | DUP APPA-311 + APPA-309 | here `app.ts:13998-14007`; APPA-311 `app.ts:2566-2582` (quiet composer button, MISSING in APPA-S17); APPA-309 `app.ts:2535-2542` (quiet retry during the grace, MISSING in APPA-S17) |
 | APPC-194 | MISSING (APPC-S06) | `app.ts:14009-14011` |
 | APPC-195 | MISSING (APPC-S06) | `app.ts:13940-13967` |
 | APPC-196 | DUP SECURITY-213 | here `app.ts:14019-14070`; SECURITY-213 `app.ts:14019-14031` (missing). also SECURITY-214..216 |
@@ -313,9 +315,9 @@ Agent Builder rows (054-094) point at FLEET rows. The builder is already ported 
 | APPC-301 | DUP SETTINGS-103 | here `app.ts:15389-15398`; SETTINGS-103 `asksage.ts:70`, `app.ts:15389-15399`, `app.ts:15419-15444` (missing) |
 | APPC-302 | DUP SETTINGS-103 | here `app.ts:15419-15443`; SETTINGS-103 `asksage.ts:70`, `app.ts:15389-15399`, `app.ts:15419-15444` (missing). Rust has "No datasets on this account" at `lucid-ui/src/areas/settings/cards/asksage.rs:533` |
 | APPC-303 | DUP SETTINGS-103 | here `app.ts:15425`, `app.ts:15431`; SETTINGS-103 `asksage.ts:70`, `app.ts:15389-15399`, `app.ts:15419-15444` (missing) |
-| APPC-304 | DUP ASK-041 | here `app.ts:15403-15417`; ASK-041 `ask_lucid_panel.ts:468-469`, `app.ts:5692` (missing). both are `openKnowledgeMenu` (`app.ts:5692`, `app.ts:15403`); Rust "+" > Knowledge opens the panel directly (`lucid-ui/src/areas/chat/composer/mod.rs:316`), no popover |
-| APPC-305 | DUP ASK-041 | here `app.ts:15406`, `app.ts:15414`; ASK-041 `ask_lucid_panel.ts:468-469`, `app.ts:5692` (missing). both are `openKnowledgeMenu` (`app.ts:5692`, `app.ts:15403`); Rust "+" > Knowledge opens the panel directly (`lucid-ui/src/areas/chat/composer/mod.rs:316`), no popover |
-| APPC-306 | DUP ASK-041 | here `app.ts:15407`, `app.ts:15415`; ASK-041 `ask_lucid_panel.ts:468-469`, `app.ts:5692` (missing). both are `openKnowledgeMenu` (`app.ts:5692`, `app.ts:15403`); Rust "+" > Knowledge opens the panel directly (`lucid-ui/src/areas/chat/composer/mod.rs:316`), no popover |
+| APPC-304 | MISSING (APPC-S20) | `app.ts:15403-15417` |
+| APPC-305 | MISSING (APPC-S20) | `app.ts:15406`, `app.ts:15414` |
+| APPC-306 | MISSING (APPC-S20) | `app.ts:15407`, `app.ts:15415` |
 | APPC-307 | MISSING (APPC-S12) | `app.ts:15447-15452` |
 | APPC-308 | DUP SETTINGS-104 | here `app.ts:15455-15477`; SETTINGS-104 `asksage.ts:86-104`, `app.ts:15455-15473`, `app.ts:15483-15516` (missing) |
 | APPC-309 | DUP SETTINGS-104 | here `app.ts:15504-15515`; SETTINGS-104 `asksage.ts:86-104`, `app.ts:15455-15473`, `app.ts:15483-15516` (missing) |
@@ -387,7 +389,7 @@ Agent Builder rows (054-094) point at FLEET rows. The builder is already ported 
 | APPC-375 | MISSING (APPC-S16) | `app.ts:16379-16383`, `app.ts:16710-16735` |
 | APPC-376 | MISSING (APPC-S16) | `app.ts:16384-16388`, `app.ts:16441` |
 | APPC-377 | IN-RUST, propose `partial` | `lucid-ui/src/areas/fleet/shots/automations.rs:434-452` Schedule select in the Fleet > Automations panel; test `lucid-ui/tests/fleet_shots.rs` `save_creates_disabled_automation_or_warns`; still `FLEET-613-after-*`. Gap: no "Run once now" choice (it belongs to the unported goal modal) |
-| APPC-378 | IN-RUST, propose `parity` | `lucid-ui/src/areas/fleet/shots/automations.rs:455-474` (button, "Add a goal") and `:333-350` ("Automation saved" / "Could not save"); test `lucid-ui/tests/fleet_shots.rs` `save_creates_disabled_automation_or_warns`; stills `docs/parity/evidence/FLEET-613-after-{lucid-dark,lucid-light}-{narrow,wide}.png` show the button |
+| APPC-378 | IN-RUST, propose `partial` | `lucid-ui/src/areas/fleet/shots/automations.rs:455-474` (button, "Add a goal") and `:333-350` ("Automation saved" / "Could not save"); test `lucid-ui/tests/fleet_shots.rs` `save_creates_disabled_automation_or_warns`; stills `docs/parity/evidence/FLEET-613-after-{lucid-dark,lucid-light}-{narrow,wide}.png` show the button. Gap: it is in the Fleet > Automations panel, not the goal modal (FLEET-613 is `partial` for the same reason) |
 | APPC-379 | MISSING (APPC-S17) | `app.ts:16405-16413`, `app.ts:16545-16549` |
 | APPC-380 | MISSING (APPC-S17) | `app.ts:16526-16543` |
 | APPC-381 | MISSING (APPC-S17) | `app.ts:16521-16531` |
@@ -451,7 +453,7 @@ Size: S under 200 lines of Rust, M 200 to 600, L over 600 (estimates). `app.ts` 
 | APPC-S07 | Security inspector panel: intro, chips, live-block list, memory gauge, audit accordions | 216-217, 220, 222-223, 227-229 | `app.ts:14406-14505` | `/api/security`, `/api/security/approve` | new security area in the shell inspector (`shell/mod.rs:263` is a placeholder); `areas/settings/security/{sec_review,sandbox_panel}.rs` hold the ported logic | Twins SECURITY-090, -127, -129, -266..271 | With one quarantined block the panel lists it; Dismiss moves it to the dismissed list, still blocked | L |
 | APPC-S08 | Developer Logs panel | 230-238, 243 | `app.ts:14519-14599`, `:14636` | `/api/dev` | new logs area; rail entry gated on developer mode | Twins SETTINGS-386, -388..393, SECURITY-240/241 | Developer mode on shows the Logs rail button; the panel lists gate decisions and turn transcripts | L |
 | APPC-S09 | Memory inspector panel: cost ledger, context window, cache, compaction, provider budget, memory layers | 250-253, 259-263, 265-266, 269-271 | `app.ts:14662-14825` | `/api/memory`, `/api/budget`, `/api/usage`, `/api/code-activity`, `/api/ratelimits` | new memory area in the shell inspector; `lucid-api/src/personal.rs` `MemorySnapshot` | Twins SECURITY-243..247, CHAT-175, RUNTIME-475/476 | After one turn the panel shows spend, context gauge and cache savings from a fixture `/api/memory` | L |
-| APPC-S10 | Status bar segments, data polling and budget toasts | 274, 276, 290, 292, 294 | `app.ts:14839-14875`, `:15193-15274` | `/api/usage`, `/api/budget`, `/api/ratelimits`, `/api/security`, `/api/memory` | `shell/mod.rs` `status` (placeholder), `areas/settings/security/{token_meter,budget_gate,usage_meter_seg}.rs` | S07, S09 for the polled panels; twins SETTINGS-099/395, CHAT-174 | Context ring shows % with tooltip; a fixture crossing 90% toasts "budget almost spent" once | M |
+| APPC-S10 | Status bar segments, data polling and budget toasts | 274, 276, 290, 292, 294, APPD-669 | `app.ts:14839-14875`, `:15193-15274`, `:23285` | `/api/usage`, `/api/budget`, `/api/ratelimits`, `/api/security`, `/api/memory` | `shell/mod.rs` `status` (placeholder), `areas/settings/security/{token_meter,budget_gate,usage_meter_seg}.rs` | S07, S09 for the polled panels; twins SETTINGS-099/395, CHAT-174 | Context ring shows % with tooltip; a fixture crossing 90% toasts "budget almost spent" once; the window becoming visible refreshes data, status and sessions at once (the session list alone is WORKSPACE-505) | M |
 | APPC-S11 | DoD consent banner and CUI / Search session mode | 295-300 | `app.ts:15310-15385` | `/api/session-mode` | `shell/mod.rs` titlebar, `areas/settings/security/gov_onboarding.rs` | AskSage lockdown setting (SETTINGS-094) | Under lockdown launch shows the DoD modal (Esc does not close it); toggling to Search asks first | M |
 | APPC-S12 | Sidebar collapse toggle | 307 | `app.ts:15447-15452` | none | `shell/mod.rs` rail and `areas/repo_git` sessions list | SHELL-265 (palette entry) | Hamburger hides the sessions list, survives restart | S |
 | APPC-S13 | User slash commands: /command interview, send and skill modes, agent-created commands | 317-320 | `app.ts:15599-15652` | `/api/usercommand`, `/api/skill` | `areas/chat/composer` | FLEET-568, PLUGINS-447..456 | A saved send-mode command expands `$1` and `$ARGS`; an agent-created one toasts "Created /name" | M |
@@ -461,3 +463,4 @@ Size: S under 200 lines of Rust, M 200 to 600, L over 600 (estimates). `app.ts` 
 | APPC-S17 | Engineering Update inside the goal modal | 379-382 | `app.ts:16405-16413`, `:16521-16580` | `/api/brief`, `/api/brief/audio`, `/api/voices` | `areas/chat/goal.rs` | S16 | Generate shows counts and brief; with a TTS provider it offers Download | S |
 | APPC-S18 | Engineering Reports panel: role, audio, period, generate, rollup, security exports | 392-394, 401-406 | `app.ts:17138-17227`, `:17330-17347`, `:17415-17458` | `/api/brief`, `/api/brief/audio`, `/api/brief/poam`, `/api/brief/ckl`, `/api/eval/rollup`, `/api/report/repos` | new reports area with a rail entry | WORKSPACE-334..343 (repo picker), RUNTIME-494 (list) | Generate over a fixture repo shows the saved brief preview and adds it to the list | L |
 | APPC-S19 | Report viewer and row actions: copy, download, KG push, listen, print, charts, NotebookLM | 409-411, 415, 417-425 | `app.ts:16855-17136`, `:17373-17399` | `/api/report`, `/api/report/to-kg`, `/api/tts/speak` | reports area viewer; `lucid-ui-kit` markdown | S18; RUNTIME-495..498; S14 for Listen | Open a saved brief: rendered markdown with charts, Copy toasts "Copied", Esc closes | L |
+| APPC-S20 | Knowledge popover from the composer "+" | 304-306 | `app.ts:15403-15417` `openKnowledgeMenu` | none (the two items open existing flows) | `areas/chat/composer/mod.rs` (today "+" > Knowledge opens the panel directly, `:316`) | the KG import flow (`importKgFlow`); twin ASK-041 (same popover from Ask Lucid's "+") | "+" > Knowledge opens a popover at "+"; "Add an Obsidian vault or folder…" starts the import, "Open the Knowledge panel" opens it, Esc and an outside click close it | S |
