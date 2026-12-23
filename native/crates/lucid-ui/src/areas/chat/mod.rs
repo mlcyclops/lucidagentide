@@ -534,6 +534,7 @@ impl ChatArea {
 
     /// app.ts `finishHud` for the turn at entry `i`.
     fn finish_view(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        ctx.raise(ShellEvent::TurnEnded);
         if let Some(v) = self.turns.get_mut(&i) {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);

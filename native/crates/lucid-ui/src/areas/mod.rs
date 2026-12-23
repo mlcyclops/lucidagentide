@@ -292,6 +292,8 @@ pub enum ShellEvent {
     /// The shell opened a surface that shares the right edge (Settings, the knowledge graph,
     /// Preview, ...), so the Editor panel closes.
     RightSurfaceOpened,
+    /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
+    TurnEnded,
 }
 
 /// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron
