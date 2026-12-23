@@ -132,6 +132,10 @@ pub(crate) struct State {
     pub(crate) dialogs: FakeDialogs,
     pub(crate) engine: Fake,
     palette: &'static Palette,
+    /// The user left for another screen: the area is not drawn.
+    pub(crate) hidden: bool,
+    /// The area asked for the shell's dialog slot on the last frame.
+    pub(crate) floated: bool,
 }
 
 pub(crate) type Screen = Harness<'static, State>;
@@ -144,6 +148,8 @@ pub(crate) fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Screen {
         dialogs: FakeDialogs::default(),
         engine,
         palette: theme::palette(theme_id).expect("theme"),
+        hidden: false,
+        floated: false,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -153,7 +159,32 @@ pub(crate) fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Screen {
                 theme::apply(ui.ctx(), s.palette);
                 let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
                 s.area.background(&ctx);
-                egui::CentralPanel::default().show(ui, |ui| s.area.ui(ui, &ctx));
+                if !s.hidden {
+                    egui::CentralPanel::default().show(ui, |ui| s.area.ui(ui, &ctx));
+                }
+                // The shell's dialog slot, as `Shell::draw_floating` draws it.
+                let window = ui.ctx().content_rect();
+                let slot = if s.area.wants_float(&ctx) {
+                    s.area.floating_rect(window, &ctx)
+                } else {
+                    None
+                };
+                s.floated = slot.is_some();
+                if let Some(rect) = slot {
+                    egui::Area::new(egui::Id::unique("lucid-prompt"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(rect.min)
+                        .show(ui.ctx(), |ui| {
+                            let frame = egui::Frame::window(ui.style());
+                            let inner = rect.size() - frame.total_margin().sum();
+                            frame.show(ui, |ui| {
+                                let max = egui::Rect::from_min_size(ui.cursor().min, inner);
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(max), |ui| {
+                                    s.area.floating_ui(ui, &ctx)
+                                });
+                            });
+                        });
+                }
                 for (ticket, dialog) in s.requests.take_dialogs() {
                     s.dialogs.open(ticket, dialog);
                 }
@@ -177,6 +208,23 @@ pub(crate) fn harness(engine: Fake) -> Screen {
 
 pub(crate) fn has(h: &Screen, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
+}
+
+/// Steps until `done`: a history file is read on a worker thread.
+pub(crate) fn settle(h: &mut Screen, done: impl Fn(&Screen) -> bool) {
+    for _ in 0..1000 {
+        h.run_steps(1);
+        if done(h) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.run_steps(4);
+}
+
+/// An import got as far as the engine or a result dialog.
+pub(crate) fn import_landed(h: &Screen) -> bool {
+    has(h, "Nothing imported") || !h.state().engine.sent("/api/sessions/import").is_empty()
 }
 
 pub(crate) fn click(h: &mut Screen, label: &str) {

@@ -38,7 +38,7 @@ fn open(h: &mut Screen) {
 
 #[test]
 fn stills_of_the_button() {
-    stills("548", engine, |h| {
+    stills("548", &[], engine, |h| {
         h.get_by_role_and_label(Role::Button, BUTTON).hover();
         h.run_steps(20);
     });
@@ -46,12 +46,12 @@ fn stills_of_the_button() {
 
 #[test]
 fn stills_of_the_rule() {
-    stills("549", engine, open);
+    stills("549", &[], engine, open);
 }
 
 #[test]
 fn stills_of_a_saved_rule() {
-    stills("554", engine, |h| {
+    stills("554", &[], engine, |h| {
         open(h);
         click(h, "Save");
     });
@@ -59,15 +59,20 @@ fn stills_of_a_saved_rule() {
 
 #[test]
 fn stills_of_the_question() {
-    stills("555", engine, |h| {
-        open(h);
-        click(h, "Save and archive now");
-    });
+    stills(
+        "555",
+        &["Dismiss notification", "Cancel", "Archive"],
+        engine,
+        |h| {
+            open(h);
+            click(h, "Save and archive now");
+        },
+    );
 }
 
 #[test]
 fn stills_of_the_result() {
-    stills("556", engine, |h| {
+    stills("556", &["Dismiss notification"], engine, |h| {
         open(h);
         click(h, "Save and archive now");
         click(h, "Archive");

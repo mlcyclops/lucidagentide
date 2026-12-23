@@ -8,11 +8,12 @@ mod repo_git_history;
 mod stills;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::FileDialogResult;
 use repo_git_history::{Fake, Screen, click, lock, row};
-use stills::stills;
+use stills::{excused, stills};
 
 const BUTTON: &str = "Export or import session history";
 const TRANSFER: &str = "/api/sessions/transfer";
@@ -50,7 +51,10 @@ fn saved(h: &mut Screen) {
 /// Picks `size` bytes of `{}` (the rest a hole) and imports them.
 fn import(h: &mut Screen, size: u64) {
     // The name is drawn in the stills, so only the folder varies between runs.
-    let dir = std::env::temp_dir().join(format!("lucid-still-{}-{size}", std::process::id()));
+    // One per call: the stills run in parallel.
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("lucid-still-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let path = dir.join("history.lucidhistory.json");
     std::fs::write(&path, "{}").expect("write");
@@ -64,8 +68,14 @@ fn import(h: &mut Screen, size: u64) {
         .script
         .push_back(FileDialogResult::Picked(path));
     click(h, BUTTON);
-    click(h, "Import history\u{2026}");
-    h.run_steps(4);
+    h.get_by_label("Import history\u{2026}").click();
+    // A frame at a time, with room for the reader thread in between: the toast's age is in the
+    // still, so "started" and "done" have to land on the same frame every run.
+    for _ in 0..6 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    crate::repo_git_history::settle(h, crate::repo_git_history::import_landed);
     // Where the menu item was is a session row: off it, so its buttons do not show.
     h.remove_cursor();
     h.run_steps(3);
@@ -74,7 +84,7 @@ fn import(h: &mut Screen, size: u64) {
 
 #[test]
 fn stills_of_the_button() {
-    stills("602", engine, |h| {
+    stills("602", &[], engine, |h| {
         h.get_by_label(BUTTON).hover();
         h.run_steps(20);
     });
@@ -82,12 +92,17 @@ fn stills_of_the_button() {
 
 #[test]
 fn stills_of_the_menu() {
-    stills("603", engine, |h| click(h, BUTTON));
+    stills(
+        "603",
+        &["Export history\u{2026}", "Import history\u{2026}"],
+        engine,
+        |h| click(h, BUTTON),
+    );
 }
 
 #[test]
 fn stills_of_the_export_dialog() {
-    stills("606", engine, open_export);
+    stills("606", &[], engine, open_export);
 }
 
 #[test]
@@ -97,7 +112,7 @@ fn stills_of_the_scan() {
         lock(&engine.0).hold = Some(EXPORT);
         engine
     };
-    stills("611", held, |h| {
+    stills("611", &[], held, |h| {
         open_export(h);
         click(h, "Export");
     });
@@ -110,7 +125,7 @@ fn stills_of_an_export_error() {
         engine.set(EXPORT, EMPTY);
         engine
     };
-    stills("616", empty, |h| {
+    stills("616", &[], empty, |h| {
         open_export(h);
         click(h, "Export");
     });
@@ -118,17 +133,22 @@ fn stills_of_an_export_error() {
 
 #[test]
 fn stills_of_no_answer() {
-    stills("607", Fake::default, open_export);
+    stills(
+        "607",
+        &["Dismiss notification", "OK"],
+        Fake::default,
+        open_export,
+    );
 }
 
 #[test]
 fn stills_of_the_left_out_report() {
-    stills("619", engine, saved);
+    stills("619", &["Dismiss notification"], engine, saved);
 }
 
 #[test]
 fn stills_of_the_exported_toast() {
-    stills("618", engine, |h| {
+    stills("618", &["Dismiss notification"], engine, |h| {
         saved(h);
         click(h, "OK");
         h.remove_cursor();
@@ -138,7 +158,7 @@ fn stills_of_the_exported_toast() {
 
 #[test]
 fn stills_of_a_file_over_the_cap() {
-    stills("620", engine, |h| import(h, 64 * 1024 * 1024 + 1));
+    stills("620", &[], engine, |h| import(h, 64 * 1024 * 1024 + 1));
 }
 
 #[test]
@@ -148,12 +168,12 @@ fn stills_of_the_checking_toast() {
         lock(&engine.0).hold = Some(IMPORT);
         engine
     };
-    stills("621", held, |h| import(h, 2));
+    stills("621", &["Dismiss notification"], held, |h| import(h, 2));
 }
 
 #[test]
 fn stills_of_the_import_result() {
-    stills("626", engine, |h| import(h, 2));
+    stills("626", &["Dismiss notification"], engine, |h| import(h, 2));
 }
 
 #[test]
@@ -165,5 +185,12 @@ fn stills_of_an_imported_row() {
             .push(row("n", "Carried over", r#","imported":true"#));
         engine
     };
-    stills("625", imported, |h| h.run_steps(2));
+    stills("625", &[], imported, |h| h.run_steps(2));
+}
+
+#[test]
+fn a_dialog_button_overlap_is_not_excused() {
+    let overlap = "button \"Cancel\" overlaps text input \"Classification marking\"";
+    assert!(!excused(overlap, &[]));
+    assert!(excused(overlap, &["Cancel"]));
 }

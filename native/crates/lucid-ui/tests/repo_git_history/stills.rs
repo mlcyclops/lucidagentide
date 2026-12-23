@@ -12,7 +12,22 @@ use crate::repo_git_history::{Fake, Screen, WIDE, harness_at};
 
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 
-pub(crate) fn stills(row: &str, engine: impl Fn() -> Fake, arrange: impl Fn(&mut Screen)) {
+/// An overlap is excused only when exactly one side is a button of the thing floating over the
+/// screen: its own buttons still have to clear each other.
+pub(crate) fn excused(message: &str, floating: &[&str]) -> bool {
+    floating
+        .iter()
+        .filter(|b| message.contains(&format!("button \"{b}\"")))
+        .count()
+        == 1
+}
+
+pub(crate) fn stills(
+    row: &str,
+    floating: &[&str],
+    engine: impl Fn() -> Fake,
+    arrange: impl Fn(&mut Screen),
+) {
     let variants = [
         ("lucid-dark", WIDE, "wide"),
         ("lucid-dark", NARROW, "narrow"),
@@ -24,24 +39,11 @@ pub(crate) fn stills(row: &str, engine: impl Fn() -> Fake, arrange: impl Fn(&mut
         let mut h = harness_at(engine(), theme_id, size);
         arrange(&mut h);
         let report = audit_harness(&h);
-        // A toast and the menu float over the screen on purpose; their own buttons still have
-        // to clear each other, and the screen's boxes too.
-        let floats_over = |message: &str| {
-            let floating = [
-                "Dismiss notification",
-                "OK",
-                "Cancel",
-                "Archive",
-                "Export history\u{2026}",
-                "Import history\u{2026}",
-            ]
-            .iter()
-            .filter(|b| message.contains(&format!("button \"{b}\"")))
-            .count();
-            floating == 1
-        };
         assert!(
-            report.violations.iter().all(|v| floats_over(&v.message)),
+            report
+                .violations
+                .iter()
+                .all(|v| excused(&v.message, floating)),
             "{row} {theme_id} {tag}: {report:?}"
         );
         let name = format!("WORKSPACE-{row}-after-{theme_id}-{tag}");

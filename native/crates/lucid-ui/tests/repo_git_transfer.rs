@@ -263,7 +263,7 @@ fn import(h: &mut Screen, file: &TempFile) {
     save_to(h, FileDialogResult::Picked(file.0.clone()));
     click(h, BUTTON);
     click(h, "Import history\u{2026}");
-    h.run_steps(4);
+    repo_git_history::settle(h, repo_git_history::import_landed);
 }
 
 #[test]
@@ -350,4 +350,36 @@ fn a_refused_import_says_why_and_reloads_nothing() {
     let mut h = harness(Fake::default());
     import(&mut h, &file);
     assert!(has(&h, "Nothing imported") && has(&h, "The engine did not answer."));
+}
+
+#[test]
+fn an_import_result_shows_after_leaving_the_screen() {
+    let file = TempFile::new("away.json");
+    std::fs::write(&file.0, "{}").expect("write");
+    let engine = engine();
+    lock_hold(&engine, IMPORT);
+    let mut h = harness(engine);
+    import(&mut h, &file);
+    h.state_mut().hidden = true;
+    h.run_steps(4);
+    assert!(!h.state().floated);
+    h.state().engine.release(r#"{"ok":false,"stage":"scanner","error":"Every session was quarantined.","imported":[],"skipped":[],"conflicts":[],"blocked":[],"failed":[]}"#);
+    h.run_steps(8);
+    assert!(h.state().floated);
+    assert!(has(&h, "Nothing imported") && has(&h, "Every session was quarantined."));
+    click(&mut h, "OK");
+    assert!(!h.state().floated && !has(&h, "Nothing imported"));
+}
+
+#[test]
+fn a_long_import_report_lays_out_only_the_rows_on_screen() {
+    let file = TempFile::new("long.json");
+    std::fs::write(&file.0, "{}").expect("write");
+    let ids: Vec<String> = (0..500).map(|i| format!(r#""conflict-{i}""#)).collect();
+    let engine = engine();
+    engine.set(IMPORT, &format!(r#"{{"ok":true,"stage":"ok","imported":[],"skipped":[],"conflicts":[{}],"blocked":[],"failed":[]}}"#, ids.join(",")));
+    let mut h = harness(engine);
+    import(&mut h, &file);
+    assert!(has(&h, "conflict-0"));
+    assert!(!has(&h, "conflict-499"));
 }

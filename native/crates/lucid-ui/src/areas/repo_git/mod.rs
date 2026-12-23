@@ -427,15 +427,21 @@ impl Area for RepoGitArea {
     }
 
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.has_dialog()
+        self.switcher.has_dialog() || self.transfer.has_dialog()
     }
 
     fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
-        self.switcher.rect(window)
+        self.switcher
+            .rect(window)
+            .or_else(|| self.transfer.rect(window))
     }
 
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
-        self.switcher.dialog_ui(ui, ctx)
+        if self.switcher.has_dialog() {
+            self.switcher.dialog_ui(ui, ctx)
+        } else {
+            self.transfer.dialog_ui(ui)
+        }
     }
 
     fn titlebar_chip_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

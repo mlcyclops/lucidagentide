@@ -8,12 +8,12 @@
 //! file too large to be a history before reading it, and saves or reads through the native dialogs.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{
-    Align, Button, ComboBox, Id, Label, Layout, Modal, Rect, RichText, Role, ScrollArea, Ui,
-    WidgetInfo, vec2,
+    Align, Button, ComboBox, Id, Key, Label, Layout, Modal, Modifiers, Rect, RichText, Role,
+    ScrollArea, Ui, WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::{ExportScope, HistoryExport, HistoryImport, HistoryTransferInfo};
 use lucid_ui_kit::widgets::{Popover, ToastAction, ToastOpts, ToastTone, button, text_field_hint};
@@ -35,6 +35,8 @@ const DIALOG_W: f32 = 520.0;
 /// Width of the labels in front of the export dialog's two fields.
 const LABEL_W: f32 = 84.0;
 const ROW_H: f32 = 28.0;
+/// The result dialog's height until it has been drawn once.
+const OUTCOME_H: f32 = 240.0;
 
 /// The request got no usable answer.
 #[derive(Debug, Clone, Copy)]
@@ -93,8 +95,32 @@ pub(super) struct Transfer {
     left_out: Option<Vec<(String, String)>>,
     /// The import file dialog.
     picking: Option<DialogTicket>,
+    /// What the file readers found, waiting for the UI thread.
+    reading: Arc<Mutex<Vec<FileRead>>>,
     imports: Vec<Slot<HistoryImport>>,
     outcome: Option<Outcome>,
+    /// The result dialog's measured height.
+    height: Option<f32>,
+    /// Wakes the window from a reader thread, and after a result lands off screen.
+    egui: egui::Context,
+}
+
+/// A step of reading a picked history file off the UI thread.
+#[derive(Debug)]
+enum FileRead {
+    /// The file passed the size check and is being read.
+    Started(String),
+    /// The request body, `None` when the file is over the cap.
+    Done(std::io::Result<Option<Body>>),
+}
+
+/// An import request body. Never printed: it is the whole history.
+struct Body(String);
+
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Body({} bytes)", self.0.len())
+    }
 }
 
 /// The export dialog.
@@ -334,7 +360,7 @@ impl Transfer {
         {
             self.picking = None;
             match picked {
-                FileDialogResult::Picked(path) => self.import(&path, ctx),
+                FileDialogResult::Picked(path) => self.import(path),
                 FileDialogResult::Failed(why) => ctx.toast(
                     ToastOpts::new("Import history", why)
                         .tone(ToastTone::Warn)
@@ -343,11 +369,12 @@ impl Transfer {
                 _ => {}
             }
         }
+        self.land_reads(ctx);
         let mut reload = false;
-        let outcome = &mut self.outcome;
+        let mut landed = None;
         self.imports.retain(|slot| {
             let Some(reply) = take(slot) else { return true };
-            *outcome = Some(match reply {
+            landed = Some(match reply {
                 Ok(r) => {
                     reload |= r.ok && !r.imported.is_empty();
                     Outcome::of(&r)
@@ -356,42 +383,73 @@ impl Transfer {
             });
             false
         });
+        if let Some(outcome) = landed {
+            self.show(outcome);
+        }
         reload
     }
 
-    fn import(&mut self, path: &Path, ctx: &AreaCtx<'_>) {
-        // ponytail: read and encoded on the UI thread, bounded by the 64 MB cap; a worker
-        // thread would need an owned engine handle.
-        match read_history(path) {
-            Ok(Some(text)) => {
+    /// Opens the result dialog. The shell shows it on its next frame, whatever screen is up.
+    fn show(&mut self, outcome: Outcome) {
+        self.outcome = Some(outcome);
+        self.height = None;
+        self.egui.request_repaint();
+    }
+
+    /// Reads and encodes the picked file on its own thread, as `await f.text()`: up to 64 MB,
+    /// or a stalled mount, must not freeze the window.
+    fn import(&self, path: PathBuf) {
+        let inbox = Arc::clone(&self.reading);
+        let egui = self.egui.clone();
+        std::thread::spawn(move || {
+            let push = |read: FileRead| {
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(read);
+                egui.request_repaint();
+            };
+            if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES) {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                ctx.toast(
+                push(FileRead::Started(name.into_owned()));
+            }
+            let body = read_history(&path)
+                .map(|text| text.map(|text| Body(json!({ "file": text }).to_string())));
+            push(FileRead::Done(body));
+        });
+    }
+
+    fn land_reads(&mut self, ctx: &AreaCtx<'_>) {
+        let reads =
+            std::mem::take(&mut *self.reading.lock().unwrap_or_else(PoisonError::into_inner));
+        for read in reads {
+            match read {
+                FileRead::Started(name) => ctx.toast(
                     ToastOpts::new(
                         "Importing history",
                         format!("Checking {name}: format, hashes, then the scanner."),
                     )
                     .tone(ToastTone::Info)
                     .timeout(3000.0),
-                );
-                let body = json!({ "file": text }).to_string();
-                self.imports
-                    .push(ask(ctx, EngineCall::post("/api/sessions/import", body)));
-            }
-            Ok(None) => {
-                self.outcome = Some(Outcome::refused(
+                ),
+                FileRead::Done(Ok(Some(Body(body)))) => self
+                    .imports
+                    .push(ask(ctx, EngineCall::post("/api/sessions/import", body))),
+                FileRead::Done(Ok(None)) => self.show(Outcome::refused(
                     "That file is larger than any LUCID history file.",
-                ));
+                )),
+                FileRead::Done(Err(_)) => {
+                    self.show(Outcome::refused("That file could not be read."));
+                }
             }
-            Err(_) => self.outcome = Some(Outcome::refused("That file could not be read.")),
         }
     }
 
-    /// The menu and the three dialogs.
+    /// The menu and the export's two dialogs. The import result goes to the shell's dialog slot.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.menu_ui(ui, ctx);
         self.export_ui(ui, ctx);
         self.left_out_ui(ui);
-        self.outcome_ui(ui);
     }
 
     fn menu_ui(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
@@ -418,6 +476,7 @@ impl Transfer {
                 self.info = Some(ask(ctx, EngineCall::get("/api/sessions/transfer")));
             }
             Some(false) => {
+                self.egui = ui.ctx().clone();
                 self.picking = Some(ctx.file_dialog(FileDialog::PickFile {
                     title: "Choose a session history file".to_owned(),
                     filters: vec![FileFilter::new("LUCID session history", ["json"])],
@@ -493,37 +552,58 @@ impl Transfer {
         }
     }
 
-    fn outcome_ui(&mut self, ui: &Ui) {
+    /// Whether the import result waits to be shown.
+    pub(super) fn has_dialog(&self) -> bool {
+        self.outcome.is_some()
+    }
+
+    /// Where the import result goes: centred, over whatever screen is up.
+    pub(super) fn rect(&self, window: Rect) -> Option<Rect> {
+        self.outcome.as_ref()?;
+        let width = DIALOG_W.min(window.width() - 32.0);
+        let height = self.height.unwrap_or(OUTCOME_H);
+        let top = (window.center().y - height / 2.0).max(window.min.y + 8.0);
+        Some(Rect::from_min_size(
+            pos2(window.center().x - width / 2.0, top),
+            vec2(width, window.max.y - top),
+        ))
+    }
+
+    /// Draws the import result. True when it closed.
+    pub(super) fn dialog_ui(&mut self, ui: &mut Ui) -> bool {
         let Some(outcome) = &mut self.outcome else {
-            return;
+            return true;
         };
-        let mut ok = false;
-        let modal = Modal::new(Id::unique("lucid-history-imported")).show(ui.ctx(), |ui| {
-            ui.set_width(dialog_width(ui));
-            ui.spacing_mut().item_spacing.y = 8.0;
-            if outcome.ok {
-                ui.heading("History imported");
-                let note = format!(
-                    "{}Imported sessions are marked imported and untrusted in the list.",
-                    outcome.from
-                );
-                ui.add(Label::new(RichText::new(note).weak()).wrap());
-            } else {
-                ui.heading("Nothing imported");
-            }
-            ui.add(Label::new(&outcome.summary).wrap());
-            if !outcome.rows.is_empty() {
-                list(ui, &outcome.rows);
-            }
-            let response = ok_button(ui);
-            if std::mem::take(&mut outcome.focus) {
-                response.request_focus();
-            }
-            ok = response.clicked();
-        });
-        if ok || modal.should_close() {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+        if outcome.ok {
+            ui.heading("History imported");
+            let note = format!(
+                "{}Imported sessions are marked imported and untrusted in the list.",
+                outcome.from
+            );
+            ui.add(Label::new(RichText::new(note).weak()).wrap());
+        } else {
+            ui.heading("Nothing imported");
+        }
+        ui.add(Label::new(&outcome.summary).wrap());
+        if !outcome.rows.is_empty() {
+            list(ui, &outcome.rows);
+        }
+        let response = ok_button(ui);
+        if std::mem::take(&mut outcome.focus) {
+            response.request_focus();
+        }
+        let close =
+            response.clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let height = ui.min_rect().height() + 16.0;
+        if self.height.replace(height) != Some(height) {
+            ui.ctx().request_repaint();
+        }
+        if close {
             self.outcome = None;
         }
+        close
     }
 }
 
@@ -624,9 +704,12 @@ fn start_export(export: &mut Export, ctx: &AreaCtx<'_>) {
 
 /// Name and note lines, each cut with an ellipsis (the full text on hover).
 fn list(ui: &mut Ui, rows: &[(String, String)]) {
-    ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-        for (name, note) in rows {
-            ui.horizontal(|ui| {
+    // Fixed-height rows: a file can name thousands, so only those on screen are laid out.
+    let area = ScrollArea::vertical().max_height(220.0);
+    area.show_rows(ui, ROW_H, rows.len(), |ui, shown| {
+        for (name, note) in &rows[shown] {
+            let size = vec2(ui.available_width(), ROW_H);
+            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
                 let width = ui.available_width() * 0.4;
                 let size = vec2(width, ROW_H);
                 ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
@@ -645,4 +728,30 @@ fn ok_button(ui: &mut Ui) -> egui::Response {
         button(ui, "OK")
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_history_file_is_read_off_the_ui_thread_and_wakes_the_window() {
+        let path = std::env::temp_dir().join(format!("lucid-read-{}.json", std::process::id()));
+        std::fs::write(&path, "{}").expect("write");
+        let transfer = Transfer::default();
+        let (woke, woken) = mpsc::channel();
+        let woke = Mutex::new(woke);
+        transfer.egui.set_request_repaint_callback(move |_| {
+            let woke = woke.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = woke.send(std::thread::current().id());
+        });
+        transfer.import(path.clone());
+        // No engine reply wakes the window after a read, so the reader has to.
+        let by = woken.recv_timeout(Duration::from_secs(10)).expect("woken");
+        assert_ne!(by, std::thread::current().id());
+        let _ = std::fs::remove_file(path);
+    }
 }

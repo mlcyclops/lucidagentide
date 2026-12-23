@@ -107,8 +107,7 @@ Differences from the Electron app:
 
 - Cancel while the export scans drops the file; the original still opens the save dialog.
 - Cancel and Escape are disabled while the save dialog is open.
-- The history dialogs draw with the sessions screen: an import result shows on return if the user left.
+- The export dialogs draw with the sessions screen. The import result uses the shell's dialog slot, so it shows over any screen, without a dimmed backdrop.
 - Escape closes the left-out report first, then the export dialog.
 - A failed rule save says so (the original is silent).
 - The day fields clamp to 1..3650 while editing.
-- The import file is read on the UI thread, capped at 64 MB.

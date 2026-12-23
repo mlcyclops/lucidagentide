@@ -344,7 +344,7 @@ pub struct TransferFailure {
 }
 
 /// The `/api/sessions/export` answer (`ExportResult`). A refusal is `ok: false` with `stage` and `error`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct HistoryExport {
@@ -370,6 +370,23 @@ pub struct HistoryExport {
     pub blocked: u32,
     /// The per-session report.
     pub report: Vec<TransferLine>,
+}
+
+/// `file` is the whole exported history: only its length is printed.
+impl std::fmt::Debug for HistoryExport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HistoryExport")
+            .field("ok", &self.ok)
+            .field("error", &self.error)
+            .field("stage", &self.stage)
+            .field("file_len", &self.file.as_ref().map(String::len))
+            .field("filename", &self.filename)
+            .field("payload_sha256", &self.payload_sha256)
+            .field("exported", &self.exported)
+            .field("blocked", &self.blocked)
+            .field("report", &self.report)
+            .finish()
+    }
 }
 
 /// The `/api/sessions/import` answer (`ImportResult`). A refusal is `ok: false` with `stage` and `error`.
@@ -1124,6 +1141,18 @@ fn classify_switch(status: u16, body: &[u8]) -> SessionSwitch {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_history_export_is_never_printed() {
+        let export: HistoryExport = serde_json::from_value(json!({
+            "ok": true, "stage": "ok", "file": "SECRET-SESSION-TEXT", "filename": "a.json",
+            "exported": 1, "blocked": 0, "report": []
+        }))
+        .unwrap();
+        let printed = format!("{export:?}");
+        assert!(!printed.contains("SECRET-SESSION-TEXT"), "{printed}");
+        assert!(printed.contains("file_len: Some(19)"), "{printed}");
+    }
 
     #[test]
     fn lane_hold_409_is_held_not_busy() {
