@@ -6,8 +6,8 @@
 //! predicates (`turn_restore.ts`) and the result-window line (`result_window_view.ts`). All pure.
 
 use super::answer::{ChipKind, classify_tool};
-use super::jsnum::to_fixed;
 use super::toolfail::ToolFailEntry;
+use lucid_base::number::to_fixed;
 use serde_json::Value as Json;
 
 // ---------------------------------------------------------------------------------------------------------
@@ -929,7 +929,7 @@ mod tests {
 
     #[test]
     fn human_bytes_rounds_like_to_fixed() {
-        assert_eq!(super::super::jsnum::to_fixed(0.15, 1), "0.1");
+        assert_eq!(super::to_fixed(0.15, 1), "0.1");
         // 1177.6 / 1024 is just under 1.15: JS reads "1.1", a tie-up shortcut "1.2".
         assert_eq!(human_bytes(1177.6), "1.1 KB");
         assert_eq!(human_bytes(2.25 * 1024.0 * 1024.0), "2.3 MB");

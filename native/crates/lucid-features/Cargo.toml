@@ -20,7 +20,7 @@ lucid-session.workspace = true
 lucid-relay-client.workspace = true
 regex = "1"
 serde.workspace = true
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_json.workspace = true
 uuid.workspace = true
 
 [lints]

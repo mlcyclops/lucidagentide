@@ -10,7 +10,7 @@ Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript mo
 - `to_fixed` also has copies in `lucid-jobs`, `lucid-attach`, `lucid-ui-kit` and `lucid-ui` (two); one in `lucid-base` would replace them.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 128: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
-- `serde_json` is built with `float_roundtrip`, so a number reads as JavaScript reads it. The ports below that read text from disk use `lucid_policy::json`, which also keeps an unpaired surrogate (as U+FFFD) and an endless number.
+- The ports below that read text from disk use `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number. `lucid_base::json` (merged after these ports) could replace `parse_json`.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
