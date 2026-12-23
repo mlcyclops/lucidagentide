@@ -22,6 +22,7 @@ lucid-jobs = { path = "crates/lucid-jobs" }
 lucid-workspace = { path = "crates/lucid-workspace" }
 lucid-skills = { path = "crates/lucid-skills" }
 lucid-media = { path = "crates/lucid-media" }
+lucid-design = { path = "crates/lucid-design" }
 lucid-session = { path = "crates/lucid-session" }
 lucid-relay-client = { path = "crates/lucid-relay-client" }
 lucid-api = { path = "crates/lucid-api" }
