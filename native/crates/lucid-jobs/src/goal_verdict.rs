@@ -15,20 +15,7 @@ pub struct GoalVerdict {
     pub reason: String,
 }
 
-/// JS `s.slice(0, 240)`: 240 UTF-16 code units. A surrogate pair split by the cut is dropped whole
-/// (JS would keep a lone surrogate, which Rust strings cannot hold).
-fn slice240(s: &str) -> String {
-    let mut units = 0;
-    let mut out = String::new();
-    for c in s.chars() {
-        units += c.len_utf16();
-        if units > 240 {
-            break;
-        }
-        out.push(c);
-    }
-    out
-}
+const REASON_UNITS: usize = 240;
 
 /// First match of `/\{[^{}]*"done"[\s\S]*?\}/`.
 fn find_json(s: &str) -> Option<&str> {
@@ -108,7 +95,11 @@ pub fn parse_goal_verdict(out: &str) -> GoalVerdict {
     {
         return GoalVerdict {
             done: o.get("done") == Some(&Value::Bool(true)),
-            reason: slice240(&o.get("reason").map(js_string).unwrap_or_default()),
+            reason: js::head(
+                &o.get("reason").map(js_string).unwrap_or_default(),
+                REASON_UNITS,
+            )
+            .to_owned(),
         };
     }
     let t = out.to_lowercase();
@@ -133,6 +124,6 @@ pub fn parse_goal_verdict(out: &str) -> GoalVerdict {
         || ('1'..='9').any(|d| has_word(&t, &format!("exit code {d}")));
     GoalVerdict {
         done: positive && !negative,
-        reason: slice240(js::trim(out)),
+        reason: js::head(js::trim(out), REASON_UNITS).to_owned(),
     }
 }

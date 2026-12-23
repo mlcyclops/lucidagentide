@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+lucid-base.workspace = true
 
 [lints]
 workspace = true
