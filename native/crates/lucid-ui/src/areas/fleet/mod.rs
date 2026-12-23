@@ -253,6 +253,9 @@ impl Area for FleetArea {
         }
         if let Some(st) = &self.fleet.last {
             self.fleet.lanes.poll(ctx, &st.lanes, now);
+            if self.fleet.lanes.take_wake() {
+                self.fleet.status_at = None;
+            }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
         ui.ctx().request_repaint_after(POLL);

@@ -12,7 +12,7 @@ use egui::{
 };
 use lucid_ui_kit::look::{Look, look};
 use lucid_ui_kit::markdown::{self, prose};
-use lucid_ui_kit::paint::{hairline, mix, paint_icon};
+use lucid_ui_kit::paint::{alpha, hairline, mix, paint_icon};
 use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{Chosen, context_menu, menu_item, paint_part};
 use lucid_ui_kit::type_scale::{CAPTION, MICRO, TINY, TypeStyle};
@@ -190,7 +190,6 @@ fn pane(
     shown.response.rect.bottom() - top
 }
 
-/// `.fleet-out::-webkit-scrollbar`: a 14 px lane with a 10 px thumb.
 /// The line of a turn at work, its caret a drawn block.
 fn working(ui: &mut Ui) {
     let l = look(ui.ctx());
@@ -207,6 +206,7 @@ fn working(ui: &mut Ui) {
     ui.painter().galley(at, g, l.cyan);
 }
 
+/// `.fleet-out::-webkit-scrollbar`: a 14 px lane with a 10 px thumb.
 fn scrollbar(ui: &mut Ui) {
     let l = look(ui.ctx());
     let v = &mut ui.style_mut().visuals.widgets;
@@ -239,7 +239,7 @@ fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &
         card.heights.clear();
         card.heights_width = width;
     }
-    if card.log.turns.is_empty() {
+    if card.log.turns.is_empty() && card.live.is_empty() {
         let text = idle_label(lane, card);
         line(ui, SMALL_LINE, text, l.txt_4, text);
     }
@@ -265,13 +265,27 @@ fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &
             .height();
         card.heights.insert(t.id.clone(), h);
     }
-    if !card.log.turns.is_empty() && super::lane_busy(&lane.status) {
-        // Deliberate: the TS live block streams tokens; a polled card says it is working instead.
+    let live = [card.live.settling.as_ref(), Some(&card.live.now)];
+    let mut streams = false;
+    for (i, b) in live.into_iter().enumerate() {
+        let Some(b) = b.filter(|b| !b.is_empty()) else {
+            continue;
+        };
+        if streams || !card.log.turns.is_empty() {
+            ui.add_space(GAP);
+        }
+        streams = true;
+        ui.push_id(("live", i), |ui| {
+            live_block(ui, b, i == 1, safe, &mut toggle)
+        });
+    }
+    if !streams && !card.log.turns.is_empty() && super::lane_busy(&lane.status) {
+        // Nothing arrived yet, or the lane is past the cap of watches.
         ui.add_space(GAP);
         working(ui);
     }
     note_line(ui, card, now);
-    if let Some(id) = toggle {
+    if let Some(id) = toggle.filter(|id| !card.live.toggle(id)) {
         card.log.toggle_chip(&id);
         // The turn holding the chip changes height; it is re-measured when next drawn.
         if let Some(t) = card
@@ -291,6 +305,48 @@ fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_S));
     }
+}
+
+/// `[data-lane-live]`: the running turn as it streams: its reasoning, its calls, its words as plain text
+/// with a caret while `runs`. Markdown is read once the turn settled.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn live_block(
+    ui: &mut Ui,
+    b: &super::live::Block,
+    runs: bool,
+    safe: Rect,
+    toggle: &mut Option<String>,
+) {
+    let l = look(ui.ctx());
+    ui.spacing_mut().item_spacing = vec2(0.0, GAP);
+    ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
+        let words = b.thinking.trim();
+        if !words.is_empty() {
+            thinking(ui, words);
+        }
+        for t in &b.tools {
+            chip(ui, t, safe, toggle);
+        }
+        // Shown for the whole turn, not just once words arrive: a stretch of calls alone still moves.
+        let g = TEXT.wrapped(ui.ctx(), &b.text, l.txt, ui.available_width() - 8.0);
+        let end = g.pos_from_cursor(g.end());
+        let size = vec2(ui.available_width(), g.size().y.max(TEXT.line_px()));
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        if !b.text.is_empty() {
+            let at = Rect::from_min_size(rect.min, g.size());
+            ui.put(at, Label::new(g));
+        }
+        if runs {
+            let mid = rect.top() + end.center().y.max(TEXT.line_px() / 2.0);
+            let caret =
+                Rect::from_center_size(pos2(rect.left() + end.right() + 4.0, mid), vec2(5.0, 12.0));
+            ui.painter().rect_filled(caret, 0.0, l.cyan);
+        }
+    });
 }
 
 /// `.fleet-errline`: what went wrong, on one line.
@@ -787,6 +843,7 @@ pub(in super::super) fn attach_strip(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane
 /// The state mark's tooltip.
 fn state_tip(s: ToolStatus, ms: Option<u64>) -> String {
     match (s, ms.map(human_ms)) {
+        (ToolStatus::Open, _) => "running".to_owned(),
         (ToolStatus::Done, Some(x)) => format!("done in {x}"),
         (ToolStatus::Done, None) => "done".to_owned(),
         (ToolStatus::Failed, Some(x)) => format!("failed after {x}"),
@@ -812,6 +869,29 @@ const TOOL_SMALL: TypeStyle = TINY.in_control().mono();
 const TOOL_GAP: f32 = 5.0;
 /// `.fleet-diff-path { max-width }`.
 const FILE_MAX: f32 = 110.0;
+
+/// `.fleet-tchip-state[data-state="open"]`: a ring with one lit quarter that turns.
+fn running_mark(ui: &Ui, p: &egui::Painter, center: egui::Pos2) {
+    let l = look(ui.ctx());
+    let r = 3.25;
+    p.circle_stroke(center, r, Stroke::new(1.5, alpha(l.cyan, 0.35)));
+    let turn = (ui.input(|i| i.time) / 0.9).fract();
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "a fraction of one turn"
+    )]
+    let from = turn as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_4 * 3.0;
+    let arc = (0_u8..=6)
+        .map(|i| {
+            let a = from + f32::from(i) / 6.0 * std::f32::consts::FRAC_PI_2;
+            center + r * vec2(a.cos(), a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(arc, Stroke::new(1.5, l.cyan)));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(80));
+}
 
 /// One tool call (`chipRow`): icon, tool word, doing line, file, diffstat, state mark, chevron; then the
 /// drilldown when open.
@@ -882,14 +962,18 @@ fn chip(ui: &mut Ui, t: &ToolRow, safe: Rect, toggle: &mut Option<String>) {
         );
         right -= TOOL_GAP;
     }
-    if let Some(s) = t.status {
+    if t.status == Some(ToolStatus::Open) {
+        right -= 10.0;
+        running_mark(ui, p, pos2(right + 5.0, mid));
+        right -= TOOL_GAP;
+    } else if let Some(s) = t.status {
         let took = t.elapsed_ms.map(human_ms).unwrap_or_default();
         let w = text_width(ui, TOOL_SMALL, &took);
         let mark = 9.0;
         right -= w + mark + if took.is_empty() { 0.0 } else { 2.0 };
         let (glyph, ink) = match s {
             ToolStatus::Done => ("check", l.txt_4),
-            ToolStatus::Failed => ("close", l.txt_3),
+            ToolStatus::Failed | ToolStatus::Open => ("close", l.txt_3),
         };
         paint_icon(p, square(right, mark), glyph, ink);
         put(right + mark + 2.0, TOOL_SMALL, &took, ink, w + 1.0);
