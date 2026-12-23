@@ -1,0 +1,65 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// The other process of settings_path.test.ts. One command per line on stdin, one answer per line on stdout.
+//   owner    prints its port, then serves the route. "save <key> <value>", "hold", "release <key> <value>", "reloads",
+//            "write <name> <n>"
+//   writer   a sender. "write <n>", "error"
+//   env      prints what a child of a taking-part engine can do
+
+import { createInterface } from "node:readline";
+import { _setVaultBackendForTest } from "../engine_vault.ts";
+import { configureSettingsPath, load, onSettingsCredentials, save, settingsRoute, settingsSaved, type GuiSettings } from "../settings_store.ts";
+
+const { SP_TOKEN: token = "", SP_KEY = "", SP_PORT = "0", SP_URL, SP_NAME = "", SP_WAIT } = process.env;
+_setVaultBackendForTest(SP_KEY ? () => ({ kind: "dpapi", read: () => Buffer.from(SP_KEY, "hex"), create: () => true }) : () => null);
+const say = (s: string): void => { process.stdout.write(`${s}\n`); };
+const put = (s: GuiSettings, key: string, value: unknown): void => { (s as Record<string, unknown>)[key] = value; save(s); };
+
+let lastError = "";
+/** `n` changes to n settings, one after the other. A confirmed one reads back at once, a failed one is gone. */
+async function write(name: string, n: number): Promise<string> {
+  let failed = 0;
+  for (let i = 0; i < n; i++) {
+    let want: number | undefined = i;
+    try { put(load(), `${name}${i}`, i); await settingsSaved(); } catch (e) { failed++; want = undefined; lastError = (e as Error).message; }
+    if ((load() as Record<string, unknown>)[`${name}${i}`] !== want) throw new Error(`setting ${i} does not read back`);
+  }
+  return `wrote ${n - failed} failed ${failed}`;
+}
+
+const mode = process.argv[2];
+const commands: Record<string, (args: string[]) => string | Promise<string>> = {};
+if (mode === "owner") {
+  let reloads = 0;
+  let held: GuiSettings | null = null;
+  configureSettingsPath({ role: "owner", token });
+  onSettingsCredentials(() => { reloads++; });
+  const srv = Bun.serve({ port: Number(SP_PORT), hostname: "127.0.0.1", fetch: (req) => settingsRoute(req)! });
+  Object.assign(commands, {
+    save: ([k, v]: string[]) => { put(load(), k!, v); return "saved"; },
+    hold: () => { held = load(); return "held"; },
+    release: ([k, v]: string[]) => { put(held!, k!, v); return "saved"; },
+    reloads: () => String(reloads),
+    // Loaded before it gives way to the requests, saved after: what arrives in between must survive.
+    write: async ([name, n]: string[]) => {
+      for (let i = 0; i < Number(n); i++) { const s = load(); await new Promise((r) => setImmediate(r)); put(s, `${name}${i}`, i); }
+      return `wrote ${n} failed 0`;
+    },
+  });
+  say(String(srv.port));
+} else if (mode === "writer") {
+  configureSettingsPath({ role: "sender", url: SP_URL!, token, waitMs: SP_WAIT ? Number(SP_WAIT) : undefined });
+  Object.assign(commands, { write: ([n]: string[]) => write(SP_NAME, Number(n)), error: () => lastError });
+} else {
+  const tryIn = async (file: string): Promise<string> => {
+    const code = `const { setDeveloperMode } = await import(${JSON.stringify(new URL("../settings_store.ts", import.meta.url).href)}); try { setDeveloperMode(true); console.log(""); } catch (e) { console.log(e.message); }`;
+    const p = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, LUCID_GUI_SETTINGS_FILE: file, LUCID_ENGINE_VAULT_DIR: `${file}.vault` }, stdout: "pipe", stderr: "inherit" });
+    return (await new Response(p.stdout).text()).trim();
+  };
+  say(JSON.stringify({ left: Object.keys(process.env).filter((k) => k.startsWith("LUCID_SETTINGS_")), same: await tryIn(process.env.LUCID_GUI_SETTINGS_FILE!), other: await tryIn(process.env.SP_OTHER!) }));
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  const [cmd, ...args] = line.split(" ");
+  say(await commands[cmd!]!(args));
+}

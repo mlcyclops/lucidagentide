@@ -554,7 +554,8 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
     /** Restart Main in the folder the settings name now. */
     restart(): void;
   };
-  settings: { load(): S; save(s: S): void };
+  /** `saved` resolves once a save is on disk (another program may own the file); `restore` puts back loaded settings. */
+  settings: { load(): S; save(s: S): void; restore?(s: S): void; saved?(): Promise<void> };
   jobs: { load(): J[]; save(jobs: J[]): void };
   /** Re-key the chat sessions whose recorded folder `map` moves (sessions.rekeySessions). */
   sessions(map: (cwd: string) => string | null): Promise<{ moved: number; failed: number }>;
@@ -576,10 +577,10 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
   const fromGone = !existsSync(from);
   const prev = deps.settings.load();
   const next = repointState(prev, deps.jobs.load(), from, to, mode, fromGone);
-  if (mode !== "copy") deps.settings.save(next.settings);
+  if (mode !== "copy") { deps.settings.save(next.settings); if (deps.settings.saved) await deps.settings.saved(); }
   if (next.jobsMoved) {
     try { deps.jobs.save(next.jobs); } catch (e) {
-      if (mode !== "copy") { try { deps.settings.save(prev); } catch { /* the error below is what the user sees */ } }
+      if (mode !== "copy") { try { (deps.settings.restore ?? deps.settings.save)(prev); } catch { /* the error below is what the user sees */ } }
       throw e;
     }
   }
