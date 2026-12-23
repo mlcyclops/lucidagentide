@@ -6,3 +6,5 @@
 
 pub mod channel;
 pub mod holder;
+pub mod manager;
+pub mod view;

@@ -26,6 +26,8 @@ const BUNFIG: &str = "bunfig.toml";
 const TSCONFIG: &str = "tsconfig.json";
 /// The session's rules for shell commands, for a session that has a shell. No name Bun looks for.
 const RULES: &str = "bash-rules.json";
+/// Marks a folder whose omp a holder keeps running after this process. No sweep removes it.
+const HELD: &str = "held";
 
 fn made() -> MutexGuard<'static, BTreeSet<u64>> {
     // Whole between two statements, so a panic elsewhere does not matter.
@@ -39,6 +41,8 @@ pub(super) struct StartFolder {
     /// The folder itself, wherever `path` leads by now. On Windows nobody can rename or remove it
     /// while this is open. None only while it is dropped.
     open: Option<File>,
+    /// Left to an agent that outlives this process; [`remove_held`] removes it.
+    held: bool,
 }
 
 impl StartFolder {
@@ -91,6 +95,7 @@ impl StartFolder {
         let folder = Self {
             open: Some(open(&path)?),
             path,
+            held: false,
         };
         #[cfg(unix)]
         {
@@ -126,6 +131,15 @@ impl StartFolder {
         Ok(self.path.join(RULES))
     }
 
+    /// Leave the folder to an omp that a holder keeps running after this process: dropping it
+    /// removes nothing, and no later start sweeps it.
+    pub(super) fn hold(&mut self) -> Result<(), LaunchError> {
+        self.write(HELD, "")
+            .map_err(|e| LaunchError::StartFolder(format!("no {HELD} mark: {e}")))?;
+        self.held = true;
+        Ok(())
+    }
+
     fn write(&self, name: &str, content: &str) -> io::Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -154,7 +168,7 @@ impl StartFolder {
 impl Drop for StartFolder {
     fn drop(&mut self) {
         // What cannot be removed now, a later start does.
-        if self.in_place() {
+        if !self.held && self.in_place() {
             // Windows does not remove a folder that is open like this.
             self.open = None;
             remove(&self.path);
@@ -191,6 +205,22 @@ fn remove(folder: &Path) {
         let _ = fs::remove_file(folder.join(name));
     }
     let _ = fs::remove_dir(folder);
+}
+
+/// Remove a folder that was left to a held omp ([`StartFolder::hold`]), once that omp has ended.
+/// Anything that is no such folder, or holds more than the files made here, stays.
+pub(super) fn remove_held(folder: &Path) {
+    let named = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(PREFIX));
+    let marked = fs::symlink_metadata(folder.join(HELD)).is_ok_and(|mark| mark.is_file());
+    if named && marked && fs::symlink_metadata(folder).is_ok_and(|f| f.is_dir()) {
+        let _ = fs::remove_file(folder.join(HELD));
+        if only_ours(folder) {
+            remove(folder);
+        }
+    }
 }
 
 /// Remove what engines that are gone left in `parent`: only folders of this name that hold
@@ -283,6 +313,31 @@ mod tests {
         drop(folder);
         assert!(!path.exists(), "{path:?}");
         assert!(parent.is_dir());
+        fs::remove_dir_all(&base).expect("clean up");
+    }
+
+    #[test]
+    fn a_held_folder_outlives_its_start_and_every_sweep_until_it_is_removed_by_name() {
+        let base = std::env::temp_dir().join(format!("lucid-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir(&base).expect("base");
+        let parent = base.join("own");
+        let mut folder = StartFolder::new(&parent).expect("made");
+        folder.hold().expect("held");
+        let path = folder.path().to_owned();
+        drop(folder);
+        assert!(path.join(BUNFIG).is_file(), "dropping it removes nothing");
+        // As a later engine sees it: not one of its own, and not empty of other files.
+        made().clear();
+        drop(StartFolder::new(&parent).expect("a later start sweeps"));
+        assert!(path.join(BUNFIG).is_file(), "no sweep takes it");
+        let other = parent.join("not-a-start");
+        fs::create_dir(&other).expect("other");
+        fs::write(other.join(HELD), "").expect("mark");
+        remove_held(&other);
+        assert!(other.is_dir(), "only a start folder is removed");
+        remove_held(&path);
+        assert!(!path.exists(), "{path:?}");
         fs::remove_dir_all(&base).expect("clean up");
     }
 }

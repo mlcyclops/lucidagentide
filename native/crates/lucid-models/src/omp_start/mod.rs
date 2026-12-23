@@ -336,6 +336,37 @@ impl Ready {
     }
 }
 
+impl Ready {
+    /// As [`connect`](Self::connect), for an omp that a lane holder owns and keeps running after
+    /// this process ([`AcpClient::start_held`]). The folder it starts in then stays, also over
+    /// later starts, until [`remove_held_folder`] is called with the path given here, once that omp
+    /// has ended.
+    ///
+    /// # Errors
+    /// [`LaunchError::StartFolder`] when the folder could not be marked as held; nothing starts.
+    pub fn connect_held(
+        mut self,
+        handlers: Handlers,
+        log: Option<PathBuf>,
+    ) -> Result<(Omp, PathBuf), LaunchError> {
+        if let Err(error) = self.folder.hold() {
+            // Nothing starts, so nothing else will.
+            if let Some(release) = self.release.take() {
+                release();
+            }
+            return Err(error);
+        }
+        let folder = self.folder.path().to_owned();
+        Ok((self.connect(handlers, log), folder))
+    }
+}
+
+/// Remove the folder a held omp was started in ([`Ready::connect_held`]), once it has ended.
+/// Anything else stays as it is.
+pub fn remove_held_folder(folder: &Path) {
+    folder::remove_held(folder);
+}
+
 /// An omp that was started here, or is about to be. Clones share it; its folder goes with the last.
 #[derive(Debug, Clone)]
 pub struct Omp {

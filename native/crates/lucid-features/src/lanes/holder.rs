@@ -903,6 +903,10 @@ pub struct HeldLaneRecord {
     /// The worktree the engine created for the lane, as it recorded it.
     #[serde(default)]
     pub worktree: Option<Value>,
+    /// The folder the lane's omp was started in (`omp_start`), removed when that omp has ended.
+    /// Absent in a record the TypeScript engine wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_folder: Option<String>,
 }
 
 impl fmt::Debug for HeldLaneRecord {
@@ -938,9 +942,6 @@ impl fmt::Debug for HeldSpawn {
             .finish()
     }
 }
-
-/// Puts a held lane's spawn in the sandbox; an error refuses the lane.
-pub type Contain<'a> = &'a dyn Fn(HeldSpawn) -> Result<HeldSpawn, String>;
 
 /// A holder that was just started, attached from offset 0. `Debug` prints no token and no key.
 #[derive(Clone)]
@@ -1033,20 +1034,18 @@ impl HolderPool {
         channel::write_engine_endpoint(&self.endpoint_file(), port, std::process::id())
     }
 
-    /// Start a holder for `lane_id` running `spawn` in `cwd`, with the lane's new channel key in its
-    /// environment, and attach to it from offset 0. The attach token goes to the holder on its
-    /// stdin, never in an environment, and the engine's agent token is taken out of the lane's
-    /// environment before the sandbox sees it.
+    /// Start a holder for `lane_id` running `spawn` (a start that is already in its sandbox) in
+    /// `cwd`, with the lane's new channel key in its environment, and attach to it from offset 0.
+    /// The attach token goes to the holder on its stdin, never in an environment, and the engine's
+    /// agent token is taken out of the lane's environment.
     ///
     /// # Errors
-    /// The lane id cannot name a holder, the sandbox refused, or the holder did not start or did
-    /// not prove itself.
+    /// The lane id cannot name a holder, or the holder did not start or did not prove itself.
     pub fn launch(
         &self,
         lane_id: &str,
         spawn: HeldSpawn,
         cwd: &Path,
-        contain: Option<Contain<'_>>,
     ) -> Result<LaunchedHolder, String> {
         let random = |n| random_hex(n).map_err(|e| e.to_string());
         let holder_id = format!("{lane_id}-{}", random(2)?);
@@ -1056,10 +1055,6 @@ impl HolderPool {
         let token = random(32)?;
         let channel = random(32)?;
         let mut plan = HeldSpawn { env: env_without_agent_token(spawn.env), ..spawn };
-        set_env(&mut plan.env, CHANNEL_ENV, OsStr::new(&channel));
-        if let Some(contain) = contain {
-            plan = contain(plan)?;
-        }
         set_env(&mut plan.env, CHANNEL_ENV, OsStr::new(&channel));
         set_env(&mut plan.env, ENDPOINT_ENV, self.endpoint_file().as_os_str());
         let ready = self.start(&holder_id, &token, cwd, &plan)?;
