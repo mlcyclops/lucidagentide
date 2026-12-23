@@ -5,8 +5,8 @@
 //! in `desktop/renderer/mini_lucid.ts`, `suggestToggleHtml` in `lucid_suggest.ts`).
 //! "Lucid may suggest things" is engine-kept (`lucid.suggest.enabled` in `/api/ui/prefs`); the
 //! show switch, presence and size live in the original's localStorage and here in the card's
-//! memory (no prefs store yet). The picture opt-out (`screen_shot.ts`) is left out until screen
-//! capture is ported: a switch that is not saved would read as "off" and come back on.
+//! memory. The picture opt-out (`pictureToggleHtml`, `screen_shot.ts`) is kept in the UI
+//! preferences under its renderer key, where Ask Lucid reads it.
 
 use egui::Ui;
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::super::fetch::{Call, Fetch, ready};
 use super::notifications::{group, note, radio, switch, ui_pref};
 use super::{Card, CardReq};
+use crate::areas::ask_lucid::screen::{PICTURE_KEY, picture_enabled};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `SUGGEST_ENABLED_KEY`.
@@ -123,6 +124,30 @@ impl Card for MiniLucid {
                 let value = if *on { Value::Null } else { json!("0") };
                 let body = json!({ "key": SUGGEST_KEY, "value": value }).to_string();
                 self.save.send(ctx, EngineCall::post("/api/ui/prefs", body));
+            }
+        }
+        let mut picture = picture_enabled(ctx.prefs());
+        if switch(
+            ui,
+            &mut picture,
+            "Lucid may look at a picture of the screen",
+            "sent with a question in Ask Lucid when the model can read pictures, so he can see layout, colors and charts. Anything you typed and his own panel are painted over first, and no picture is sent when the screen shows something shaped like a key.",
+        ) {
+            // setPictureEnabled: on removes the key, off stores "0".
+            let kept = if picture {
+                ctx.prefs().remove(PICTURE_KEY)
+            } else {
+                ctx.prefs().set(PICTURE_KEY, "0")
+            };
+            if let Err(why) = kept {
+                ctx.toast(
+                    lucid_ui_kit::widgets::ToastOpts::new(
+                        "Could not save the picture setting",
+                        why.to_string(),
+                    )
+                    .tone(lucid_ui_kit::widgets::ToastTone::Warn)
+                    .timeout(4000.0),
+                );
             }
         }
     }
