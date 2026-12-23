@@ -2406,11 +2406,14 @@ dependencies = [
 name = "lucid-base"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "libc",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -956,6 +956,15 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 
 **Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
 
+### common_lock
+
+Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens, `windows-sys` for `LockFileEx` on a part of the file (std locks all of it, and SQLite must be able to read the start).
+
+- The Rust side blocks and answers each connection on its own thread; the TypeScript side is asynchronous.
+- `on_second` returns whether it took the arguments. False, a panic or a dropped guard means no `ok`. Dropping the guard does not wait for a running `on_second`, so the callback itself may drop it.
+- A won lock always means `Primary`. When the address cannot be published, `AppGuard::unreachable` has the reason.
+- `fcntl` locks belong to the process, so the Rust side keeps a list of the files it has locked. In TypeScript SQLite does that.
+
 ## Test layout
 
 - The differential test is tests/differential/main.rs, not tests/differential.rs.
