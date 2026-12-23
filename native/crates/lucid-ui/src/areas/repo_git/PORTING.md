@@ -1,5 +1,17 @@
 # repo_git porting notes
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/renderer/icons.ts` | `92c413750bec8446c193f3afbbbe1352cd3efb30` | `6455606fd3` |
+| `desktop/renderer/repo_chip.ts` | `ef63b401bb19fb10ea59b9348684113e1ccb514d` | `951503efe6` |
+| `desktop/renderer/session_consent.ts` | `23c5ef792f7119e8038f687df7f10f8ceb20d3ad` | `2d62f65798` |
+| `desktop/renderer/session_search.ts` | `11a8cb0ee0e8292368126176d999efe5bc546fea` | `ffa4c59ff3` |
+
 ## Session list (WORKSPACE-492..505, 534, 535)
 
 | TypeScript | Rust |

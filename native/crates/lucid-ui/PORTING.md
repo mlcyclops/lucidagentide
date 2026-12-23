@@ -1,5 +1,29 @@
 # lucid-ui porting notes
 
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/preview_resolve.ts` | `37d41999ed3f9bbf4f640ba41293db5716f07fb5` | `1456393c62` |
+| `desktop/renderer/composer_target.ts` | `1bb8e57364d35a4c2f4e98bc8852b6e4366ed4d9` | `1456393c62` |
+| `desktop/renderer/creator_images.ts` | `ff6ed592bb8bbd4b0ccdf43e6dcb3efdbc6ff213` | `e3e7a694c4` |
+| `desktop/renderer/creator_video.ts` | `5ba256508bc159768332bd335bbb82b8a733523d` | `e3e7a694c4` |
+| `desktop/renderer/dictation.ts` | `b7746e8a62b74e0be13ffddbf07085945b641f07` | `9504378ee7` |
+| `desktop/renderer/kg_header.ts` | `4e657c33013b85ad6593fc3610705e566ec9e380` | `e3e7a694c4` |
+| `desktop/renderer/kg_ops.ts` | `a925c5e6d01405611523931c8ca1bed41f38f499` | `1456393c62` |
+| `desktop/renderer/kg_orbit_layout.ts` | `fbbe28c682a60266383dc7373432a70dd9fd06c2` | `1456393c62` |
+| `desktop/renderer/kg_packs.ts` | `34b2a3e74cca92a68e9b888b7b14ab65a22812da` | `e3e7a694c4` |
+| `desktop/renderer/meetings_panel.ts` | `8d47d7f01e1be92545a2b85bcc5226027fc6dcbf` | `e3e7a694c4` |
+| `desktop/renderer/preview_curtain.ts` | `31e367dafe2aec793ca35683cefaf9f99f86ca1b` | `9504378ee7` |
+| `desktop/renderer/preview_tabs.ts` | `f1ad66d8390338e60cb79677d6b4dd1112d85fe2` | `1456393c62` |
+| `desktop/renderer/preview_zoom.ts` | `1709e9a884fe2a8568bf3be6f4642cc2aaf0f6a4` | `9504378ee7` |
+| `desktop/renderer/session_switch.ts` | `edd84c5b663035834793abc7a7a9f05286c64626` | `1456393c62` |
+| `desktop/repo_identity.ts` | `fd9efdcace3a0b9e435756569b8f875742ecb22b` | `e3e7a694c4` |
+| `desktop/session_owner.ts` | `a8463b08b85822f27e6b4e71fed791448187e963` | `1456393c62` |
+
 ## Contract 2: shell seams (areas/mod.rs, shell/mod.rs)
 
 | Need | Rust | Electron original |
