@@ -263,6 +263,12 @@ impl Shell {
         self.relaunch.take()
     }
 
+    /// Shows the app's own `text` under `title` as a toast that stays until it is dismissed.
+    pub fn show_notice(&mut self, title: &str, text: &str) {
+        self.toasts
+            .push(ToastOpts::new(title, text).tone(ToastTone::Warn));
+    }
+
     /// Reports how a relaunch ended: every ticket gets `outcome`, and anything but
     /// [`RelaunchOutcome::Healthy`] also shows a toast, so a failure is never silent.
     pub fn deliver_relaunch(&mut self, tickets: &[RelaunchTicket], outcome: &RelaunchOutcome) {

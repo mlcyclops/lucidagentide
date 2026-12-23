@@ -8,6 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use serde_json::Value;
+
 static N: AtomicU32 = AtomicU32::new(0);
 
 /// A unique temp dir, removed on drop.
@@ -46,5 +48,35 @@ impl Tmp {
 impl Drop for Tmp {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Numbers compare numerically (1 == 1.0).
+pub fn jeq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| jeq(p, q))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| jeq(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
+/// Runs `f` over every {in, out} record of `fixture[key]`; needs at least `min` records.
+pub fn replay(fixture: &str, key: &str, min: usize, f: impl Fn(&Value) -> Value) {
+    let v: Value = serde_json::from_str(fixture).expect("fixture parses");
+    let recs = v[key].as_array().unwrap_or_else(|| panic!("{key} missing"));
+    assert!(recs.len() >= min, "{key}: only {} cases", recs.len());
+    for r in recs {
+        let got = f(&r["in"]);
+        assert!(
+            jeq(&got, &r["out"]),
+            "{key}\nin:   {}\nwant: {}\ngot:  {got}",
+            r["in"],
+            r["out"]
+        );
     }
 }
