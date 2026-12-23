@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn the_store_saves_reading_a_file_again_and_keeps_other_fields_of_the_original() {
+    fn the_store_saves_reading_a_file_again() {
         let dir = Folder::new();
         let root = dir.0.join("sessions");
         let store = dir.0.join("ledger.json");

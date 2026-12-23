@@ -5,14 +5,14 @@
 //! rate-limit budgets, the usage meter and the memory view, with the answers and the two files of
 //! `tools/memory_data.ts`.
 //!
-//! [`Usage::plan`] says for one request what this program does with it. Some of the group stays with the TypeScript
+//! `Usage::plan` says for one request what this program does with it. Some of the group stays with the TypeScript
 //! engine, because it rests on what only that engine holds:
 //!
 //! - `/api/ratelimits` reads and writes a setting and calls the providers with the stored keys. Settings and keys
 //!   belong to the groups `settings` and the vault.
 //! - A report of rate-limit headers is signed by a held lane or carries the agent's token, and only the TypeScript
 //!   engine can check either. It checks it and answers; this program keeps the reading.
-//! - `/api/memory` when the summary of the harness memory cannot stand for its database ([`memory`]).
+//! - `/api/memory` when the summary of the harness memory cannot stand for its database (`memory.rs`).
 
 mod activity;
 mod budgets;

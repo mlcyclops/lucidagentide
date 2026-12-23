@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use common::{Folder, connect_when_up, repo, soon};
+use common::{Folder, connect_when_up, free_port, repo, soon};
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
 
@@ -75,13 +75,8 @@ impl App {
         std::fs::create_dir_all(home.join(".omp/agent")).expect("made");
         std::fs::create_dir_all(dir.0.join("engine")).expect("made");
         std::fs::write(dir.0.join("engine.mjs"), ENGINE).expect("written");
-        let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .expect("binds")
-            .local_addr()
-            .expect("bound")
-            .port();
         Self {
-            addr: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            addr: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port())),
             home,
             dir,
             sessions: 0,

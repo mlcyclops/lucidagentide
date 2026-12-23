@@ -33,6 +33,26 @@ pub(crate) async fn soon<T>(what: &str, f: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("still waiting: {what}"))
 }
 
+/// A free port below the range from which the system takes ports for outgoing connections: one from that range could be
+/// gone again before the program under test has it.
+pub(crate) fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = std::process::id()
+            .wrapping_mul(61)
+            .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port = 20_000 + u16::try_from(n % 12_000).expect("small");
+        // Bound and never listening. A process that another test starts at this moment holds a copy for an instant, and a
+        // client could connect to a copy that listens.
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        #[cfg(unix)]
+        socket.set_reuseaddr(true).expect("the program sets it too");
+        if socket.bind((Ipv4Addr::LOCALHOST, port).into()).is_ok() {
+            return port;
+        }
+    }
+}
+
 /// Connections that one test program may open or accept, tries included. A loop that runs wild fails here and does not
 /// fill the connection table of the machine it runs on.
 const MOST_CONNECTIONS: usize = 4_000;

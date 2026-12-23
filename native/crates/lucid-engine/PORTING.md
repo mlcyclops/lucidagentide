@@ -11,6 +11,16 @@ The front door itself is new code. `src/usage/` is a port: the routes of the gro
 | `harness/memory/obs_path.ts` (`obsDbPath`) | `371a5b83d47c49847ba8f7d2a966c68a1316bcb0` | `e9cd8d82` |
 | `harness/runs/sandbox_exec.ts` (`gitRootCandidates`, `discoverGitRoot`, `hostGitPath`) | `7631a99da3b08e3710e516b43d9d8ccc9e5abfba` | `e9cd8d82` |
 
+Sources that a module header or a file name points to and that this crate does not port:
+
+| TypeScript source | |
+|---|---|
+| `desktop/dev.ts` | not ported as a module: `src/usage/` answers the group's routes only, the rest is passed on |
+| `desktop/usage_meter.ts` | not ported here: `lucid_models::usage_meter` has it |
+| `desktop/parent_watch.ts` | not ported here: `src/parent.rs` calls the rule in `lucid_base::parent_watch` |
+| `desktop/collab/link.ts` | not ported: `src/link.rs` is new code that shares the name |
+| `desktop/controller/store.ts` | not ported: `src/usage/store.rs` is new code that shares the name |
+
 Three more sources lie under `tools/`, which `tools/port_drift.ts` does not read: `memory_data.ts` at
 `9cb9e2bef8657b6d9f174c7177304c101456b61f`, `session_metrics.ts` at `c13b1736ac98a712aa473f5c89b64622c3de4a76` and
 `session_files.ts` at `3d41abd25613566ecf220c241df948f61a5773b3`. A change to one of them on `master` has to be
@@ -41,8 +51,8 @@ of the group's two files.
 - A line of a transcript that is not an object is left out.
 - An entry of the remembered ledger that is not whole is read again from its transcript.
 - A transcript line over 64 MiB is left out.
-- Stricter than the original: each of the two files is written under the common lock (`locks/usage.lock` beside
-  them), synced before the rename, and readable by its owner only.
+- Each of the two files is written under the common lock (`locks/usage.lock` beside them) and synced before the
+  rename.
 
 ## Comparing before a switch
 
