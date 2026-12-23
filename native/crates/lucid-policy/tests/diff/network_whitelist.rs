@@ -4,7 +4,7 @@
 //! `sanitize_store`, the module's own JSON reader (fixture stores are already sanitized shape).
 use super::common::*;
 use lucid_policy::json::Value;
-use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy};
+use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::*;
 
 const M: &str = "network_whitelist";
@@ -40,33 +40,14 @@ fn posture_v(p: EgressPosture) -> Value {
     ])
 }
 
-/// `managed` as the policy file would spell it.
+/// The lists as they stand, not as a loaded policy reads them.
 fn managed_of(v: &Value) -> Option<ManagedEgressPolicy> {
-    let list = |k: &str| match get(v, k) {
-        Value::Null => None,
-        l => Some(format!("\"{k}\":{}", text_of(l))),
-    };
-    if matches!(v, Value::Null) {
-        return None;
-    }
-    let body: Vec<String> = ["allowedHosts", "deniedHosts"]
-        .into_iter()
-        .filter_map(list)
-        .collect();
-    let policy = format!(r#"{{"security":{{"egress":{{{}}}}}}}"#, body.join(","));
-    ManagedConfig::parse(&policy)
-        .expect("policy parses")
-        .egress_policy()
-}
-
-/// The JSON of a list value of the cases.
-fn text_of(v: &Value) -> String {
-    match v {
-        Value::String(x) => serde_json::Value::from(x.as_str()).to_string(),
-        Value::Number(x) => x.to_string(),
-        Value::Array(a) => format!("[{}]", a.iter().map(text_of).collect::<Vec<_>>().join(",")),
-        other => panic!("not a list value: {other:?}"),
-    }
+    let Value::Object(_) = v else { return None };
+    Some(ManagedEgressPolicy {
+        allowed_hosts: PolicyList::from_value(v.get("allowedHosts")),
+        denied_hosts: PolicyList::from_value(v.get("deniedHosts")),
+        ..ManagedEgressPolicy::default()
+    })
 }
 
 fn host_entry_v(e: &HostEntry) -> Value {

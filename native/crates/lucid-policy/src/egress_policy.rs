@@ -502,7 +502,7 @@ fn try_save_egress(path: &Path, store: &EgressStore, note: &str) -> io::Result<(
 }
 
 fn live_managed() -> Option<ManagedEgressPolicy> {
-    managed_config().config.as_ref()?.egress_policy()
+    managed_config().policy.config()?.egress_policy()
 }
 
 /// The whitelist at the default path. No path (no home folder) is a store that cannot be read.

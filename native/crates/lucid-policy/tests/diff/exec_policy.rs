@@ -5,7 +5,7 @@
 use crate::common::{arr, b, check, get, s, strs, varr, vb, vobj, vopt, vs};
 use lucid_policy::exec_policy::*;
 use lucid_policy::json::Value;
-use lucid_policy::managed_config::{ManagedConfig, ManagedExecPolicy, RiskTier};
+use lucid_policy::managed_config::{ManagedExecPolicy, PolicyList, RiskTier};
 
 fn list(v: &[String]) -> Value {
     varr(v.iter().map(|x| vs(x)).collect())
@@ -24,7 +24,6 @@ fn store(v: &Value) -> ExecStore {
         danger_mode: b(get(v, "dangerMode")),
         allow_programs: strs(get(v, "allowPrograms")),
         deny_programs: strs(get(v, "denyPrograms")),
-        managed_unreadable: false,
     }
 }
 
@@ -35,14 +34,17 @@ fn class_value(c: &ExecClass) -> Value {
         ("key", vopt(c.key.as_deref())),
         ("alwaysPrompt", vb(c.always_prompt)),
         ("reason", vs(&c.reason)),
+        ("programs", list(&c.programs)),
     ])
 }
 
+/// The policy as it stands, not as a loaded one reads.
 fn managed_policy(v: &Value) -> Option<ManagedExecPolicy> {
-    s(v).and_then(|t| {
-        ManagedConfig::parse(&format!(r#"{{"security":{{"exec":{t}}}}}"#))
-            .expect("policy parses")
-            .exec_policy()
+    let policy = Value::parse(s(v)?).expect("policy parses");
+    Some(ManagedExecPolicy {
+        disable_danger_mode: b(get(&policy, "disableDangerMode")),
+        denylist: PolicyList::from_value(policy.get("denylist")),
+        ..ManagedExecPolicy::default()
     })
 }
 
@@ -54,17 +56,27 @@ fn parsed(v: &Value) -> Value {
 pub(crate) fn run(m: &Value) {
     for (i, c) in arr(get(m, "classify")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
-        let got = class_value(&classify_command(s(get(input, "cmd")).expect("cmd")));
+        let cmd = s(get(input, "cmd")).expect("cmd");
+        let rated = |shell| class_value(&classify_command_in(cmd, shell));
+        let got = vobj(vec![
+            ("posix", rated(Shell::Posix)),
+            ("windows", rated(Shell::Windows)),
+        ]);
         check("exec_policy", "classify", i, input, &got, want);
+    }
+    for (i, c) in arr(get(m, "evals")).iter().enumerate() {
+        let (input, want) = (get(c, "input"), get(c, "output"));
+        let got = class_value(&classify_eval(s(get(input, "code")).expect("code")));
+        check("exec_policy", "evals", i, input, &got, want);
     }
     for (i, c) in arr(get(m, "verdicts")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
         let st = store(get(input, "store"));
         let cmd = s(get(input, "cmd")).expect("cmd");
         let cls = if cmd.is_empty() {
-            classify_eval()
+            classify_eval("")
         } else {
-            classify_command(cmd)
+            classify_command_in(cmd, Shell::Posix)
         };
         let opts = [(false, false), (true, false), (false, true)];
         let got = vobj(vec![
@@ -108,7 +120,7 @@ pub(crate) fn run(m: &Value) {
         let managed = managed_policy(get(input, "managed"));
         let clamped = clamp_exec(&store(get(input, "store")), managed.as_ref());
         if b(get(want, "throws")) {
-            assert!(clamped.managed_unreadable, "throwing clamp {i}");
+            assert!(denies(&clamped, None), "throwing clamp {i}");
             continue;
         }
         check(

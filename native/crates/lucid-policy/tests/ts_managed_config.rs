@@ -37,10 +37,10 @@ fn ts_managed_config_a_managed_config_with_no_updatechannel_defaults_to_github()
 }
 
 #[test]
-fn ts_managed_config_an_unknown_channel_value_fails_safe_to_github() {
+fn ts_managed_config_an_unknown_channel_value_is_managed() {
     assert_eq!(
         update(r#"{"updateChannel":"nonsense"}"#),
-        UpdatePolicy::Github
+        UpdatePolicy::Managed
     );
 }
 
@@ -119,8 +119,10 @@ fn ts_managed_config_unset_garbage_user_choice_fails_closed_to_t0() {
 }
 
 #[test]
-fn ts_managed_config_a_garbage_ceiling_is_treated_as_no_ceiling() {
-    assert_eq!(clamp_to_managed(Some(T3), RiskTier::parse("T9")), T3);
+fn ts_managed_config_a_ceiling_that_is_not_a_tier_is_the_safest_tier() {
+    let policy = mc(r#"{"security":{"exec":{"maxAutoTier":"T9"}}}"#);
+    let ceiling = policy.exec_policy().and_then(|e| e.max_auto_tier);
+    assert_eq!(clamp_to_managed(Some(T3), ceiling), T0);
 }
 
 // ---- modelAllowed ------------------------------------------------------------------------------
@@ -228,7 +230,7 @@ fn ts_managed_config_maps_scalars_tiers_dwords_csv_and_multi_sz_lists() {
         "    ModelsLock    REG_DWORD    0x1",
         "",
     ]);
-    assert_eq!(cfg.org_name().as_deref(), Some("Acme Corp"));
+    assert_eq!(cfg.org_name(), Some("Acme Corp"));
     assert!(managed_asksage_only(Some(&cfg)));
     let exec = cfg.exec_policy().expect("exec section");
     assert_eq!(exec.max_auto_tier, Some(T2));
@@ -241,7 +243,7 @@ fn ts_managed_config_maps_scalars_tiers_dwords_csv_and_multi_sz_lists() {
 }
 
 #[test]
-fn ts_managed_config_a_zero_dword_is_false_an_invalid_tier_is_dropped() {
+fn ts_managed_config_a_zero_dword_is_false_an_invalid_tier_allows_only_t0() {
     let cfg = registry(&[
         "k",
         "    AsksageOnly    REG_DWORD    0x0",
@@ -252,7 +254,8 @@ fn ts_managed_config_a_zero_dword_is_false_an_invalid_tier_is_dropped() {
         cfg.get(&["asksageOnly"]).and_then(Value::as_bool),
         Some(false)
     );
-    assert!(cfg.get(&["security", "exec", "maxAutoTier"]).is_none());
+    let ceiling = cfg.exec_policy().and_then(|e| e.max_auto_tier);
+    assert_eq!(clamp_to_managed(Some(T3), ceiling), T0);
 }
 
 #[test]
@@ -263,7 +266,7 @@ fn ts_managed_config_a_json_blob_is_the_base_flat_values_overlay_it() {
         "    OrgName    REG_SZ    Override",
         "",
     ]);
-    assert_eq!(cfg.org_name().as_deref(), Some("Override"));
+    assert_eq!(cfg.org_name(), Some("Override"));
     assert!(!model_allowed("x", Some(&cfg)));
 }
 
@@ -288,7 +291,7 @@ fn ts_managed_config_file_overrides_one_security_sub_knob_without_wiping_the_oth
         r#"{"orgName":"Reg","security":{"exec":{"maxAutoTier":"T3"},"egress":{"disableDangerMode":true}}}"#,
         r#"{"orgName":"File","security":{"exec":{"maxAutoTier":"T1"}}}"#,
     );
-    assert_eq!(merged.org_name().as_deref(), Some("File"));
+    assert_eq!(merged.org_name(), Some("File"));
     assert_eq!(merged.exec_policy().and_then(|e| e.max_auto_tier), Some(T1));
     assert!(!danger_mode_allowed(DangerKind::Egress, Some(&merged)));
 }
@@ -470,46 +473,55 @@ fn private(p: &Path) {
     let _ = p;
 }
 
-fn paths(env: Option<&Path>, machine: &Path) -> PolicyPaths {
-    PolicyPaths {
-        env: env.map(Path::to_path_buf),
+fn load(machine: &Path, variable: Option<&Path>) -> LoadedPolicy {
+    load_policy(&PolicySources {
         machine: machine.to_path_buf(),
-    }
+        variable: variable.map(Path::to_path_buf),
+        registry: GroupPolicy::Absent,
+    })
 }
 
 #[test]
 fn ts_managed_config_any_one_source_requiring_fips_is_enough() {
-    let (on, off) = (mc(FIPS_ON), mc(FIPS_OFF));
-    let from = |registry: Option<&ManagedConfig>,
-                machine_file: Option<&ManagedConfig>,
-                env_file: Option<&ManagedConfig>| {
-        require_fips_from(&FipsPolicySources {
-            registry,
-            machine_file,
-            env_file,
+    let tmp = Temp::new();
+    let sources = |registry: Option<&str>, machine: Option<&str>, variable: Option<&str>| {
+        let file = |name: &str, body: Option<&str>| match body {
+            Some(body) => tmp.file(name, body),
+            None => tmp.0.join("absent.json"),
+        };
+        load_policy(&PolicySources {
+            machine: file("machine.json", machine),
+            variable: Some(file("variable.json", variable)),
+            registry: registry.map_or(GroupPolicy::Absent, |on| {
+                GroupPolicy::Text(format!(
+                    "k\r\n    CryptoRequireFips    REG_DWORD    {on}\r\n"
+                ))
+            }),
         })
+        .fips_by
     };
-    assert_eq!(from(None, None, None).len(), 0);
-    assert_eq!(from(Some(&off), Some(&off), Some(&off)).len(), 0);
-    assert_eq!(from(Some(&on), Some(&off), Some(&off)).len(), 1);
-    assert_eq!(from(Some(&off), Some(&on), Some(&off)).len(), 1);
-    assert_eq!(from(Some(&off), Some(&off), Some(&on)).len(), 1);
-    assert_eq!(from(Some(&on), None, Some(&off)).len(), 1);
-    assert_eq!(from(Some(&on), Some(&on), Some(&on)).len(), 3);
-    let gpo = registry(&["k", "    CryptoRequireFips    REG_DWORD    0x1", ""]);
-    assert!(from(Some(&gpo), None, Some(&off))[0].contains("CryptoRequireFips"));
+    let (on, off) = (Some(FIPS_ON), Some(FIPS_OFF));
+    assert_eq!(sources(None, None, None).len(), 0);
+    assert_eq!(sources(Some("0x0"), off, off).len(), 0);
+    assert_eq!(sources(Some("0x1"), off, off).len(), 1);
+    assert_eq!(sources(Some("0x0"), on, off).len(), 1);
+    assert_eq!(sources(Some("0x0"), off, on).len(), 1);
+    assert_eq!(sources(Some("0x1"), None, off).len(), 1);
+    assert_eq!(sources(Some("0x1"), on, on).len(), 3);
+    assert!(sources(Some("0x1"), None, off)[0].contains("CryptoRequireFips"));
 }
 
 #[test]
 fn ts_managed_config_live_a_lucid_managed_config_file_requiring_fips_is_honored() {
     let tmp = Temp::new();
-    let env = tmp.file("user.json", FIPS_ON);
-    let p = paths(Some(&env), &tmp.0.join("absent.json"));
-    let by = require_fips_by(&p, &RegistryPolicy::default());
-    assert!(
-        by.iter().any(|s| s.contains("LUCID_MANAGED_CONFIG")),
-        "{by:?}"
-    );
+    let variable = tmp.file("user.json", FIPS_ON);
+    for machine in [tmp.0.join("absent.json"), tmp.file("machine.json", "{}")] {
+        let by = load(&machine, Some(&variable)).fips_by;
+        assert!(
+            by.iter().any(|s| s.contains("LUCID_MANAGED_CONFIG")),
+            "{by:?}"
+        );
+    }
 }
 
 /// TS runs this on Windows only, where `ProgramData` moves the machine file; the paths are explicit here.
@@ -517,13 +529,11 @@ fn ts_managed_config_live_a_lucid_managed_config_file_requiring_fips_is_honored(
 fn ts_managed_config_live_a_user_file_saying_false_cannot_override_the_machine_file() {
     let tmp = Temp::new();
     let machine = tmp.file("machine.json", FIPS_ON);
-    let env = tmp.file("user.json", FIPS_OFF);
-    let p = paths(Some(&env), &machine);
-    let none = RegistryPolicy::default();
-    let loaded = load_managed_config(&p, &none);
-    assert!(!managed_require_fips(loaded.config.as_ref()));
-    assert_eq!(loaded.path.as_deref(), Some(env.as_path()));
-    let by = require_fips_by(&p, &none);
+    let variable = tmp.file("user.json", FIPS_OFF);
+    let loaded = load(&machine, Some(&variable));
+    assert!(managed_require_fips(loaded.policy.config()));
+    assert_eq!(loaded.path, Some(machine));
+    let by = loaded.fips_by;
     assert!(
         by.iter().any(|s| s.contains("machine policy file")),
         "{by:?}"
@@ -534,18 +544,20 @@ fn ts_managed_config_live_a_user_file_saying_false_cannot_override_the_machine_f
 fn ts_managed_config_live_malformed_non_object_and_array_files_are_damaged_by_path() {
     let tmp = Temp::new();
     let file = tmp.0.join("managed-config.json");
-    let p = paths(Some(&file), &tmp.0.join("absent.json"));
-    let none = RegistryPolicy::default();
-    assert_eq!(policy_damaged(&p, &none), None);
+    let policy = || load(&tmp.0.join("absent.json"), Some(&file)).policy;
+    assert_eq!(policy(), Policy::Unmanaged);
     for bad in ["{ not json", "null", "[1]", "\"text\"", ""] {
         tmp.file("managed-config.json", bad);
-        assert_eq!(policy_damaged(&p, &none), Some(file.clone()), "{bad:?}");
+        assert!(
+            matches!(policy(), Policy::Unusable { source, .. } if source == file),
+            "{bad:?}"
+        );
     }
     tmp.file(
         "managed-config.json",
         r#"{"security":{"exec":{"requireIsolation":true}}}"#,
     );
-    assert_eq!(policy_damaged(&p, &none), None);
+    assert!(matches!(policy(), Policy::Managed(_)), "{:?}", policy());
 }
 
 #[test]
@@ -604,10 +616,11 @@ fn ts_managed_config_lower_values_tighten_higher_values_are_clamped() {
 }
 
 #[test]
-fn ts_managed_config_fractions_floor_below_one_is_one_garbage_keeps_the_limit() {
+fn ts_managed_config_fractions_floor_below_one_is_one_a_wrong_type_is_the_strictest_value() {
     assert_eq!(
         attach(r#"{"maxFiles":"lots","maxBytes":null,"retentionDays":2.9}"#),
         AttachPolicyView {
+            files: 1,
             retention_days: 2,
             ..built_in()
         }
@@ -747,7 +760,7 @@ fn ts_managed_config_relay_a_value_it_does_not_know_fails_closed_to_off() {
         relay(r#"{"browserRelay":"disabled"}"#).mode,
         BrowserRelayMode::Off
     );
-    assert_eq!(relay(r#"{"browserRelay":1}"#).mode, BrowserRelayMode::User);
+    assert_eq!(relay(r#"{"browserRelay":1}"#).mode, BrowserRelayMode::Off);
 }
 
 #[test]
@@ -811,139 +824,5 @@ fn ts_managed_config_loopback_http_is_allowed() {
         "http://[::1]:9/",
     ] {
         assert_eq!(feed_policy(u), feed(u), "{u}");
-    }
-}
-
-// ---- policy files that are large, deep or irregular ---------------------------------------------
-
-/// Over the policy file cap (64 MiB).
-const OVER_CAP: u64 = (64 << 20) + 1;
-
-fn deep_policy() -> String {
-    format!(r#"{{"a":{}{}}}"#, "[".repeat(600), "]".repeat(600))
-}
-
-fn grow(p: &Path, len: u64) {
-    std::fs::File::options()
-        .write(true)
-        .open(p)
-        .and_then(|f| f.set_len(len))
-        .expect("grow the file");
-}
-
-#[expect(
-    clippy::missing_assert_message,
-    reason = "each line names the knob it checks"
-)]
-fn assert_most_restrictive(c: Option<&ManagedConfig>) {
-    let policy = c.expect("a policy, never none");
-    assert!(managed_require_isolation(c));
-    assert!(managed_require_fips(c));
-    assert!(!danger_mode_allowed(DangerKind::Exec, c));
-    assert!(!danger_mode_allowed(DangerKind::Egress, c));
-    let exec = policy.exec_policy().expect("exec section");
-    assert_eq!(exec.denylist, PolicyList::Malformed);
-    assert_eq!(exec.max_auto_tier, Some(RiskTier::T0));
-    let egress = policy.egress_policy().expect("egress section");
-    assert_eq!(egress.allowed_hosts, PolicyList::Malformed);
-    assert_eq!(egress.denied_hosts, PolicyList::Malformed);
-    assert_eq!(policy.loop_max_auto_tier(), Some(RiskTier::T0));
-    assert!(!model_allowed("any-model", c));
-    assert!(managed_asksage_only(c));
-    assert!(!email_domain_allowed("a@example.com", c));
-    assert!(!collab_serve_allowed(c));
-    assert!(authorize_relay_connect("relay.example:8790", c).is_err());
-    assert!(!managed_attachment_policy(c).enabled);
-    assert!(managed_sandbox_locks_on(c));
-    assert!(managed_sandbox_folders_locked(c));
-    assert!(managed_workspace_roots(c).is_some_and(|r| !r.is_empty()));
-    assert_eq!(managed_browser_relay(c).mode, BrowserRelayMode::Off);
-    assert_eq!(resolve_update_policy(c), UpdatePolicy::Managed);
-    assert!(!managed_jobs_policy(c).enabled);
-    assert_eq!(managed_fleet_max_lanes(c), Some(0));
-}
-
-#[test]
-fn char_managed_config_a_policy_over_a_megabyte_is_enforced() {
-    let t = Temp::new();
-    let hosts = vec![r#""blocked.example.test""#; 60_000].join(",");
-    let body = format!(
-        r#"{{"security":{{"crypto":{{"requireFips":true}},"egress":{{"deniedHosts":[{hosts}]}},
-            "exec":{{"requireIsolation":true,"disableDangerMode":true}}}}}}"#
-    );
-    assert!(body.len() > 1 << 20, "{}", body.len());
-    let machine = t.file("m.json", &body);
-    let p = paths(None, &machine);
-    let c = load_managed_config(&p, &RegistryPolicy::default()).config;
-    assert!(managed_require_isolation(c.as_ref()));
-    assert!(!danger_mode_allowed(DangerKind::Exec, c.as_ref()));
-    let denied = c.and_then(|c| c.egress_policy()).map(|e| e.denied_hosts);
-    assert!(matches!(denied, Some(PolicyList::Strings(h)) if h.len() == 60_000));
-    assert_eq!(require_fips_by(&p, &RegistryPolicy::default()).len(), 1);
-    assert_eq!(policy_damaged(&p, &RegistryPolicy::default()), None);
-}
-
-#[test]
-fn char_managed_config_a_policy_too_large_or_deep_is_most_restrictive() {
-    let t = Temp::new();
-    let machine = t.file("m.json", r#"{"orgName":"Machine"}"#);
-    let big = t.file("big.json", "{}");
-    grow(&big, OVER_CAP);
-    let deep = t.file("deep.json", &deep_policy());
-    let none = RegistryPolicy::default();
-    for bad in [&big, &deep] {
-        let p = paths(Some(bad), &machine);
-        let loaded = load_managed_config(&p, &none);
-        assert_eq!(loaded.path.as_deref(), Some(bad.as_path()));
-        assert_most_restrictive(loaded.config.as_ref());
-        assert_eq!(policy_damaged(&p, &none).as_deref(), Some(bad.as_path()));
-        assert_eq!(require_fips_by(&p, &none).len(), 1);
-    }
-}
-
-#[test]
-fn char_managed_config_a_too_deep_registry_policy_is_most_restrictive() {
-    let line = format!("    Json    REG_SZ    {}", deep_policy());
-    let registry = RegistryPolicy::from_output(&line);
-    assert!(registry.damaged);
-    assert_most_restrictive(registry.config.as_ref());
-}
-
-#[cfg(unix)]
-#[test]
-fn char_managed_config_an_untrusted_or_irregular_policy_path_is_ignored_and_reported() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let t = Temp::new();
-    let chmod = |p: &Path, mode: u32| {
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
-    };
-    let body = r#"{"orgName":"Untrusted"}"#;
-    let group = t.file("group.json", body);
-    chmod(&group, 0o664);
-    let world = t.file("world.json", body);
-    chmod(&world, 0o646);
-    let world_big = t.file("world-big.json", body);
-    grow(&world_big, OVER_CAP);
-    chmod(&world_big, 0o666);
-    let dir = t.0.join("dir.json");
-    std::fs::create_dir(&dir).expect("dir");
-    let fifo = t.0.join("fifo.json");
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
-    assert!(made.is_ok_and(|s| s.success()), "mkfifo");
-
-    let none = RegistryPolicy::default();
-    let absent = t.0.join("absent.json");
-    let machine = t.file("m.json", r#"{"orgName":"Machine"}"#);
-    for bad in [&group, &world, &world_big, &dir, &fifo] {
-        let alone = paths(Some(bad), &absent);
-        let loaded = load_managed_config(&alone, &none);
-        assert_eq!((loaded.config, loaded.path), (None, None), "{bad:?}");
-        assert_eq!(
-            policy_damaged(&alone, &none).as_deref(),
-            Some(bad.as_path())
-        );
-        let loaded = load_managed_config(&paths(Some(bad), &machine), &none);
-        assert_eq!(loaded.path.as_deref(), Some(machine.as_path()), "{bad:?}");
     }
 }

@@ -401,8 +401,8 @@ fn ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_kee
     );
     assert_eq!(
         cfg.as_ref().and_then(|c| c.get(&["security", "sandbox"])),
-        mc(r#"{"allowUserOff":false,"readFolders":["%USERPROFILE%\\Documents\\Specs","D:\\shared\\refdata"],"readWriteFolders":["D:\\scratch"],"lockUserFolders":true}"#)
-            .get(&[])
+        mc(r#"{"security":{"sandbox":{"allowUserOff":false,"readFolders":["%USERPROFILE%\\Documents\\Specs","D:\\shared\\refdata"],"readWriteFolders":["D:\\scratch"],"lockUserFolders":true}}}"#)
+            .get(&["security", "sandbox"])
     );
     let cfg = cfg.as_ref();
     assert!(managed_sandbox_locks_on(cfg));
@@ -413,7 +413,7 @@ fn ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_kee
     assert!(!managed_sandbox_locks_on(Some(&user_may_off)));
     assert!(!(managed_sandbox_locks_on(None) || managed_sandbox_folders_locked(None)));
     assert_eq!(managed_sandbox_folders(None), SandboxFolders::default());
-    let mixed = mc(r#"{"security":{"sandbox":{"readFolders":["C:\\a",7," "]}}}"#);
+    let mixed = mc(r#"{"security":{"sandbox":{"readFolders":["C:\\a"," "]}}}"#);
     assert_eq!(managed_sandbox_folders(Some(&mixed)).read, [r"C:\a"]);
 }
 
@@ -429,6 +429,7 @@ fn ts_sandbox_control_a_policy_file_can_override_one_sandbox_knob_without_wiping
     .expect("both sides present");
     assert_eq!(
         merged.get(&["security", "sandbox"]),
-        mc(r#"{"allowUserOff":false,"readFolders":["C:\\a"],"lockUserFolders":true}"#).get(&[])
+        mc(r#"{"security":{"sandbox":{"allowUserOff":false,"readFolders":["C:\\a"],"lockUserFolders":true}}}"#)
+            .get(&["security", "sandbox"])
     );
 }

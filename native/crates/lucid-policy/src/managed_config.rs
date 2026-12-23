@@ -1,39 +1,42 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of `desktop/managed_config.ts`: the admin-placed, read-only policy (machine file, `LUCID_MANAGED_CONFIG`,
-//! Windows Group Policy) and the clamp and lock helpers every decision point calls. The policy stays the parsed
-//! JSON it was, and each helper reads it with the TS rules (truthiness, literal comparisons), so an admin's file
-//! means the same thing to both engines. Where the TS would throw on a value of the wrong type, the helper here
-//! refuses. LUCID never writes the file.
+//! Port of `desktop/managed_config.ts`: the admin-placed, read-only policy (machine file, Windows Group Policy, or the
+//! file `LUCID_MANAGED_CONFIG` names) and the clamp and lock helpers every decision point calls. Follows ADR-0844:
+//! [`load_policy`] answers with "no policy", "this policy" or "cannot be used", and a [`ManagedConfig`] only ever
+//! holds known settings of the right type. LUCID never writes the file.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 
 use lucid_attach::attach_kinds::ATTACH_LIMITS;
 use lucid_base::mcp_catalog::{McpCatalogEntry, normalize_org_catalog};
-use regex::Regex;
 
-use crate::fsread::{FileRead, read_policy};
-use crate::json::TOO_DEEP;
+use crate::fsread::read_policy_file;
 use crate::json::Value;
-use crate::jsutil::{WS_CLASS, js_num_to_string, js_to_number, js_trim};
+use crate::jsutil::{js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_parts};
+
+mod group_policy;
+#[cfg(any(windows, test))]
+mod query;
+mod rules;
+
+pub use group_policy::{GPO_KEY, GroupPolicy, parse_registry_policy, registry_json_damaged};
+pub(crate) use rules::EVERY_PROGRAM;
+use rules::{Members, close_lists, conform, member, set, strictest};
 
 // ---- the policy value ---------------------------------------------------------------------------
 
-/// A policy: a JSON object, or a JSON array (which the TS also adopts from a file, and which then counts as
-/// managed while every key reads as absent). `Debug` prints the key names only: a policy may hold tokens.
+/// A policy: a JSON object in which every known setting has its type or its strictest value. Null counts as absent,
+/// and unknown keys are kept. `Debug` prints the key names only: a policy may hold tokens.
 #[derive(Clone, PartialEq)]
-pub struct ManagedConfig(Value);
+pub struct ManagedConfig(Members);
 
 impl fmt::Debug for ManagedConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let keys: Vec<&str> = match &self.0 {
-            Value::Object(m) => m.iter().map(|(k, _)| k.as_str()).collect(),
-            _ => Vec::new(),
-        };
+        let keys: Vec<&str> = self.0.iter().map(|(k, _)| k.as_str()).collect();
         f.debug_struct("ManagedConfig")
             .field("keys", &keys)
             .finish_non_exhaustive()
@@ -41,95 +44,92 @@ impl fmt::Debug for ManagedConfig {
 }
 
 impl ManagedConfig {
-    /// Wraps a parsed value; `None` unless it is an object or an array.
-    pub fn from_value(v: Value) -> Option<Self> {
-        matches!(v, Value::Object(_) | Value::Array(_)).then_some(Self(v))
-    }
-
-    /// Parses policy text like `JSON.parse` (a byte order mark is an error there too).
+    /// One policy text as [`load_policy`] reads it; `None` when it cannot be used.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::from_value(Value::parse(text).ok()?)
+        parse_policy(text).ok().map(Self::closed)
     }
 
-    /// The value at a key path, e.g. `["security", "exec"]`; `Some(Value::Null)` for an explicit null.
+    fn closed(mut self) -> Self {
+        close_lists(&mut self.0);
+        self
+    }
+
+    /// The value at a key path, e.g. `["security", "exec"]`; `None` when absent and for an empty path.
     pub fn get(&self, path: &[&str]) -> Option<&Value> {
-        path.iter().try_fold(&self.0, |v, key| v.get(key))
+        let (first, rest) = path.split_first()?;
+        rest.iter()
+            .try_fold(member(&self.0, first)?, |v, key| v.get(key))
     }
 
-    /// `orgName`, as a template string would print it; `None` when absent or null.
-    pub fn org_name(&self) -> Option<String> {
-        self.get(&["orgName"])
-            .filter(|v| !matches!(v, Value::Null))
-            .map(js_string)
+    /// Is the switch at `path` on?
+    fn on(&self, path: &[&str]) -> bool {
+        self.switch(path) == Some(true)
     }
 
-    fn org_or_default(&self) -> String {
-        self.org_name()
-            .unwrap_or_else(|| "your organization".to_owned())
+    fn switch(&self, path: &[&str]) -> Option<bool> {
+        self.get(path).and_then(Value::as_bool)
     }
 
-    /// `security.exec`, or `None` when the section is absent or falsy.
+    /// `orgName`.
+    pub fn org_name(&self) -> Option<&str> {
+        self.get(&["orgName"]).and_then(Value::as_str)
+    }
+
+    fn org_or_default(&self) -> &str {
+        self.org_name().unwrap_or("your organization")
+    }
+
+    /// `security.exec`, or `None` when the section is absent.
     pub fn exec_policy(&self) -> Option<ManagedExecPolicy> {
-        let s = self
-            .get(&["security", "exec"])
-            .filter(|v| truthy(Some(v)))?;
+        let at = |key| ["security", "exec", key];
+        self.get(&["security", "exec"])?;
         Some(ManagedExecPolicy {
-            max_auto_tier: s.get("maxAutoTier").and_then(RiskTier::from_value),
-            disable_danger_mode: truthy(s.get("disableDangerMode")),
-            denylist: PolicyList::from_value(s.get("denylist")),
-            require_isolation: truthy(s.get("requireIsolation")),
-            lock: truthy(s.get("lock")),
+            max_auto_tier: self.get(&at("maxAutoTier")).and_then(RiskTier::from_value),
+            disable_danger_mode: self.on(&at("disableDangerMode")),
+            denylist: PolicyList::from_value(self.get(&at("denylist"))),
+            require_isolation: self.on(&at("requireIsolation")),
+            lock: self.on(&at("lock")),
         })
     }
 
-    /// `security.egress`, or `None` when the section is absent or falsy.
+    /// `security.egress`, or `None` when the section is absent.
     pub fn egress_policy(&self) -> Option<ManagedEgressPolicy> {
-        let s = self
-            .get(&["security", "egress"])
-            .filter(|v| truthy(Some(v)))?;
+        let at = |key| ["security", "egress", key];
+        self.get(&["security", "egress"])?;
         Some(ManagedEgressPolicy {
-            allowed_hosts: PolicyList::from_value(s.get("allowedHosts")),
-            denied_hosts: PolicyList::from_value(s.get("deniedHosts")),
-            disable_danger_mode: truthy(s.get("disableDangerMode")),
-            lock: truthy(s.get("lock")),
+            allowed_hosts: PolicyList::from_value(self.get(&at("allowedHosts"))),
+            denied_hosts: PolicyList::from_value(self.get(&at("deniedHosts"))),
+            disable_danger_mode: self.on(&at("disableDangerMode")),
+            lock: self.on(&at("lock")),
         })
     }
 
-    /// `security.loop.maxAutoTier`, when it names a tier.
+    /// `security.loop.maxAutoTier`.
     pub fn loop_max_auto_tier(&self) -> Option<RiskTier> {
         self.get(&["security", "loop", "maxAutoTier"])
             .and_then(RiskTier::from_value)
     }
 }
 
-/// JS truthiness; absent is falsy.
-pub(crate) fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => *n != 0.0 && !n.is_nan(),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
+/// The whole object, for a reader of settings that have no helper here.
+impl From<ManagedConfig> for Value {
+    fn from(config: ManagedConfig) -> Self {
+        Self::Object(config.0)
     }
 }
 
-/// `String(v)`.
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_owned(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => js_num_to_string(*n),
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a
-            .iter()
-            .map(|x| match x {
-                Value::Null => String::new(),
-                x => js_string(x),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
+/// Is the switch at `path` of this policy on?
+fn on(mc: Option<&ManagedConfig>, path: &[&str]) -> bool {
+    mc.is_some_and(|m| m.on(path))
+}
+
+/// The strings of the list at `path`; none when it is absent.
+fn strings<'a>(mc: Option<&'a ManagedConfig>, path: &[&str]) -> impl Iterator<Item = &'a str> {
+    mc.and_then(|m| m.get(path))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 // ---- types --------------------------------------------------------------------------------------
@@ -185,7 +185,7 @@ pub enum PolicyList {
     Unset,
     /// An array of strings.
     Strings(Vec<String>),
-    /// Anything else. The TS throws on it; every check that reads it refuses.
+    /// Anything else; every check that reads it refuses. A [`ManagedConfig`] never holds one.
     Malformed,
 }
 
@@ -242,41 +242,95 @@ pub struct ManagedEgressPolicy {
 
 // ---- reading the sources ------------------------------------------------------------------------
 
-/// The Group Policy key.
-pub const GPO_KEY: &str = r"HKLM\Software\Policies\LucidAgentIDE";
+/// The policy in force.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_enums, reason = "a new state must be handled")]
+pub enum Policy {
+    /// Looked for, and there is none.
+    Unmanaged,
+    /// This one.
+    Managed(ManagedConfig),
+    /// A source in force is present and cannot be used. [`strictest_policy`] applies until it is repaired.
+    Unusable {
+        /// The file, or the registry key.
+        source: PathBuf,
+        /// Why, as a clause: "it is not valid JSON".
+        reason: String,
+    },
+}
 
-/// The two policy files.
+impl Policy {
+    /// The settings that apply: none when unmanaged, the strictest ones when the policy cannot be used. A gate that
+    /// reads only this needs no check of its own.
+    pub fn config(&self) -> Option<&ManagedConfig> {
+        match self {
+            Self::Unmanaged => None,
+            Self::Managed(config) => Some(config),
+            Self::Unusable { .. } => Some(strictest_policy()),
+        }
+    }
+}
+
+/// What applies while a policy cannot be used: every restriction on, every list closed.
+pub fn strictest_policy() -> &'static ManagedConfig {
+    static STRICTEST: LazyLock<ManagedConfig> = LazyLock::new(|| ManagedConfig(strictest()));
+    &STRICTEST
+}
+
+/// Where a policy may come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
     reason = "built field by field by callers and tests"
 )]
-pub struct PolicyPaths {
-    /// `LUCID_MANAGED_CONFIG`, when set and not empty.
-    pub env: Option<PathBuf>,
+pub struct PolicySources {
     /// The admin-only machine file.
     pub machine: PathBuf,
+    /// `LUCID_MANAGED_CONFIG`, when set and not empty.
+    pub variable: Option<PathBuf>,
+    /// Windows Group Policy.
+    pub registry: GroupPolicy,
 }
 
-impl PolicyPaths {
-    /// The paths of this process.
+impl PolicySources {
+    /// The sources of this process. The registry is asked once.
     pub fn from_process() -> Self {
+        static REGISTRY: OnceLock<GroupPolicy> = OnceLock::new();
         Self {
-            env: std::env::var_os("LUCID_MANAGED_CONFIG")
+            machine: machine_policy_path(),
+            variable: std::env::var_os("LUCID_MANAGED_CONFIG")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            machine: machine_policy_path(),
+            registry: REGISTRY.get_or_init(read_registry).clone(),
         }
     }
 }
 
 #[cfg(windows)]
+use query::read as read_registry;
+
+#[cfg(not(windows))]
+fn read_registry() -> GroupPolicy {
+    GroupPolicy::Absent
+}
+
+/// `fixed`, or the folder the environment names when there is no `fixed`.
+#[cfg(any(windows, test))]
+fn windows_folder(fixed: &Path, named: Option<std::ffi::OsString>) -> PathBuf {
+    match named {
+        Some(named) if !named.is_empty() && !fixed.exists() => named.into(),
+        _ => fixed.to_path_buf(),
+    }
+}
+
+#[cfg(windows)]
 fn machine_policy_path() -> PathBuf {
-    std::env::var_os("ProgramData")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
-        .join("LucidAgentIDE")
-        .join("managed-config.json")
+    windows_folder(
+        Path::new(r"C:\ProgramData"),
+        std::env::var_os("ProgramData"),
+    )
+    .join("LucidAgentIDE")
+    .join("managed-config.json")
 }
 
 #[cfg(not(windows))]
@@ -288,596 +342,250 @@ fn machine_policy_path() -> PathBuf {
     })
 }
 
-/// What the Group Policy registry holds (nothing off Windows).
-#[derive(Debug, Clone, Default)]
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "built field by field by callers and tests"
-)]
-pub struct RegistryPolicy {
-    /// The parsed policy.
-    pub config: Option<ManagedConfig>,
-    /// The `Json` value is present and is not a JSON object.
-    pub damaged: bool,
-}
-
-impl RegistryPolicy {
-    /// Reads `reg query <key> /s` output.
-    pub fn from_output(output: &str) -> Self {
-        Self {
-            config: parse_registry_policy(output),
-            damaged: registry_json_damaged(output),
-        }
-    }
-}
-
-/// Runs `cmd` and returns its stdout when it exits successfully within `timeout` having written at most `cap`
-/// bytes; anything else is `None`.
-#[cfg(any(windows, test))]
-fn run_bounded(
-    mut cmd: std::process::Command,
-    cap: u64,
-    timeout: std::time::Duration,
-) -> Option<Vec<u8>> {
-    use std::io::Read;
-    use std::process::Stdio;
-
-    let start = std::time::Instant::now();
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = stdout.take(cap.saturating_add(1)).read_to_end(&mut bytes);
-        // The receiver is gone when the deadline passed; nothing to report then.
-        let _ = send.send(read.ok().map(|_| bytes));
-    });
-    let bytes = receive.recv_timeout(timeout).ok().flatten();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return bytes.filter(|b| {
-                    status.success() && u64::try_from(b.len()).is_ok_and(|n| n <= cap)
-                });
-            }
-            Ok(None) if start.elapsed() < timeout => {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            _ => {
-                // Already past the deadline or unwaitable; the result is `None` either way.
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-}
-
-/// Any failure (no key, a timeout, too much output) is unmanaged, as in the TS.
-#[cfg(windows)]
-fn read_registry() -> RegistryPolicy {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let env: std::collections::HashMap<String, String> = std::env::vars_os()
-        .filter(|(k, _)| k.eq_ignore_ascii_case("SystemRoot"))
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let mut cmd = std::process::Command::new(lucid_base::exe_path::system32_exe("reg.exe", &env));
-    cmd.args(["query", GPO_KEY, "/s"])
-        .creation_flags(CREATE_NO_WINDOW);
-    run_bounded(cmd, 1 << 20, std::time::Duration::from_secs(4))
-        .map(|out| RegistryPolicy::from_output(&String::from_utf8_lossy(&out)))
-        .unwrap_or_default()
-}
-
-#[cfg(not(windows))]
-fn read_registry() -> RegistryPolicy {
-    RegistryPolicy::default()
-}
-
-/// The registry is read once per process.
-fn registry_policy() -> &'static RegistryPolicy {
-    static REGISTRY: OnceLock<RegistryPolicy> = OnceLock::new();
-    REGISTRY.get_or_init(read_registry)
-}
-
 /// The effective policy and where it came from.
-#[derive(Debug, Clone, Default)]
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "the TS `{ config, path }` result"
-)]
+#[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "the TS `LoadedPolicy` object")]
 pub struct LoadedPolicy {
-    /// `None` when unmanaged.
-    pub config: Option<ManagedConfig>,
-    /// The policy file, else the registry key, else `None`.
+    /// The policy in force.
+    pub policy: Policy,
+    /// The file or registry key it came from; `None` when unmanaged.
     pub path: Option<PathBuf>,
+    /// The `LUCID_MANAGED_CONFIG` file that is not used because an administrator's source exists.
+    pub ignored_variable: Option<PathBuf>,
+    /// The sources that require a FIPS 140-validated module (`managedRequireFipsBy`).
+    pub fips_by: Vec<String>,
 }
 
-/// Stands in for a trusted policy that is there but too large or too deep to evaluate: every knob at its
-/// strictest, so what it asked for is never dropped. A list given as `true` is [`PolicyList::Malformed`], which
-/// refuses wherever it is read.
-const MOST_RESTRICTIVE: &str = r#"{
-  "asksageOnly": true,
-  "updateChannel": "managed",
-  "browserRelay": "off",
-  "attribution": { "allowedEmailDomains": true },
-  "workspaceRoots": ["/lucid-policy-unusable"],
-  "models": { "allowed": true, "denied": true, "asksageOnly": true, "lock": true },
-  "security": {
-    "exec": { "maxAutoTier": "T0", "disableDangerMode": true, "denylist": true, "requireIsolation": true, "lock": true },
-    "egress": { "allowedHosts": true, "deniedHosts": true, "disableDangerMode": true, "lock": true },
-    "loop": { "maxAutoTier": "T0", "lock": true },
-    "crypto": { "requireFips": true },
-    "sandbox": { "allowUserOff": false, "lockUserFolders": true },
-    "attachments": { "enabled": false }
-  },
-  "collab": { "allowServe": false, "allowedRelays": [""], "lock": true },
-  "jobs": { "enabled": false, "maxAutoTier": "T0", "maxArmed": 0, "lock": true },
-  "fleet": { "maxLanes": 0 },
-  "features": { "agentNames": false }
-}"#;
+/// One source: its policy, `None` when it is absent, or why it cannot be used.
+type Source = Result<Option<ManagedConfig>, String>;
 
-fn most_restrictive() -> Option<ManagedConfig> {
-    ManagedConfig::parse(MOST_RESTRICTIVE)
+const MAX_DEPTH: u32 = 512;
+
+/// Is `json` nested more than [`MAX_DEPTH`] levels deep? Counts brackets outside strings, without recursion.
+fn too_deep(json: &str) -> bool {
+    let (mut depth, mut quoted, mut escaped) = (0_u32, false, false);
+    for b in json.bytes() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'{' | b'[' if !quoted => {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return true;
+                }
+            }
+            b'}' | b']' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
-/// Trusted policy text as a policy; text nested too deep to parse is [`MOST_RESTRICTIVE`].
-fn parse_policy(text: &str) -> Option<ManagedConfig> {
-    match Value::parse(text) {
-        Ok(v) => ManagedConfig::from_value(v),
-        Err(e) if e == TOO_DEEP => most_restrictive(),
-        Err(_) => None,
+/// Policy text as a policy with every setting conformed, or why it cannot be used.
+fn parse_policy(json: &str) -> Result<ManagedConfig, String> {
+    if js_trim(json).is_empty() {
+        return Err("it is empty".to_owned());
+    }
+    if too_deep(json) {
+        return Err(format!("it is nested more than {MAX_DEPTH} levels deep"));
+    }
+    match Value::parse(json) {
+        Err(_) => Err("it is not valid JSON".to_owned()),
+        Ok(Value::Object(members)) => Ok(ManagedConfig(conform(members))),
+        Ok(_) => Err("it is not a JSON object".to_owned()),
     }
 }
 
-/// The first policy file that exists, only admins may write, and holds a JSON object or array, or is too large or
-/// too deep to evaluate ([`MOST_RESTRICTIVE`]). Any other unusable one is skipped (run unmanaged rather than lock
-/// users out; see [`policy_damaged`]).
-fn file_policy(paths: &PolicyPaths) -> Option<(ManagedConfig, &Path)> {
-    paths.env.iter().chain([&paths.machine]).find_map(|p| {
-        let config = match read_policy(p) {
-            FileRead::Text {
-                text,
-                writable_by_others: false,
-            } => parse_policy(&text),
-            FileRead::TooBig {
-                writable_by_others: false,
-            } => most_restrictive(),
-            _ => None,
-        };
-        config.map(|c| (c, p.as_path()))
-    })
+fn read_source(path: &Path) -> Source {
+    read_policy_file(path)?
+        .map(|text| parse_policy(&text))
+        .transpose()
 }
 
-/// The registry policy merged under the file policy (the file wins per leaf), ADR-0068.
-pub fn load_managed_config(paths: &PolicyPaths, registry: &RegistryPolicy) -> LoadedPolicy {
-    let (file, path) = match file_policy(paths) {
-        Some((config, path)) => (Some(config), Some(path.to_path_buf())),
-        None => (None, None),
+/// The machine file. A link there that leads nowhere is an administrator's file that is missing, not "no policy".
+fn read_machine_file(path: &Path) -> Source {
+    let broken = |p: &Path| p.is_symlink() && std::fs::metadata(p).is_err();
+    match read_source(path) {
+        Ok(None) if broken(path) || path.parent().is_some_and(broken) => {
+            Err("it is a link to a missing file".to_owned())
+        }
+        source => source,
+    }
+}
+
+/// Do both paths name one file by their spelling?
+fn same_path(a: &Path, b: &Path) -> bool {
+    let spelled = |p: &Path| {
+        let mut out = PathBuf::new();
+        for part in std::path::absolute(p).ok()?.components() {
+            match part {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir => {}
+                part => out.push(part),
+            }
+        }
+        Some(if cfg!(windows) {
+            out.to_string_lossy().to_lowercase().into()
+        } else {
+            out
+        })
     };
-    let path = path.or_else(|| registry.config.as_ref().map(|_| PathBuf::from(GPO_KEY)));
+    spelled(a).is_some_and(|a| Some(a) == spelled(b))
+}
+
+/// The effective policy of the given sources. The machine file and Group Policy win over the variable's file, which
+/// is never merged with them; the machine file wins over Group Policy per setting (ADR-0068). A source in force that
+/// cannot be used makes the whole policy [`Policy::Unusable`].
+pub fn load_policy(s: &PolicySources) -> LoadedPolicy {
+    let machine = read_machine_file(&s.machine);
+    let variable_path = s.variable.as_deref().filter(|p| !same_path(p, &s.machine));
+    let variable = variable_path.map_or(Ok(None), read_source);
+    let mut group_path = PathBuf::from(GPO_KEY);
+    let group: Source = match &s.registry {
+        GroupPolicy::Absent => Ok(None),
+        GroupPolicy::Unusable => Err(
+            "Group Policy gave no usable answer: the registry tools are refused or too slow, or it is larger than 64 MiB"
+                .to_owned(),
+        ),
+        GroupPolicy::Text(text) => match group_policy::json_problem(text) {
+            Some(reason) => {
+                group_path = PathBuf::from(format!(r"{GPO_KEY}\Json"));
+                Err(reason)
+            }
+            None => Ok(parse_registry_policy(text)),
+        },
+    };
+
+    let admin = is_admin(&group, &machine);
+    let ignored_variable = variable_path
+        .filter(|_| admin && variable != Ok(None))
+        .map(Path::to_path_buf);
+    let fips_by = fips_by(&group, &machine, &variable);
+    let (file, file_path) = if admin {
+        (machine, Some(s.machine.as_path()))
+    } else {
+        (variable, variable_path)
+    };
+    let file_path = || file_path.map(Path::to_path_buf).unwrap_or_default();
+    let (policy, path) = match (group, file) {
+        (_, Err(reason)) => {
+            let source = file_path();
+            (
+                Policy::Unusable {
+                    source: source.clone(),
+                    reason,
+                },
+                Some(source),
+            )
+        }
+        (Err(reason), Ok(_)) => {
+            let source = group_path;
+            (
+                Policy::Unusable {
+                    source: source.clone(),
+                    reason,
+                },
+                Some(source),
+            )
+        }
+        (Ok(group), Ok(file)) => {
+            let path = if file.is_some() {
+                Some(file_path())
+            } else {
+                group.as_ref().map(|_| group_path)
+            };
+            let merged = merge_managed(group, file).map(ManagedConfig::closed);
+            (merged.map_or(Policy::Unmanaged, Policy::Managed), path)
+        }
+    };
     LoadedPolicy {
-        config: merge_managed(registry.config.clone(), file),
+        policy,
         path,
+        ignored_variable,
+        fips_by,
     }
 }
 
-/// [`load_managed_config`] over this process's sources, read once (`managedConfig`).
+/// [`load_policy`] over this process's sources, read once (`managedConfig`).
 pub fn managed_config() -> &'static LoadedPolicy {
     static CONFIG: OnceLock<LoadedPolicy> = OnceLock::new();
-    CONFIG.get_or_init(|| load_managed_config(&PolicyPaths::from_process(), registry_policy()))
+    CONFIG.get_or_init(|| load_policy(&PolicySources::from_process()))
 }
 
-/// One policy file parsed on its own, objects only, no trust or precedence rule.
-fn parse_object(text: &str) -> Option<ManagedConfig> {
-    ManagedConfig::parse(text).filter(|c| c.0.is_object())
-}
-
-/// The policy source that is present but cannot be used, or `None`: a file that is unreadable, not a JSON object,
-/// or writable by non-admins, or a GPO `Json` value that is not an object. A caller that refuses under a managed
-/// policy must not read "damaged" as "unmanaged" (ADR-0783).
-pub fn policy_damaged(paths: &PolicyPaths, registry: &RegistryPolicy) -> Option<PathBuf> {
-    let damaged = |p: &&PathBuf| match read_policy(p) {
-        FileRead::Absent => false,
-        FileRead::Unusable | FileRead::TooBig { .. } => true,
-        FileRead::Text {
-            text,
-            writable_by_others,
-        } => writable_by_others || parse_object(&text).is_none(),
-    };
-    paths
-        .env
-        .iter()
-        .chain([&paths.machine])
-        .find(damaged)
-        .cloned()
-        .or_else(|| {
-            registry
-                .damaged
-                .then(|| PathBuf::from(format!(r"{GPO_KEY}\Json")))
-        })
-}
-
-/// [`policy_damaged`] over this process's sources; files are read on every call (`managedPolicyDamaged`).
+/// The policy source in force that is present and cannot be used; files are read on every call
+/// (`managedPolicyDamaged`). [`managed_config`] already answers with the strictest policy then; this names the source.
 pub fn managed_policy_damaged() -> Option<PathBuf> {
-    policy_damaged(&PolicyPaths::from_process(), registry_policy())
+    match load_policy(&PolicySources::from_process()).policy {
+        Policy::Unusable { source, .. } => Some(source),
+        _ => None,
+    }
 }
 
-/// The sources `requireFips` is read from, each on its own.
-#[derive(Debug, Clone, Copy, Default)]
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "the TS `FipsPolicySources` object"
-)]
-pub struct FipsPolicySources<'a> {
-    /// Group Policy.
-    pub registry: Option<&'a ManagedConfig>,
-    /// The machine file.
-    pub machine_file: Option<&'a ManagedConfig>,
-    /// The `LUCID_MANAGED_CONFIG` file.
-    pub env_file: Option<&'a ManagedConfig>,
+/// Does an administrator's source exist, usable or not?
+fn is_admin(group: &Source, machine: &Source) -> bool {
+    *group != Ok(None) || *machine != Ok(None)
 }
 
-/// The sources that require a FIPS 140-validated module: an OR, so no source can turn off another's mandate.
-pub fn require_fips_from(s: &FipsPolicySources<'_>) -> Vec<String> {
+/// The sources that require a FIPS 140-validated module: an OR, so no source can turn off another's mandate. One in
+/// force that cannot be read may be one that requires it; a variable's file that is not in force says nothing then.
+fn fips_by(group: &Source, machine: &Source, variable: &Source) -> Vec<String> {
+    let admin = is_admin(group, machine);
+    let requires = |s: &Source| matches!(s, Ok(Some(c)) if managed_require_fips(Some(c)));
+    let unread = |s: &Source| s.is_err();
     [
-        (s.registry, format!(r"GPO {GPO_KEY}\CryptoRequireFips")),
         (
-            s.machine_file,
-            "the machine policy file security.crypto.requireFips".to_owned(),
+            requires(group),
+            r"GPO HKLM\Software\Policies\LucidAgentIDE\CryptoRequireFips",
         ),
         (
-            s.env_file,
-            "the LUCID_MANAGED_CONFIG policy file security.crypto.requireFips".to_owned(),
+            requires(machine),
+            "the machine policy file security.crypto.requireFips",
+        ),
+        (
+            requires(variable),
+            "the LUCID_MANAGED_CONFIG policy file security.crypto.requireFips",
+        ),
+        (unread(group), "Group Policy, which cannot be read"),
+        (
+            unread(machine),
+            "the machine policy file, which cannot be read",
+        ),
+        (
+            !admin && unread(variable),
+            "the LUCID_MANAGED_CONFIG policy file, which cannot be read",
         ),
     ]
     .into_iter()
-    .filter(|(config, _)| managed_require_fips(*config))
-    .map(|(_, source)| source)
+    .filter(|(required, _)| *required)
+    .map(|(_, source)| source.to_owned())
     .collect()
 }
 
-/// [`require_fips_from`] over the given files and registry. No trust check: a source can only add the requirement.
-pub fn require_fips_by(paths: &PolicyPaths, registry: &RegistryPolicy) -> Vec<String> {
-    let load = |p: &Path| match read_policy(p) {
-        FileRead::Text { text, .. } => parse_policy(&text).filter(|c| c.0.is_object()),
-        FileRead::TooBig { .. } => most_restrictive(),
-        _ => None,
-    };
-    let machine = load(&paths.machine);
-    let env = paths.env.as_deref().and_then(load);
-    require_fips_from(&FipsPolicySources {
-        registry: registry.config.as_ref(),
-        machine_file: machine.as_ref(),
-        env_file: env.as_ref(),
-    })
-}
-
-/// [`require_fips_by`] over this process's sources, read once (`managedRequireFipsBy`).
-pub fn managed_require_fips_by() -> &'static [String] {
-    static BY: OnceLock<Vec<String>> = OnceLock::new();
-    BY.get_or_init(|| require_fips_by(&PolicyPaths::from_process(), registry_policy()))
-}
-
-// ---- Windows Group Policy -----------------------------------------------------------------------
-
-/// The lines of `reg query` output (`split(/\r?\n/)`).
-fn reg_lines(output: &str) -> impl Iterator<Item = &str> {
-    output
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-}
-
-/// `^\s+NAME\s{4,}REG_\w+\s{4,}(.*)$` with JS `\s` and `.`.
-fn reg_line_regex(name: &str) -> Regex {
-    let pattern = format!(
-        "^[{WS_CLASS}]+{name}[{WS_CLASS}]{{4,}}REG_[A-Za-z0-9_]+[{WS_CLASS}]{{4,}}([^\\n\\r\\u2028\\u2029]*)$"
-    );
-    Regex::new(&pattern).expect("constant pattern")
-}
-
-/// True when `reg query` output carries a `Json` value that is not a JSON object.
-pub fn registry_json_damaged(output: &str) -> bool {
-    static LINE: LazyLock<Regex> = LazyLock::new(|| reg_line_regex("Json"));
-    reg_lines(output)
-        .filter_map(|l| LINE.captures(l))
-        .map(|c| js_trim(c.get(1).map_or("", |m| m.as_str())))
-        .find(|json| !json.is_empty())
-        .is_some_and(|json| !Value::parse(json).is_ok_and(|v| v.is_object()))
-}
-
-/// The members of a JSON object, in order.
-type Members = Vec<(String, Value)>;
-
-/// JS object spread: an object's members, an array's or string's indices, nothing for the rest.
-fn spread(v: Option<&Value>) -> Members {
-    match v {
-        Some(Value::Object(m)) => m.clone(),
-        Some(Value::Array(a)) => a
-            .iter()
-            .enumerate()
-            .map(|(i, x)| (i.to_string(), x.clone()))
-            .collect(),
-        Some(Value::String(s)) => s
-            .chars()
-            .enumerate()
-            .map(|(i, c)| (i.to_string(), Value::String(c.to_string())))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// `target[key] = value`: an existing key keeps its place.
-fn set(target: &mut Members, key: &str, value: Value) {
-    match target.iter_mut().find(|(k, _)| k == key) {
-        Some(entry) => entry.1 = value,
-        None => target.push((key.to_owned(), value)),
-    }
-}
-
-fn member<'a>(m: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
-    m.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-}
-
-/// The values of one `reg query` run.
-struct RegValues<'a>(std::collections::HashMap<&'a str, &'a str>);
-
-impl RegValues<'_> {
-    fn text(&self, name: &str) -> Option<Value> {
-        let v = js_trim(self.0.get(name)?);
-        (!v.is_empty()).then(|| Value::String(v.to_owned()))
-    }
-
-    /// A `REG_DWORD` prints as hex; any nonzero is true (`parseInt(v, 16)`).
-    fn flag(&self, name: &str) -> Option<Value> {
-        let v = self.0.get(name)?;
-        Some(Value::Bool(
-            parse_hex(v).is_some_and(|n| n.is_finite() && n != 0.0),
-        ))
-    }
-
-    /// A `REG_DWORD`'s number, only in the `0x...` form.
-    fn number(&self, name: &str) -> Option<Value> {
-        let v = js_trim(self.0.get(name)?);
-        let digits = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X"))?;
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        parse_hex(v).map(Value::Number)
-    }
-
-    /// `REG_MULTI_SZ` (printed with `\0` between entries) or a comma or semicolon separated `REG_SZ`.
-    fn list(&self, name: &str) -> Option<Value> {
-        let v = *self.0.get(name)?;
-        let parts: Vec<&str> = if v.contains("\\0") {
-            v.split("\\0").collect()
-        } else {
-            v.split([',', ';']).collect()
+/// `{ ...base, ...over }`, with the sections of `deep` merged the same way one level down.
+fn merge(base: Members, over: Members, deep: &[&str]) -> Members {
+    let mut out = base;
+    for (key, v) in over {
+        let v = match (member(&out, &key), v) {
+            (Some(Value::Object(b)), Value::Object(o)) if deep.contains(&key.as_str()) => {
+                let below: &[&str] = if key == "security" {
+                    &["exec", "egress", "loop", "sandbox", "crypto", "attachments"]
+                } else {
+                    &[]
+                };
+                Value::Object(merge(b.clone(), o, below))
+            }
+            (_, v) => v,
         };
-        let parts: Vec<Value> = parts
-            .into_iter()
-            .map(js_trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| Value::String(s.to_owned()))
-            .collect();
-        (!parts.is_empty()).then_some(Value::Array(parts))
-    }
-
-    /// Copies `name` to `target[key]` when `read` yields a value.
-    fn overlay(
-        &self,
-        target: &mut Members,
-        key: &str,
-        name: &str,
-        read: fn(&Self, &str) -> Option<Value>,
-    ) {
-        if let Some(v) = read(self, name) {
-            set(target, key, v);
-        }
-    }
-}
-
-/// `parseInt(v.trim(), 16)`: the leading hex digits, after an optional sign and `0x`.
-fn parse_hex(v: &str) -> Option<f64> {
-    let v = js_trim(v);
-    let (sign, v) = match v.strip_prefix('-') {
-        Some(rest) => (-1.0, rest),
-        None => (1.0, v.strip_prefix('+').unwrap_or(v)),
-    };
-    let v = v
-        .strip_prefix("0x")
-        .or_else(|| v.strip_prefix("0X"))
-        .unwrap_or(v);
-    let mut digits = v.chars().map_while(|c| c.to_digit(16)).peekable();
-    digits.peek()?;
-    Some(sign * digits.fold(0.0, |n, d| n * 16.0 + f64::from(d)))
-}
-
-/// Parses `reg query <key> /s` output into a policy: a `Json` value is the base and the known flat values overlay
-/// it. Unknown values are ignored; output without values is `None`.
-pub fn parse_registry_policy(output: &str) -> Option<ManagedConfig> {
-    static LINE: LazyLock<Regex> = LazyLock::new(|| reg_line_regex("([^\\n\\r\\u2028\\u2029]+?)"));
-    let values = RegValues(
-        reg_lines(output)
-            .filter_map(|l| LINE.captures(l))
-            .filter_map(|c| Some((js_trim(c.get(1)?.as_str()), c.get(2)?.as_str())))
-            .collect(),
-    );
-    if values.0.is_empty() {
-        return None;
-    }
-
-    let mut cfg: Members = values
-        .text("Json")
-        .and_then(|json| parse_policy(json.as_str()?))
-        .map(|c| spread(Some(&c.0)))
-        .unwrap_or_default();
-    let v = &values;
-
-    v.overlay(&mut cfg, "orgName", "OrgName", RegValues::text);
-    v.overlay(&mut cfg, "asksageOnly", "AsksageOnly", RegValues::flag);
-    if let Some(channel) = v.text("UpdateChannel")
-        && matches!(channel.as_str(), Some("github" | "feed" | "managed"))
-    {
-        set(&mut cfg, "updateChannel", channel);
-    }
-    v.overlay(&mut cfg, "updateFeedUrl", "UpdateFeedUrl", RegValues::text);
-
-    overlay_security(&mut cfg, v);
-
-    section(&mut cfg, "models", |s| {
-        v.overlay(s, "asksageOnly", "ModelsAsksageOnly", RegValues::flag);
-        v.overlay(s, "allowed", "ModelsAllowed", RegValues::list);
-        v.overlay(s, "denied", "ModelsDenied", RegValues::list);
-        v.overlay(s, "lock", "ModelsLock", RegValues::flag);
-    });
-
-    v.overlay(
-        &mut cfg,
-        "workspaceRoots",
-        "WorkspaceRoots",
-        RegValues::list,
-    );
-    v.overlay(&mut cfg, "browserRelay", "BrowserRelay", RegValues::text);
-    v.overlay(
-        &mut cfg,
-        "browserRelayExtensionDir",
-        "BrowserRelayExtensionDir",
-        RegValues::text,
-    );
-
-    if let Some(agent_names) = v.flag("NotificationAgentNames") {
-        let mut features = spread(member(&cfg, "features"));
-        set(&mut features, "agentNames", agent_names);
-        set(&mut cfg, "features", Value::Object(features));
-    }
-
-    section(&mut cfg, "collab", |s| {
-        v.overlay(s, "allowServe", "CollabAllowServe", RegValues::flag);
-        v.overlay(s, "allowedBinds", "CollabAllowedBinds", RegValues::list);
-        v.overlay(s, "allowedRelays", "CollabAllowedRelays", RegValues::list);
-        v.overlay(s, "lock", "CollabLock", RegValues::flag);
-    });
-
-    section(&mut cfg, "logging", |s| {
-        v.overlay(s, "enabled", "LoggingEnabled", RegValues::flag);
-        if let Some(sink) = v.text("LoggingSink")
-            && matches!(
-                sink.as_str(),
-                Some(
-                    "file" | "splunk" | "syslog" | "elastic" | "aws" | "azure" | "gcp" | "tenable"
-                )
-            )
-        {
-            set(s, "sink", sink);
-        }
-        v.overlay(s, "endpoint", "LoggingEndpoint", RegValues::text);
-        if let Some(format) = v.text("LoggingFormat")
-            && matches!(format.as_str(), Some("ocsf" | "cef" | "json"))
-        {
-            set(s, "format", format);
-        }
-    });
-
-    (!cfg.is_empty()).then_some(ManagedConfig(Value::Object(cfg)))
-}
-
-/// Overlays flat values onto `cfg[key]`, writing it back only when it ends up non-empty.
-fn section(cfg: &mut Members, key: &str, fill: impl FnOnce(&mut Members)) {
-    let mut s = spread(member(cfg, key));
-    fill(&mut s);
-    if !s.is_empty() {
-        set(cfg, key, Value::Object(s));
-    }
-}
-
-fn overlay_security(cfg: &mut Members, v: &RegValues<'_>) {
-    section(cfg, "security", |security| {
-        section(security, "attachments", |s| {
-            v.overlay(s, "enabled", "AttachmentsEnabled", RegValues::flag);
-            v.overlay(s, "maxFiles", "AttachmentsMaxFiles", RegValues::number);
-            v.overlay(s, "maxBytes", "AttachmentsMaxBytes", RegValues::number);
-            v.overlay(
-                s,
-                "retentionDays",
-                "AttachmentsRetentionDays",
-                RegValues::number,
-            );
-        });
-        section(security, "crypto", |s| {
-            v.overlay(s, "requireFips", "CryptoRequireFips", RegValues::flag);
-        });
-        section(security, "sandbox", |s| {
-            v.overlay(s, "allowUserOff", "SandboxAllowUserOff", RegValues::flag);
-            v.overlay(s, "readFolders", "SandboxReadFolders", RegValues::list);
-            v.overlay(
-                s,
-                "readWriteFolders",
-                "SandboxReadWriteFolders",
-                RegValues::list,
-            );
-            v.overlay(s, "lockUserFolders", "SandboxLockFolders", RegValues::flag);
-        });
-        section(security, "exec", |s| {
-            if let Some(tier) = v.text("ExecMaxAutoTier")
-                && RiskTier::from_value(&tier).is_some()
-            {
-                set(s, "maxAutoTier", tier);
-            }
-            v.overlay(
-                s,
-                "disableDangerMode",
-                "ExecDisableDangerMode",
-                RegValues::flag,
-            );
-            v.overlay(s, "lock", "ExecLock", RegValues::flag);
-            v.overlay(s, "denylist", "ExecDenylist", RegValues::list);
-            v.overlay(
-                s,
-                "requireIsolation",
-                "ExecRequireIsolation",
-                RegValues::flag,
-            );
-        });
-        section(security, "egress", |s| {
-            v.overlay(s, "allowedHosts", "EgressAllowedHosts", RegValues::list);
-            v.overlay(s, "deniedHosts", "EgressDeniedHosts", RegValues::list);
-            v.overlay(
-                s,
-                "disableDangerMode",
-                "EgressDisableDangerMode",
-                RegValues::flag,
-            );
-            v.overlay(s, "lock", "EgressLock", RegValues::flag);
-        });
-        section(security, "loop", |s| {
-            if let Some(tier) = v.text("LoopMaxAutoTier")
-                && RiskTier::from_value(&tier).is_some()
-            {
-                set(s, "maxAutoTier", tier);
-            }
-            v.overlay(s, "lock", "LoopLock", RegValues::flag);
-        });
-    });
-}
-
-/// `{ ...base, ...over }` over the members of two values.
-fn spread_both(base: Option<&Value>, over: Option<&Value>) -> Members {
-    let mut out = spread(base);
-    for (k, v) in spread(over) {
-        set(&mut out, &k, v);
+        set(&mut out, &key, v);
     }
     out
 }
 
-/// Overlays `over` onto `base`: `over` wins per key, and the `security`, `models`, `logging`, `collab` and
-/// `features` blocks merge one level down, so a file overriding one knob keeps the registry's others.
+/// Overlays `over` onto `base`: `over` wins per setting, in every section, so a file overriding one keeps the
+/// registry's others.
 pub fn merge_managed(
     base: Option<ManagedConfig>,
     over: Option<ManagedConfig>,
@@ -886,68 +594,42 @@ pub fn merge_managed(
         (Some(base), Some(over)) => (base, over),
         (base, over) => return over.or(base),
     };
-    let mut merged = spread_both(Some(&base.0), Some(&over.0));
-    let either = |key: &str| truthy(base.get(&[key])) || truthy(over.get(&[key]));
-    if either("security") {
-        let mut security = spread_both(base.get(&["security"]), over.get(&["security"]));
-        for knob in ["exec", "egress", "loop", "sandbox", "crypto", "attachments"] {
-            let b = base.get(&["security", knob]);
-            let o = over.get(&["security", knob]);
-            if truthy(b) || truthy(o) {
-                set(&mut security, knob, Value::Object(spread_both(b, o)));
-            }
-        }
-        set(&mut merged, "security", Value::Object(security));
-    }
-    for block in ["models", "logging", "collab", "features"] {
-        if either(block) {
-            let both = spread_both(base.get(&[block]), over.get(&[block]));
-            set(&mut merged, block, Value::Object(both));
-        }
-    }
-    Some(ManagedConfig(Value::Object(merged)))
+    let sections = [
+        "security",
+        "attribution",
+        "models",
+        "logging",
+        "skillRegistry",
+        "collab",
+        "jobs",
+        "fleet",
+        "features",
+    ];
+    Some(ManagedConfig(merge(base.0, over.0, &sections)))
 }
 
 // ---- attribution, updates -----------------------------------------------------------------------
 
-/// Whether `email` satisfies `attribution.allowedEmailDomains` (true when there is no such rule). A value the TS
-/// would throw on (not a list, or an entry that is not a string) refuses.
+/// Whether `email` satisfies `attribution.allowedEmailDomains` (true when there is no such rule).
 pub fn email_domain_allowed(email: &str, mc: Option<&ManagedConfig>) -> bool {
-    let Some(domains) = mc
-        .and_then(|m| m.get(&["attribution", "allowedEmailDomains"]))
-        .filter(|d| truthy(Some(d)))
-    else {
-        return true;
-    };
-    let Value::Array(domains) = domains else {
-        return false;
-    };
-    if domains.is_empty() {
+    let mut domains = strings(mc, &["attribution", "allowedEmailDomains"]).peekable();
+    if domains.peek().is_none() {
         return true;
     }
     let email = js_trim(email).to_lowercase();
-    for domain in domains {
-        let Some(domain) = domain.as_str() else {
-            return false;
-        };
+    domains.any(|domain| {
         let domain = domain.to_lowercase();
         let domain = domain.strip_prefix('@').unwrap_or(&domain);
-        if email.ends_with(&format!("@{domain}")) {
-            return true;
-        }
-    }
-    false
+        email
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('@'))
+    })
 }
 
 /// Whether the user may skip the email prompt.
 pub fn skip_allowed(mc: Option<&ManagedConfig>) -> bool {
-    let Some(a) = mc
-        .and_then(|m| m.get(&["attribution"]))
-        .filter(|a| truthy(Some(a)))
-    else {
-        return true;
-    };
-    !truthy(a.get("requireEmail")) && a.get("allowSkip").and_then(Value::as_bool) != Some(false)
+    !on(mc, &["attribution", "requireEmail"])
+        && mc.and_then(|m| m.switch(&["attribution", "allowSkip"])) != Some(false)
 }
 
 /// The in-app update channel (ADR-A009). `Debug` hides the feed URL, which may carry credentials.
@@ -991,7 +673,7 @@ fn safe_feed_url(raw: &str) -> bool {
     })
 }
 
-/// The update policy: an unset or unknown channel is github, and a feed without a usable URL disables the check.
+/// The update policy: an unset channel is github, and a feed without a usable URL disables the check.
 pub fn resolve_update_policy(mc: Option<&ManagedConfig>) -> UpdatePolicy {
     let text = |key: &str| mc.and_then(|m| m.get(&[key])).and_then(Value::as_str);
     match text("updateChannel") {
@@ -1012,7 +694,7 @@ pub fn resolve_update_policy(mc: Option<&ManagedConfig>) -> UpdatePolicy {
 
 /// [`resolve_update_policy`] over the live policy.
 pub fn update_policy() -> UpdatePolicy {
-    resolve_update_policy(managed_config().config.as_ref())
+    resolve_update_policy(managed_config().policy.config())
 }
 
 // ---- clamps and locks ---------------------------------------------------------------------------
@@ -1039,64 +721,42 @@ pub fn danger_mode_allowed(kind: DangerKind, mc: Option<&ManagedConfig>) -> bool
         DangerKind::Exec => "exec",
         DangerKind::Egress => "egress",
     };
-    !truthy(mc.and_then(|m| m.get(&["security", section, "disableDangerMode"])))
+    !on(mc, &["security", section, "disableDangerMode"])
 }
 
-/// Whether `model_id` may route: a denied substring blocks, then a non-empty allow list restricts. A list the TS
-/// would throw on refuses.
+/// Whether `model_id` may route: a denied substring blocks, then a non-empty allow list restricts.
 pub fn model_allowed(model_id: &str, mc: Option<&ManagedConfig>) -> bool {
-    let Some(models) = mc
-        .and_then(|m| m.get(&["models"]))
-        .filter(|m| truthy(Some(m)))
-    else {
-        return true;
-    };
     let id = js_trim(model_id).to_lowercase();
     if id.is_empty() {
         return true;
     }
-    let hit = |list: &[String]| {
-        list.iter()
-            .filter(|x| !x.is_empty())
-            .any(|x| id.contains(&x.to_lowercase()))
-    };
-    match PolicyList::from_value(models.get("denied")) {
-        PolicyList::Malformed => return false,
-        PolicyList::Strings(denied) if hit(&denied) => return false,
-        _ => {}
+    let hit = |entry: &str| id.contains(&entry.to_lowercase());
+    if strings(mc, &["models", "denied"]).any(hit) {
+        return false;
     }
-    match PolicyList::from_value(models.get("allowed")) {
-        PolicyList::Malformed => false,
-        PolicyList::Strings(allowed) => allowed.iter().all(String::is_empty) || hit(&allowed),
-        PolicyList::Unset => true,
-    }
+    let mut allowed = strings(mc, &["models", "allowed"]).peekable();
+    allowed.peek().is_none() || allowed.any(hit)
 }
 
 /// Gov-gateway-only routing: the top-level flag or the models block.
 pub fn managed_asksage_only(mc: Option<&ManagedConfig>) -> bool {
-    mc.is_some_and(|m| truthy(m.get(&["asksageOnly"])) || truthy(m.get(&["models", "asksageOnly"])))
+    on(mc, &["asksageOnly"]) || on(mc, &["models", "asksageOnly"])
 }
 
 /// Whether exec requires runtime isolation (ADR-0157).
 pub fn managed_require_isolation(mc: Option<&ManagedConfig>) -> bool {
-    truthy(mc.and_then(|m| m.get(&["security", "exec", "requireIsolation"])))
+    on(mc, &["security", "exec", "requireIsolation"])
 }
 
-/// Whether this one config requires FIPS crypto (only a literal true). The enforced requirement is
-/// [`managed_require_fips_by`].
+/// Whether this one config requires FIPS crypto. The enforced requirement is [`LoadedPolicy::fips_by`].
 pub fn managed_require_fips(mc: Option<&ManagedConfig>) -> bool {
-    mc.and_then(|m| m.get(&["security", "crypto", "requireFips"]))
-        .and_then(Value::as_bool)
-        == Some(true)
+    on(mc, &["security", "crypto", "requireFips"])
 }
 
 /// Whether policy keeps the Windows sandbox switch on.
 pub fn managed_sandbox_locks_on(mc: Option<&ManagedConfig>) -> bool {
     managed_require_isolation(mc)
-        || mc
-            .and_then(|m| m.get(&["security", "sandbox", "allowUserOff"]))
-            .and_then(Value::as_bool)
-            == Some(false)
+        || mc.and_then(|m| m.switch(&["security", "sandbox", "allowUserOff"])) == Some(false)
 }
 
 /// The effective attachment limits (`AttachPolicyView`).
@@ -1116,9 +776,9 @@ pub struct AttachPolicyView {
     pub retention_days: u32,
 }
 
-/// A policy number floored into `1..=ceiling`; anything else keeps the ceiling.
+/// A policy number floored into `1..=ceiling`; an absent one keeps the ceiling.
 fn limit(v: Option<&Value>, ceiling: u64) -> u64 {
-    let Some(n) = v.and_then(Value::as_f64).filter(|n| n.is_finite()) else {
+    let Some(n) = v.and_then(Value::as_f64) else {
         return ceiling;
     };
     #[expect(
@@ -1131,7 +791,7 @@ fn limit(v: Option<&Value>, ceiling: u64) -> u64 {
     n.clamp(1, ceiling)
 }
 
-/// The attachment policy (ADR-0598): a policy can only tighten; only a literal `enabled: false` turns it off.
+/// The attachment policy (ADR-0598): a policy can only tighten.
 pub fn managed_attachment_policy(mc: Option<&ManagedConfig>) -> AttachPolicyView {
     let a = mc.and_then(|m| m.get(&["security", "attachments"]));
     let at = |key: &str, ceiling: u64| limit(a.and_then(|a| a.get(key)), ceiling);
@@ -1142,6 +802,15 @@ pub fn managed_attachment_policy(mc: Option<&ManagedConfig>) -> AttachPolicyView
         files: small("maxFiles", ATTACH_LIMITS.files),
         bytes: at("maxBytes", ATTACH_LIMITS.bytes),
         retention_days: small("retentionDays", ATTACH_LIMITS.retention_days),
+    }
+}
+
+/// Days a staged attachment is kept before the sweeper deletes it, or `None` to delete nothing: a policy that cannot be
+/// used may ask for a longer time, and a repair does not bring a deleted copy back.
+pub fn attachment_retention_days(policy: &Policy) -> Option<u32> {
+    match policy {
+        Policy::Unusable { .. } => None,
+        policy => Some(managed_attachment_policy(policy.config()).retention_days),
     }
 }
 
@@ -1168,9 +837,16 @@ pub fn managed_mcp_catalog(mc: Option<&ManagedConfig>) -> Vec<McpCatalogEntry> {
         .unwrap_or_default()
 }
 
+/// Does the policy list its own MCP servers? Then Quick connect shows those only, also when no entry is usable.
+pub fn managed_mcp_listed(mc: Option<&ManagedConfig>) -> bool {
+    mc.and_then(|m| m.get(&["mcpCatalog"]))
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty())
+}
+
 /// Whether users and the agent may not add sandbox folders.
 pub fn managed_sandbox_folders_locked(mc: Option<&ManagedConfig>) -> bool {
-    truthy(mc.and_then(|m| m.get(&["security", "sandbox", "lockUserFolders"])))
+    on(mc, &["security", "sandbox", "lockUserFolders"])
 }
 
 /// The admin-approved sandbox folders, unexpanded.
@@ -1186,34 +862,25 @@ pub struct SandboxFolders {
     pub read_write: Vec<String>,
 }
 
-/// The policy folder lists, trimmed; entries that are not strings or are blank are dropped.
+/// The policy folder lists, trimmed.
 pub fn managed_sandbox_folders(mc: Option<&ManagedConfig>) -> SandboxFolders {
-    let clean = |key: &str| {
-        mc.and_then(|m| m.get(&["security", "sandbox", key]))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|x| x.as_str().map(js_trim))
-            .filter(|x| !x.is_empty())
-            .map(str::to_owned)
+    let trimmed = |key| {
+        strings(mc, &["security", "sandbox", key])
+            .map(|x| js_trim(x).to_owned())
             .collect()
     };
     SandboxFolders {
-        read: clean("readFolders"),
-        read_write: clean("readWriteFolders"),
+        read: trimmed("readFolders"),
+        read_write: trimmed("readWriteFolders"),
     }
 }
 
 /// The folder-browser and workspace roots (ADR-0103), or `None` when unrestricted.
 pub fn managed_workspace_roots(mc: Option<&ManagedConfig>) -> Option<Vec<String>> {
-    let roots = mc?.get(&["workspaceRoots"])?.as_array()?;
-    (!roots.is_empty()).then(|| {
-        roots
-            .iter()
-            .map(js_string)
-            .filter(|s| !s.is_empty())
-            .collect()
-    })
+    let roots: Vec<String> = strings(mc, &["workspaceRoots"])
+        .map(str::to_owned)
+        .collect();
+    (!roots.is_empty()).then_some(roots)
 }
 
 // ---- browser relay ------------------------------------------------------------------------------
@@ -1303,36 +970,32 @@ pub struct JobsPolicy {
     pub lock: bool,
 }
 
-/// A managed count: unset is no cap; anything but a finite number of at least 0 is 0.
+/// A managed count: unset is no cap, one below 0 is 0.
 fn managed_count(v: Option<&Value>) -> Option<u64> {
-    let v = v?;
-    let n = v
-        .as_f64()
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .unwrap_or(0.0);
+    let n = v.and_then(Value::as_f64)?;
     #[expect(
         clippy::as_conversions,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "n is finite and not negative; a float to integer cast saturates"
+        reason = "a float to integer cast saturates, below 0 too"
     )]
     let n = n.floor() as u64;
     Some(n)
 }
 
-/// The job policy. A value of the wrong type fails closed: a switch reads off, a tier T0, a count 0, a lock locked.
+/// The job policy. External wake is off unless the organization or the user turned it on.
 pub fn managed_jobs_policy(mc: Option<&ManagedConfig>) -> JobsPolicy {
-    let key = |name: &str| mc.and_then(|m| m.get(&["jobs", name]));
-    let on = |v: Option<&Value>| v.is_none_or(|v| v.as_bool() == Some(true));
-    let wake = key("allowExternalWake");
-    let allow_external_wake = wake.and_then(Value::as_bool) == Some(true);
+    let switch = |key| mc.and_then(|m| m.switch(&["jobs", key]));
+    let wake = switch("allowExternalWake");
     JobsPolicy {
-        enabled: on(key("enabled")),
-        allow_external_wake,
-        external_wake_forced_off: wake.is_some() && !allow_external_wake,
-        max_auto_tier: key("maxAutoTier").map(|v| RiskTier::from_value(v).unwrap_or(RiskTier::T0)),
-        max_armed: managed_count(key("maxArmed")),
-        lock: key("lock").is_some_and(|v| v.as_bool() != Some(false)),
+        enabled: switch("enabled") != Some(false),
+        allow_external_wake: wake == Some(true),
+        external_wake_forced_off: wake == Some(false),
+        max_auto_tier: mc
+            .and_then(|m| m.get(&["jobs", "maxAutoTier"]))
+            .and_then(RiskTier::from_value),
+        max_armed: managed_count(mc.and_then(|m| m.get(&["jobs", "maxArmed"]))),
+        lock: switch("lock") == Some(true),
     }
 }
 
@@ -1347,7 +1010,7 @@ pub fn job_auto_allowed(mc: Option<&ManagedConfig>) -> bool {
     ceiling.is_none_or(|c| c == RiskTier::T4)
 }
 
-/// The cap on concurrent Fleet lanes, `None` when unset (a bad value is 0).
+/// The cap on concurrent Fleet lanes, `None` when unset.
 pub fn managed_fleet_max_lanes(mc: Option<&ManagedConfig>) -> Option<u64> {
     managed_count(mc.and_then(|m| m.get(&["fleet", "maxLanes"])))
 }
@@ -1398,34 +1061,20 @@ fn split_host_port(entry: &str) -> (String, Option<f64>) {
     }
 }
 
-/// Whether any allowlist entry covers `host:port`. An entry the TS would throw on (not a string or null) stops the
-/// search with no match.
-fn listed(entries: &[Value], host: &str, port: f64) -> bool {
-    let host = bare_host(host);
-    for entry in entries {
-        let entry = match entry {
-            Value::String(s) => s.as_str(),
-            Value::Null => "",
-            _ => return false,
-        };
-        let (want, want_port) = split_host_port(entry);
-        #[expect(
-            clippy::float_cmp,
-            reason = "ports are whole numbers, compared exactly as the TS does"
-        )]
-        let port_ok = want_port.is_none_or(|p| p == port);
-        if !want.is_empty() && want == host && port_ok {
-            return true;
-        }
-    }
-    false
+/// Whether an allowlist entry covers `host:port`. An entry without a port covers every port.
+fn covers(entry: &str, host: &str, port: f64) -> bool {
+    let (want, want_port) = split_host_port(entry);
+    #[expect(
+        clippy::float_cmp,
+        reason = "ports are whole numbers, compared exactly as the TS does"
+    )]
+    let port_ok = want_port.is_none_or(|p| p == port);
+    !want.is_empty() && want == bare_host(host) && port_ok
 }
 
 /// Whether the user may host the embedded relay at all.
 pub fn collab_serve_allowed(mc: Option<&ManagedConfig>) -> bool {
-    mc.and_then(|m| m.get(&["collab", "allowServe"]))
-        .and_then(Value::as_bool)
-        != Some(false)
+    mc.and_then(|m| m.switch(&["collab", "allowServe"])) != Some(false)
 }
 
 /// The gate for the embedded relay's inbound listener: loopback is always allowed, a managed `allowedBinds` list is
@@ -1438,10 +1087,7 @@ pub fn authorize_relay_bind(
     port: u16,
     mc: Option<&ManagedConfig>,
 ) -> Result<(), RelayRefused> {
-    let org = mc.map_or_else(
-        || "your organization".to_owned(),
-        ManagedConfig::org_or_default,
-    );
+    let org = mc.map_or("your organization", ManagedConfig::org_or_default);
     if !collab_serve_allowed(mc) {
         return Err(RelayRefused(format!(
             "hosting a collaboration relay is disabled by {org}"
@@ -1450,20 +1096,22 @@ pub fn authorize_relay_bind(
     if matches!(bare_host(host).as_str(), "127.0.0.1" | "::1" | "localhost") {
         return Ok(());
     }
-    let binds = mc
-        .and_then(|m| m.get(&["collab", "allowedBinds"]))
-        .and_then(Value::as_array)
-        .filter(|b| !b.is_empty());
-    match binds {
-        Some(binds) if listed(binds, host, f64::from(port)) => Ok(()),
-        Some(_) => Err(RelayRefused(format!(
-            "bind {host}:{port} is not in the managed relay allowlist ({org})"
-        ))),
-        None if mc.is_some() => Err(RelayRefused(format!(
-            "binding the relay to a non-localhost address requires an admin allowlist ({org})"
-        ))),
-        None => Ok(()),
+    let mut binds = strings(mc, &["collab", "allowedBinds"]).peekable();
+    if binds.peek().is_some() {
+        return if binds.any(|e| covers(e, host, f64::from(port))) {
+            Ok(())
+        } else {
+            Err(RelayRefused(format!(
+                "bind {host}:{port} is not in the managed relay allowlist ({org})"
+            )))
+        };
     }
+    if mc.is_some() {
+        return Err(RelayRefused(format!(
+            "binding the relay to a non-localhost address requires an admin allowlist ({org})"
+        )));
+    }
+    Ok(())
 }
 
 /// The gate for connecting to a relay endpoint (a `ws(s)://` URL or `host[:port]`); restricts only when
@@ -1475,12 +1123,10 @@ pub fn authorize_relay_connect(
     endpoint: &str,
     mc: Option<&ManagedConfig>,
 ) -> Result<(), RelayRefused> {
-    let Some((mc, allow)) = mc.and_then(|m| {
-        let allow = m.get(&["collab", "allowedRelays"])?.as_array()?;
-        (!allow.is_empty()).then_some((m, allow))
-    }) else {
+    let mut allowed = strings(mc, &["collab", "allowedRelays"]).peekable();
+    if allowed.peek().is_none() {
         return Ok(());
-    };
+    }
     let has_scheme = ["ws://", "wss://"].iter().any(|s| {
         endpoint
             .get(..s.len())
@@ -1498,12 +1144,12 @@ pub fn authorize_relay_connect(
     let port = url
         .port
         .unwrap_or(if url.scheme == "wss" { 443 } else { 80 });
-    if listed(allow, &host, f64::from(port)) {
+    if allowed.any(|e| covers(e, &host, f64::from(port))) {
         return Ok(());
     }
     Err(RelayRefused(format!(
         "relay {host} is not in the approved relay list ({})",
-        mc.org_or_default()
+        mc.map_or("your organization", ManagedConfig::org_or_default)
     )))
 }
 
@@ -1528,7 +1174,7 @@ pub struct ManagedLocks {
 
 /// The locks: forcing `AskSage` only also locks models, and `allowServe: false` also locks collaboration.
 pub fn managed_locks(mc: Option<&ManagedConfig>) -> ManagedLocks {
-    let locked = |path: &[&str]| truthy(mc.and_then(|m| m.get(path)));
+    let locked = |path: &[&str]| on(mc, path);
     ManagedLocks {
         exec: locked(&["security", "exec", "lock"]),
         egress: locked(&["security", "egress", "lock"]),
@@ -1538,37 +1184,17 @@ pub fn managed_locks(mc: Option<&ManagedConfig>) -> ManagedLocks {
     }
 }
 
-// The one test here drives `/bin/sh`.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::run_bounded;
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
-    fn sh(script: &str) -> Command {
-        let mut c = Command::new("/bin/sh");
-        c.args(["-c", script]);
-        c
-    }
+    use super::*;
 
     #[test]
-    fn a_child_is_bounded_in_output_time_and_status() {
-        // The cases that do not test the deadline get a long one: a loaded runner starts `sh` slowly.
-        let patient = |s: &str| run_bounded(sh(s), 8, Duration::from_secs(10));
-        assert_eq!(
-            patient("printf 12345678").as_deref(),
-            Some(&b"12345678"[..])
-        );
-        assert_eq!(patient("printf 123456789"), None, "over the cap");
-        assert_eq!(patient("printf x; exit 1"), None, "failed exit");
-        let run = |s: &str| run_bounded(sh(s), 8, Duration::from_millis(400));
-        let start = Instant::now();
-        assert_eq!(run("exec sleep 5"), None, "over the deadline");
-        assert_eq!(run("exec yes"), None, "endless output");
-        assert!(
-            start.elapsed() < Duration::from_secs(4),
-            "{:?}",
-            start.elapsed()
-        );
+    fn the_fixed_windows_folder_comes_before_the_one_the_environment_names() {
+        let here = std::env::temp_dir();
+        let named = || Some("named".into());
+        assert_eq!(windows_folder(&here, named()), here);
+        let missing = here.join("lucid-no-such-folder");
+        assert_eq!(windows_folder(&missing, named()), Path::new("named"));
+        assert_eq!(windows_folder(&missing, None), missing);
     }
 }

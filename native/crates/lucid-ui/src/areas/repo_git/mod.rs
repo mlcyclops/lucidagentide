@@ -460,15 +460,7 @@ impl Area for RepoGitArea {
                 self.repo.refresh();
             }
             // Other areas handle these; neither the list nor the repo changes.
-            ShellEvent::Recovery(_)
-            | ShellEvent::OpenInIde { .. }
-            | ShellEvent::SendToChat(_)
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::SessionSwitching
-            | ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept
-            | ShellEvent::SettingsTarget(_) => {}
+            _ => {}
         }
     }
 }
