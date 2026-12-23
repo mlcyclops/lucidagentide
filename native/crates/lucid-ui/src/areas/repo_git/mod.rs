@@ -4,10 +4,11 @@
 //! The `repo_git` area (repository, git and sessions). Ported so far: the workspace bar, the
 //! title bar repo chip with its details card (`desktop/renderer/repo_chip.ts`), the session list
 //! (`desktop/renderer/app.ts` `renderSessions`), searching it, opening a session, starting a new
-//! one, archiving, restoring and deleting, the Archived and ingest groups, and the `.agents`
-//! setup offer. See `PORTING.md`.
+//! one, archiving, restoring and deleting, the Archived and ingest groups, history export and
+//! import, the auto-archive rule, and the `.agents` setup offer. See `PORTING.md`.
 
 mod archive;
+mod auto_archive;
 mod chip;
 mod glyph;
 mod repo;
@@ -15,6 +16,7 @@ mod search;
 mod sessions;
 mod setup;
 mod switch;
+mod transfer;
 mod view;
 
 use std::collections::HashMap;
@@ -26,11 +28,13 @@ use lucid_api::sessions::Lanes;
 use serde_json::Value;
 
 use self::archive::Shelf;
+use self::auto_archive::AutoArchive;
 use self::repo::RepoState;
 use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
 use self::setup::SetupOffer;
 use self::switch::Switcher;
+use self::transfer::Transfer;
 use super::{Area, AreaCtx, AreaId, EngineCall, FloatingDialog, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
@@ -96,6 +100,8 @@ pub struct RepoGitArea {
     setup: SetupOffer,
     search: Search,
     shelf: Shelf,
+    transfer: Transfer,
+    auto_archive: AutoArchive,
     names: HashMap<String, String>,
     focused: bool,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
@@ -118,6 +124,8 @@ impl Default for RepoGitArea {
             setup: SetupOffer::default(),
             search: Search::default(),
             shelf: Shelf::default(),
+            transfer: Transfer::default(),
+            auto_archive: AutoArchive::default(),
             names: HashMap::new(),
             focused: true,
             now_ms: None,
@@ -392,8 +400,15 @@ impl Area for RepoGitArea {
                 self.toggle_spokes(ctx);
                 ui.ctx().request_repaint();
             }
+            Some(view::Act::History(at)) => {
+                self.transfer.toggle_menu(at);
+                ui.ctx().request_repaint();
+            }
+            Some(view::Act::ArchiveRule(at)) => self.auto_archive.toggle(at, ctx),
             None => {}
         }
+        self.transfer.ui(ui, ctx);
+        self.auto_archive.ui(ui, ctx, now_ms);
     }
 
     /// A switch finishes even after the user moved to another screen.
@@ -404,6 +419,8 @@ impl Area for RepoGitArea {
             self.main_session = main;
         }
         reload |= self.shelf.land(ctx);
+        reload |= self.transfer.land(ctx);
+        reload |= self.auto_archive.land(ctx);
         self.setup.land(ctx);
         if reload {
             self.refresh();
@@ -413,20 +430,26 @@ impl Area for RepoGitArea {
         }
     }
 
-    // One dialog slot: a session switch in progress goes first, the setup offer waits.
+    // One dialog slot: a session switch in progress goes first, then the import result; the setup
+    // offer waits for both.
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
         let offer = self.setup.wants_dialog();
-        self.switcher.has_dialog() || offer
+        self.switcher.has_dialog() || self.transfer.has_dialog() || offer
     }
 
     fn floating_rect(&mut self, window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
         self.switcher
             .rect(window)
+            .or_else(|| self.transfer.rect(window))
             .or_else(|| self.setup.rect(window))
     }
 
     fn floating_dialog(&mut self) -> Option<FloatingDialog> {
-        if let Some(title) = self.switcher.title() {
+        if let Some(title) = self
+            .switcher
+            .title()
+            .or_else(|| self.transfer.title().map(str::to_owned))
+        {
             return Some(FloatingDialog {
                 title,
                 modal: false,
@@ -441,6 +464,8 @@ impl Area for RepoGitArea {
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
         if self.switcher.has_dialog() {
             self.switcher.dialog_ui(ui, ctx)
+        } else if self.transfer.has_dialog() {
+            self.transfer.dialog_ui(ui)
         } else {
             self.setup.dialog_ui(ui, ctx)
         }

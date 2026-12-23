@@ -1,0 +1,39 @@
+# P-OMPPROBE.1: the gate probe (harness/omp/gate_probe/) on the pinned omp. It runs when the pin, the
+# gate or the probe changes. It needs no secret and no model: a fake one answers on loopback.
+
+name: omp gate probe
+
+on:
+  # Any base branch: a pull request that moves the pin can be stacked on another.
+  pull_request:
+    paths: &probe-paths
+      - "package.json"
+      - "bun.lock"
+      - "harness/omp/gate_probe/**"
+      - "harness/omp/security_extension.ts"
+      - ".github/workflows/omp-gate-probe.yml"
+  push:
+    branches: [master, staging/rust-integration]
+    paths: *probe-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omp-gate-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Gate sees every tool call (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (omp at the pinned version)
+        run: bun install --frozen-lockfile
+      - name: Probe
+        run: bun run harness/omp/gate_probe/run.ts
