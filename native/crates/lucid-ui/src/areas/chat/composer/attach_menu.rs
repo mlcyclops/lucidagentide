@@ -13,7 +13,7 @@
 use std::path::Path;
 
 use egui::accesskit::Role;
-use egui::{Button, Key, Modifiers, Response, RichText, Ui, WidgetInfo, vec2};
+use egui::{Button, Key, Modifiers, Rect, Response, RichText, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::widgets::popover_place::Side;
 use lucid_ui_kit::widgets::tip_text::tip_value;
@@ -182,6 +182,8 @@ pub struct PlusMenu {
     /// The button takes focus back next frame (Esc, a pick).
     return_focus: bool,
     path: Option<(AddFrom, String, Option<String>)>,
+    /// Where the "+" button drew last.
+    anchor: Rect,
 }
 
 impl PlusMenu {
@@ -194,7 +196,14 @@ impl PlusMenu {
             focus: 0,
             return_focus: false,
             path: None,
+            anchor: Rect::NOTHING,
         }
+    }
+
+    /// Where the "+" button drew last, for what opens at it.
+    #[must_use]
+    pub fn anchor(&self) -> Rect {
+        self.anchor
     }
 
     /// Whether the menu is open.
@@ -217,6 +226,7 @@ impl PlusMenu {
                 .kind(IconButtonKind::Tool)
                 .selected(self.open),
         );
+        self.anchor = btn.rect;
         let enabled = btn.enabled();
         btn.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, PLUS_BUTTON_NAME));
         if self.return_focus {

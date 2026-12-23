@@ -11,6 +11,7 @@ pub mod attachments;
 mod chooser;
 pub mod commands;
 pub mod kinds;
+pub mod knowledge;
 pub(super) mod slash;
 pub mod tray;
 
@@ -28,6 +29,7 @@ use self::attachments::{
     prompt_image_blocks, thumb_tip,
 };
 use self::kinds::StagedAttachment;
+use self::knowledge::Knowledge;
 use self::slash::{Prepared, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
@@ -132,6 +134,7 @@ pub struct Composer {
     /// Where the box drew last (the "/" popup sits above it).
     box_rect: Rect,
     slash: Option<Slash>,
+    knowledge: Knowledge,
     paused: bool,
 }
 
@@ -153,6 +156,7 @@ impl Composer {
             box_h: BOX_H,
             box_rect: Rect::NOTHING,
             slash,
+            knowledge: Knowledge::default(),
             paused: false,
         }
     }
@@ -394,13 +398,15 @@ impl Composer {
             && self.tray.policy().is_some_and(|p| p.enabled)
         {
             match self.menu.button_ui(ui, &cfg) {
-                Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
+                Some(PlusEvent::Open(PlusItemId::Knowledge)) => self.knowledge.open(ctx),
                 Some(PlusEvent::Open(PlusItemId::Skills)) => ctx.open(AreaId::SkillsPlugins),
                 Some(PlusEvent::Open(PlusItemId::Connectors)) => ctx.open(AreaId::Providers),
                 Some(PlusEvent::Add(files, from)) => self.add_files(files, from, ctx),
                 _ => {}
             }
         }
+        self.knowledge.ui(ui, self.menu.anchor(), ctx);
+        self.knowledge.chip_ui(ui, ctx);
         if let Some(s) = &self.slash
             && let Some(name) = s.active_skill()
         {

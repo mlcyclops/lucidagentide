@@ -22,17 +22,18 @@ use lucid_ui::areas::chat::composer::attach_menu::{
     plus_button_tip,
 };
 use lucid_ui::areas::chat::composer::kinds::StagedAttachment;
+use lucid_ui::areas::chat::composer::knowledge::{ADD_VAULT, OPEN_PANEL};
 #[cfg(unix)]
 use lucid_ui::areas::chat::composer::tray::folder_files;
 use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
-    StreamCall,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream,
+    FileDialogResult, Requests, StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
@@ -51,6 +52,7 @@ struct Eng {
     hold: Arc<Mutex<HashSet<&'static str>>>,
     fail: Arc<Mutex<HashSet<&'static str>>>,
     held: Arc<Mutex<Vec<(String, EngineReply)>>>,
+    routes: Arc<Mutex<std::collections::HashMap<&'static str, &'static str>>>,
 }
 
 impl fmt::Debug for Eng {
@@ -67,6 +69,7 @@ impl Eng {
             hold: Arc::default(),
             fail: Arc::default(),
             held: Arc::default(),
+            routes: Arc::default(),
         }
     }
 
@@ -76,6 +79,10 @@ impl Eng {
 
     fn fail(&self, path: &'static str) {
         self.fail.lock().expect("fail").insert(path);
+    }
+
+    fn route(&self, path: &'static str, body: &'static str) {
+        self.routes.lock().expect("routes").insert(path, body);
     }
 
     fn release(&self) {
@@ -118,6 +125,17 @@ fn stage_answer(body: &str) -> String {
 
 impl Engine for Eng {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        let set = self
+            .routes
+            .lock()
+            .expect("routes")
+            .get(call.path.as_str())
+            .copied();
+        if let Some(body) = set {
+            self.calls.lock().expect("calls").push(call);
+            reply(Ok(body.to_owned()));
+            return;
+        }
         self.calls.lock().expect("calls").push(call.clone());
         let path = call.path.as_str();
         if self.fail.lock().expect("fail").contains(path) {
@@ -295,7 +313,6 @@ fn plus_menu_rows_and_toggle() {
     h.run();
     assert!(h.query_by_label("Skills").is_none(), "closed");
     for (row, area) in [
-        ("Knowledge", AreaId::KnowledgeFlat),
         ("Skills", AreaId::SkillsPlugins),
         ("Connectors (MCP)", AreaId::Providers),
     ] {
@@ -1125,4 +1142,85 @@ fn a_queued_prompt_takes_its_file_with_it() {
     assert_eq!(chat.len(), 2, "{chat:?}");
     assert_eq!(chat[1]["text"], "with file");
     assert_eq!(chat[1]["attachments"].as_array().map(Vec::len), Some(1));
+}
+
+fn open_knowledge(h: &mut Harness<'static, Direct>) {
+    h.get_by_label(PLUS_BUTTON_NAME).click();
+    h.run();
+    h.get_by_label("Knowledge").click();
+    h.run();
+}
+
+/// APPC-304, APPC-305, APPC-306, CHAT-005.
+#[test]
+fn knowledge_popover_opens_the_panel_and_closes_on_escape() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    open_knowledge(&mut h);
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.query_by_label(OPEN_PANEL).is_none(), "Esc closes");
+    open_knowledge(&mut h);
+    h.get_by_label(OPEN_PANEL).click();
+    h.run();
+    assert_eq!(h.state().requests.take_open(), Some(AreaId::KnowledgeFlat));
+    assert!(h.query_by_label(ADD_VAULT).is_none());
+}
+
+/// APPC-305: pick a folder, name it, follow the seed job; a refused start says why.
+#[test]
+fn knowledge_popover_imports_a_vault() {
+    let eng = Eng::new(POLICY_ON);
+    eng.route(
+        "/api/kb/ingest-batch",
+        r#"{"ok":true,"data":{"ok":false,"error":"No markdown found."}}"#,
+    );
+    let mut h = direct(&eng);
+    let start = |h: &mut Harness<'static, Direct>| {
+        open_knowledge(h);
+        h.get_by_label(ADD_VAULT).click();
+        h.run();
+        let (ticket, _) = h
+            .state()
+            .requests
+            .take_dialogs()
+            .pop()
+            .expect("folder dialog");
+        h.state().requests.deliver_dialog(
+            ticket,
+            FileDialogResult::Picked(Path::new("/home/a/My Vault").to_owned()),
+        );
+        h.run();
+        h.get_by_label("Save").click();
+        h.run();
+    };
+    start(&mut h);
+    assert_eq!(
+        eng.calls_to("/api/kb/ingest-batch")[0],
+        json!({ "path": "/home/a/My Vault", "name": "My Vault" })
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts[0].title, "Import didn't start");
+    assert_eq!(toasts[0].desc, "No markdown found.");
+
+    eng.route(
+        "/api/kb/ingest-batch",
+        r#"{"ok":true,"data":{"ok":true,"jobId":"j1","kgName":"My Vault"}}"#,
+    );
+    eng.route(
+        "/api/kb/ingest-batch/status?jobId=j1",
+        r#"{"ok":true,"data":{"jobId":"j1","state":"done","kgId":"kg1","kgName":"My Vault","documents":2,"totalDocuments":2,"pagesCompiled":3,"pagesQuarantined":0,"documentsQuarantined":1,"errored":0,"startedAt":1,"updatedAt":2,"result":{"documents":2,"pagesCompiled":3,"documentsQuarantined":1}}}"#,
+    );
+    start(&mut h);
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts[0].title, "\"My Vault\" seeded");
+    assert_eq!(
+        toasts[0].desc,
+        "3 pages from 2 sources \u{b7} 1 docs quarantined"
+    );
+    assert_eq!(
+        eng.calls_to("/api/kb/activate")[0],
+        json!({ "kgId": "kg1" })
+    );
 }
