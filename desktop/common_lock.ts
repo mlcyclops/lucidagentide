@@ -11,7 +11,7 @@
 // (fcntl on Linux and macOS, LockFileEx on Windows), and nothing is ever written to it. The Rust side locks the same bytes.
 //
 // - Never delete a lock file: a second file under the same name is a second lock.
-// - Never open a held lock file elsewhere in the holding process: on Linux and macOS closing it drops the lock.
+// - Never open a held lock file elsewhere in the holding process.
 //
 // Runs under Bun, Node and Electron: no Bun globals here.
 
@@ -57,8 +57,7 @@ export async function tryFileLock(path: string): Promise<FileLock | null> {
   try { closeSync(openSync(path, "wx", 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
   const db = await openDb(path);
   try {
-    // SQLite opens a read-only file too, and BEGIN EXCLUSIVE then takes no lock and says nothing. The change is an error
-    // there; elsewhere it stays in memory, because nobody commits it.
+    // The change makes a read-only file an error. It stays in memory, because nobody commits it.
     db.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE; PRAGMA user_version=1");
   } catch (e) {
     db.close();
@@ -212,7 +211,6 @@ function handOver(endpoint: string, message: string, deadline: number): Promise<
       got += d;
       if (!greeted) {
         // The port may belong to a stranger by now: it learns nothing unless it shows the greeting from the file.
-        // That keeps out programs that do not know us; it is no proof against one that has once asked the old holder.
         if (got.length > to.hello.length + 1) return done(false);
         if (!got.endsWith("\n")) return;
         if (!same(got.slice(0, -1), to.hello)) return done(false);

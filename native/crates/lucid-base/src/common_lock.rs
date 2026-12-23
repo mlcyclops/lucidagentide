@@ -10,7 +10,7 @@
 //! same call: on all bytes with `fcntl`, on those fixed bytes on Windows, where a lock also stops others from reading.
 //!
 //! - Never delete a lock file: a second file under the same name is a second lock.
-//! - Never open a held lock file elsewhere in the holding process: on Linux and macOS closing it drops the lock.
+//! - Never open a held lock file elsewhere in the holding process.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -505,7 +505,6 @@ fn hand_over(endpoint: &Path, message: &str, deadline: Instant) -> io::Result<()
     s.set_write_timeout(Some(ANSWER))?;
     let mut buf = Vec::new();
     // The port may belong to a stranger by now: it learns nothing unless it shows the greeting from the file.
-    // That keeps out programs that do not know us; it is no proof against one that has once asked the old holder.
     if !same(
         &read_line(s, &mut buf, hello.len(), greet_by)?,
         hello.as_bytes(),

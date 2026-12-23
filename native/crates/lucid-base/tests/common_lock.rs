@@ -569,8 +569,7 @@ fn a_read_only_lock_file_is_an_error() {
     }
 }
 
-/// A folder that was swapped while held has two owners, like a deleted lock file. The old one leaves the new one's
-/// address alone. Windows does not let the folder of an open file go.
+/// A holder that ends deletes only the address it wrote itself. Windows does not let the folder of an open file go.
 #[cfg(unix)]
 #[test]
 fn an_old_holder_leaves_the_address_of_a_new_folder() {

@@ -11,7 +11,7 @@ and they get two kinds of lock.
 |---|---|---|
 | Question | Is an app already open on this data folder? | May this process write this group of files? |
 | File | `<data folder>/lucid-app.lock` | `<folder of the files>/locks/<group>.lock` |
-| Held by | the app (Electron main or Rust), for the run | the engine that owns the group, for the run |
+| Held by | the app (Electron main or Rust), for the run | the engine that owns the group, for the run; under `~/.omp` whoever writes, for that write |
 | Second one | hands over its arguments and quits | gets nothing and does not write |
 
 A table decides which engine owns a group. The lock does not replace the table; it catches the case where two processes
@@ -38,9 +38,8 @@ Both kinds are an operating system lock on a file. The system drops such a lock 
 Nothing has to be cleaned up after a crash, so there is no moment in which two launches both clean up and both win.
 
 Node has no call for such a lock, but it has SQLite built in, and SQLite takes one. An open `BEGIN EXCLUSIVE` on an empty
-database holds a write lock on fixed bytes of the file. The transaction also changes one number and is never committed.
-That makes a read-only file an error, because SQLite would open it and hold nothing. Nothing is ever written; the file
-stays 0 bytes long.
+database holds a write lock on fixed bytes of the file. The transaction also changes one number, which makes a
+read-only file an error, and is never committed. Nothing is ever written; the file stays 0 bytes long.
 
 | | Call underneath | TypeScript | Rust |
 |---|---|---|---|
@@ -59,9 +58,6 @@ tokens to `lucid-app.endpoint`, readable by its user only. The second start conn
 first token, sends the second token with its arguments as JSON, and quits once the holder has answered `ok`. The address
 file never decides who holds the lock. When it is missing, old or damaged, that means "no answer yet". When the holder
 cannot write it, the holder is still the app, and its result says so (`unreachable`) for the log.
-
-The first token keeps the arguments from a program that got the old holder's port by chance. It is no proof of identity:
-every local program that connects to a holder is shown it.
 
 The holder's `on_second` answers yes or no. It says no until the app holds all its locks and can use the arguments, and
 again from the moment it starts to quit. On a no there is no `ok`, and the second start keeps trying: it takes over when
@@ -86,26 +82,26 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 
 | Case | Result |
 |---|---|
-| Crash, `kill -9` | The app lock is free at once. The next start replaces the old address. An engine that outlives its app goes on writing until its parent watch ends it; until step 5 below nothing in this design stops a second engine in that time. |
+| Crash, `kill -9` | The app lock is free at once. The next start replaces the old address. Engines have their group locks, from step 5 below on. |
 | Stale lock | Does not exist. The files stay on disk and mean nothing by themselves. |
 | Two starts at the same moment | One wins, the other hands over. If both refuse each other, both try again after a random pause. |
 | Suspended or hanging holder | It keeps the lock. The second start gives up when its time is up and does not take over. When the holder is ended, a waiting start wins. |
 | Copied data folder | The copy has its own lock and starts free. The copied address is deleted by the first start there. |
-| Folder renamed or replaced while held | The new folder has a lock of its own, so there are two owners, as with a deleted lock file. The old one leaves the new one's address alone when it ends. Windows refuses to rename the folder while the lock file is open. |
+| Folder renamed or replaced while held | Not supported: do it with every LUCID app closed. An app that ends deletes only the address it wrote itself. |
 | Same folder by another path or a symlink | Same file, same lock. |
-| Network folder | Depends on the server. Where locks reach the other machine, the second machine is refused and cannot hand over, because the address is local. Where the server ignores locks, nothing protects the folder. Not tested, not supported. |
+| Network folder | Not tested, not supported. |
 | Synced folder (OneDrive, Dropbox) | Each machine has its own copy, so each gets a lock. As with the locks of today. |
 | Different user | Cannot open the owner-only file: an error, not a won lock. A start as root creates files that the user cannot open afterwards; the sentence for the user names the file. |
 | Read-only lock file | An error on both sides, not a won lock. |
 | Lock file with content | The Rust side takes the lock, the TypeScript side reports "file is not a database" and does not start. Nothing of ours writes there. To recover, quit every LUCID app and engine on this folder, and then delete the file. |
 | Full disk, address cannot be written | The app starts and later starts are told that it does not answer. If the lock file itself cannot be created, that is an error. |
 | Container (Snap, Flatpak) that shares the folder but not the network | The lock holds, the address leads nowhere: the second start ends as "does not answer". |
-| Lock file deleted while held | The next start creates a new file and wins. Nothing may delete `*.lock` while an app or an engine may run, a cleanup or a reset included. |
+| Lock file deleted while held | Not supported: nothing may delete `*.lock` while an app or an engine may run, a cleanup or a reset included. |
 
 Two rules for the code of the holder:
 
-- On Linux and macOS a process loses its lock when it opens and closes the same file elsewhere, for example in a backup
-  that reads the whole data folder. Such code has to skip `lucid-app.lock` and `locks/`.
+- The holding process never opens `lucid-app.lock` or a file in `locks/` elsewhere, for example in a backup that reads
+  the whole data folder.
 - In JavaScript, garbage collection closes a database nobody refers to. The module keeps a reference; a test covers it.
 
 The holder's answer means that its listener works, not that its window does. Bringing the window to the front stays the
@@ -126,16 +122,11 @@ two apps:
   tried. On Windows, Chromium opens a file named `lockfile` in the data folder for itself alone; holding that file should
   have the same effect, without the handover. Not tried.
 
-  Holding that lock has two conditions, both tried on Linux with the same Electron and a process of ours as the holder:
-  - **Always answer the socket.** Electron waits 20 seconds for `ACK`. Then it ends the process whose id is in
-    `SingletonLock` with `SIGKILL` and takes the lock. An answer after 5 seconds was still accepted. If the connection is
-    closed without `ACK`, it does the same at once. So the Rust app needs a thread for this socket that never waits for
-    anything else and answers for as long as the lock is held, also while quitting. A Rust app that is suspended or hangs
-    as a whole for 20 seconds is ended by such a start.
-  - **Never hold the lock without the socket.** When the socket cannot be reached and the process id is not that of a
-    Chrome program, Electron treats the lock as left over, removes it and starts, while the holder lives on. So the
-    socket has to listen before `SingletonLock` appears, and it goes last. Where it cannot be created (path too long, no
-    temporary folder), the Rust app must not start.
+  Holding that lock has two conditions. Both come from trials on Linux with the same Electron:
+  - The Rust app answers the socket from a thread that never waits for anything else, for as long as it holds the lock,
+    also while quitting. It always answers `ACK` before it closes a connection. An answer after 5 seconds was accepted.
+  - The socket listens before `SingletonLock` appears, and it goes last. If it cannot be created, the Rust app does not
+    start.
 - **Old Rust, new Electron.** On Linux and macOS the old Rust app answers on `lucid-instance.sock`, which Node can connect
   to. On Windows it holds `lucid-instance.lock` open.
 
@@ -145,8 +136,8 @@ None of this is in the code yet, because it depends on which old versions have t
 
 1. This change: both sides and tests, no caller.
 2. The Rust app takes the new lock, then its old one, then Electron's, the last after the tests on Windows and macOS. No
-   Rust app from before this step may be released: it knows only `lucid-instance.sock` or `lucid-instance.lock`, which
-   Electron does not ask for. If one has been released by then, step 3 has to take that lock too.
+   Rust app from before this step is released. If one has been by then, step 3 takes its old lock too
+   (`lucid-instance.sock`, on Windows `lucid-instance.lock`).
 3. Electron takes the new lock, then its old one. From here on both apps know each other, under the condition of step 2.
 4. Both engines take the group locks they own according to the table, at first with only a log line when one is refused.
    A log without refusals is the condition for the next step.
@@ -171,7 +162,7 @@ For the later pull request on `master`; nothing of it is in this change:
   registered for `lucid://` until the Rust app is the released one.
 - Put `desktop/common_lock.ts` into the packaged main process.
 
-The Bun engine takes the group locks at its start and answers with an error on routes whose group it was refused.
+The Bun engine takes the group locks at its start (those under `~/.omp` around each write) and answers with an error on routes whose group it was refused.
 
 ## Tested on
 
