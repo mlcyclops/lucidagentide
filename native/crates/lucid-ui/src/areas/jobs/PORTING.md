@@ -19,7 +19,7 @@ Status after the chain's last PR (`port/ui-jobs-recovery`): 86 of 87 rows done, 
 (`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
 SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Left: SECURITY-197 (clicking
 an OS notification), Electron main process only; the native app has no OS notifier and no engine route carries
-it. SECURITY-177 (layer above toasts) holds by draw order only: the shell must draw the bell after the toasts.
+it.
 
 Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
 panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
@@ -68,11 +68,16 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 
 - `ArrowUp` with no row focused goes to the second-to-last row (`(-1 + n - 1) % n`), not the last. Kept.
 - The Notifications switches send `/api/ui/prefs` with the JSON string `{enabled, sound, kinds}` in the TS key order (`Prefs::serialize` writes it by hand, since `serde_json` sorts keys).
-- The bell icon is painted (dome, rim, clapper) and each row's kind icon is a dot in the kind's tone: the bundled fonts have no bell, shield, chat or clock glyph. The two card notes lose their bell and info icons.
-- egui has no z-index: the dropdown is a kit `Popover` on `Order::Foreground`, the toast layer too, so "above toasts" (z 315) holds only by draw order. The shell should draw the bell after the toast stack.
+- The bell icon is painted (dome, rim, clapper); the rows' five kind icons are traced from `icons.ts` in `attention/glyph.rs` (curves as short lines), because the kit has the icons as SVG text only and egui draws none.
+- The dropdown is not the kit `Popover` (that sits on `Order::Foreground`, under every toast). `attention/dropdown.rs` places it the same way on the toasts' `Order::Tooltip` and asks for the top each frame; its tooltips are sublayers so they stay above it. egui context menus (`Order::Foreground`) are under it, where the TS has them over it: a press outside closes the dropdown first, so the two never show together.
 - `attentionSettingChange` saved silently. The card says "The change was not saved: ..." and reads the engine's value back when `/api/ui/prefs` refuses, and shows a read error with Retry instead of defaults when the engine is down.
-- `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The chat area should also reattach its composer when it owns that call.
-- Window focus refresh reads egui's `viewport().focused`; unknown counts as focused.
+- `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The native composer cannot attach to a lane (SECURITY-173).
+- SECURITY-179: the bell ends the item of the lane named by `set_viewing_lane`, in a window known to be focused, but nothing calls it: no native view is attached to a lane. The feed's `viewing` field is not used, since it is the engine's promoted lane, which the native app does not show; ending items by it would drop news nobody saw.
+- Fail closed, where the TS stays silent: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
+- A refused `ack` puts the items it took off back. The TS drops them until the next poll.
+- A list asked for before an ack is dropped when it arrives after it.
+- An unknown window focus does not count as focused for the auto-end (`document.hasFocus()` always answers in the TS).
+- Window focus refresh reads egui's `viewport().focused`.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
 
 ### Quirks kept: Recovery supervisor and incident notice

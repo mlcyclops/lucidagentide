@@ -8,6 +8,8 @@
 //! what is open; the UI only shows it and acknowledges items.
 
 mod bell;
+mod dropdown;
+mod glyph;
 mod settings;
 
 #[cfg(test)]
@@ -137,25 +139,44 @@ pub struct Item {
     pub at: f64,
 }
 
-/// The open items in a `/api/attention` reply body (`{ ok, data: { items } }`), newest first as
-/// sent; malformed rows are dropped. `None` when the reply holds no item list (`itemsOf`).
-pub fn items_of(body: &str) -> Option<Vec<Item>> {
+/// What a readable `/api/attention` reply holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    /// The open items, newest first as sent.
+    pub items: Vec<Item>,
+    /// Some rows were malformed and are not in `items`.
+    pub partial: bool,
+}
+
+/// The open items in a `/api/attention` reply body (`{ ok: true, data: { items } }`); malformed
+/// rows are dropped (`itemsOf`). `None` when the reply is not a list: refused, no item list, or
+/// rows of which none can be read, so that it never passes for an empty inbox.
+pub fn items_of(body: &str) -> Option<Listed> {
     let reply = lucid_api::parse_json(body).ok()?;
+    if reply.get("ok")?.as_bool() != Some(true) {
+        return None;
+    }
     let list = reply.get("data")?.get("items")?.as_array()?;
-    Some(
-        list.iter()
-            .filter_map(|i| {
-                Some(Item {
-                    seq: i.get("seq")?.as_f64()?,
-                    lane_id: i.get("lane_id")?.as_str()?.to_owned(),
-                    lane_name: i.get("lane_name")?.as_str()?.to_owned(),
-                    kind: Kind::parse(i.get("kind")?.as_str()?)?,
-                    // Clamped so time arithmetic stays sane on a hostile or corrupt store.
-                    at: i.get("at")?.as_f64()?.clamp(-1e15, 1e15),
-                })
+    let items: Vec<Item> = list
+        .iter()
+        .filter_map(|i| {
+            Some(Item {
+                seq: i.get("seq")?.as_f64()?,
+                lane_id: i.get("lane_id")?.as_str()?.to_owned(),
+                lane_name: i.get("lane_name")?.as_str()?.to_owned(),
+                kind: Kind::parse(i.get("kind")?.as_str()?)?,
+                // Clamped so time arithmetic stays sane on a hostile or corrupt store.
+                at: i.get("at")?.as_f64()?.clamp(-1e15, 1e15),
             })
-            .collect(),
-    )
+        })
+        .collect();
+    if items.is_empty() && !list.is_empty() {
+        return None;
+    }
+    Some(Listed {
+        partial: items.len() < list.len(),
+        items,
+    })
 }
 
 /// JS `Math.round`: halves round up.
