@@ -66,6 +66,13 @@ enum Answer {
     Accept(Purpose, Scan),
 }
 
+/// Whether the engine is still in the folder the offer was made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Folder {
+    Same,
+    Other,
+}
+
 /// Whether the engine pre-fills `AGENTS.md` from the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scan {
@@ -135,7 +142,12 @@ impl SetupOffer {
         if let Some(current) = take(&self.current)
             && let Some((answer, folder)) = self.pending.take()
         {
-            self.send(answer, current.as_deref() == Some(&folder), ctx);
+            let now = if current.as_deref() == Some(&folder) {
+                Folder::Same
+            } else {
+                Folder::Other
+            };
+            self.send(answer, now, ctx);
         }
         let Some(result) = take(&self.result) else {
             return;
@@ -219,13 +231,13 @@ impl SetupOffer {
         );
     }
 
-    fn send(&self, answer: Answer, same_folder: bool, ctx: &AreaCtx<'_>) {
+    fn send(&self, answer: Answer, folder: Folder, ctx: &AreaCtx<'_>) {
         match answer {
-            Answer::Dismiss if same_folder => ctx.engine().call(
+            Answer::Dismiss if folder == Folder::Same => ctx.engine().call(
                 EngineCall::post("/api/workspace/setup-dismiss", "{}"),
                 Box::new(|_| {}),
             ),
-            Answer::Accept(purpose, scan) if same_folder => {
+            Answer::Accept(purpose, scan) if folder == Folder::Same => {
                 let body = json!({ "purpose": purpose.key(), "scan": scan == Scan::Yes });
                 let slot = Arc::clone(&self.result);
                 ctx.engine().call(
