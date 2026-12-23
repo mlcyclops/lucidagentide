@@ -117,6 +117,9 @@ fn number(prefs: &dyn UiPrefs, key: &str) -> Option<f32> {
     (n.is_finite() && n > 0.0).then_some(n)
 }
 
+/// The model the app starts with until the engine names one.
+const FIRST_MODEL: &str = "claude-opus-5-5";
+
 impl Frame {
     pub(super) fn load(&mut self, prefs: &dyn UiPrefs) {
         if std::mem::replace(&mut self.loaded, true) {
@@ -208,10 +211,16 @@ impl Frame {
 
     /// The selected model's id, and its name on the chip (`modelLabel`).
     pub(super) fn model_id(&self) -> (String, String) {
-        let config = data(&self.model)
-            .map(ModelConfig::from_json)
-            .filter(|c| !c.current.is_empty())
-            .unwrap_or_else(fallback_models);
+        let config = match self.model.state() {
+            Load::Failed(_) => fallback_models(),
+            _ => data(&self.model)
+                .map(ModelConfig::from_json)
+                .unwrap_or_default(),
+        };
+        if config.current.is_empty() {
+            // `state.model` before the engine named one (app.ts:351).
+            return (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned());
+        }
         let name = config
             .options
             .iter()

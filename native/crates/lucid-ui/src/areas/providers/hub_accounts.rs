@@ -281,7 +281,7 @@ fn hinted(
     if value.is_empty() {
         let c = ctx.palette().color("txt-4").unwrap_or(Color32::GRAY);
         ui.painter_at(r.rect).text(
-            r.rect.left_center() + vec2(6.0, 0.0),
+            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
             egui::Align2::LEFT_CENTER,
             hint,
             FontId::proportional(12.5),

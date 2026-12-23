@@ -129,8 +129,9 @@ impl Shell {
     fn metrics(&mut self, ui: &mut Ui, p: &'static Palette, all: Rect, tiles: &[Tile]) {
         let agents = signals::agents_view(ui.ctx());
         let inner = Rect::from_min_max(
-            all.min + vec2(RAIL_PAD.0, 8.0),
-            all.max - vec2(RAIL_PAD.1, 8.0),
+            // `.metrics-rail` has 8 px and `.rail` 10.
+            all.min + vec2(RAIL_PAD.0, 18.0),
+            all.max - vec2(RAIL_PAD.1, 18.0),
         );
         // The Fleet area draws the Agents toggle in the head and, when it is on, the Agents.
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {

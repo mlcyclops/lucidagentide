@@ -1021,6 +1021,7 @@ pub(crate) fn respace(style: &mut egui::Style) {
         style.text_styles.insert(name, font);
     }
     let sp = &mut style.spacing;
+    sp.item_spacing = vec2(8.0, 6.0);
     sp.button_padding = vec2(8.0, 4.0);
     sp.interact_size.y = 24.0;
     // `::-webkit-scrollbar`: an 11px lane holding a 5px thumb (3px of clear border), no track.

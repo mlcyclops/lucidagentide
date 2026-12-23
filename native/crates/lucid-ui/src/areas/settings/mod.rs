@@ -269,6 +269,7 @@ impl SettingsArea {
         }
         ui.memory_mut(|m| m.data.insert_temp(drawn_key, self.cat));
         scroll.show(ui, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
             ui.spacing_mut().item_spacing.y = card::CARD_GAP;
             let label = settings_category(self.cat).map_or("", |c| c.label);
             ui.add(egui::Label::new(RichText::new(label).strong().size(16.0)).truncate());

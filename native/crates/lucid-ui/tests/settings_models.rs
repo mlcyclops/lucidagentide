@@ -16,7 +16,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{AreaId, Method};
+use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastOpts;
 use support::{FakeEngine, NARROW, St, WIDE, fixture, harness, panel, show_card};
@@ -92,10 +92,6 @@ evidence! {
     evidence_asksage_dark_narrow: "SETTINGS-001-asksage-lucid-dark-narrow", "asksage", "AskSage gov gateway", lucid_dark(), NARROW;
     evidence_asksage_light_wide: "SETTINGS-001-asksage-lucid-light-wide", "asksage", "AskSage gov gateway", lucid_light(), WIDE;
     evidence_asksage_light_narrow: "SETTINGS-001-asksage-lucid-light-narrow", "asksage", "AskSage gov gateway", lucid_light(), NARROW;
-    evidence_local_providers_dark_wide: "SETTINGS-268-local-providers-lucid-dark-wide", "localProviders", "Local Providers", lucid_dark(), WIDE;
-    evidence_local_providers_dark_narrow: "SETTINGS-268-local-providers-lucid-dark-narrow", "localProviders", "Local Providers", lucid_dark(), NARROW;
-    evidence_local_providers_light_wide: "SETTINGS-268-local-providers-lucid-light-wide", "localProviders", "Local Providers", lucid_light(), WIDE;
-    evidence_local_providers_light_narrow: "SETTINGS-268-local-providers-lucid-light-narrow", "localProviders", "Local Providers", lucid_light(), NARROW;
     evidence_compression_dark_wide: "SETTINGS-273-compression-lucid-dark-wide", "compression", "Token compression", lucid_dark(), WIDE;
     evidence_compression_dark_narrow: "SETTINGS-273-compression-lucid-dark-narrow", "compression", "Token compression", lucid_dark(), NARROW;
     evidence_compression_light_wide: "SETTINGS-273-compression-lucid-light-wide", "compression", "Token compression", lucid_light(), WIDE;
@@ -373,15 +369,6 @@ fn subagents_select_and_clamp() {
             .is_some()
     );
     assert!(h.query_by_label("omp is told off (clamped).").is_some());
-}
-
-#[test]
-fn local_providers_mount_opens_providers() {
-    let mut h = open("localProviders", engine(), WIDE);
-    h.get_by_role_and_label(Role::Button, "Open Providers")
-        .click();
-    h.run();
-    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
 }
 
 #[test]

@@ -121,7 +121,7 @@ fn model_json(m: &LocalModelDef) -> Value {
     Value::Object(o)
 }
 
-fn def_from(v: &Value) -> LocalProviderDef {
+pub(crate) fn def_from(v: &Value) -> LocalProviderDef {
     assert_eq!(v["api"], "openai-completions", "api");
     LocalProviderDef {
         id: s(&v["id"]),
@@ -150,55 +150,15 @@ fn def_from(v: &Value) -> LocalProviderDef {
     }
 }
 
-fn defs_from(v: &Value) -> Vec<LocalProviderDef> {
+pub(crate) fn defs_from(v: &Value) -> Vec<LocalProviderDef> {
     v.as_array().expect("defs").iter().map(def_from).collect()
-}
-
-fn entry_json(e: &OmpProviderEntry) -> Value {
-    let mut o = Map::new();
-    o.insert("baseUrl".into(), json!(e.base_url));
-    let LocalProviderApi::OpenaiCompletions = e.api;
-    o.insert("api".into(), json!("openai-completions"));
-    if let Some(a) = e.auth {
-        o.insert("auth".into(), json!(a));
-    }
-    if let Some(k) = &e.api_key {
-        o.insert("apiKey".into(), json!(k));
-    }
-    if let Some(h) = &e.headers {
-        o.insert("headers".into(), json!(h));
-    }
-    let models: Vec<Value> = e
-        .models
-        .iter()
-        .map(|m| {
-            let mut mo = Map::new();
-            mo.insert("id".into(), json!(m.id));
-            mo.insert("name".into(), json!(m.name));
-            mo.insert("reasoning".into(), json!(m.reasoning));
-            mo.insert("input".into(), json!(m.input));
-            mo.insert("supportsTools".into(), json!(m.supports_tools));
-            mo.insert(
-                "cost".into(),
-                json!({ "input": num(m.cost.input), "output": num(m.cost.output), "cacheRead": num(m.cost.cache_read), "cacheWrite": num(m.cost.cache_write) }),
-            );
-            mo.insert("contextWindow".into(), num(m.context_window));
-            mo.insert("maxTokens".into(), num(m.max_tokens));
-            if let Some(c) = &m.compat {
-                mo.insert("compat".into(), compat_json(c));
-            }
-            Value::Object(mo)
-        })
-        .collect();
-    o.insert("models".into(), Value::Array(models));
-    Value::Object(o)
 }
 
 fn overlay_json(ov: &OmpConfigOverlay) -> Value {
     let p: Map<String, Value> = ov
         .providers
         .iter()
-        .map(|(k, e)| (k.clone(), entry_json(e)))
+        .map(|(k, e)| (k.clone(), e.to_json()))
         .collect();
     json!({ "providers": p })
 }
@@ -311,7 +271,7 @@ pub(crate) fn run(fx: &Value) {
     });
     check("toOmpProviderEntry", &fx["toOmpProviderEntry"], |v| {
         let secret = opt_s(&v["secret"]);
-        entry_json(&to_omp_provider_entry(
+        OmpProviderEntry::to_json(&to_omp_provider_entry(
             &def_from(&v["def"]),
             secret.as_deref(),
         ))

@@ -15,6 +15,8 @@
 
 use std::f64::consts::PI;
 
+use lucid_base::number::to_fixed;
+
 use super::js_max;
 use crate::limits::MAX_PATH_CMDS;
 use crate::types::{PathCmd, Rect};
@@ -465,39 +467,6 @@ pub fn parse_path_data(d: &str) -> Result<Vec<PathCmd>, PathError> {
         }
     }
     Ok(cmds)
-}
-
-/// `Number.prototype.toFixed` for a finite `|v| < 1e21`. Rust rounds an exact tie to even, JavaScript
-/// away from zero; a tie at `p` decimals is exactly when `v * 2^(p+1)` is an odd integer.
-fn to_fixed(v: f64, p: usize) -> String {
-    let scaled = v * f64::from(1_u32 << (p + 1));
-    if (scaled % 2.0).abs() < 1.0 || scaled.fract() != 0.0 {
-        return format!("{v:.p$}");
-    }
-    // `p + 1` decimals print a tie exactly, ending in 5: drop it and carry one up.
-    let mut s = format!("{:.*}", p + 1, v.abs()).into_bytes();
-    s.pop();
-    if s.last() == Some(&b'.') {
-        s.pop();
-    }
-    let mut k = s.len();
-    loop {
-        if k == 0 {
-            s.insert(0, b'1');
-            break;
-        }
-        k -= 1;
-        match s[k] {
-            b'.' => {}
-            b'9' => s[k] = b'0',
-            _ => {
-                s[k] += 1;
-                break;
-            }
-        }
-    }
-    let sign = if v < 0.0 { "-" } else { "" };
-    format!("{sign}{}", String::from_utf8_lossy(&s))
 }
 
 /// A number with at most `precision` (capped at 20) decimals: trailing zeros trimmed, never `-0`, NaN,

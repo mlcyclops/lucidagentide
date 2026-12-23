@@ -172,6 +172,8 @@ struct Toast {
     id: u64,
     opts: ToastOpts,
     life: Life,
+    /// It was in the stack on an earlier frame.
+    seen: bool,
     /// Milliseconds left of the dismiss fade.
     closing_left: f64,
     /// Measured last frame.
@@ -200,6 +202,7 @@ impl ToastStack {
             id,
             opts,
             life,
+            seen: false,
             closing_left: CLOSE_MS,
             rect: Rect::NOTHING,
         });
@@ -253,6 +256,8 @@ impl ToastStack {
         let now = ctx.input(|i| i.time) * 1000.0;
         let dt = self.last_time.map_or(0.0, |t| now - t);
         self.last_time = Some(now);
+        // An idle window is not drawn: the time before a toast came is not part of its life.
+        let first_dt = dt.min(ctx.input(|i| f64::from(i.predicted_dt)) * 1000.0);
         let pointer = ctx.pointer_hover_pos();
         let over = |r: Rect| pointer.is_some_and(|p| r.contains(p));
         // The stack is held open while the pointer is on any toast.
@@ -264,6 +269,8 @@ impl ToastStack {
             if over(t.rect) {
                 t.life = t.life.touch();
             }
+            let dt = if t.seen { dt } else { first_dt };
+            t.seen = true;
             t.life = t.life.advance(dt, held);
             if t.life.phase == Phase::Closing {
                 t.closing_left -= dt;
@@ -469,5 +476,31 @@ mod tests {
             .map(|t| t.opts.title.as_str())
             .collect();
         assert_eq!(open, ["other", "b"]);
+    }
+
+    /// Draws `s` once at `time` seconds.
+    fn frame(ctx: &Context, s: &mut ToastStack, time: f64) {
+        let palette = crate::theme::palette("lucid-dark").expect("theme");
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| s.show(ui.ctx(), palette))
+            .textures_delta
+            .clear();
+    }
+
+    #[test]
+    fn a_toast_after_an_idle_minute_lives_its_whole_time() {
+        let ctx = Context::default();
+        let mut s = ToastStack::default();
+        frame(&ctx, &mut s, 0.0);
+        s.push(ToastOpts::new("Saved", "").timeout(3000.0));
+        frame(&ctx, &mut s, 60.0);
+        assert_eq!(s.toasts.first().map(|t| t.life.phase), Some(Phase::Live));
+        assert!(s.toasts[0].life.left > 2900.0, "{:?}", s.toasts[0].life);
+        // From then on it ages with the clock.
+        frame(&ctx, &mut s, 62.0);
+        assert!(s.toasts[0].life.left < 1000.0, "{:?}", s.toasts[0].life);
     }
 }

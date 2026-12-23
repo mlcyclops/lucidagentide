@@ -9,10 +9,10 @@
 //! exists, whether a setting is on, and a ledger of which panel kinds have ever been open (never their
 //! content). The catalog is short on purpose and every entry is something this build has.
 
+use lucid_base::json;
 use serde_json::Value;
 
 use crate::ask_lucid_actions::{AskSettingKey, AskView};
-use crate::js::parse_json;
 
 /// How Lucid offers a feature: always something the user can confirm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,7 @@ fn is_catalog_id(id: &str) -> bool {
 
 /// The ledger of feature ids the user has found, from storage. Unknown ids are dropped.
 pub fn parse_seen(text: Option<&str>) -> Vec<String> {
-    let raw = text.and_then(parse_json).unwrap_or_default();
+    let raw = text.and_then(|t| json::parse(t).ok()).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     for v in raw
         .as_array()

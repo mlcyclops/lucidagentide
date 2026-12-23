@@ -1361,7 +1361,8 @@ impl HubUi {
                     let r = text_field(ui, &mut self.ack_text, ACK_FIELD);
                     if self.ack_text.is_empty() {
                         ui.painter().text(
-                            r.rect.left_center() + vec2(6.0, 0.0),
+                            r.rect.left_center()
+                                + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
                             egui::Align2::LEFT_CENTER,
                             ACK_FIELD,
                             FontId::proportional(12.5),
@@ -1534,7 +1535,7 @@ impl HubUi {
                                 let r = secret_field(ui, &mut self.key_text, &pa.env);
                                 if self.key_text.is_empty() {
                                     ui.painter().text(
-                                        r.rect.left_center() + vec2(6.0, 0.0),
+                                        r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
                                         egui::Align2::LEFT_CENTER,
                                         &hint,
                                         FontId::proportional(12.5),
@@ -1579,7 +1580,7 @@ impl HubUi {
                                 };
                                 if text.is_empty() {
                                     ui.painter().text(
-                                        r.rect.left_center() + vec2(6.0, 0.0),
+                                        r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
                                         egui::Align2::LEFT_CENTER,
                                         field_hint(f),
                                         FontId::proportional(12.5),

@@ -114,6 +114,11 @@ impl<'a> Field<'a> {
     }
 }
 
+/// How far a text field's text starts from its left edge, for a hint painted over an empty one.
+pub fn field_inset(ui: &Ui) -> f32 {
+    look(ui.ctx()).input.margin().leftf()
+}
+
 fn field(ui: &mut Ui, value: &mut String, name: &str, placeholder: &str, kind: Kind) -> Response {
     let field = Field {
         placeholder,

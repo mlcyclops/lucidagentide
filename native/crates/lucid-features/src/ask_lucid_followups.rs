@@ -15,7 +15,6 @@ use lucid_session::util::{js_trim, len_utf16};
 use serde_json::Value;
 
 use crate::ask_lucid_actions::{is_line_control, split_fenced};
-use crate::js::parse_json;
 
 /// The fence tag of the block.
 pub const FOLLOWUPS_FENCE: &str = "lucid-next";
@@ -87,7 +86,7 @@ pub fn split_followups(reply: &str) -> Followups {
     let Some(first) = blocks.first() else {
         return out;
     };
-    let Some(Value::Array(list)) = parse_json(first) else {
+    let Some(Value::Array(list)) = lucid_base::json::parse(first).ok() else {
         out.dropped += 1;
         return out;
     };
