@@ -27,3 +27,4 @@ pub mod store;
 pub mod support;
 pub mod sync_state;
 pub mod tool_describe;
+pub mod turn_journal;

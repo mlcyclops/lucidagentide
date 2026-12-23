@@ -45,6 +45,8 @@ mod store;
 mod sync_state;
 #[path = "differential/tool_describe.rs"]
 mod tool_describe;
+#[path = "differential/turn_journal.rs"]
+mod turn_journal;
 
 use serde_json::Value;
 

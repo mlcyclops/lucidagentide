@@ -30,6 +30,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
 | `desktop/netdiag.ts` | `b4594feb41edf9f7461148565ce43f50d7d5c28d` | `src/netdiag.rs` |
 | `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
+| `desktop/collab/turn_journal.ts` | `2345cf26fd73d4464020071df9c7c9d02608d10d` | `src/turn_journal.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -626,3 +627,24 @@ non-finite window and label order).
 
 Differential (diff/sync_state.ts): planSync 200 seeded cases (non-finite, negative and fractional lengths, every
 away and window edge, ties broken by plain ASCII labels).
+
+# turn_journal mapping
+
+Source: desktop/collab/turn_journal.test.ts (12 `it`) -> tests/ts_turn_journal.rs (12 tests plus UTF-16 clipping
+and `Debug` redaction).
+
+- The `ChatEvent` union is read through `JournalEvent`, the cases `fold` switches on. The caller maps its event
+  type to it (`lucid-api/src/event.rs` has a `ChatEvent`, which this crate may not depend on).
+- `CollabTranscriptTurn` and `CollabToolRecord` (`collab/frames.ts`, not ported) are `TranscriptTurn` and
+  `ToolRecord` here; `to_json` writes the TS key order. The code object is `lane_transcript::LaneToolCode`.
+  `copyTool` and `copyTurn` are `Clone`.
+- `since` takes `Option<u64>`: `host.ts` already passes only a non-negative integer or `undefined`.
+- A clip inside a surrogate pair shows U+FFFD, so `bound_transcript` counts 1 unit where JS counts the 6 of an
+  escaped lone surrogate.
+- `bound_transcript` measures a shed code body by its own JSON instead of re-serializing the turn; same sizes.
+
+Kept: the number of gate blocks per turn is not capped, and `no-response` settles an empty answer even after
+streamed text.
+
+Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
+exact size). Long strings are written as repeats and long outputs compared by SHA-256.
