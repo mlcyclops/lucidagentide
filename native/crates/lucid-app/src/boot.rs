@@ -21,15 +21,19 @@
 //!   no native package yet, so no `lucidBuildFlavor` or capability stamp is read: a packaged
 //!   build is the Agent flavor with no capabilities.
 
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::leftover_reaper::{
-    ProcessOps as _, SystemProcesses, plan_leftovers, stop_processes,
+    ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
+    plan_leftovers, recorded_alive, stop_processes,
 };
+use lucid_base::run_ledger::EngineRecord;
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
@@ -37,8 +41,8 @@ use lucid_shell::engine::launch::{
 };
 use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::supervisor::{
-    EngineTarget, LoopbackNet, RestartReason, SERVER_WAIT, ServerWait, StdSpawner, Supervisor,
-    pick_free_loopback_port, port_accepting,
+    EngineTarget, LoopbackNet, QUIT_BUDGET, Recorded, RestartReason, SERVER_WAIT, START_BUDGET,
+    ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port, port_accepting,
 };
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
@@ -284,12 +288,192 @@ fn last_line(tail: &str) -> Option<&str> {
     tail.lines().map(str::trim).rfind(|l| !l.is_empty())
 }
 
+/// The run ledger of this run, and whether its file is ours to write.
+#[derive(Debug)]
+struct Book {
+    ledger: RunLedger,
+    path: PathBuf,
+    /// Another LUCID that still runs may own the file. Then this run stays out of it until
+    /// [`Self::claim`] sees that the other one is done.
+    ours: bool,
+}
+
+impl Book {
+    fn save(&mut self, now: Recorded) {
+        let next = RunLedger {
+            engine: now.engine,
+            earlier: now.earlier,
+            children: now.children,
+            ..self.ledger.clone()
+        };
+        if next != self.ledger {
+            self.ledger = next;
+            self.write();
+        }
+    }
+
+    fn write(&self) {
+        if self.ours {
+            write_ledger(&self.path, &self.ledger);
+        }
+    }
+
+    /// Takes the file over once its owner has quit or, by the listing `rows`, is gone, and returns what
+    /// that run left on record.
+    fn claim(&mut self, rows: Option<&[ProcRow]>) -> (Vec<EngineRecord>, Vec<ChildRecord>) {
+        let mut left = (Vec::new(), Vec::new());
+        if self.ours {
+            return left;
+        }
+        let text = read_ledger_text(&self.path);
+        if let PreviousRun::Unclean(l) = assess_previous_run(text.as_deref(), self.ledger.main_pid)
+        {
+            if rows.is_none_or(|rows| l.main_is_running(rows)) {
+                return left;
+            }
+            left.0.extend(l.engine);
+            left.0.extend(l.earlier);
+            left.1 = l.children;
+        }
+        self.ours = true;
+        self.write();
+        left
+    }
+}
+
+/// What the startup recovery did about an unclean previous run.
+#[derive(Debug, Default)]
+struct Recovery {
+    /// The engine.log lines; empty when there was nothing to recover.
+    log: String,
+    /// What may still run from before.
+    left: Vec<LeftoverTarget>,
+    /// Engines that could not be stopped.
+    earlier: Vec<EngineRecord>,
+    /// The ledger must stay as it is: its run is alive, or that could not be looked up.
+    keep_ledger: bool,
+}
+
+/// Startup recovery (`desktop/main.ts:296`): a run that died leaves its engine behind. A run that still
+/// lives (this app without its instance lock, or one that is closing) uses its engine. Over by `end`.
+fn recover(
+    ops: &mut impl ProcessOps,
+    prev: &RunLedger,
+    self_pid: u32,
+    platform: &str,
+    end: Duration,
+) -> Recovery {
+    let mut out = Recovery::default();
+    let rows = match list_until(ops, None, end) {
+        Ok(rows) => rows,
+        Err(e) => {
+            let _ = writeln!(
+                out.log,
+                "- The previous run (main pid {}) did not end cleanly, and the process list could not be read ({e}): nothing was stopped, helpers may still run.",
+                prev.main_pid
+            );
+            out.keep_ledger = true;
+            return out;
+        }
+    };
+    if prev.main_is_running(&rows) {
+        let _ = writeln!(
+            out.log,
+            "- The previous run (main pid {}) is still open; its engine was left alone.",
+            prev.main_pid
+        );
+        out.keep_ledger = true;
+        return out;
+    }
+    let _ = writeln!(
+        out.log,
+        "- The previous run (main pid {}) did not end cleanly.",
+        prev.main_pid
+    );
+    let mut targets: Vec<LeftoverTarget> = Vec::new();
+    for engine in prev.engine.iter().chain(&prev.earlier) {
+        let plan = plan_leftovers(&rows, Some(engine), self_pid, platform, None);
+        let _ = writeln!(
+            out.log,
+            "- Engine pid {}: {}",
+            engine.pid,
+            plan.engine_verdict.as_str()
+        );
+        targets.extend(plan.targets);
+        out.left.extend(plan.unproven);
+    }
+    out.left
+        .extend(recorded_alive(&rows, &prev.children, self_pid));
+    let stop: Vec<ProcRow> = targets.iter().map(|t| t.row.clone()).collect();
+    let fates = stop_processes(ops, &stop, platform, None, end);
+    let mut failed = Vec::new();
+    for (t, (pid, fate)) in targets.into_iter().zip(fates) {
+        let (name, role) = (&t.row.name, t.role);
+        let _ = writeln!(out.log, "- {}: pid {pid} {name} ({role})", fate.as_str());
+        if fate == StopFate::StopFailed {
+            let mut engines = prev.engine.iter().chain(&prev.earlier);
+            out.earlier
+                .extend(engines.find(|e| e.pid == u64::from(pid)).cloned());
+            failed.push(t);
+        }
+    }
+    // Helpers often end by themselves once their engine is gone.
+    if !stop.is_empty()
+        && !out.left.is_empty()
+        && let Ok(rows) = list_until(ops, None, end)
+    {
+        out.left.retain(|t| {
+            rows.iter()
+                .any(|r| r.pid == t.row.pid && r.name == t.row.name)
+        });
+    }
+    let mut seen: Vec<u32> = stop.iter().map(|r| r.pid).collect();
+    out.left.retain(|t| {
+        let first = !seen.contains(&t.row.pid);
+        seen.push(t.row.pid);
+        first
+    });
+    for t in &out.left {
+        let (pid, name, why) = (t.row.pid, &t.row.name, &t.why);
+        let _ = writeln!(
+            out.log,
+            "- left running, not proven ours: pid {pid} {name} ({why})"
+        );
+    }
+    out.left.extend(failed);
+    out
+}
+
+/// What the user is told about programs that may still run, `None` when there are none.
+fn left_running_notice<'a>(
+    product: &str,
+    left: impl Iterator<Item = &'a LeftoverTarget>,
+) -> Option<String> {
+    const NAMED: usize = 4;
+    let names: Vec<String> = left
+        .map(|t| format!("{} (process {})", t.row.name, t.row.pid))
+        .collect();
+    let shown = names.get(..NAMED).unwrap_or(&names).join(", ");
+    let more = names.len().saturating_sub(NAMED);
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    (!names.is_empty()).then(|| {
+        format!(
+            "{product} left these running because they may not belong to it, or could not close them: {shown}{more}. Close them yourself if you do not need them."
+        )
+    })
+}
+
 /// One run of the engine.
 #[derive(Debug)]
 pub(crate) struct EngineRun {
     sup: Sup,
-    ledger: RunLedger,
-    ledger_path: PathBuf,
+    book: Book,
+    /// What the user has not been told yet: programs that may still run.
+    notice: Option<String>,
     port: u16,
     log: PathBuf,
     product: &'static str,
@@ -297,27 +481,30 @@ pub(crate) struct EngineRun {
 
 impl EngineRun {
     /// Reap what an unclean previous run left, mint the token and nonce, write the run ledger and
-    /// spawn the engine. Returns the client that carries the token.
+    /// spawn the engine. Returns the client that carries the token. Blocks up to [`START_BUDGET`]: not
+    /// for the thread that draws the window. Starts nothing once `ending` is set.
     ///
     /// # Errors
-    /// userData cannot be created, the OS random source failed, or the HTTP client cannot be built.
-    pub(crate) fn start(l: &Launch) -> io::Result<(Self, lucid_api::Client)> {
+    /// userData cannot be created, the OS random source failed, the HTTP client cannot be built, or
+    /// the app is closing.
+    pub(crate) fn start(
+        l: &Launch,
+        ending: &Arc<AtomicBool>,
+    ) -> io::Result<(Self, lucid_api::Client)> {
         let p = platform();
+        let started = Instant::now();
         std::fs::create_dir_all(&l.user_data)?;
         let self_pid = std::process::id();
         let mut procs = SystemProcesses::new(p);
         let ledger_path = run_ledger_path(&l.user_data);
-        // Startup recovery (desktop/main.ts:296): a run that died leaves its engine tree behind. A
-        // run that still lives (this app without its instance lock, or one that is closing) uses its engine.
+        let log = l.log_path();
+        let mut found = Recovery::default();
         if let PreviousRun::Unclean(prev) =
             assess_previous_run(read_ledger_text(&ledger_path).as_deref(), self_pid)
-            && let Some(engine) = prev.engine.as_ref()
-            && let Ok(rows) = procs.list(None)
-            && !prev.main_is_running(&rows)
         {
-            let plan = plan_leftovers(&rows, Some(engine), self_pid, p, None);
-            let rows: Vec<_> = plan.targets.into_iter().map(|t| t.row).collect();
-            stop_processes(&mut procs, &rows, p, None);
+            let end = procs.now() + START_BUDGET;
+            found = recover(&mut procs, &prev, self_pid, p, end);
+            append_log(&log, "startup recovery", &found.log);
         }
         // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
         // free one. An explicit port never rolls.
@@ -355,7 +542,6 @@ impl EngineRun {
         let spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
         let plan = launch::plan(spawn, &l.repo, &inputs);
         drop(token);
-        let log = l.log_path();
         let mut sup = Supervisor::new(
             StdSpawner {
                 log: Some(log.clone()),
@@ -368,29 +554,52 @@ impl EngineRun {
                 nonce,
                 platform: p.to_owned(),
                 self_pid,
+                ending: Arc::clone(ending),
             },
         );
-        let ledger = RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION"));
-        write_ledger(&ledger_path, &ledger);
-        sup.start();
-        let mut run = Self {
+        let notice = left_running_notice(l.flavor.product_name, found.left.iter());
+        let children = found.left.into_iter().map(|t| ChildRecord {
+            pid: t.row.pid,
+            started_at: t.row.started_at,
+            name: t.row.name,
+        });
+        sup.carry(found.earlier, children.collect());
+        let mut book = Book {
+            ledger: RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION")),
+            path: ledger_path,
+            ours: !found.keep_ledger,
+        };
+        if ending.load(Ordering::SeqCst) {
+            // The old ledger stays: it still names what the recovery could not settle.
+            return Err(io::Error::other("the app is closing"));
+        }
+        book.save(sup.recorded());
+        book.write();
+        let left = START_BUDGET.saturating_sub(started.elapsed());
+        sup.start(left, &mut |r| book.save(r));
+        let run = Self {
             sup,
-            ledger,
-            ledger_path,
+            book,
+            notice,
             port,
             log,
             product: l.flavor.product_name,
         };
-        run.record();
         Ok((run, client))
     }
 
-    fn record(&mut self) {
-        self.ledger = self
-            .ledger
-            .clone()
-            .with_engine(self.sup.engine_record().cloned());
-        write_ledger(&self.ledger_path, &self.ledger);
+    /// Writes down what the engine has started so far (see [`Supervisor::observe`]). Blocks for one
+    /// process query.
+    pub(crate) fn observe(&mut self) {
+        let rows = self.sup.observe();
+        let (earlier, children) = self.book.claim(rows.as_deref());
+        self.sup.carry(earlier, children);
+        self.book.save(self.sup.recorded());
+    }
+
+    /// What the user should be told, once.
+    pub(crate) fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     /// The user-facing reason when a foreign program answered on the port.
@@ -456,8 +665,17 @@ impl EngineRun {
     }
 
     fn restart_now(&mut self) -> Result<RelaunchOutcome, RelaunchOutcome> {
-        let out = self.sup.restart("requested from the window");
-        self.record();
+        let book = &mut self.book;
+        let out = self
+            .sup
+            .restart("requested from the window", &mut |r| book.save(r));
+        self.book.save(self.sup.recorded());
+        if let Some(stop) = &out.stop {
+            let events = out.events.iter().map(|e| format!("- {e}\n"));
+            let lines = events.chain([stop.log.clone()]).collect::<String>();
+            append_log(&self.log, "engine restart", &lines);
+            self.notice = left_running_notice(self.product, stop.left()).or(self.notice.take());
+        }
         if out.reason == RestartReason::EngineHealthy {
             return Ok(RelaunchOutcome::LeftRunning);
         }
@@ -479,27 +697,42 @@ impl EngineRun {
         self.sup.exit().is_some()
     }
 
-    /// `endRun`: stop the engine tree; the run is marked clean only when the stop is verified.
-    pub(crate) fn end(&mut self) -> bool {
-        let report = self.sup.end_run();
+    /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
+    /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
+    pub(crate) fn end(&mut self, budget: Duration) -> bool {
+        let report = self.sup.end_run(budget);
+        let mut lines = format!("- {}\n{}", report.event, report.log);
+        if !report.verified {
+            lines.push_str("- Not verified: the next start looks again.\n");
+        }
+        append_log(&self.log, "exit", &lines);
+        // Without a listing only a ledger that nobody uses any more can be taken over.
+        let (earlier, children) = self.book.claim(None);
+        self.sup.carry(earlier, children);
         // A relaunch may already own the ledger (the instance lock goes first): never clobber it.
-        let still_ours = read_ledger_text(&self.ledger_path)
+        let still_ours = read_ledger_text(&self.book.path)
             .and_then(|t| RunLedger::parse(&t))
-            .is_some_and(|l| l.main_pid == self.ledger.main_pid);
-        if report.verified && still_ours {
-            write_ledger(&self.ledger_path, &self.ledger.clone().mark_clean());
+            .is_some_and(|l| l.main_pid == self.book.ledger.main_pid);
+        if still_ours {
+            self.book.save(self.sup.recorded());
+            if report.verified {
+                self.book.ledger.clean = true;
+                self.book.write();
+            }
         }
         report.verified
     }
 }
 
 /// Stops the engine when dropped, so a panic or an early return never leaves it running. Sets
-/// `ending` first, so a health wait in progress gives the run up within one slice. (A restart in
-/// progress is waited out: up to 36 s, the window already closed.)
+/// `ending` first, so that a start, a health wait or a restart in progress gives up at its next
+/// step. All of it, that step included, takes [`QUIT_BUDGET`] at most.
 #[derive(Debug)]
 pub(crate) struct EndOnDrop {
-    /// The run to end.
-    pub(crate) run: Arc<Mutex<EngineRun>>,
+    /// The run to end, once there is one.
+    pub(crate) run: Arc<OnceLock<Arc<Mutex<EngineRun>>>>,
+    /// The thread that starts it.
+    pub(crate) boot: Option<JoinHandle<()>>,
     /// Shared with the waits.
     pub(crate) ending: Arc<AtomicBool>,
 }
@@ -507,7 +740,15 @@ pub(crate) struct EndOnDrop {
 impl Drop for EndOnDrop {
     fn drop(&mut self) {
         self.ending.store(true, Ordering::SeqCst);
-        lock(&self.run).end();
+        let from = Instant::now();
+        if let Some(boot) = self.boot.take() {
+            // A panic there has been reported; what it had started is in `run`.
+            let _ = boot.join();
+        }
+        if let Some(run) = self.run.get() {
+            let mut run = lock(run);
+            run.end(QUIT_BUDGET.saturating_sub(from.elapsed()));
+        }
     }
 }
 
@@ -519,6 +760,10 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One slice of the health wait.
 const WAIT_SLICE: Duration = Duration::from_millis(500);
 
+/// How often the engine's helpers are written down. A listing is a program start; on Windows that is
+/// PowerShell, and there the engine's job already knows its members.
+pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
+
 /// How long the window waits between engine liveness checks once up.
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
@@ -526,7 +771,7 @@ pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 mod tests {
     use std::process::Command;
 
-    use lucid_base::leftover_reaper::{ProcRow, engine_record_from_probe};
+    use lucid_base::leftover_reaper::engine_record_from_probe;
 
     use super::*;
 
@@ -606,7 +851,7 @@ mod tests {
             std::env::temp_dir().join(format!("lucid-app-real-engine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let l = isolated(&root);
-        let (run, client) = EngineRun::start(&l).expect("start");
+        let (run, client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let run = Mutex::new(run);
         let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
         assert_eq!(ready, Ok(()), "engine did not come up");
@@ -644,7 +889,7 @@ mod tests {
             &egui_kittest::SnapshotOptions::new().output_path(crate::screens::EVIDENCE),
         );
 
-        assert!(run.end(), "the engine tree stop was verified");
+        assert!(run.end(QUIT_BUDGET), "the engine tree stop was verified");
         assert!(run.exited());
         assert!(!port_accepting(l.port), "port {} still answers", l.port);
         let ledger = read_ledger_text(&run_ledger_path(&l.user_data)).expect("ledger");
@@ -731,7 +976,7 @@ mod tests {
 
     fn processes() -> Vec<ProcRow> {
         SystemProcesses::new(platform())
-            .list(None)
+            .list(None, Duration::from_secs(5))
             .expect("process list")
     }
 
@@ -753,10 +998,225 @@ mod tests {
         let electron = l.user_data.join("run-state.json");
         assert!(write_ledger(&electron, &ledger_of(&main, &engine)));
         let before = read_ledger_text(&electron);
-        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(engine.runs(), "the open app lost its engine");
-        assert!(run.end());
+        assert!(run.end(QUIT_BUDGET));
         assert_eq!(read_ledger_text(&electron), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The process table of a made-up machine; it never answers when `rows` is `None`.
+    struct Table {
+        rows: Option<Vec<ProcRow>>,
+        signals: Vec<u32>,
+        clock: Duration,
+    }
+
+    impl ProcessOps for Table {
+        fn list(
+            &mut self,
+            _pid: Option<std::num::NonZeroU32>,
+            limit: Duration,
+        ) -> io::Result<Vec<ProcRow>> {
+            if self.rows.is_none() {
+                self.clock += limit;
+            }
+            self.rows.clone().ok_or(io::ErrorKind::TimedOut.into())
+        }
+        fn signal(&mut self, row: &ProcRow, _: lucid_base::leftover_reaper::Signal) {
+            self.signals.push(row.pid);
+            if let Some(rows) = &mut self.rows {
+                rows.retain(|r| r.pid != row.pid);
+            }
+        }
+        fn pause(&mut self, d: Duration) {
+            self.clock += d;
+        }
+        fn now(&mut self) -> Duration {
+            self.clock
+        }
+    }
+
+    fn table_row(pid: u32, name: &str) -> ProcRow {
+        ProcRow {
+            pid,
+            ppid: 1,
+            name: name.into(),
+            exe: None,
+            command: Some(name.into()),
+            started_at: Some(1_700_000_000_000.0),
+            start_ticks: None,
+            cpu_ms: None,
+            io_bytes: None,
+        }
+    }
+
+    fn dead_run() -> RunLedger {
+        let engine = |pid| EngineRecord {
+            pid,
+            started_at: 1_700_000_000_000.0,
+            exe: "bun".into(),
+        };
+        let mut l =
+            RunLedger::fresh(90, 1_700_000_000_000.0, 1, "x").with_engine(Some(engine(100)));
+        l.earlier = vec![engine(200)];
+        l.children = vec![ChildRecord {
+            pid: 300,
+            started_at: None,
+            name: "omp".into(),
+        }];
+        l
+    }
+
+    #[test]
+    fn recovery_ends_every_recorded_engine_and_names_the_helpers_it_leaves() {
+        let rows = vec![
+            table_row(100, "bun"),
+            table_row(200, "bun"),
+            table_row(300, "omp"),
+        ];
+        let mut t = Table {
+            rows: Some(rows),
+            signals: Vec::new(),
+            clock: Duration::ZERO,
+        };
+        let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert_eq!(t.signals, [100, 200]);
+        assert_eq!(r.left.iter().map(|t| t.row.pid).collect::<Vec<_>>(), [300]);
+        assert!(!r.keep_ledger && r.earlier.is_empty(), "{r:?}");
+        for line in [
+            "stopped: pid 100 bun",
+            "left running, not proven ours: pid 300 omp",
+        ] {
+            assert!(r.log.contains(line), "{}", r.log);
+        }
+        let notice = left_running_notice("LUCID", r.left.iter()).expect("a notice");
+        assert!(notice.contains("omp (process 300)"), "{notice}");
+        assert_eq!(left_running_notice("LUCID", [].iter()), None);
+    }
+
+    /// "Could not look" is logged with its reason, costs no more than the budget, and the ledger that
+    /// names the old engine stays.
+    #[test]
+    fn recovery_without_a_process_list_keeps_the_ledger_and_says_so() {
+        let mut t = Table {
+            rows: None,
+            signals: Vec::new(),
+            clock: Duration::ZERO,
+        };
+        let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert!(r.keep_ledger && r.log.contains("timed out"), "{r:?}");
+        assert!(t.clock <= START_BUDGET && t.signals.is_empty());
+        // The open instance is left alone in the same way.
+        t.rows = Some(vec![table_row(90, "lucid-app"), table_row(100, "bun")]);
+        let r = recover(&mut t, &dead_run(), 7, "linux", START_BUDGET);
+        assert!(r.keep_ledger && t.signals.is_empty(), "{r:?}");
+    }
+
+    #[test]
+    fn the_ledger_of_an_open_instance_is_taken_over_only_once_it_is_gone() {
+        let root = std::env::temp_dir().join(format!("lucid-app-claim-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("dir");
+        let path = run_ledger_path(&root);
+        assert!(write_ledger(&path, &dead_run()));
+        let mut book = Book {
+            ledger: RunLedger::fresh(7, 1.0, 1, "x"),
+            path: path.clone(),
+            ours: false,
+        };
+        let on_disk = || RunLedger::parse(&read_ledger_text(&path).expect("ledger"));
+        let open = [table_row(90, "lucid-app")];
+        for rows in [None, Some(open.as_slice())] {
+            assert_eq!(book.claim(rows), (Vec::new(), Vec::new()));
+            book.save(Recorded::default());
+            assert_eq!(on_disk(), Some(dead_run()));
+        }
+        let (engines, children) = book.claim(Some(&[]));
+        assert_eq!((engines.len(), children.len()), (2, 1));
+        assert_eq!(on_disk().map(|l| l.main_pid), Some(7));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_closing_app_starts_no_engine() {
+        let root = std::env::temp_dir().join(format!("lucid-app-closing-{}", std::process::id()));
+        let l = no_engine(&root);
+        let ending = Arc::new(AtomicBool::new(true));
+        assert!(EngineRun::start(&l, &ending).is_err());
+        assert_eq!(read_ledger_text(&run_ledger_path(&l.user_data)), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An engine that crashes and leaves a helper: the restart, the exit and the next start each say
+    /// so in engine.log, and the user is told after the restart and the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_left_helper_is_told_about_after_a_restart_a_quit_and_a_start() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("lucid-app-left-{}", std::process::id()));
+        let mut l = no_engine(&root);
+        l.bun = root.join("bun");
+        let script = "#!/bin/sh\nsleep 64 >/dev/null 2>&1 &\nsleep 0.3\nexit 1\n";
+        std::fs::create_dir_all(&l.repo).expect("repo");
+        std::fs::write(&l.bun, script).expect("engine");
+        let run = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&l.bun, run).expect("mode");
+        let path = std::env::var("PATH").expect("PATH");
+        l.inherited.push(("PATH".to_owned(), path));
+
+        let ended = |run: &mut EngineRun| {
+            let from = Instant::now();
+            while !run.exited() {
+                assert!(from.elapsed() < Duration::from_secs(20), "never ended");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let (log_path, ledger_path) = (l.log_path(), run_ledger_path(&l.user_data));
+        let log = || std::fs::read_to_string(&log_path).expect("engine.log");
+        let ledger = || {
+            let text = read_ledger_text(&ledger_path);
+            RunLedger::parse(&text.expect("ledger")).expect("ledger parses")
+        };
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        ended(&mut run);
+        assert!(run.restart_now().is_err());
+        let first = Idle(ledger().children.first().expect("a helper").pid);
+        assert!(first.runs());
+        let named = format!("sleep (process {})", first.0);
+        let told = run.take_notice().expect("told after the restart");
+        assert!(told.contains(&named), "{told}");
+        assert!(log().contains("engine restart ---"), "{}", log());
+
+        ended(&mut run);
+        assert!(!run.end(QUIT_BUDGET), "two helpers are left");
+        let left: Vec<Idle> = ledger().children.iter().map(|c| Idle(c.pid)).collect();
+        assert_eq!(left.len(), 2);
+        assert!(!ledger().clean);
+        let text = log();
+        let (_, exit) = text.split_once("exit ---").expect("the exit is logged");
+        for helper in &left {
+            assert!(exit.contains(&format!("pid {}", helper.0)), "{exit}");
+        }
+
+        // The next start, of another process: our own pid would not count as a previous run.
+        let mut next = ledger();
+        next.main_pid = u32::MAX;
+        assert!(write_ledger(&ledger_path, &next));
+        l.bun = root.join("no-such-bun");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        assert!(
+            run.take_notice()
+                .expect("told at the start")
+                .contains(&named)
+        );
+        assert!(log().contains("startup recovery ---"), "{}", log());
+        assert!(
+            left.iter().all(Idle::runs),
+            "a start ends no unproven helper"
+        );
+        drop(left);
+        assert!(run.end(QUIT_BUDGET), "both have gone since");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -769,15 +1229,17 @@ mod tests {
         std::fs::create_dir_all(&l.user_data).expect("data");
         let ledger = ledger_of(&main, &engine);
         assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
-        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(engine.runs(), "the live run lost its engine");
-        assert!(run.end());
+        assert!(run.end(QUIT_BUDGET));
+        let kept = read_ledger_text(&run_ledger_path(&l.user_data)).expect("ledger");
+        assert_eq!(kept, ledger.serialize(), "the open run lost its ledger");
 
         main.stop();
         assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
-        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(!engine.runs(), "the dead run's engine is still there");
-        assert!(run.end());
+        assert!(run.end(QUIT_BUDGET));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -786,7 +1248,7 @@ mod tests {
     fn missing_engine_program_fails_with_its_reason() {
         let root = std::env::temp_dir().join(format!("lucid-app-no-engine-{}", std::process::id()));
         let l = no_engine(&root);
-        let (run, _client) = EngineRun::start(&l).expect("start");
+        let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let run = Mutex::new(run);
         let why = EngineRun::wait_ready(&run, &AtomicBool::new(false)).expect_err("must fail");
         let mut run = run.into_inner().expect("run");
@@ -797,7 +1259,7 @@ mod tests {
         let path = run_ledger_path(&l.user_data);
         let theirs = RunLedger::fresh(std::process::id() + 1, 1.0, l.port, "x");
         assert!(write_ledger(&path, &theirs));
-        assert!(run.end());
+        assert!(run.end(QUIT_BUDGET));
         assert_eq!(
             RunLedger::parse(&read_ledger_text(&path).expect("ledger")),
             Some(theirs)

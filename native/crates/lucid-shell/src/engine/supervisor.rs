@@ -6,25 +6,43 @@
 //! restart (`restartEngineNow`, :415) and the end of a run (`endRun`, :241), behind the [`Spawner`],
 //! [`EngineNet`] and [`ProcessOps`] seams so the policy is tested with fakes.
 //!
+//! Whose a process is, what a stop ends and what it only reports: `lucid_base::leftover_reaper`. While
+//! an engine runs, [`Supervisor::observe`] writes its helpers down, so that a stop can name those that
+//! it can no longer trace to the engine. They stay on that list, over restarts and through the run
+//! ledger, until a listing shows that they are gone.
+//!
+//! # Time
+//!
+//! A process list that never answers must not hold anything up, so each job has one budget for all it
+//! asks and waits for: [`START_BUDGET`] for the recovery and the first look at the new engine,
+//! [`RESTART_STOP_BUDGET`] for the stop in a restart, [`QUIT_BUDGET`] from the moment the app closes until
+//! its engine is stopped. When the budget of a stop runs out, the engine itself is killed by its
+//! handle, which needs no list, and the stop is not `verified`. A restart gives up between its steps
+//! once the run is ending; the quit waits for the step in progress out of its own budget.
+//!
 //! Not here (callers own them): engine.log banner and incident records, the run ledger file, dialogs,
 //! the vault shutdown request, credential env preparation.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::num::NonZeroU32;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::leftover_reaper::{
-    LeftoverTarget, ProcRow, ProcessOps, Signal, StopFate, engine_record_from_probe,
-    plan_leftovers, role_of, stop_processes, strict_descendants,
+    ChildRecord, EngineVerdict, Identity, LeftoverTarget, ProcRow, ProcessOps, QUERY_LIMIT, Signal,
+    StopFate, engine_record_from_probe, engine_tree, held_lanes, identity, list_until,
+    plan_leftovers, recorded_alive, role_of, stop_processes,
 };
+use lucid_base::owned_child::OwnedChild;
 use lucid_base::run_ledger::EngineRecord;
 
-use super::hide_window;
+use super::js::iso_from_ms;
 use super::launch::SpawnPlan;
 use super::launch_keys::Nonce;
 use super::port_guard::{HealthVerdict, health_body, health_verdict};
@@ -184,6 +202,9 @@ pub trait EngineChild {
     /// # Errors
     /// The OS refused (it may already be gone).
     fn kill(&mut self) -> io::Result<()>;
+    /// Which processes of `rows`, a listing just taken, the system itself counts as this engine's: its
+    /// process group or job, the engine included. `None` when the system cannot tell.
+    fn members(&self, rows: &[ProcRow]) -> Option<HashSet<u32>>;
     /// The last 4000 characters of its stdout and stderr (`engineTail`).
     fn tail(&self) -> String;
 }
@@ -222,10 +243,22 @@ pub struct StdSpawner {
     pub log: Option<PathBuf>,
 }
 
+/// Adds a dated section to engine.log. Best-effort, as the engine's own output is.
+pub fn append_log(path: &Path, what: &str, lines: &str) {
+    let at = iso_from_ms(epoch_ms()).unwrap_or_default();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path);
+    if let Ok(mut f) = file {
+        let _ = f.write_all(format!("\n--- {at} {what} ---\n{lines}").as_bytes());
+    }
+}
+
 /// A child started by [`StdSpawner`].
 #[derive(Debug)]
 pub struct StdChild {
-    child: Child,
+    child: OwnedChild,
     tail: Arc<Mutex<String>>,
 }
 
@@ -274,17 +307,16 @@ impl Spawner for StdSpawner {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        hide_window(&mut cmd);
-        let mut child = cmd.spawn()?;
+        let mut child = OwnedChild::spawn(&mut cmd)?;
         let tail = Arc::new(Mutex::new(String::new()));
         let log = self.log.clone();
         pump(
-            child.stdout.take(),
+            child.take_stdout(),
             Arc::clone(&tail),
             log.clone(),
             io::stdout,
         );
-        pump(child.stderr.take(), Arc::clone(&tail), log, io::stderr);
+        pump(child.take_stderr(), Arc::clone(&tail), log, io::stderr);
         Ok(StdChild { child, tail })
     }
 }
@@ -294,14 +326,14 @@ impl EngineChild for StdChild {
         self.child.id()
     }
     fn try_exit(&mut self) -> Option<EngineExit> {
-        self.child
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|s| EngineExit { code: s.code() })
+        let exit = self.child.try_exit().ok().flatten();
+        exit.map(|code| EngineExit { code })
     }
     fn kill(&mut self) -> io::Result<()> {
         self.child.kill()
+    }
+    fn members(&self, rows: &[ProcRow]) -> Option<HashSet<u32>> {
+        self.child.members(rows)
     }
     fn tail(&self) -> String {
         self.tail
@@ -335,17 +367,28 @@ pub struct StoppedProcess {
 /// What `stopCurrentEngine` did (`desktop/main.ts:373`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopReport {
-    /// Every process found and its fate.
+    /// Every process the stop set out to end, and its fate.
     pub processes: Vec<StoppedProcess>,
-    /// Processes an engine that had already exited may have left. They still run: nothing proves
-    /// that they are ours, so only the user may decide to stop them.
+    /// What may be the engine's or an earlier engine's and was left running: only the user may decide
+    /// to end it.
     pub unproven: Vec<LeftoverTarget>,
-    /// Table read, engine gone, every process confirmed stopped, nothing unproven left.
+    /// The process list was read before and after, the engine is gone, all of `processes` are
+    /// confirmed stopped and `unproven` is empty. What that does not promise:
+    /// `lucid_base::leftover_reaper`.
     pub verified: bool,
     /// The incident event text.
     pub event: String,
     /// The engine.log lines.
     pub log: String,
+}
+
+impl StopReport {
+    /// Everything that may still run: what could not be ended and what was left alone.
+    pub fn left(&self) -> impl Iterator<Item = &LeftoverTarget> {
+        let failed = |p: &&StoppedProcess| p.fate == StopFate::StopFailed;
+        let failed = self.processes.iter().filter(failed).map(|p| &p.target);
+        failed.chain(&self.unproven)
+    }
 }
 
 /// Why a restart was refused or how it ended (`EngineRestartResult.reason`).
@@ -397,8 +440,26 @@ pub struct RestartOutcome {
 pub const RESTART_MIN_INTERVAL: Duration = Duration::from_secs(60);
 /// `waitForServer`'s default window.
 pub const SERVER_WAIT: Duration = Duration::from_secs(30);
+/// All the process queries and stopping of one start of the app.
+pub const START_BUDGET: Duration = Duration::from_secs(10);
+/// The stop inside a restart.
+pub const RESTART_STOP_BUDGET: Duration = Duration::from_secs(10);
+/// From the moment the app closes until its engine is stopped (`END_RUN_MS`, `desktop/main.ts`).
+pub const QUIT_BUDGET: Duration = Duration::from_secs(20);
+/// The part of a stop's budget kept for killing the engine by its handle.
+const LAST_RESORT: Duration = Duration::from_secs(1);
 
-/// The incident event and engine.log lines of a stop (`desktop/main.ts:409-412`).
+/// What the run ledger holds about engines, for the caller to save.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Recorded {
+    /// The current engine.
+    pub engine: Option<EngineRecord>,
+    /// Earlier engines that are not known to be gone.
+    pub earlier: Vec<EngineRecord>,
+    /// Helpers that ran when last seen.
+    pub children: Vec<ChildRecord>,
+}
+
 /// How the engine process itself ended up after a stop.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EngineEnd {
@@ -410,42 +471,35 @@ enum EngineEnd {
     StillRunning,
 }
 
+/// The incident event and engine.log lines of a stop (`desktop/main.ts:409-412`). `unseen` is why what the
+/// engine had started could not be checked, if so.
 fn stop_texts(
-    pid: u32,
+    pid: Option<u32>,
     end: EngineEnd,
     processes: &[StoppedProcess],
     unproven: &[LeftoverTarget],
+    unseen: Option<&str>,
 ) -> (String, String) {
-    let was_running = end != EngineEnd::AlreadyExited;
     let stopped = processes
         .iter()
         .filter(|p| p.fate == StopFate::Stopped)
         .count();
-    let event = if end == EngineEnd::AlreadyExited {
-        let mut event = "The engine process had already exited.".to_owned();
-        if !processes.is_empty() {
-            let _ = write!(
-                event,
-                " Stopped {stopped} of {} process(es) it left running.",
-                processes.len()
-            );
-        }
-        if !unproven.is_empty() {
-            let _ = write!(
-                event,
-                " Left {} process(es) running that it may have started.",
-                unproven.len()
-            );
-        }
-        event
-    } else if end == EngineEnd::StillRunning {
-        "The engine process did not exit when stopped.".to_owned()
-    } else {
-        format!(
+    let mut event = match (pid, end) {
+        (None, _) => "No engine was running.".to_owned(),
+        (_, EngineEnd::AlreadyExited) => "The engine process had already exited.".to_owned(),
+        (_, EngineEnd::StillRunning) => "The engine process did not exit when stopped.".to_owned(),
+        (_, EngineEnd::Stopped) => format!(
             "Stopped the engine and {} process(es) under it.",
             stopped.saturating_sub(1)
-        )
+        ),
     };
+    if !unproven.is_empty() {
+        let _ = write!(
+            event,
+            " Left {} process(es) running that it may have started.",
+            unproven.len()
+        );
+    }
     let mut log = String::new();
     let lines = processes
         .iter()
@@ -462,37 +516,50 @@ fn stop_texts(
             t.row.pid, t.row.name, t.role
         );
     }
-    if log.is_empty() {
-        log = if was_running {
-            format!("- Stopped engine pid {pid} by its process handle.\n")
-        } else {
-            format!(
-                "- Engine pid {pid} had already exited; nothing it started was found running.\n"
-            )
+    if let Some(pid) = pid
+        && processes.is_empty()
+    {
+        let line = match end {
+            EngineEnd::AlreadyExited => format!("- Engine pid {pid} had already exited.\n"),
+            EngineEnd::Stopped => format!("- Stopped engine pid {pid} by its process handle.\n"),
+            EngineEnd::StillRunning => format!("- Engine pid {pid} is still running.\n"),
         };
+        log.insert_str(0, &line);
+    }
+    if let Some(why) = unseen {
+        event.push_str(
+            " What it had started could not be fully checked, so helpers may still run without being named here.",
+        );
+        let _ = writeln!(
+            log,
+            "- Could not check what the engine had started ({why}): helpers may still run."
+        );
+    } else if unproven.is_empty() {
+        log.push_str("- No other process known to be the engine's is running.\n");
     }
     (event, log)
 }
 
-/// [`ProcessOps`] that reaps our own child before every listing. Node reaps an exited child at once;
-/// std does not, and an unreaped child stays in the table as a zombie, which would read as a survivor.
-struct Reaping<'a, P, C> {
+/// [`ProcessOps`] that leaves our own engine out of a listing once it has exited. It is not reaped, so
+/// it can stay in the table as a zombie, which would read as a survivor.
+struct Engineless<'a, P, C> {
     procs: &'a mut P,
     child: Option<&'a mut C>,
 }
 
-impl<P: ProcessOps, C: EngineChild> ProcessOps for Reaping<'_, P, C> {
-    fn list(&mut self, pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
-        if let Some(c) = self.child.as_mut() {
-            let _ = c.try_exit();
+impl<P: ProcessOps, C: EngineChild> ProcessOps for Engineless<'_, P, C> {
+    fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
+        let mut rows = self.procs.list(pid, limit)?;
+        if let Some(c) = self.child.as_mut()
+            && c.try_exit().is_some()
+        {
+            let engine = c.pid();
+            rows.retain(|r| r.pid != engine);
         }
-        self.procs.list(pid)
+        Ok(rows)
     }
-    fn signal(&mut self, pid: u32, sig: Signal) {
-        self.procs.signal(pid, sig);
-    }
-    fn taskkill(&mut self, pids: &[u32]) {
-        self.procs.taskkill(pids);
+    fn signal(&mut self, row: &ProcRow, sig: Signal) {
+        self.procs.signal(row, sig);
     }
     fn pause(&mut self, d: Duration) {
         self.procs.pause(d);
@@ -515,6 +582,8 @@ pub struct EngineTarget {
     pub platform: String,
     /// This process (never reaped).
     pub self_pid: u32,
+    /// Set once the run is ending: from then on no engine is started. Shared with the window.
+    pub ending: Arc<AtomicBool>,
 }
 
 /// One engine's lifecycle. `P` doubles as the clock (`now`, `pause`).
@@ -533,8 +602,16 @@ pub struct Supervisor<S: Spawner, N: EngineNet, P: ProcessOps> {
     exited: Option<EngineExit>,
     spawn_error_tail: String,
     record: Option<EngineRecord>,
+    /// Earlier engines that are not known to be gone.
+    earlier: Vec<EngineRecord>,
+    /// Helpers of this run's engines that ran at the last look.
+    known: Vec<ProcRow>,
+    /// Helpers named by an earlier run's ledger, not looked for yet.
+    carried: Vec<ChildRecord>,
+    /// A stop could not read the process list, so what that engine left is not known any more.
+    blind: bool,
     last_restart: Option<Duration>,
-    ending: bool,
+    ending: Arc<AtomicBool>,
 }
 
 fn epoch_ms() -> f64 {
@@ -554,6 +631,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
             nonce,
             platform,
             self_pid,
+            ending,
         } = engine;
         Self {
             spawner,
@@ -568,8 +646,12 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
             exited: None,
             spawn_error_tail: String::new(),
             record: None,
+            earlier: Vec::new(),
+            known: Vec::new(),
+            carried: Vec::new(),
+            blind: false,
             last_restart: None,
-            ending: false,
+            ending,
         }
     }
 
@@ -578,9 +660,24 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         self.plan = plan;
     }
 
-    /// The engine record for the run ledger (`recordEngineInLedger`), once started.
-    pub fn engine_record(&self) -> Option<&EngineRecord> {
-        self.record.as_ref()
+    /// Takes over what an earlier run left unsettled: engines not known to be gone, and helpers.
+    pub fn carry(&mut self, earlier: Vec<EngineRecord>, children: Vec<ChildRecord>) {
+        self.earlier.extend(earlier);
+        self.carried.extend(children);
+    }
+
+    /// What the run ledger should say now (`recordEngineInLedger`).
+    pub fn recorded(&self) -> Recorded {
+        let known = self.known.iter().map(|r| ChildRecord {
+            pid: r.pid,
+            started_at: r.started_at,
+            name: r.name.clone(),
+        });
+        Recorded {
+            engine: self.record.clone(),
+            earlier: self.earlier.clone(),
+            children: known.chain(self.carried.iter().cloned()).collect(),
+        }
     }
 
     /// The current child's pid.
@@ -603,28 +700,42 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         self.exited
     }
 
-    /// `startDevServer` (`desktop/main.ts:500`): spawn the plan, record it for the ledger. A spawn failure
-    /// is not an error here: as `main.ts`'s `error` listener, it marks the engine exited with the
-    /// message in the tail, so [`Self::wait_for_server`] returns `Down` at once.
-    pub fn start(&mut self) {
+    fn is_ending(&self) -> bool {
+        self.ending.load(Ordering::SeqCst)
+    }
+
+    /// `startDevServer` (`desktop/main.ts:500`): spawn the plan, record it for the ledger. `save` gets the
+    /// record at once, with the spawn time, and again when the process list has given the system's own
+    /// start time, looked for at most `budget`. A spawn failure is not an error here: as `main.ts`'s
+    /// `error` listener, it marks the engine exited with the message in the tail, so
+    /// [`Self::wait_for_server`] returns `Down` at once.
+    pub fn start(&mut self, budget: Duration, save: &mut dyn FnMut(Recorded)) {
+        if self.child.is_some() && self.exit().is_none() {
+            // It could not be stopped. Its record goes on, so that a later look or run can settle it.
+            self.earlier.extend(self.record.take());
+        }
+        self.record = None;
         self.exited = None;
         self.spawn_error_tail.clear();
         match self.spawner.spawn(&self.plan) {
             Ok(child) => {
                 let pid = child.pid();
                 let cmd = self.plan.program.display().to_string();
-                let spawned_at = epoch_ms();
-                let row = NonZeroU32::new(pid)
-                    .and_then(|p| self.procs.list(Some(p)).ok())
-                    .and_then(|rows| rows.into_iter().find(|r| r.pid == pid));
-                self.record = Some(engine_record_from_probe(
-                    &self.platform,
-                    pid,
-                    row.as_ref(),
-                    &cmd,
-                    spawned_at,
-                ));
+                let at = epoch_ms();
                 self.child = Some(child);
+                let provisional = engine_record_from_probe(&self.platform, pid, None, &cmd, at);
+                self.record = Some(provisional);
+                save(self.recorded());
+                let end = self.procs.now() + budget;
+                let row = NonZeroU32::new(pid)
+                    .and_then(|p| list_until(&mut self.procs, Some(p), end).ok())
+                    .and_then(|rows| rows.into_iter().find(|r| r.pid == pid));
+                if row.is_some() {
+                    let record =
+                        engine_record_from_probe(&self.platform, pid, row.as_ref(), &cmd, at);
+                    self.record = Some(record);
+                    save(self.recorded());
+                }
             }
             Err(e) => {
                 self.child = None;
@@ -633,6 +744,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                     &format!("[engine] dev-server spawn failed: {e}\n"),
                 );
                 self.exited = Some(EngineExit { code: None });
+                save(self.recorded());
             }
         }
     }
@@ -646,10 +758,10 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
     }
 
     /// `waitForServer` (`desktop/main.ts:590`): poll every 180ms until ours, foreign (at once), the
-    /// engine exits, or `timeout` (default 30s) passes.
+    /// engine exits, the run ends, or `timeout` (default 30s) passes.
     pub fn wait_for_server(&mut self, timeout: Option<Duration>) -> ServerWait {
         let deadline = self.procs.now() + timeout.unwrap_or(SERVER_WAIT);
-        while self.procs.now() < deadline {
+        while self.procs.now() < deadline && !self.is_ending() {
             // ponytail: each GET is bounded by 3s (main.ts's fetch has none), so a stalled listener
             // cannot hang the wait past its deadline.
             match self.verdict(Duration::from_secs(3)) {
@@ -671,22 +783,137 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
             .is_ok_and(|v| v == HealthVerdict::Ours)
     }
 
-    /// `waitPortFree` (`desktop/main.ts:283`): poll every 200ms up to `limit`; true when free.
+    /// `waitPortFree` (`desktop/main.ts:283`): poll every 200ms up to `limit` or the end of the run; true
+    /// when free.
     pub fn wait_port_free(&mut self, limit: Duration) -> bool {
         let deadline = self.procs.now() + limit;
-        while self.procs.now() < deadline && self.net.accepting(self.port) {
+        while self.procs.now() < deadline && !self.is_ending() && self.net.accepting(self.port) {
             self.procs.pause(Duration::from_millis(200));
         }
         !self.net.accepting(self.port)
     }
 
-    /// `stopCurrentEngine` (`desktop/main.ts:373`): stop the current engine and everything under it
-    /// (walked with the creation-order check, each pid named), or, if it already exited, what the
-    /// ledger record proves it left. What may be its orphan but is not proven to be keeps running and
-    /// is reported. `verified` only when the table was read, the engine is gone, every process was
-    /// confirmed stopped and nothing unproven is left.
-    pub fn stop(&mut self) -> StopReport {
-        let Some(pid) = self.pid() else {
+    /// One listing of the whole table, without our engine once that has exited.
+    fn table(&mut self, end: Duration) -> io::Result<Vec<ProcRow>> {
+        let mut ops = Engineless {
+            procs: &mut self.procs,
+            child: self.child.as_mut(),
+        };
+        list_until(&mut ops, None, end)
+    }
+
+    fn members(&self, rows: &[ProcRow]) -> Option<HashSet<u32>> {
+        self.child.as_ref()?.members(rows)
+    }
+
+    /// What hangs from the running engine and is proven to be its own. On Windows a parent pid may name
+    /// a stranger, so there it takes the job as well.
+    fn helpers(&self, rows: &[ProcRow], members: Option<&HashSet<u32>>) -> Vec<ProcRow> {
+        let Some(root) = rows.iter().find(|r| Some(r.pid) == self.pid()) else {
+            return Vec::new();
+        };
+        let mut skip = held_lanes(rows);
+        skip.insert(self.self_pid);
+        let tree = engine_tree(rows, root, &self.platform, &skip);
+        let windows = self.platform == "win32";
+        tree.linked
+            .into_iter()
+            .chain(tree.unsure)
+            .filter(|r| !windows || members.is_some_and(|m| m.contains(&r.pid)))
+            .cloned()
+            .collect()
+    }
+
+    /// Brings the lists of helpers and earlier engines up to date with `rows`.
+    fn note(&mut self, rows: &[ProcRow]) {
+        self.known.retain_mut(|k| {
+            let row = rows.iter().find(|r| r.pid == k.pid);
+            let alive = row.filter(|r| identity(k, r) != Identity::Other);
+            if let Some(r) = alive {
+                k.clone_from(r);
+            }
+            alive.is_some()
+        });
+        let (self_pid, platform) = (self.self_pid, &self.platform);
+        self.earlier.retain(|e| {
+            let plan = plan_leftovers(rows, Some(e), self_pid, platform, None);
+            plan.engine_verdict == EngineVerdict::AliveOurs
+                || plan.unproven.iter().any(|t| u64::from(t.row.pid) == e.pid)
+        });
+        let carried = std::mem::take(&mut self.carried);
+        let mut found: Vec<ProcRow> = recorded_alive(rows, &carried, self_pid)
+            .into_iter()
+            .map(|t| t.row)
+            .collect();
+        let engine = self.pid();
+        if engine.is_some() {
+            if let Some(members) = self.members(rows) {
+                let held = held_lanes(rows);
+                found.extend(self.helpers(rows, Some(&members)));
+                let more = rows.iter().filter(|r| members.contains(&r.pid));
+                found.extend(more.filter(|r| !held.contains(&r.pid)).cloned());
+            } else if let Some(root) = rows.iter().find(|r| Some(r.pid) == engine) {
+                // Only parent pids to go by: enough to report, not to end.
+                let mut skip = held_lanes(rows);
+                skip.insert(self_pid);
+                let tree = engine_tree(rows, root, platform, &skip);
+                found.extend(tree.linked.into_iter().chain(tree.unsure).cloned());
+            } else if let Some(record) = &self.record {
+                let plan = plan_leftovers(rows, Some(record), self_pid, platform, None);
+                let all = plan.targets.into_iter().chain(plan.unproven);
+                found.extend(all.map(|t| t.row));
+            }
+        }
+        for r in found {
+            let own = r.pid == self_pid || Some(r.pid) == engine;
+            if !own && !self.known.iter().any(|k| k.pid == r.pid) {
+                self.known.push(r);
+            }
+        }
+    }
+
+    /// Looks once at what the engine has started and remembers it. Returns the listing, or `None` when
+    /// it could not be read.
+    pub fn observe(&mut self) -> Option<Vec<ProcRow>> {
+        let end = self.procs.now() + QUERY_LIMIT;
+        let rows = self.table(end).ok()?;
+        self.note(&rows);
+        Some(rows)
+    }
+
+    /// Ends `rows` and adds their fates to `processes`.
+    fn end_all(
+        &mut self,
+        rows: Vec<ProcRow>,
+        why: &str,
+        end: Duration,
+        processes: &mut Vec<StoppedProcess>,
+    ) {
+        let engine = self.pid();
+        let mut ops = Engineless {
+            procs: &mut self.procs,
+            child: self.child.as_mut(),
+        };
+        let fates = stop_processes(&mut ops, &rows, &self.platform, None, end);
+        processes.extend(rows.into_iter().zip(fates).map(|(row, (_, fate))| {
+            let role = if Some(row.pid) == engine {
+                "engine"
+            } else {
+                role_of(&row.name)
+            };
+            let why = why.to_owned();
+            StoppedProcess {
+                target: LeftoverTarget { row, role, why },
+                fate,
+            }
+        }));
+    }
+
+    /// `stopCurrentEngine` (`desktop/main.ts:373`): stop the current engine and what is proven to be its
+    /// own, and report what else may be, in at most `budget`. The rules are
+    /// `lucid_base::leftover_reaper`'s.
+    pub fn stop(&mut self, budget: Duration) -> StopReport {
+        if self.child.is_none() && !self.blind && self.recorded() == Recorded::default() {
             return StopReport {
                 processes: Vec::new(),
                 unproven: Vec::new(),
@@ -694,79 +921,160 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 event: String::new(),
                 log: String::new(),
             };
-        };
-        let was_running = self.exit().is_none();
-        let mut targets: Vec<LeftoverTarget> = Vec::new();
-        let mut unproven = Vec::new();
-        let mut walked = false;
-        if let Ok(rows) = self.procs.list(None) {
-            if was_running {
-                if let Some(root) = rows.iter().find(|r| r.pid == pid) {
-                    targets.push(LeftoverTarget {
-                        row: root.clone(),
-                        role: "engine",
-                        why: String::new(),
-                    });
-                    targets.extend(
-                        strict_descendants(&rows, root, &self.platform)
-                            .into_iter()
-                            .map(|d| LeftoverTarget {
-                                row: d.clone(),
-                                role: role_of(&d.name),
-                                why: String::new(),
-                            }),
-                    );
-                    walked = true;
+        }
+        let last = self.procs.now() + budget;
+        let end = last.saturating_sub(LAST_RESORT);
+        let mut processes = Vec::new();
+        let mut unseen = None;
+        let mut traced = false;
+        let before = self.table(end);
+        // Asked after the listing, so that an engine that is not in it counts as exited.
+        let was_running = self.child.is_some() && self.exit().is_none();
+        match before {
+            Err(e) => unseen = Some(e.to_string()),
+            Ok(rows) => {
+                self.note(&rows);
+                let members = self.members(&rows);
+                traced = members.is_some();
+                let mut own = self.helpers(&rows, members.as_ref());
+                if was_running {
+                    match rows.iter().find(|r| Some(r.pid) == self.pid()) {
+                        Some(engine) => own.insert(0, engine.clone()),
+                        None => {
+                            unseen = Some("the process list does not show the engine".to_owned());
+                        }
+                    }
+                    let (ended, left): (HashSet<u32>, HashSet<u32>) = members
+                        .into_iter()
+                        .flatten()
+                        .partition(|p| own.iter().any(|o| o.pid == *p));
+                    if !own.is_empty() {
+                        self.end_all(own, "runs under the engine", end, &mut processes);
+                    }
+                    if self.exit().is_some() && unseen.is_none() {
+                        self.end_late(&ended, &left, end, &mut processes);
+                    }
                 }
-            } else {
-                if let Some(rec) = &self.record {
-                    let plan =
-                        plan_leftovers(&rows, Some(rec), self.self_pid, &self.platform, None);
-                    (targets, unproven) = (plan.targets, plan.unproven);
-                }
-                walked = true;
             }
         }
-        let mut processes = Vec::new();
-        if !targets.is_empty() {
-            let rows: Vec<_> = targets.iter().map(|t| t.row.clone()).collect();
-            let mut ops = Reaping {
-                procs: &mut self.procs,
-                child: self.child.as_mut(),
+        if self.child.is_some() && self.exit().is_none() {
+            if let Some(c) = self.child.as_mut() {
+                // A refusal shows below: it is still running.
+                let _ = c.kill();
+            }
+            while self.exit().is_none() && self.procs.now() < last {
+                self.procs.pause(Duration::from_millis(50));
+            }
+        }
+        // What is left now: the lists as the last complete listing leaves them. After a failure asking
+        // again would only spend the time that is left.
+        if unseen.is_none() {
+            match self.table(end) {
+                Ok(rows) => self.note(&rows),
+                Err(e) => unseen = Some(e.to_string()),
+            }
+        }
+        if unseen.is_none() && self.child.is_some() && !traced {
+            unseen = Some("the system does not say which processes are its own".to_owned());
+        }
+        self.blind |= unseen.is_some();
+        let was = if was_running {
+            EngineEnd::Stopped
+        } else {
+            EngineEnd::AlreadyExited
+        };
+        self.report(was, processes, unseen.as_deref())
+    }
+
+    /// Ends what joined the engine's group or job after the stop began, while the engine was on its
+    /// way out. `ended` and `left` are the members at the start of the stop; what runs under one that
+    /// was left is left as well.
+    fn end_late(
+        &mut self,
+        ended: &HashSet<u32>,
+        left: &HashSet<u32>,
+        end: Duration,
+        processes: &mut Vec<StoppedProcess>,
+    ) {
+        // ponytail: three rounds; what forks faster than that is reported instead.
+        for _ in 0..3 {
+            let Ok(rows) = self.table(end) else { return };
+            let mut keep = held_lanes(&rows);
+            for r in rows.iter().filter(|r| left.contains(&r.pid)) {
+                let tree = engine_tree(&rows, r, &self.platform, &HashSet::new());
+                keep.extend(tree.linked.iter().chain(&tree.unsure).map(|d| d.pid));
+                keep.insert(r.pid);
+            }
+            let Some(members) = self.members(&rows) else {
+                return;
             };
-            let fates = stop_processes(&mut ops, &rows, &self.platform, None);
-            processes = targets
+            let late: Vec<ProcRow> = rows
                 .into_iter()
-                .map(|t| StoppedProcess {
-                    fate: fates
-                        .iter()
-                        .find(|(p, _)| *p == t.row.pid)
-                        .map_or(StopFate::StopFailed, |f| f.1),
-                    target: t,
-                })
+                .filter(|r| members.contains(&r.pid) && !ended.contains(&r.pid))
+                .filter(|r| !keep.contains(&r.pid) && Some(r.pid) != self.pid())
                 .collect();
+            if late.is_empty() {
+                return;
+            }
+            let why = "started while the engine was stopping";
+            self.end_all(late, why, end, processes);
         }
-        if self.exit().is_none()
-            && let Some(c) = self.child.as_mut()
-        {
-            let _ = c.kill();
+    }
+
+    /// The report of a stop, from the lists as they are now. `was` is how the engine ends if it is not
+    /// running any more.
+    fn report(
+        &mut self,
+        was: EngineEnd,
+        mut processes: Vec<StoppedProcess>,
+        unseen: Option<&str>,
+    ) -> StopReport {
+        let running = self.child.is_some() && self.exit().is_none();
+        if !running {
+            // Its handle knows better than a listing, and it may have taken the last resort.
+            let engine = self.pid();
+            let own = processes
+                .iter_mut()
+                .filter(|p| Some(p.target.row.pid) == engine);
+            own.for_each(|p| p.fate = StopFate::Stopped);
         }
-        let deadline = self.procs.now() + Duration::from_secs(5);
-        while self.exit().is_none() && self.procs.now() < deadline {
-            self.procs.pause(Duration::from_millis(50));
+        let listed = |pid: u32| processes.iter().any(|p| p.target.row.pid == pid);
+        let known = self.known.iter().filter(|r| !listed(r.pid));
+        let mut unproven: Vec<LeftoverTarget> = known
+            .map(|r| LeftoverTarget {
+                row: r.clone(),
+                role: role_of(&r.name),
+                why: "was seen as a helper of the engine".to_owned(),
+            })
+            .collect();
+        for e in &self.earlier {
+            let pid = u32::try_from(e.pid).unwrap_or(0);
+            if !unproven.iter().any(|t| t.row.pid == pid) {
+                let name = e.exe.rsplit(['\\', '/']).next().unwrap_or(&e.exe);
+                unproven.push(LeftoverTarget {
+                    row: ProcRow {
+                        pid,
+                        ppid: 0,
+                        name: name.to_owned(),
+                        exe: None,
+                        command: None,
+                        started_at: Some(e.started_at),
+                        start_ticks: None,
+                        cpu_ms: None,
+                        io_bytes: None,
+                    },
+                    role: "engine",
+                    why: "an earlier engine that could not be stopped".to_owned(),
+                });
+            }
         }
-        let running = self.exit().is_none();
-        let (event, log) = stop_texts(
-            pid,
-            match (was_running, running) {
-                (false, _) => EngineEnd::AlreadyExited,
-                (true, true) => EngineEnd::StillRunning,
-                (true, false) => EngineEnd::Stopped,
-            },
-            &processes,
-            &unproven,
-        );
-        let verified = walked
+        let end = if running {
+            EngineEnd::StillRunning
+        } else {
+            was
+        };
+        let (event, log) = stop_texts(self.pid(), end, &processes, &unproven, unseen);
+        let verified = !self.blind
             && !running
             && unproven.is_empty()
             && processes.iter().all(|p| p.fate == StopFate::Stopped);
@@ -780,16 +1088,17 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
     }
 
     /// `restartEngineNow` (`desktop/main.ts:415`): refused while ending, while our engine answers, or
-    /// within a minute of the last restart; else stop, wait up to 6s for the port, start, wait.
+    /// within a minute of the last restart; else stop, wait up to 6s for the port, start, wait. Gives up
+    /// between two steps once the run is ending. `save` is [`Self::start`]'s.
     /// (`main.ts` shares one in-flight restart between concurrent callers; `&mut self` serializes here.)
-    pub fn restart(&mut self, trigger: &str) -> RestartOutcome {
+    pub fn restart(&mut self, trigger: &str, save: &mut dyn FnMut(Recorded)) -> RestartOutcome {
         let refused = |reason| RestartOutcome {
             ok: false,
             reason,
             events: Vec::new(),
             stop: None,
         };
-        if self.ending {
+        if self.is_ending() {
             return refused(RestartReason::Exiting);
         }
         if self.answers_health() {
@@ -806,7 +1115,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         let mut events = vec![format!(
             "The engine stopped answering status checks and a restart was {trigger}."
         )];
-        let stop = self.stop();
+        let stop = self.stop(RESTART_STOP_BUDGET);
         events.push(stop.event.clone());
         if !self.wait_port_free(Duration::from_secs(6)) {
             events.push(format!(
@@ -814,16 +1123,21 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 self.port
             ));
         }
-        self.start();
-        let up = self.wait_for_server(None);
+        let mut up = ServerWait::Down;
+        if !self.is_ending() {
+            self.start(QUERY_LIMIT, save);
+            up = self.wait_for_server(None);
+        }
         let (ok, reason) = match up {
             ServerWait::Ready => (true, RestartReason::Restarted),
             ServerWait::Foreign(_) => (false, RestartReason::PortForeign),
+            ServerWait::Down if self.is_ending() => (false, RestartReason::Exiting),
             ServerWait::Down => (false, RestartReason::EngineDown),
         };
         events.push(match up {
             ServerWait::Ready => "The new engine answered its health check.".to_owned(),
             ServerWait::Foreign(_) => format!("Another program answered on port {}; it is not the product's engine and was not shown.", self.port),
+            ServerWait::Down if self.is_ending() => "The app closed before the restart was done.".to_owned(),
             ServerWait::Down => "The new engine did not answer its health check in time.".to_owned(),
         });
         RestartOutcome {
@@ -834,12 +1148,12 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         }
     }
 
-    /// `endRun` (`desktop/main.ts:241`) minus the vault request and the 20s race (the caller's): mark the
-    /// run ending (restarts refuse from now on) and stop the engine tree. The run may be marked clean
-    /// only when the report is `verified`.
-    pub fn end_run(&mut self) -> StopReport {
-        self.ending = true;
-        self.stop()
+    /// `endRun` (`desktop/main.ts:241`) minus the vault request: mark the run ending (restarts refuse from
+    /// now on) and stop the engine in at most `budget`. The run may be marked clean only when the report
+    /// is `verified`.
+    pub fn end_run(&mut self, budget: Duration) -> StopReport {
+        self.ending.store(true, Ordering::SeqCst);
+        self.stop(budget)
     }
 }
 
@@ -850,13 +1164,50 @@ mod tests {
     use super::*;
     use crate::engine::launch::EnvPlan;
 
+    /// A fake machine. What `spawn` starts: an engine, and an agent under it 500 pids up.
     #[derive(Debug, Default)]
     struct World {
         clock: Duration,
         rows: Vec<ProcRow>,
         alive: bool,
-        exit_on_kill: bool,
         killed: u32,
+        /// The engine's group or job; `None` when the system cannot tell.
+        group: Option<HashSet<u32>>,
+        /// How many more listings are answered before they hang for all the time they are given.
+        answers: Option<u32>,
+        /// Starts in the engine's group when the engine is asked to end.
+        on_term: Option<ProcRow>,
+        /// Set when the engine is asked to end: the window closes at that moment.
+        closes: Option<Arc<AtomicBool>>,
+        /// A helper that ignores every signal.
+        stubborn: Option<u32>,
+        /// The engine ignores signals and kills.
+        immortal: bool,
+    }
+
+    fn row(pid: u32, parent: u32, name: &str, started_at: f64) -> ProcRow {
+        ProcRow {
+            pid,
+            ppid: parent,
+            name: name.into(),
+            exe: None,
+            command: None,
+            started_at: Some(started_at),
+            start_ticks: None,
+            cpu_ms: None,
+            io_bytes: None,
+        }
+    }
+
+    impl World {
+        /// The engine ends by itself; as on a real system its children get another parent.
+        fn crash(&mut self) {
+            self.alive = false;
+            self.rows.retain(|r| r.pid >= 500);
+            for r in self.rows.iter_mut().filter(|r| r.ppid < 500) {
+                r.ppid = 9999;
+            }
+        }
     }
 
     type Shared = Arc<Mutex<World>>;
@@ -877,12 +1228,13 @@ mod tests {
         fn kill(&mut self) -> io::Result<()> {
             let mut g = w(&self.0);
             g.killed += 1;
-            if g.exit_on_kill {
-                g.alive = false;
-                let pid = self.1;
-                g.rows.retain(|r| r.pid != pid);
+            if !g.immortal {
+                g.crash();
             }
             Ok(())
+        }
+        fn members(&self, _rows: &[ProcRow]) -> Option<HashSet<u32>> {
+            w(&self.0).group.clone()
         }
         fn tail(&self) -> String {
             "engine output".into()
@@ -901,26 +1253,13 @@ mod tests {
             let mut g = w(&self.0);
             g.alive = true;
             let at = 1_000_000.0 + f64::from(self.1) * 10_000.0;
-            g.rows.push(ProcRow {
-                pid: self.1,
-                ppid: 1,
-                name: "bun".into(),
-                exe: None,
+            let engine = ProcRow {
                 command: Some("/b/bun run desktop/dev.ts".into()),
-                started_at: Some(at),
-                cpu_ms: None,
-                io_bytes: None,
-            });
-            g.rows.push(ProcRow {
-                pid: self.1 + 500,
-                ppid: self.1,
-                name: "omp".into(),
-                exe: None,
-                command: None,
-                started_at: Some(at + 1000.0),
-                cpu_ms: None,
-                io_bytes: None,
-            });
+                ..row(self.1, 1, "bun", at)
+            };
+            g.rows.push(engine);
+            g.rows.push(row(self.1 + 500, self.1, "omp", at + 1000.0));
+            g.group = Some([self.1, self.1 + 500].into());
             Ok(FakeChild(Arc::clone(&self.0), self.1))
         }
     }
@@ -943,17 +1282,34 @@ mod tests {
     #[derive(Debug)]
     struct FakeProcs(Shared);
     impl ProcessOps for FakeProcs {
-        fn list(&mut self, _pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
-            Ok(w(&self.0).rows.clone())
-        }
-        fn signal(&mut self, pid: u32, _sig: Signal) {
+        fn list(&mut self, _pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
             let mut g = w(&self.0);
-            g.rows.retain(|r| r.pid != pid);
-            if pid < 500 {
-                g.alive = false;
+            match &mut g.answers {
+                Some(0) => {
+                    g.clock += limit;
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                Some(n) => *n -= 1,
+                None => {}
+            }
+            Ok(g.rows.clone())
+        }
+        fn signal(&mut self, row: &ProcRow, _sig: Signal) {
+            let mut g = w(&self.0);
+            if g.stubborn == Some(row.pid) {
+            } else if row.pid >= 500 {
+                g.rows.retain(|r| r.pid != row.pid);
+            } else if !g.immortal {
+                g.crash();
+                if let Some(ending) = &g.closes {
+                    ending.store(true, Ordering::SeqCst);
+                }
+                if let Some(late) = g.on_term.take() {
+                    g.group.get_or_insert_default().insert(late.pid);
+                    g.rows.push(late);
+                }
             }
         }
-        fn taskkill(&mut self, _pids: &[u32]) {}
         fn pause(&mut self, d: Duration) {
             w(&self.0).clock += d;
         }
@@ -986,6 +1342,7 @@ mod tests {
                 nonce: Nonce::new("n0nce".into()),
                 platform: "linux".into(),
                 self_pid: 4242,
+                ending: Arc::default(),
             },
         )
     }
@@ -1001,13 +1358,15 @@ mod tests {
             ],
             None,
         );
-        s.start();
+        let mut saved = Vec::new();
+        s.start(QUERY_LIMIT, &mut |r| saved.push(r.engine.expect("engine")));
         assert_eq!(s.pid(), Some(1));
-        assert_eq!(
-            s.engine_record()
-                .map(|r| (r.pid, r.exe.as_str(), r.started_at)),
-            Some((1, "/b/bun", 1_010_000.0))
-        );
+        let saved: Vec<_> = saved.iter().map(|r| (r.pid, r.exe.as_str())).collect();
+        assert_eq!(saved, [(1, "/b/bun"), (1, "/b/bun")], "at once, then exact");
+        let record = s.recorded().engine.expect("engine");
+        #[expect(clippy::float_cmp, reason = "copied, not computed")]
+        let exact = record.started_at == 1_010_000.0;
+        assert!(exact, "{record:?}");
         assert_eq!(s.wait_for_server(None), ServerWait::Ready);
         assert_eq!(w(&world).clock, Duration::from_millis(180));
     }
@@ -1016,7 +1375,7 @@ mod tests {
     fn foreign_answer_returns_at_once_and_down_on_exit_or_timeout() {
         let world = Shared::default();
         let mut s = sup(&world, vec![(true, r#"{"ok":true,"nonce":"evil"}"#)], None);
-        s.start();
+        s.start(QUERY_LIMIT, &mut |_| {});
         assert_eq!(
             s.wait_for_server(None),
             ServerWait::Foreign(HealthVerdict::ForeignWrongNonce)
@@ -1036,18 +1395,18 @@ mod tests {
     fn spawn_failure_is_down_with_the_reason_in_the_tail() {
         let world = Shared::default();
         let mut s = sup(&world, vec![], Some("no bun"));
-        s.start();
+        s.start(QUERY_LIMIT, &mut |_| {});
         assert_eq!(s.wait_for_server(None), ServerWait::Down);
         assert_eq!(s.tail(), "[engine] dev-server spawn failed: no bun\n");
-        assert!(s.stop().verified, "no engine was ever started");
+        assert!(s.stop(QUIT_BUDGET).verified, "no engine was ever started");
     }
 
     #[test]
     fn stop_walks_the_tree_and_verifies() {
         let world = Shared::default();
         let mut s = sup(&world, vec![], None);
-        s.start();
-        let r = s.stop();
+        s.start(QUERY_LIMIT, &mut |_| {});
+        let r = s.stop(QUIT_BUDGET);
         assert!(r.verified, "{r:?}");
         assert_eq!(
             r.processes
@@ -1067,13 +1426,9 @@ mod tests {
     fn stop_of_an_exited_engine_reports_its_orphans_and_leaves_them_running() {
         let world = Shared::default();
         let mut s = sup(&world, vec![], None);
-        s.start();
-        {
-            let mut g = w(&world);
-            g.alive = false;
-            g.rows.retain(|r| r.pid != 1);
-        }
-        let r = s.stop();
+        s.start(QUERY_LIMIT, &mut |_| {});
+        w(&world).crash();
+        let r = s.stop(QUIT_BUDGET);
         assert!(!r.verified, "{r:?}");
         assert_eq!(r.processes, []);
         assert_eq!(
@@ -1089,7 +1444,7 @@ mod tests {
         );
         assert_eq!(
             r.log,
-            "- left running, not proven ours: pid 501 omp (agent (omp))\n"
+            "- Engine pid 1 had already exited.\n- left running, not proven ours: pid 501 omp (agent (omp))\n"
         );
         assert_eq!(w(&world).rows.len(), 1);
         assert_eq!(w(&world).killed, 0);
@@ -1099,18 +1454,18 @@ mod tests {
     fn stop_of_an_exited_engine_that_left_nothing_is_verified() {
         let world = Shared::default();
         let mut s = sup(&world, vec![], None);
-        s.start();
+        s.start(QUERY_LIMIT, &mut |_| {});
         {
             let mut g = w(&world);
             g.alive = false;
             g.rows.clear();
         }
-        let r = s.stop();
+        let r = s.stop(QUIT_BUDGET);
         assert!(r.verified, "{r:?}");
         assert_eq!(r.event, "The engine process had already exited.");
         assert_eq!(
             r.log,
-            "- Engine pid 1 had already exited; nothing it started was found running.\n"
+            "- Engine pid 1 had already exited.\n- No other process known to be the engine's is running.\n"
         );
     }
 
@@ -1122,12 +1477,12 @@ mod tests {
             vec![OURS, (false, ""), OURS, (false, ""), (false, "")],
             None,
         );
-        s.start();
+        s.start(QUERY_LIMIT, &mut |_| {});
         assert_eq!(
-            s.restart("requested by the window").reason,
+            s.restart("requested by the window", &mut |_| {}).reason,
             RestartReason::EngineHealthy
         );
-        let r = s.restart("requested by the window");
+        let r = s.restart("requested by the window", &mut |_| {});
         assert!(r.ok && r.reason == RestartReason::Restarted, "{r:?}");
         assert_eq!(s.pid(), Some(2));
         assert_eq!(
@@ -1136,10 +1491,214 @@ mod tests {
                 "The engine stopped answering status checks and a restart was requested by the window."
             )
         );
-        assert_eq!(s.restart("x").reason, RestartReason::RateLimited);
+        assert_eq!(
+            s.restart("x", &mut |_| {}).reason,
+            RestartReason::RateLimited
+        );
         w(&world).clock += RESTART_MIN_INTERVAL;
-        s.end_run();
-        assert_eq!(s.restart("x").reason, RestartReason::Exiting);
+        s.end_run(QUIT_BUDGET);
+        assert_eq!(s.restart("x", &mut |_| {}).reason, RestartReason::Exiting);
+    }
+
+    fn left(r: &StopReport) -> Vec<u32> {
+        r.unproven.iter().map(|t| t.row.pid).collect()
+    }
+
+    fn started(world: &Shared) -> Supervisor<FakeSpawner, FakeNet, FakeProcs> {
+        let mut s = sup(world, vec![], None);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        s
+    }
+
+    /// Windows keeps the parent pid of a program whose parent has exited, and setting the clock back can
+    /// make that program look younger than an engine that got the pid later. The job decides.
+    #[test]
+    fn a_parent_pid_alone_never_ends_a_process_on_windows() {
+        for group in [Some(HashSet::from([1, 501])), None] {
+            let world = Shared::default();
+            let mut s = started(&world);
+            s.platform = "win32".into();
+            w(&world).rows.extend([
+                row(600, 1, "explorer.exe", 2_000_000.0),
+                row(601, 600, "WINWORD.EXE", 2_000_001.0),
+            ]);
+            w(&world).group.clone_from(&group);
+            let r = s.stop(QUIT_BUDGET);
+            let rows: Vec<u32> = w(&world).rows.iter().map(|r| r.pid).collect();
+            if group.is_some() {
+                assert_eq!(rows, [600, 601]);
+                assert!(r.verified && r.unproven.is_empty(), "{r:?}");
+            } else {
+                // No job: only the engine is ended, the rest is reported.
+                assert_eq!(rows, [501, 600, 601]);
+                assert_eq!((left(&r), r.verified), (vec![501, 600, 601], false));
+            }
+        }
+    }
+
+    #[test]
+    fn this_process_and_what_it_started_are_never_ended() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        w(&world).rows.extend([
+            row(4242, 1, "lucid-app", 2_000_000.0),
+            row(4243, 4242, "helper", 2_000_001.0),
+        ]);
+        let r = s.stop(QUIT_BUDGET);
+        let rows: Vec<u32> = w(&world).rows.iter().map(|r| r.pid).collect();
+        assert_eq!(rows, [4242, 4243], "{r:?}");
+    }
+
+    #[test]
+    fn a_held_lane_is_neither_ended_nor_reported() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        w(&world).rows.extend([
+            row(700, 1, "lucid-holder", 2_000_000.0),
+            row(701, 700, "omp", 2_000_001.0),
+        ]);
+        let r = s.stop(QUIT_BUDGET);
+        assert!(r.verified && r.unproven.is_empty(), "{r:?}");
+        assert_eq!(w(&world).rows.len(), 2);
+    }
+
+    #[test]
+    fn a_helper_started_during_the_stop_is_ended_an_older_orphan_is_not() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        {
+            let mut g = w(&world);
+            g.rows.push(row(800, 9999, "browser", 1_500_000.0));
+            g.group.get_or_insert_default().insert(800);
+            g.on_term = Some(row(900, 9999, "late", 3_000_000.0));
+        }
+        let r = s.stop(QUIT_BUDGET);
+        let ended: Vec<u32> = r.processes.iter().map(|p| p.target.row.pid).collect();
+        assert_eq!(ended, [1, 501, 900]);
+        assert_eq!((left(&r), r.verified), (vec![800], false));
+        assert!(
+            r.event
+                .ends_with("Left 1 process(es) running that it may have started.")
+        );
+    }
+
+    /// The helper left the group and lost its parent, but was seen before that.
+    #[test]
+    fn a_recorded_helper_is_reported_after_it_left_the_engine() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        assert!(s.observe().is_some());
+        w(&world).crash();
+        w(&world).group = Some(HashSet::new());
+        let r = s.stop(QUIT_BUDGET);
+        assert_eq!((left(&r), r.verified), (vec![501], false));
+        assert_eq!(s.recorded().children.len(), 1);
+        w(&world).rows.clear();
+        assert!(s.stop(QUIT_BUDGET).verified, "it has gone since");
+    }
+
+    #[test]
+    fn a_helper_that_does_not_go_is_named_and_not_verified() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        w(&world).stubborn = Some(501);
+        let r = s.stop(QUIT_BUDGET);
+        assert!(!r.verified && r.unproven.is_empty(), "{r:?}");
+        assert_eq!(r.left().map(|t| t.row.pid).collect::<Vec<_>>(), [501]);
+        assert!(r.log.contains("stop-failed: pid 501 omp"), "{}", r.log);
+    }
+
+    #[test]
+    fn a_child_without_a_start_time_is_not_overlooked() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        for r in &mut w(&world).rows {
+            r.started_at = None;
+        }
+        w(&world).group = None;
+        s.platform = "win32".into();
+        let r = s.stop(QUIT_BUDGET);
+        assert!(!r.verified, "{r:?}");
+        // With a group the parent link of a Unix child is proof enough.
+        let world = Shared::default();
+        let mut s = started(&world);
+        for r in &mut w(&world).rows {
+            r.started_at = None;
+        }
+        let r = s.stop(QUIT_BUDGET);
+        assert_eq!(r.processes.len(), 2, "{r:?}");
+    }
+
+    #[test]
+    fn a_restart_does_not_forget_what_the_stop_before_it_left() {
+        let world = Shared::default();
+        let mut s = sup(&world, vec![(false, ""), OURS], None);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        w(&world).crash();
+        let mut saved = Vec::new();
+        let r = s.restart("asked for", &mut |r| saved.push(r));
+        assert!(r.ok, "{r:?}");
+        assert_eq!(left(&r.stop.expect("stop")), [501]);
+        let first = saved.first().expect("saved at the spawn");
+        assert_eq!(first.engine.as_ref().map(|e| e.pid), Some(2));
+        assert_eq!(first.children.first().map(|c| c.pid), Some(501));
+        let r = s.end_run(QUIT_BUDGET);
+        assert_eq!((left(&r), r.verified), (vec![501], false));
+    }
+
+    #[test]
+    fn an_engine_that_does_not_go_stays_on_record() {
+        let world = Shared::default();
+        let mut s = started(&world);
+        w(&world).immortal = true;
+        let r = s.stop(QUIT_BUDGET);
+        assert!(!r.verified && r.event.contains("did not exit"), "{r:?}");
+        assert!(w(&world).clock <= QUIT_BUDGET, "{:?}", w(&world).clock);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        let r = s.recorded();
+        assert_eq!(r.earlier.iter().map(|e| e.pid).collect::<Vec<_>>(), [1]);
+        w(&world).immortal = false;
+        w(&world).group = Some(HashSet::new());
+        let r = s.stop(QUIT_BUDGET);
+        assert!(!r.verified, "{r:?}");
+    }
+
+    /// Whatever the process list does, a job is over within its budget and never `verified`.
+    #[test]
+    fn a_process_list_that_never_answers_holds_nothing_up() {
+        for answers in [0, 1, 2, 3] {
+            let world = Shared::default();
+            let mut s = started(&world);
+            w(&world).answers = Some(answers);
+            let before = w(&world).clock;
+            let r = s.end_run(QUIT_BUDGET);
+            let took = w(&world).clock.saturating_sub(before);
+            assert!(took <= QUIT_BUDGET, "{answers}: {took:?}");
+            assert!(!r.verified, "{answers}: {r:?}");
+            assert!(!w(&world).alive, "{answers}: the engine still runs");
+            assert!(r.log.contains("Could not check"), "{answers}: {}", r.log);
+            // Not known then, not known later.
+            w(&world).answers = None;
+            assert!(!s.stop(QUIT_BUDGET).verified, "{answers}");
+        }
+        let world = Shared::default();
+        w(&world).answers = Some(0);
+        let mut s = sup(&world, vec![], None);
+        let mut saved = 0;
+        s.start(Duration::from_secs(2), &mut |_| saved += 1);
+        assert_eq!((saved, w(&world).clock), (1, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_restart_gives_up_when_the_app_closes() {
+        let world = Shared::default();
+        let mut s = sup(&world, vec![(false, "")], None);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        w(&world).closes = Some(Arc::clone(&s.ending));
+        let r = s.restart("asked for", &mut |_| panic!("started an engine"));
+        assert_eq!(r.reason, RestartReason::Exiting);
+        assert!(r.stop.is_some_and(|r| r.verified));
+        assert!(!w(&world).alive);
     }
 
     #[test]
@@ -1267,13 +1826,143 @@ mod tests {
                 nonce,
                 platform: "linux".into(),
                 self_pid: std::process::id(),
+                ending: Arc::default(),
             },
         );
-        s.start();
+        s.start(QUERY_LIMIT, &mut |_| {});
         let up = s.wait_for_server(Some(Duration::from_secs(60)));
-        let report = s.end_run();
+        let report = s.end_run(QUIT_BUDGET);
         let _ = std::fs::remove_dir_all(&data);
         assert_eq!(up, ServerWait::Ready, "tail: {}", s.tail());
         assert!(report.verified, "{report:?}");
+    }
+
+    /// Real processes, all of them started by these tests; a helper that a stop leaves running is
+    /// ended by the test.
+    #[cfg(unix)]
+    mod real {
+        use lucid_base::leftover_reaper::SystemProcesses;
+
+        use super::*;
+
+        type Real = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
+
+        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
+        fn engine(script: &str, ready: usize) -> Real {
+            let platform = if cfg!(target_os = "macos") {
+                "darwin"
+            } else {
+                "linux"
+            };
+            let mut env = EnvPlan::default();
+            env.set("PATH", std::env::var("PATH").expect("PATH"));
+            let plan = SpawnPlan {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                cwd: std::env::temp_dir(),
+                env,
+                compiled: false,
+            };
+            let mut s = Supervisor::new(
+                StdSpawner::default(),
+                LoopbackNet,
+                SystemProcesses::new(platform),
+                EngineTarget {
+                    plan,
+                    port: 1,
+                    nonce: Nonce::new("n0nce".into()),
+                    platform: platform.into(),
+                    self_pid: std::process::id(),
+                    ending: Arc::default(),
+                },
+            );
+            s.start(QUERY_LIMIT, &mut |_| {});
+            let started = Instant::now();
+            loop {
+                let end = s_end(&mut s);
+                let rows = s.table(end).expect("ps");
+                let members = s.members(&rows).expect("a group");
+                let own = s.helpers(&rows, Some(&members));
+                let mut found: HashSet<u32> = own.iter().map(|r| r.pid).collect();
+                found.extend(members);
+                let sleeping = |r: &&ProcRow| r.name == "sleep" && found.contains(&r.pid);
+                if rows.iter().filter(sleeping).count() >= ready {
+                    return s;
+                }
+                assert!(started.elapsed() < Duration::from_secs(20), "no helper");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn s_end(s: &mut Real) -> Duration {
+            s.procs.now() + QUERY_LIMIT
+        }
+
+        fn wait_exit(s: &mut Real) {
+            let started = Instant::now();
+            while s.exit().is_none() {
+                assert!(started.elapsed() < Duration::from_secs(20), "never ended");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Ends the one helper that `r` names, which must still run, then sees a verified stop.
+        fn settle(mut s: Real, r: &StopReport) {
+            assert!(!r.verified, "{r:?}");
+            let [helper] = r.unproven.as_slice() else {
+                panic!("one helper is left: {r:?}")
+            };
+            assert_eq!(helper.row.name, "sleep");
+            assert!(r.log.contains(&format!("pid {}", helper.row.pid)));
+            let end = s_end(&mut s);
+            let gone = stop_processes(
+                &mut s.procs,
+                std::slice::from_ref(&helper.row),
+                "linux",
+                None,
+                end,
+            );
+            assert_eq!(gone, [(helper.row.pid, StopFate::Stopped)], "it ran on");
+            assert!(s.stop(QUIT_BUDGET).verified);
+        }
+
+        #[test]
+        fn a_crashed_engine_leaves_a_helper_that_is_reported() {
+            let mut s = engine("sleep 60 >/dev/null 2>&1 & sleep 0.5; exit 1", 1);
+            wait_exit(&mut s);
+            let r = s.stop(QUIT_BUDGET);
+            assert_eq!(r.processes, []);
+            settle(s, &r);
+        }
+
+        #[test]
+        fn a_helper_started_while_the_engine_stops_is_ended() {
+            let script =
+                "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 0.1; done";
+            let mut s = engine(script, 1);
+            let r = s.stop(QUIT_BUDGET);
+            assert!(r.verified, "{r:?}");
+            let late = |p: &&StoppedProcess| p.target.why.starts_with("started while");
+            assert!(r.processes.iter().any(|p| late(&p)), "{r:?}");
+        }
+
+        #[test]
+        fn a_helper_whose_parent_had_exited_is_reported() {
+            let script = "sh -c 'sleep 62 >/dev/null 2>&1 &'; while :; do read x < /dev/zero; done";
+            let mut s = engine(script, 1);
+            let r = s.stop(QUIT_BUDGET);
+            settle(s, &r);
+        }
+
+        /// Job control gives the helper a process group of its own, as `detached` does.
+        #[test]
+        fn a_helper_that_left_the_group_is_reported_once_it_was_seen() {
+            let script = "sh -c 'set -m; sleep 63 >/dev/null 2>&1 & sleep 1'; exit 1";
+            let mut s = engine(script, 1);
+            assert!(s.observe().is_some());
+            wait_exit(&mut s);
+            let r = s.stop(QUIT_BUDGET);
+            settle(s, &r);
+        }
     }
 }
