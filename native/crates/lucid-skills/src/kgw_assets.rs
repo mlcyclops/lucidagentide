@@ -27,7 +27,7 @@ use crate::{js, real_file};
 pub const IMAGE_BYTES: u64 = 12 * 1024 * 1024;
 /// The largest audio file stored.
 pub const AUDIO_BYTES: u64 = 60 * 1024 * 1024;
-/// The largest store, by the sizes in the index.
+/// The largest store.
 pub const TOTAL_BYTES: u64 = 3 * 512 * 1024 * 1024;
 /// The largest chat export uploaded.
 pub const KGW_CHAT_FILE_MAX_BYTES: u64 = 120 * 1024 * 1024;
@@ -603,7 +603,7 @@ fn opens_as(head: &[u8], zip: bool) -> bool {
 }
 
 /// Streams one uploaded chat export to `<root>/<random>.<zip|json>`, held 64 KiB at a time and created
-/// exclusively. A refusal deletes the partial file. The body must time out on its own.
+/// exclusively. A refusal deletes the partial file.
 ///
 /// # Errors
 /// The words for the user: another extension, an empty, oversize or unreadable body, a header that

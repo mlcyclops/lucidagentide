@@ -91,11 +91,11 @@ TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
 - Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand with an exponent above 1e21 prints differently.
 - `sanitizeAttachName` of `attachments.ts` (not ported) has a private copy here; a half of a surrogate pair at the 120 cut is dropped, where TS keeps it. `lucid-attach` would be its home.
 - Stricter than the original: only a regular file that is not a link is read (opened, then checked); an asset over its kind's cap is not served; the index is read and written up to 2 MiB (some ten thousand assets), and an index that exists and cannot be read is left as it is and nothing is stored.
-- A store's read, change and write hold one lock. The TS engine writing the same folder is not covered by it, as two TS engines are not.
-- `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`, which must time out on its own.
+- A store's read, change and write hold one lock.
+- `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`.
 - `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
 
-Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize and linked files. The link-root test runs on Unix only. The Windows branches are type-checked, not run.
+Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twelfth reads the source of `dev.ts`'s routes. Added: the index bytes, the total cap, oversize and linked files. The Windows branches are type-checked, not run.
 
 ## desktop/skill_publish.ts
 
