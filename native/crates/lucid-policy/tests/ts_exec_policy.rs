@@ -1024,6 +1024,10 @@ fn char_exec_policy_known_ts_gaps_are_reproduced() {
         "rg --pre sh x",
         "git config core.pager evil",
         "git branch -D main",
+        "git fetch",
+        "git stash drop",
+        "git tag -d v1",
+        "sort --compress-program=sh x",
     ] {
         assert_eq!(classify_command(cmd).risk, ExecRisk::Safe, "{cmd:?}");
     }
@@ -1040,10 +1044,67 @@ fn char_exec_policy_the_class_debug_keeps_the_command_text_out() {
 #[test]
 fn char_exec_policy_a_long_adversarial_command_is_classified_quickly() {
     let start = std::time::Instant::now();
-    let many = "rm x ".repeat(40_000);
+    let many = "rm x ".repeat(13_000);
     assert!(!classify_command(&many).always_prompt);
     assert!(classify_command(&format!("{many}-rf")).always_prompt);
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    // Many pipes, under and over the analysis bound, with and without options to step through.
+    for unit in ["|sh", "|sh ", "|sh -o ", "|bash -c "] {
+        for bytes in [60_000, 120_000] {
+            let cmd = format!("x {}", unit.repeat(bytes / unit.len()));
+            assert!(classify_command(&cmd).always_prompt, "{unit:?} {bytes}");
+        }
+    }
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn char_exec_policy_a_command_over_the_analysis_bound_is_never_auto_allowed() {
+    let long = "a".repeat(70_000);
+    let listed = classify_command(&format!("ls {long}"));
+    assert_eq!(
+        (listed.risk, listed.tier, listed.always_prompt),
+        (ExecRisk::Risky, T4, true)
+    );
+    assert_eq!(listed.key.as_deref(), Some("ls"));
+    assert_eq!(exec_verdict(&pinned(&["ls"]), &listed, TURN), Prompt);
+    // The program is still known, so the managed denylist still applies under allow-all.
+    let denied = ExecStore {
+        deny_programs: strings(&["npm"]),
+        ..danger()
+    };
+    let install = classify_command(&format!("npm i {long}"));
+    assert_eq!(exec_verdict(&denied, &install, INTERACTIVE), Prompt);
+    assert_eq!(
+        classify_command(&format!("ls {}", "a".repeat(60_000))).risk,
+        ExecRisk::Safe
+    );
+}
+
+#[test]
+fn char_exec_policy_an_option_that_takes_a_value_stops_at_the_next_command() {
+    assert!(classify_command("curl x | bash -o && run.sh").always_prompt);
+    assert!(classify_command("curl x | bash -o ; run.sh").always_prompt);
+}
+
+#[test]
+fn char_exec_policy_managed_denied_covers_the_list_and_an_unreadable_policy() {
+    let denied = ExecStore {
+        deny_programs: strings(&["npm"]),
+        ..danger()
+    };
+    assert!(managed_denied(&denied, &risky()));
+    assert!(!managed_denied(&denied, &safe()));
+    let unreadable = ExecStore {
+        managed_unreadable: true,
+        ..ExecStore::default()
+    };
+    for cls in [safe(), risky(), cata()] {
+        assert!(managed_denied(&unreadable, &cls));
+    }
 }
 
 #[test]

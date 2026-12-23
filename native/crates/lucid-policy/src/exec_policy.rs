@@ -20,6 +20,13 @@ use crate::json::Value;
 use crate::jsutil::{Json, WS_CLASS, js_trim, os_home_dir};
 use crate::managed_config::{ManagedExecPolicy, PolicyList, RiskTier, managed_config, truthy};
 
+/// The longest command that is analysed; a longer one is never auto-allowed or pinned.
+const MAX_COMMAND_BYTES: usize = 64 * 1024;
+
+/// The most pipes into an interpreter that are looked at one by one, since each reads on into the text after it;
+/// past this many the input counts as code.
+const MAX_CHECKED_PIPES: usize = 64;
+
 /// A regex built once. `{s}` in the pattern is the body of JS `\s`, for use inside `[...]`.
 macro_rules! re {
     ($pattern:literal) => {{
@@ -487,24 +494,32 @@ fn pipes_only_data(cmd: &str) -> bool {
     let into = re!(
         "\\|[{s}]*(?:(?i-u:sudo)[{s}]+)?((?i-u:sh|bash|zsh|dash|ksh|python[0-9.]*|node|perl|ruby))(?-u:\\b)"
     );
-    for m in into.captures_iter(cmd) {
-        let end = m.get(0).map_or(cmd.len(), |g| g.end());
-        let mut words = Vec::new();
-        for (text, _) in token_spans(&cmd[end..]) {
-            if matches!(text, "|" | "||" | "&&" | ";" | "&") {
-                break;
-            }
-            // A trailing quote closes the string this pipe sits in (`bash -lc 'curl x | sh'`).
-            let word = re!("\\\\?[\"'`)]+$").replace(text, "");
-            let closes = word != text || text.ends_with([';', '|', '&']);
-            if !word.is_empty() {
-                words.push(word.into_owned());
-            }
-            if closes {
-                break;
-            }
+    for (checked, m) in into.captures_iter(cmd).enumerate() {
+        if checked == MAX_CHECKED_PIPES {
+            return false;
         }
-        if !has_own_program(&m[1].to_lowercase(), &words) {
+        let end = m.get(0).map_or(cmd.len(), |g| g.end());
+        let mut open = true;
+        // Read on demand, so a pipe costs only the words that decide it.
+        let words = token_spans(&cmd[end..])
+            .map_while(move |(text, _)| {
+                if !open || matches!(text, "|" | "||" | "&&" | ";" | "&") {
+                    return None;
+                }
+                // A trailing quote closes the string this pipe sits in (`bash -lc 'curl x | sh'`), along with
+                // one backslash before it.
+                let cut = text.trim_end_matches(['"', '\'', '`', ')']);
+                let word = if cut.len() < text.len() {
+                    cut.strip_suffix('\\').unwrap_or(cut)
+                } else {
+                    text
+                };
+                open = word.len() == text.len() && !text.ends_with([';', '|', '&']);
+                Some(word)
+            })
+            .filter(|word| !word.is_empty())
+            .fuse();
+        if !has_own_program(&m[1].to_lowercase(), words) {
             return false;
         }
     }
@@ -512,7 +527,7 @@ fn pipes_only_data(cmd: &str) -> bool {
 }
 
 /// Whether an interpreter run with `args` takes its program from an argument rather than stdin.
-fn has_own_program(prog: &str, args: &[String]) -> bool {
+fn has_own_program<'a>(prog: &str, mut args: impl Iterator<Item = &'a str>) -> bool {
     let shell = matches!(prog, "sh" | "bash" | "zsh" | "dash" | "ksh");
     let python = prog.starts_with("python");
     let code_flag = if shell {
@@ -539,8 +554,7 @@ fn has_own_program(prog: &str, args: &[String]) -> bool {
     } else {
         re!("\\$\\(|`|(?-u:\\b)exec[{s}]*\\(|(?-u:\\b)eval(?-u:\\b)")
     };
-    let mut i = 0;
-    while let Some(a) = args.get(i) {
+    while let Some(a) = args.next() {
         if a == "-" || (shell && re!("^-[A-Za-z]*[Ss][A-Za-z]*$").is_match(a)) {
             return false;
         }
@@ -552,17 +566,16 @@ fn has_own_program(prog: &str, args: &[String]) -> bool {
                 return true;
             }
             return args
-                .get(i + 1)
-                .is_some_and(|code| !code.is_empty() && !evaluates_input.is_match(code));
+                .next()
+                .is_some_and(|code| !evaluates_input.is_match(code));
         }
         if takes_value.is_match(a) {
-            i += 2;
+            args.next();
             continue;
         }
         if !a.starts_with('-') && !a.starts_with('+') {
             return true;
         }
-        i += 1;
     }
     false
 }
@@ -624,6 +637,18 @@ pub fn classify_command(cmd: &str) -> ExecClass {
     }
     let tokens: Vec<&str> = token_spans(raw).map(|s| s.0).collect();
     let program = argv0(&tokens);
+
+    // The program is still named, so the managed denylist applies to it.
+    if raw.len() > MAX_COMMAND_BYTES {
+        return ExecClass {
+            always_prompt: true,
+            ..ExecClass::risky(
+                RiskTier::T4,
+                program.map(|p| p.0),
+                "command too long to analyse",
+            )
+        };
+    }
 
     // Catastrophic patterns win over everything.
     if let Some(why) = catastrophic_in(raw, 0) {
@@ -806,6 +831,8 @@ pub enum LoopVerdict {
 }
 
 /// Auto when `tier` is within the dial; an absent dial is T0, and T4 runs only under a T4 dial (ADR-0639).
+///
+/// This reads the tier only: a caller checks [`managed_denied`] first and blocks on it.
 pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     if tier <= dial_max.unwrap_or(RiskTier::T0) {
         LoopVerdict::Auto
@@ -834,6 +861,12 @@ pub struct ExecOpts {
 
 fn pinned_in(key: Option<&str>, list: &[String]) -> bool {
     key.is_some_and(|k| !k.is_empty() && list.iter().any(|p| p == k))
+}
+
+/// Whether the managed policy refuses `cls` whatever the user or a dial allows: its program is on the denylist, or
+/// the denylist cannot be read.
+pub fn managed_denied(store: &ExecStore, cls: &ExecClass) -> bool {
+    store.managed_unreadable || pinned_in(cls.key.as_deref(), &store.deny_programs)
 }
 
 /// The verdict for a classified call.
@@ -943,10 +976,12 @@ pub fn exec_managed_deny(
     request_tools: &[&Value],
 ) -> Option<String> {
     let cls = classify_ask(tool_call, request_tools)?;
-    if store.managed_unreadable {
-        return Some("your organization's exec policy cannot be read".to_owned());
+    if !managed_denied(store, &cls) {
+        return None;
     }
-    pinned_in(cls.key.as_deref(), &store.deny_programs).then(|| {
+    Some(if store.managed_unreadable {
+        "your organization's exec policy cannot be read".to_owned()
+    } else {
         format!(
             "{} is denied by your organization's policy",
             cls.key.unwrap_or_default()
