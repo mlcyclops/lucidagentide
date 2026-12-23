@@ -5,13 +5,17 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import agentView from "./cases_agent_view.ts";
+import anim from "./cases_anim.ts";
 import blend from "./cases_blend.ts";
 import color from "./cases_color.ts";
 import doc from "./cases_doc.ts";
+import sniff from "./cases_sniff.ts";
+import svgCheck from "./cases_svg_check.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "..", "tests", "fixtures", "differential.json");
-const all = { blend: blend(), color: color(), doc: doc() };
+const all = { agent_view: agentView(), anim: anim(), blend: blend(), color: color(), doc: doc(), sniff: sniff(), svg_check: svgCheck() };
 mkdirSync(dirname(out), { recursive: true });
 // One line per case keeps the file small and its diffs readable.
 const lines = (v: unknown): string =>
