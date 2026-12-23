@@ -8,7 +8,9 @@ import { dirname, join, resolve } from "node:path";
 
 export const desktop = (name: string) => join(import.meta.dir, "..", "..", "..", "..", "desktop", `${name}.ts`);
 
-const json = (x: unknown) => JSON.parse(JSON.stringify(x === undefined ? null : x));
+// A lone surrogate becomes U+FFFD, as in the Rust port: serde_json cannot read one.
+const wellFormed = (_: string, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v);
+const json = (x: unknown) => JSON.parse(JSON.stringify(x === undefined ? null : x, wellFormed));
 export const rec = (i: unknown, o: unknown) => ({ in: json(i), out: json(o) });
 
 export function emit(module: string, sections: Record<string, unknown[]>): void {

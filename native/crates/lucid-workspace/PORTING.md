@@ -168,3 +168,14 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - Differences: every file is opened non-blocking, must be a regular file by fstat and at most 64 MiB, else it counts as unreadable (TS reads any size and blocks on a FIFO). `find_repo_root` returns a lexically normalized absolute path, as `path.resolve` does.
 - Kept: home is `HOME`, else `USERPROFILE`, on Windows too. This is git's own rule for `~/.gitconfig`, pinned by the TS test.
 - Untested: `cfg(windows)` case folding in `key_of`.
+
+### leftover_reaper (desktop/leftover_reaper.ts)
+
+- 13 of 13 TS tests. `char_` tests: 6, two of which stop real children of the test process.
+- **Second port**: `lucid-shell/src/engine/reaper.rs` already ports this module for the native shell. This crate may not depend on the shell crate, so it has its own. The two should become one (in `lucid-base`, or the shell depending on this crate).
+- API: `plan_leftovers`, `strict_descendants`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `taskkill_args`, `stop_processes` over the `ProcessOps` trait (`SystemProcesses` is the real one). The engine record is `lucid_base::run_ledger::EngineRecord`. All calls block.
+- Every TS guard is kept. Added at the OS boundary: `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`; `kill(2)` directly instead of Node's `process.kill`.
+- Differences, all toward "do not claim a stop or a match": a full listing that succeeds but names no process, or output that does not parse, is an error (TS returns an empty table, which reads as "everything stopped"). A lone surrogate in the win32 JSON becomes U+FFFD instead of failing the whole table. Rows whose pid is not an integer in `u32` are dropped. Child output is capped at 16 MiB and 15s, stderr discarded.
+- POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database; the TS reads local time).
+- `Debug` of `ProcRow` redacts the command line.
+- Untested: every `cfg(windows)` path (PowerShell query, `taskkill`, window flags) and macOS `ps`.
