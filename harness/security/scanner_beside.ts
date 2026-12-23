@@ -5,44 +5,90 @@
 //
 // ADR-R008: the Rust scanner (native/lucid-scanner) runs BESIDE the Python one. It gets the same request
 // line, its reply is compared with Python's and a difference is recorded. The answer a caller gets is
-// Python's, at Python's time: nothing here is awaited by a scan, and a program that is missing, slow or
-// dead only adds a record. A record holds finding types, counts and a hash, never the scanned text.
+// Python's, at Python's time: nothing here is awaited by a scan. What the program prints is untrusted: a
+// reply is read up to a size, checked against the contract's closed lists, and matched to a request that is
+// waiting for it; anything else ends the program. A record holds fixed words, numbers and a keyed hash.
 
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { dirname, isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
-import type { Finding } from "../contracts.ts";
+import { FINDING_TYPES, SEVERITIES, type Finding } from "../contracts.ts";
 import { writeStderrNotice } from "../omp/stderr_notice.ts";
 import type { ScanResponse } from "./scanner_client.ts";
 
 /** Findings per type. */
 export type FindingCounts = Partial<Record<Finding["type"], number>>;
 
+/** Where two replies first differ. `at` is the position in the list of findings, the indexes are the two
+ *  findings' places in the text; an index is absent where that side has no finding at `at`. */
+export type Difference =
+  | { field: "error-reply" | "scanner_version" }
+  | { field: "type" | "codepoint" | "index" | "severity" | "name" | "count"; at: number; pythonIndex?: number; rustIndex?: number };
+
+type Unavailable = "spawn-failed" | "exited" | "timeout" | "malformed" | "too-large";
+
 export type BesideRecord =
   /** Once, after the program's first reply: what is being compared. */
   | { kind: "versions"; rust: string; pythonUnicode: string }
   /** The two replies to one text were not equal. `rust` is "error-reply" when it refused the request. */
-  | { kind: "difference"; textSha256: string; length: number; python: FindingCounts; rust: FindingCounts | "error-reply" }
-  /** The program could not answer. Recorded once; it is then left alone for a while. */
+  | { kind: "difference"; textHmac: string; length: number; python: FindingCounts; rust: FindingCounts | "error-reply"; first: Difference }
+  /** The program did not answer as the contract says, and was ended. The next request after RETRY_MS starts it again. */
   | {
       kind: "unavailable";
-      why: "spawn-failed" | "exited" | "timeout" | "malformed";
+      why: Unavailable;
       /** The oldest text it had not answered, when there was one. */
-      textSha256?: string;
+      textHmac?: string;
       length?: number;
-    };
+    }
+  /** Python's own reply could not be compared. */
+  | { kind: "not-compared"; textHmac: string; length: number }
+  /** This many records were not written since the process reached its limit. Written at 1, 2, 4, 8... */
+  | { kind: "dropped"; count: number };
+
+/** What one process may record, and the key of its hashes. */
+export interface RecordBudget {
+  /** Records still to be written. */
+  left: number;
+  dropped: number;
+  /** Made for each run and never written, so a hash cannot be checked against a guessed text and equal
+   *  texts match within one run only. */
+  key: Uint8Array;
+}
 
 export interface BesideOptions {
-  /** The program and its arguments. */
+  /** The program, by its absolute path, and its arguments. It runs in its own folder. */
   command: string[];
   /** Where records go; by default one stderr line each. */
   record?: (r: BesideRecord) => void;
   /** How long a reply may take before the program counts as hung. */
   timeoutMs?: number;
+  /** By default the one budget of this process. */
+  budget?: RecordBudget;
+}
+
+/** The interpreter of the Python scanner and the folder that scanner runs in. */
+export interface PythonScanner {
+  program: string;
+  dir: string;
 }
 
 const RETRY_MS = 30_000;
+/** Longest reply line, in UTF-16 units. A finding is about 150, so this is some 50,000 findings. */
+const MAX_REPLY = 8 * 1024 * 1024;
+const MAX_RECORDS = 200;
+
+export function newBudget(left = MAX_RECORDS): RecordBudget {
+  return { left, dropped: 0, key: randomBytes(32) };
+}
+
+// In a registry slot, because omp evaluates this module again for every session (ADR-0605).
+const BUDGET = Symbol.for("lucid.scanner.besideBudget");
+function processBudget(): RecordBudget {
+  const slots = globalThis as unknown as Record<symbol, RecordBudget | undefined>;
+  return (slots[BUDGET] ??= newBudget());
+}
 
 /** A reply of the program: a scan, or null when it refused the request. */
 type RustReply = Pick<ScanResponse, "findings" | "scanner_version"> | null;
@@ -60,25 +106,54 @@ function counts(findings: Finding[]): FindingCounts {
   return out;
 }
 
-function same(a: Pick<ScanResponse, "findings" | "scanner_version">, b: Pick<ScanResponse, "findings" | "scanner_version">): boolean {
+function firstDifference(python: Pick<ScanResponse, "findings" | "scanner_version">, rust: RustReply): Difference | null {
+  if (!rust) return { field: "error-reply" };
+  const [a, b] = [python.findings, rust.findings];
+  for (let at = 0; at < Math.max(a.length, b.length); at++) {
+    const [f, g] = [a[at], b[at]];
+    const field = f && g ? (["type", "codepoint", "index", "severity", "name"] as const).find((k) => f[k] !== g[k]) : "count";
+    if (field) return { field, at, ...(f && { pythonIndex: f.index }), ...(g && { rustIndex: g.index }) };
+  }
+  return python.scanner_version === rust.scanner_version ? null : { field: "scanner_version" };
+}
+
+function isFinding(f: unknown): f is Finding {
+  if (typeof f !== "object" || f === null) return false;
+  const { type, codepoint, index, severity, name } = f as Record<string, unknown>;
   return (
-    a.scanner_version === b.scanner_version &&
-    a.findings.length === b.findings.length &&
-    a.findings.every((f, i) => {
-      const g = b.findings[i];
-      return g?.type === f.type && g.codepoint === f.codepoint && g.index === f.index && g.severity === f.severity && g.name === f.name;
-    })
+    (FINDING_TYPES as readonly unknown[]).includes(type) &&
+    (SEVERITIES as readonly unknown[]).includes(severity) &&
+    typeof codepoint === "string" &&
+    Number.isSafeInteger(index) &&
+    (index as number) >= 0 &&
+    typeof name === "string"
   );
 }
+
+/** Read one line of the program. Throws when it is not a reply of the contract. */
+function parseReply(line: string): { id: string; reply: RustReply } {
+  const r = JSON.parse(line) as { id?: unknown; error?: unknown; findings?: unknown; scanner_version?: unknown } | null;
+  if (typeof r?.id !== "string") throw new Error("no id");
+  if (typeof r.error === "string") return { id: r.id, reply: null };
+  if (r.error !== undefined || !Array.isArray(r.findings) || !r.findings.every(isFinding) || typeof r.scanner_version !== "string") {
+    throw new Error("not a scan reply");
+  }
+  return { id: r.id, reply: { findings: r.findings, scanner_version: r.scanner_version } };
+}
+
+type Program = ChildProcessByStdio<Writable, Readable, null>;
 
 export class ScannerBeside {
   #command: string[];
   #sink: (r: BesideRecord) => void;
   #timeoutMs: number;
-  #proc: ChildProcessByStdio<Writable, Readable, null> | undefined;
+  #budget: RecordBudget;
+  #proc: Program | undefined;
   /** By request id, oldest first. */
   #waiting = new Map<string, Waiting>();
-  #buf = "";
+  /** The unfinished line, as it came in, and its length. */
+  #partial: string[] = [];
+  #partialLength = 0;
   /** After a failure, no request goes to the program before this time. */
   #retryAt = 0;
   #versionsAsked = false;
@@ -87,11 +162,12 @@ export class ScannerBeside {
     this.#command = opts.command;
     this.#timeoutMs = opts.timeoutMs ?? 5000;
     this.#sink = opts.record ?? ((r) => writeStderrNotice(`\n[LucidAgentIDE] scanner-beside ${JSON.stringify(r)}\n`));
+    this.#budget = opts.budget ?? processBudget();
   }
 
   /** Send the request Python was sent, and compare the two replies when both are in. Never throws.
-   *  `python` is the interpreter of the Python scanner, asked once for its Unicode version. */
-  observe(id: string, line: string, text: string, answer: Promise<ScanResponse>, python: string): void {
+   *  `python` is asked once for its Unicode version. */
+  observe(id: string, line: string, text: string, answer: Promise<ScanResponse>, python: PythonScanner): void {
     if (Date.now() < this.#retryAt) return;
     try {
       const proc = this.#proc ?? this.#start(python);
@@ -105,99 +181,134 @@ export class ScannerBeside {
     }
   }
 
-  /** Kill the program; replies not yet in are dropped. A later request starts it again. */
+  /** End the program; replies not yet in are dropped. A later request starts it again. */
   stop(): void {
     const proc = this.#proc;
     this.#proc = undefined;
     for (const w of this.#waiting.values()) clearTimeout(w.timer);
     this.#waiting.clear();
-    proc?.kill();
+    this.#partial = [];
+    this.#partialLength = 0;
+    if (!proc) return;
+    // It holds no state, so it is not asked to end. Neither it nor its pipes may keep this process alive.
+    proc.kill("SIGKILL");
+    proc.stdin.destroy();
+    proc.stdout.destroy();
+    proc.unref();
   }
 
   #record(r: BesideRecord): void {
+    const budget = this.#budget;
+    if (budget.left > 0) budget.left--;
+    else {
+      budget.dropped++;
+      if ((budget.dropped & (budget.dropped - 1)) !== 0) return;
+      r = { kind: "dropped", count: budget.dropped };
+    }
     try {
       this.#sink(r);
     } catch { /* a record that cannot be written never reaches the scan */ }
   }
 
-  #start(python: string): ChildProcessByStdio<Writable, Readable, null> {
+  #textKey(text: string): { textHmac: string; length: number } {
+    return { textHmac: createHmac("sha256", this.#budget.key).update(text).digest("hex"), length: text.length };
+  }
+
+  #start(python: PythonScanner): Program {
     const [program = "", ...args] = this.#command;
-    const proc = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"] });
+    // This process may run in the user's project: nothing is started from there, nor looked up on PATH.
+    if (!isAbsolute(program)) throw new Error("the program has no absolute path");
+    const proc = spawn(program, args, { cwd: dirname(program), stdio: ["pipe", "pipe", "ignore"] });
     this.#proc = proc;
-    this.#buf = "";
     proc.on("error", () => this.#fail(proc, "spawn-failed"));
     proc.on("exit", () => this.#fail(proc, "exited"));
     // Writing to a program that has gone is reported by its exit; unheard, it would end this process.
     proc.stdin.on("error", () => {});
+    proc.stdout.on("error", () => {});
     proc.stdout.setEncoding("utf8");
     proc.stdout.on("data", (chunk: string) => this.#onData(proc, chunk, python));
     return proc;
   }
 
-  #fail(proc: ChildProcessByStdio<Writable, Readable, null>, why: "spawn-failed" | "exited" | "timeout" | "malformed"): void {
+  #fail(proc: Program, why: Unavailable): void {
     if (this.#proc !== proc) return;
     const oldest = this.#waiting.values().next().value;
     this.stop();
     this.#retryAt = Date.now() + RETRY_MS;
-    this.#record({ kind: "unavailable", why, ...(oldest && { textSha256: createHash("sha256").update(oldest.text).digest("hex"), length: oldest.text.length }) });
+    this.#record({ kind: "unavailable", why, ...(oldest && this.#textKey(oldest.text)) });
   }
 
-  #onData(proc: ChildProcessByStdio<Writable, Readable, null>, chunk: string, python: string): void {
-    // A program already replaced may still have output in flight.
-    if (this.#proc !== proc) return;
-    this.#buf += chunk;
-    let nl: number;
-    while (this.#proc === proc && (nl = this.#buf.indexOf("\n")) >= 0) {
-      const line = this.#buf.slice(0, nl);
-      this.#buf = this.#buf.slice(nl + 1);
-      let id: string;
-      let reply: RustReply;
-      try {
-        const r = JSON.parse(line) as { id: unknown; error?: unknown; findings?: unknown; scanner_version?: unknown };
-        if (typeof r.id !== "string") throw new Error("no id");
-        id = r.id;
-        if (r.error !== undefined) reply = null;
-        else {
-          if (!Array.isArray(r.findings) || typeof r.scanner_version !== "string") throw new Error("not a scan reply");
-          if (!r.findings.every((f) => typeof f === "object" && f !== null)) throw new Error("not a finding");
-          reply = { findings: r.findings as Finding[], scanner_version: r.scanner_version };
-        }
-      } catch {
-        this.#fail(proc, "malformed");
-        return;
-      }
-      const waiting = this.#waiting.get(id);
-      if (!waiting) continue;
-      this.#waiting.delete(id);
-      clearTimeout(waiting.timer);
-      if (reply) this.#recordVersions(python);
-      void this.#compare(waiting, reply);
+  #onData(proc: Program, chunk: string, python: PythonScanner): void {
+    let from = 0;
+    // A program already replaced or ended may still have output in flight.
+    while (this.#proc === proc) {
+      const nl = chunk.indexOf("\n", from);
+      const piece = chunk.slice(from, nl < 0 ? undefined : nl);
+      this.#partialLength += piece.length;
+      if (this.#partialLength > MAX_REPLY) return this.#fail(proc, "too-large");
+      this.#partial.push(piece);
+      if (nl < 0) return;
+      const line = this.#partial.join("");
+      this.#partial = [];
+      this.#partialLength = 0;
+      from = nl + 1;
+      this.#onReply(proc, line, python);
     }
   }
 
-  async #compare(waiting: Waiting, rust: RustReply): Promise<void> {
-    const python = await waiting.python;
-    if (!python || (rust && same(python, rust))) return;
-    this.#record({
-      kind: "difference",
-      textSha256: createHash("sha256").update(waiting.text).digest("hex"),
-      length: waiting.text.length,
-      python: counts(python.findings),
-      rust: rust ? counts(rust.findings) : "error-reply",
-    });
+  #onReply(proc: Program, line: string, python: PythonScanner): void {
+    let id: string;
+    let reply: RustReply;
+    try {
+      ({ id, reply } = parseReply(line));
+    } catch {
+      return this.#fail(proc, "malformed");
+    }
+    const waiting = this.#waiting.get(id);
+    // Each request has one reply: an id nobody waits for is as wrong as a line that is not JSON.
+    if (!waiting) return this.#fail(proc, "malformed");
+    this.#waiting.delete(id);
+    clearTimeout(waiting.timer);
+    if (reply) this.#recordVersions(python);
+    void this.#compare(waiting, reply);
   }
 
-  #recordVersions(python: string): void {
+  /** Never rejects: nobody waits for it. */
+  async #compare(waiting: Waiting, rust: RustReply): Promise<void> {
+    const python = await waiting.python;
+    if (!python) return;
+    let record: BesideRecord;
+    try {
+      const first = firstDifference(python, rust);
+      if (!first) return;
+      record = {
+        kind: "difference",
+        ...this.#textKey(waiting.text),
+        python: counts(python.findings),
+        rust: rust ? counts(rust.findings) : "error-reply",
+        first,
+      };
+    } catch {
+      record = { kind: "not-compared", ...this.#textKey(waiting.text) };
+    }
+    this.#record(record);
+  }
+
+  #recordVersions(python: PythonScanner): void {
     if (this.#versionsAsked) return;
     this.#versionsAsked = true;
     // Promisified, so a program that cannot even be started is a rejection here and not a throw.
     const run = promisify(execFile);
-    const ask = (program: string, args: string[]): Promise<string> =>
-      run(program, args, { timeout: this.#timeoutMs }).then((r) => String(r.stdout).trim() || "unknown", () => "unknown");
+    const ask = (program: string, args: string[], cwd: string, shape: RegExp): Promise<string> =>
+      run(program, args, { cwd, timeout: this.#timeoutMs, killSignal: "SIGKILL", maxBuffer: 1024 }).then(
+        (r) => shape.exec(String(r.stdout).trim())?.[0] ?? "unknown",
+        () => "unknown",
+      );
     const [program = "", ...args] = this.#command;
     void Promise.all([
-      ask(program, [...args, "--version"]),
-      ask(python, ["-c", "import unicodedata; print(unicodedata.unidata_version)"]),
+      ask(program, [...args, "--version"], dirname(program), /^lucid-scanner [\d.]{1,20} scanner [\d.]{1,20} unicode [\d.]{1,20}$/),
+      // -I: modules come from the interpreter's own folders, not from the current one or the environment.
+      ask(python.program, ["-I", "-B", "-c", "import unicodedata; print(unicodedata.unidata_version)"], python.dir, /^\d{1,3}\.\d{1,3}\.\d{1,3}$/),
     ]).then(([rust, pythonUnicode]) => this.#record({ kind: "versions", rust, pythonUnicode }));
   }
 }

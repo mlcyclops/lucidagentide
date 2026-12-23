@@ -1,7 +1,8 @@
 name: Rust app
 
 # Gate for the native/ Cargo workspace of the Rust desktop app (ADR-R001). native/lucid-relay and
-# native/lucid-holder are outside this workspace and keep their own workflow.
+# native/lucid-holder are outside this workspace and keep their own workflow. native/lucid-scanner is outside it
+# too: its fmt, clippy, tests and docs run here, and scanner.yml compares it with the Python scanner.
 #
 # Self-hosted runners, except Windows: that row runs on GitHub's own (free for public repos). The repo is public, so fork pull requests never run here: every job
 # checks that the head repo is this repo before it takes a runner.
@@ -80,8 +81,7 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
-      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008). The comparison with the
-      # Python scanner runs in ci.yml's scanner job, which has the Python it needs.
+      # lucid-scanner keeps its own lock file, outside the workspace (ADR-R008).
       - name: lucid-scanner fmt, clippy, test, doc
         working-directory: native/lucid-scanner
         shell: bash

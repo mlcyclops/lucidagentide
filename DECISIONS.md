@@ -30392,18 +30392,20 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 1. `native/lucid-scanner` speaks the ADR-0002 contract as `scanner-sidecar/server.py` does: the same requests, replies, finding types, severities and names, and `index` counted in code points. It has no dependencies and its own lock file. Its JSON reader accepts what Python's accepts, half a surrogate pair included.
 2. Its Unicode tables are written from Python by `scanner-sidecar/gen_rust.py`, for Unicode 15.0.0, the version of the CPython the app bundles. A change to the scanner's rules is made in `scanner.py`, then in `scan.rs`, then the files are written again.
 3. `scanner-sidecar/tests/test_rust_parity.py` compares the two byte for byte: the fixtures, the clean texts, every code point from U+0000 to U+10FFFF and a million random texts with a printed seed.
-4. Python decides. With `LUCID_SCANNER_BESIDE=1` (off by default), `ScannerClient` sends each request also to the program built in `native/lucid-scanner` and records a difference: finding types, counts, the text's length and SHA-256, never the text. The answer is always Python's, at Python's time. A Rust program that is missing, slow or dead is recorded and changes nothing else. A dead Python scanner blocks as before.
+4. Python decides. With `LUCID_SCANNER_BESIDE=1` (off by default), `ScannerClient` sends each request also to the program built in `native/lucid-scanner`, compares the two replies and records a difference. The answer is always Python's, at Python's time. A dead Python scanner blocks as before.
+5. What the Rust program prints is untrusted. A reply has a size limit, its types and severities come from the closed lists of `harness/contracts.ts`, and it answers a request that is waiting. Anything else ends the program (SIGKILL), and a request after 30 seconds starts it again. It runs in its own folder, and Python's version question runs isolated (`-I`) in the scanner's folder.
+6. A record holds fixed words, numbers and a hash: finding types and counts, the first field that differs with both indexes, the text's length, and an HMAC-SHA-256 of the text whose key is made for each run and never written. One process writes 200 records and then only how many it dropped.
+7. A request may have 64 objects and arrays open at once, itself included, on both sides (`MAX_DEPTH` in `server.py`).
+8. `.github/workflows/scanner.yml` runs the comparison for changes to either scanner, on every base branch. Under CI the client's tests need the built program.
 
 **Differences that are meant.** The words after `invalid-json: ` are each parser's own.
 
-**Before the Rust scanner decides**, all of these, in a decision of its own:
+**The Rust scanner decides** after a decision of its own, which shows all of these:
 1. The parity test passes on Linux, macOS and Windows.
-2. Both sides are held to one named Unicode version on every install, a source checkout included, and it is decided which.
+2. Both sides use one named Unicode version on every install, a source checkout included.
 3. Two weeks of daily use with the comparison on, on all three systems, with every `difference` and `unavailable` record explained.
 4. Every installer builds, signs and ships the program, and the packaged tree check requires it.
 5. A Rust scanner that is dead, slow or malformed blocks, proven by the same kill test the Python one has.
-6. A scan's record says which scanner answered it (today both report the same `scanner_version`).
+6. A scan's record says which scanner answered it.
 7. The speed of one call, through the client, is measured on all three systems.
-8. Invariant 2 says the scanner is Python. It is amended when the Rust one answers.
-
-**Not chosen.** Letting a finding that only the Rust program reports block the call while Python still decides. It would make the new program part of the decision before anything has shown that it invents no finding.
+8. Invariant 2 is amended.

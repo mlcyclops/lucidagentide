@@ -8,8 +8,8 @@
 
 use std::fmt::Write;
 
-/// Where Python 3.12 stops reading a value: it answers 9000 nested values, not 10000.
-const MAX_DEPTH: usize = 10_000;
+use crate::tables::MAX_DEPTH;
+
 /// Python's `sys.get_int_max_str_digits()`.
 const MAX_INT_DIGITS: usize = 4300;
 
@@ -28,9 +28,14 @@ pub(crate) type Error = &'static str;
 
 /// Read one request line.
 pub(crate) fn parse(line: &str) -> Result<Request, Error> {
-    let mut p = Parser { line, pos: 0 };
+    let mut p = Parser {
+        line,
+        pos: 0,
+        in_request: false,
+    };
     p.space();
     let request = if p.eat(b'{') {
+        p.in_request = true;
         p.object()?
     } else {
         p.skip_value()?;
@@ -74,6 +79,8 @@ fn escape(out: &mut String, unit: u32) {
 struct Parser<'a> {
     line: &'a str,
     pos: usize,
+    /// Inside the request object, which counts as one open object.
+    in_request: bool,
 }
 
 impl Parser<'_> {
@@ -163,12 +170,12 @@ impl Parser<'_> {
                 _ => None,
             };
             if let Some(close) = close {
+                if open.len() + usize::from(self.in_request) >= MAX_DEPTH {
+                    return Err("nesting too deep");
+                }
                 self.pos += 1;
                 self.space();
                 if !self.eat(close) {
-                    if open.len() >= MAX_DEPTH {
-                        return Err("nesting too deep");
-                    }
                     open.push(close);
                     if close == b'}' {
                         self.key(None)?;

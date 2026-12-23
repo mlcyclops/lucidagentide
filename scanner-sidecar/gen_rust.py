@@ -23,7 +23,7 @@ from pathlib import Path
 
 import scanner
 from fixtures.adversarial import CLEAN_CORPUS, FIXTURES
-from server import _handle
+from server import MAX_DEPTH, _handle
 
 UNICODE_VERSION = "15.0.0"
 CRATE = Path(__file__).resolve().parent.parent / "native" / "lucid-scanner"
@@ -77,6 +77,8 @@ def tables() -> str:
         + f'pub(crate) const UNICODE_VERSION: &str = "{unicodedata.unidata_version}";\n'
         + "\n/// `SCANNER_VERSION` of scanner.py.\n"
         + f'pub(crate) const SCANNER_VERSION: &str = "{scanner.SCANNER_VERSION}";\n'
+        + "\n/// `MAX_DEPTH` of server.py.\n"
+        + f"pub(crate) const MAX_DEPTH: usize = {MAX_DEPTH};\n"
         + _range_table("FORMAT", "General category Cf.", cf)
         + _range_table("WORD", "General categories L and M: what a token is made of.", word)
         + _range_table("LATIN", "Letters whose name starts with LATIN.", latin)
@@ -129,7 +131,20 @@ def _golden_requests() -> list[str]:
         '{"id": "a", "text": "x", "n": 1.}',
         '{"id": "a", "text": "x", "n": ' + "1" * 4301 + "}",
         '{"id": "long-float", "text": "x", "n": ' + "1" * 4301 + ".0}",
-        '{"id": "deep", "text": "x", "policy": ' + "[" * 500 + "]" * 500 + "}",
+        *(
+            '{"id": "%s", "text": "x", "policy": %s}' % (name, value)
+            for name, value in (
+                # The request object is one of the MAX_DEPTH.
+                ("deepest", "[" * (MAX_DEPTH - 1) + "]" * (MAX_DEPTH - 1)),
+                ("too-deep", "[" * MAX_DEPTH + "]" * MAX_DEPTH),
+                ("deepest-objects", '{"k": ' * (MAX_DEPTH - 1) + "0" + "}" * (MAX_DEPTH - 1)),
+                ("too-deep-objects", '{"k": ' * MAX_DEPTH + "0" + "}" * MAX_DEPTH),
+                ("wide", "[" + ", ".join(["[]", "{}"] * MAX_DEPTH) + "]"),
+                ("in-a-string", '"' + "[{" * MAX_DEPTH + '\\\\\\"' + "[{" * MAX_DEPTH + '\\\\"'),
+            )
+        ),
+        "[" * MAX_DEPTH + "]" * MAX_DEPTH,
+        "[" * (MAX_DEPTH + 1) + "]" * (MAX_DEPTH + 1),
     ]
     return lines
 

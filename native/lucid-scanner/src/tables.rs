@@ -9,6 +9,9 @@ pub(crate) const UNICODE_VERSION: &str = "15.0.0";
 /// `SCANNER_VERSION` of scanner.py.
 pub(crate) const SCANNER_VERSION: &str = "0.2.0";
 
+/// `MAX_DEPTH` of server.py.
+pub(crate) const MAX_DEPTH: usize = 64;
+
 /// General category Cf.
 pub(crate) const FORMAT: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),

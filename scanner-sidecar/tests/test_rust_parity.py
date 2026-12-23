@@ -32,10 +32,10 @@ from fixtures.adversarial import CLEAN_CORPUS, FIXTURES  # noqa: E402
 from server import _handle  # noqa: E402
 
 if unicodedata.unidata_version != gen_rust.UNICODE_VERSION:
-    pytest.skip(
-        f"this Python has Unicode {unicodedata.unidata_version}, the Rust scanner {gen_rust.UNICODE_VERSION}",
-        allow_module_level=True,
-    )
+    _why = f"this Python has Unicode {unicodedata.unidata_version}, the Rust scanner {gen_rust.UNICODE_VERSION}"
+    if os.environ.get("LUCID_SCANNER_BIN"):
+        pytest.fail(_why, pytrace=False)
+    pytest.skip(_why, allow_module_level=True)
 
 _EXE = "lucid-scanner.exe" if os.name == "nt" else "lucid-scanner"
 BIN = Path(os.environ.get("LUCID_SCANNER_BIN") or gen_rust.CRATE / "target" / "release" / _EXE)

@@ -107,7 +107,8 @@ fn nesting_past_the_limit_is_an_error_and_not_a_crash() {
             "]".repeat(n)
         )
     };
-    assert!(replies(&deep(9_000))[0].starts_with(r#"{"id": "a", "findings": []"#));
+    // The golden table holds the exact limit; a million deep must not overflow a stack either.
+    assert!(replies(&deep(60))[0].starts_with(r#"{"id": "a", "findings": []"#));
     let got = replies(&deep(1_000_000));
     assert!(
         got[0].starts_with(r#"{"id": null, "error": "invalid-json: "#),

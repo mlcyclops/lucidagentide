@@ -23,7 +23,7 @@ import type { Finding } from "../contracts.ts";
 // already uses (harness/launcher/lucid_acp.ts imports it too), so this adds no new coupling.
 import { repoAsset } from "../../desktop/repo_root.ts";
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { ScannerBeside, type BesideOptions } from "./scanner_beside.ts"; // ADR-R008
+import { ScannerBeside, type BesideOptions, type PythonScanner } from "./scanner_beside.ts"; // ADR-R008
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -51,7 +51,7 @@ export function resolveSidecarDir(): SidecarDir {
   return chooseSidecarDir(process.env.LUCID_SCANNER_DIR, repoAsset("scanner-sidecar"), (d) => existsSync(join(d, "server.py")));
 }
 
-/** Where cargo puts the Rust scanner of this install (ADR-R008). No installer ships it yet. */
+/** Where cargo puts the Rust scanner of this install (ADR-R008). */
 export function besideProgram(): string {
   return repoAsset("native", "lucid-scanner", "target", "release", process.platform === "win32" ? "lucid-scanner.exe" : "lucid-scanner");
 }
@@ -184,8 +184,8 @@ export class ScannerClient {
   #sidecar: SidecarDir | undefined;
   /** ADR-R008: the Rust scanner, compared and never obeyed. Undefined unless set. */
   #beside: ScannerBeside | undefined;
-  /** The interpreter the running sidecar was started with. */
-  #python = "";
+  /** The interpreter and folder the running sidecar was started with. */
+  #python: PythonScanner = { program: "", dir: "" };
 
   /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable.
    *  `beside` is off unless LUCID_SCANNER_BESIDE is "1"; the program is then the one cargo builds in
@@ -237,7 +237,7 @@ export class ScannerClient {
       this.#crash("not started: no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)");
       return;
     }
-    this.#python = py;
+    this.#python = { program: py, dir: sidecar.dir };
     // No __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2). The env
     // var, not -B, so it also holds when SCANNER_PYTHON is a wrapper script.
     const proc = spawn(py, ["server.py"], {
