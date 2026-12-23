@@ -11,6 +11,7 @@ pub mod drive_file;
 pub mod drive_relay_codes;
 pub mod fleet_status;
 pub mod headed_browser_reveal;
+pub mod lane_transcript;
 pub mod linediff;
 pub mod link;
 pub mod net_addrs;

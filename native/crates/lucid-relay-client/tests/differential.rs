@@ -15,6 +15,8 @@ mod drive_relay_codes;
 mod fleet_status;
 #[path = "differential/headed_browser_reveal.rs"]
 mod headed_browser_reveal;
+#[path = "differential/lane_transcript.rs"]
+mod lane_transcript;
 #[path = "differential/linediff.rs"]
 mod linediff;
 #[path = "differential/link.rs"]
@@ -266,4 +268,15 @@ fn differential_tool_describe() {
         c.len()
     );
     tool_describe::run(&c);
+}
+
+#[test]
+fn differential_lane_transcript() {
+    let c = cases("lane_transcript");
+    assert!(
+        c.len() >= 10,
+        "lane_transcript needs at least 10 cases, has {}",
+        c.len()
+    );
+    lane_transcript::run(&c);
 }

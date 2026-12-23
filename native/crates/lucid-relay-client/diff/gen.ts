@@ -23,6 +23,7 @@ import { cases as headed_browser_reveal } from "./headed_browser_reveal.ts";
 import { cases as linediff } from "./linediff.ts";
 import { cases as answer_chips } from "./answer_chips.ts";
 import { cases as tool_describe } from "./tool_describe.ts";
+import { cases as lane_transcript } from "./lane_transcript.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -44,6 +45,7 @@ const modules = {
   linediff,
   answer_chips,
   tool_describe,
+  lane_transcript,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();

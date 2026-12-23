@@ -27,6 +27,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `src/linediff.rs` |
 | `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `src/answer_chips.rs` |
 | `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `src/tool_describe.rs` |
+| `desktop/renderer/lane_transcript.ts` | `eafe6d6a85a0058c9dcb95a495acc7e42e765729` | `src/lane_transcript.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -539,3 +540,20 @@ precedence, every subject key, broken and odd JSON, UTF-16 cuts).
 Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/steps.rs` (from line ~14) and
 `lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/steps.rs` differs from the TS: Rust `trim` and
 `char::is_whitespace`, and `serde_json`, which refuses a half emoji anywhere in the arguments.
+
+# lane_transcript mapping
+
+Source: desktop/renderer/lane_transcript.test.ts (30 `it`/`test`) -> tests/ts_lane_transcript.rs (30 tests
+plus the UTF-16 input cap and `Debug` redaction). The twelve-row `hasBody` table is one Rust test. "Keeps
+prefixes separate" and the other `mintId` assertions are unchanged.
+
+- `laneChip` returns `LaneChip { chip, has_body }` instead of a spread object.
+- `images` is a `Vec` (empty for TS `undefined`); `settle_tool_row` takes `ToolOutcome` for "done" / "failed".
+- A diff body borrows its rows from the tool row; only the truncation marker is allocated.
+- A cap inside a surrogate pair shows U+FFFD.
+
+Differential (diff/lane_transcript.ts): mintId 6, row (chip, body, doing line, copy text) 80, transcript (all
+turns, each turn, each reply) 40, settle 6.
+
+Duplicate (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/fleet/lane/transcript.rs`, the lane
+card's model, is an older port of this file together with `answer_chips.ts` and `tool_describe.ts`.
