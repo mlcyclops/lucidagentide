@@ -1,0 +1,52 @@
+# The lane runtime copy (desktop/lane_runtime.ts, native/lucid-holder stage.rs): the holder's tests and the held-lane
+# tests with the real holder, on Linux, Windows and macOS. ci.yml runs them for master only, so pull requests to the
+# staging branch run them here.
+
+name: Lane runtime
+
+on:
+  # Any base branch: port pull requests are stacked on each other.
+  pull_request:
+    paths: &lane-paths
+      - "native/lucid-holder/**"
+      - "desktop/lane_*.ts"
+      - "desktop/fleet_lanes*.ts"
+      - ".github/workflows/lane-runtime.yml"
+  push:
+    branches: [staging/rust-integration]
+    paths: *lane-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lane-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lane runtime (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (root)
+        run: bun install --frozen-lockfile
+      - name: Install (desktop)
+        working-directory: desktop
+        run: bun install --frozen-lockfile
+      - name: Build lucid-holder (Rust)
+        working-directory: desktop
+        run: bun run build-holder
+      - name: lucid-holder (Rust) tests
+        working-directory: native/lucid-holder
+        run: cargo test --release --locked
+      - name: Lane runtime and held lanes against the real holder
+        run: bun test --timeout 30000 ./desktop/lane_runtime.test.ts ./desktop/lane_holder.test.ts ./desktop/fleet_lanes.test.ts
