@@ -14,6 +14,7 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
 | managed_config | desktop/managed_config.ts | 3e98a3412a004fa0be8e363a017eafd86246c579 |
 | egress_policy | desktop/egress_policy.ts | 15781eb24133c0b204a363a4df5507a32e3e528f |
+| exec_policy | desktop/exec_policy.ts | f7fc136533e7ecd46a41437510b5921722ff91b3 |
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -88,6 +89,23 @@ TS security gaps kept for parity, pinned by `char_egress_policy_known_ts_gaps_ar
 2. `isPrivateOrLanHost` treats a host without a dot as intranet, so every public IPv6 literal auto-allows under allow-all.
 3. A trailing dot (`evil.ru.`, `bank.example.`) makes the TLD empty and dodges the exact-match deny and ask lists.
 4. An unreadable or corrupt whitelist file loads as the default posture, which is allow-all (`network_whitelist::load_whitelist`, ported earlier; its read is also unbounded).
+
+## exec_policy
+
+The regexes are the TS ones with JS classes spelled out; the `regex` crate has no lookahead, so the `rm -rf` pattern is split (`rm_force_delete`, each segment tested once, so a long command stays linear). The base64 decoder for `powershell -enc` is std only. `ExecStore` fields are plain lists (TS optional keys); `denyPrograms` is written only when non-empty. `ExecClass`'s `Debug` omits key and reason, which quote the command.
+
+Deliberate differences (all gate more):
+
+- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks (the TS `clampExec` throws).
+- A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
+- The store file is written by temp file and rename, mode 0600.
+
+TS security gaps kept for parity, the first three pinned by `char_exec_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
+
+1. A newline is not in `COMPOUND`: `ls\n<any non-catastrophic command>` is read-only T0 and runs unasked, unattended too.
+2. Programs counted read only can run code or write: `rg --pre`, `git config`, `git branch -D`, `git fetch`, `git stash drop`, `git tag -d`, `sort --compress-program`.
+3. `rm --recursive --force` is T3, not catastrophic.
+4. The managed denylist matches only the pin key: a compound command has none and a launcher's key is the launcher (`bash -c 'npm i'`), so under danger mode a denied program still runs.
 
 ## Not ported
 

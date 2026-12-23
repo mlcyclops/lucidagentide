@@ -5,6 +5,7 @@
 
 pub mod account_policy;
 pub mod egress_policy;
+pub mod exec_policy;
 mod fsread;
 pub mod gate_audit;
 pub mod incident_report;

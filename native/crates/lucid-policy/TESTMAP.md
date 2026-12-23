@@ -158,3 +158,7 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 ## egress_policy
 
 28 TS tests, 28 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 6 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the store file and the kept gaps. Differential cases: `diff/cases_egress_policy.ts`.
+
+## exec_policy
+
+71 TS `test(...)` calls (244 runtime tests in bun, from corpus and table loops), 71 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 5 `char_` tests cover malformed policy, the store file, `Debug` redaction, long input and the kept gaps. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=200000` passed locally on 2026-12-23).

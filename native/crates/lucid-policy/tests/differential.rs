@@ -8,6 +8,8 @@ mod account_policy;
 mod common;
 #[path = "diff/egress_policy.rs"]
 mod egress_policy;
+#[path = "diff/exec_policy.rs"]
+mod exec_policy;
 #[path = "diff/gate_audit.rs"]
 mod gate_audit;
 #[path = "diff/incident_report.rs"]
@@ -43,6 +45,7 @@ macro_rules! module_test {
 }
 module_test!(account_policy);
 module_test!(egress_policy);
+module_test!(exec_policy);
 module_test!(gate_audit);
 module_test!(incident_report);
 module_test!(judgment_policy);
