@@ -878,17 +878,31 @@ impl ChatArea {
         }
     }
 
+    /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        // The last turn's files, if it ended before its stream said so.
+        self.settle_files(false);
+        let out = self.composer.take_outgoing();
+        self.send_out(text, out, None, ctx, now);
+    }
+
+    /// Sends `text` with `out`; `from` is the guest who wrote it, if it was not the user.
+    fn send_out(
+        &mut self,
+        text: String,
+        out: composer::Outgoing,
+        from: Option<String>,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
         }
         self.recovering = false;
-        // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
-        let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(text.as_str())
+        let mut prompt = SendPrompt::new(text.as_str())
             .with_images(
                 out.images
                     .into_iter()
@@ -896,6 +910,7 @@ impl ChatArea {
                     .collect(),
             )
             .with_attachments(ids.clone());
+        prompt.from = from;
         self.seq += 1;
         self.turn_id = None;
         self.banner = None;

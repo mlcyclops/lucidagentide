@@ -100,6 +100,7 @@ pub(super) fn header(ui: &mut Ui, name: &str, mode: ZoomMode, zoom: f64) -> (Opt
                 }
             });
             over = group.response.rect;
+            crate::areas::remote::phone::button(ui);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(Label::new(RichText::new(name).weak()).truncate());
             });

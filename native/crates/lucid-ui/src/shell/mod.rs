@@ -12,14 +12,14 @@ mod inspector;
 mod mounts;
 mod nav;
 mod paint;
-mod places;
-mod rail;
+pub(crate) mod places;
+pub(crate) mod rail;
 mod search;
 mod sidebar;
 pub(crate) mod signals;
 mod statusbar;
 mod titlebar;
-mod windows;
+pub(crate) mod windows;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
@@ -392,8 +392,10 @@ impl Shell {
             .rect;
         let whole = window;
         self.reserve_ask_lucid(ui, palette, &mut window);
-        let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
+        // First, so that Esc in a dock does not reach what lies under it.
+        let docks = self.docks(ui, palette, window, time);
+        let mut avoid = docks.clone();
         let rect = if form(self.nav.main()) == Form::Full {
             CentralPanel::default()
                 .frame(Frame::NONE.fill(color(palette, "bg-0")))
@@ -419,6 +421,9 @@ impl Shell {
         if let Some(dock) = self.dock_ui(ui, palette, window) {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
+        }
+        for dock in docks {
+            surfaces.insert(0, surface("Session Share", "", dock));
         }
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
             surfaces.insert(0, surface("Dialog", id.title(), rect));
@@ -446,6 +451,23 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// The docks of every area ([`Area::docks_ui`]).
+    fn docks(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        window: Rect,
+        time: f64,
+    ) -> Vec<Rect> {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        self.areas
+            .iter_mut()
+            .flat_map(|a| a.docks_ui(ui, window, &ctx))
+            .collect()
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the
@@ -627,7 +649,10 @@ impl Shell {
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        self.toasts.show(ui.ctx(), palette);
+        // A toast must not end up in a picture sent to a phone (`.lucid-capturing`).
+        if !areas::remote::phone::capturing(ui.ctx()) {
+            self.toasts.show(ui.ctx(), palette);
+        }
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.

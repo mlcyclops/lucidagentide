@@ -272,6 +272,16 @@ pub trait Area: fmt::Debug {
     /// for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
     fn metrics_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
 
+    /// Docks the area floats over the page (`.share-dock`), drawn every frame whatever area is
+    /// open. `window` is the whole window. Returns where they are. The default draws nothing.
+    fn docks_ui(&mut self, _ui: &mut Ui, _window: Rect, _ctx: &AreaCtx<'_>) -> Vec<Rect> {
+        Vec::new()
+    }
+
+    /// Status bar slot, laid out from the right: what the area has minimized. The shell calls it
+    /// for every area each frame, last [`AreaId::ALL`] entry first; the default draws nothing.
+    fn status_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
     /// Asked every frame for every area, drawn or not: true asks the shell to float this area
     /// (a dialog shown whatever area is active, as the vault's agent credential request). The
     /// shell draws the first area that asks in its own dialog slot, above the float (Ask Lucid),
@@ -1171,7 +1181,7 @@ pub trait Engine: fmt::Debug {
 }
 
 /// A turn stream an area asks for ([`Engine::stream`]).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum StreamCall {
     /// Send a prompt and stream its turn (`sendPrompt`, `POST /api/chat`).
@@ -1191,6 +1201,21 @@ pub enum StreamCall {
         /// The JSON request body.
         body: String,
     },
+}
+
+/// As [`EngineCall`]'s: a [`StreamCall::Lines`] body can carry an invite link.
+impl fmt::Debug for StreamCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Send(prompt) => f.debug_tuple("Send").field(prompt).finish(),
+            Self::Attach { turn_id } => f.debug_struct("Attach").field("turn_id", turn_id).finish(),
+            Self::Lines { path, body } => f
+                .debug_struct("Lines")
+                .field("path", path)
+                .field("body_len", &body.len())
+                .finish(),
+        }
+    }
 }
 
 /// One thing an [`EngineStream`] delivered.

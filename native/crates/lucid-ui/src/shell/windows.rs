@@ -279,7 +279,7 @@ impl Shell {
 }
 
 /// `.share-dock-rz`: the eight strips on a dock's edge. Returns the new rect while one is dragged.
-fn resize(ui: &Ui, layer: Id, rect: Rect) -> Option<Rect> {
+pub(crate) fn resize(ui: &Ui, layer: Id, rect: Rect) -> Option<Rect> {
     let mut out = None;
     for (x, y) in [
         (-1, 0),

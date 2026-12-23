@@ -73,6 +73,15 @@ impl Shell {
             ui.spacing_mut().item_spacing.x = 16.0;
             self.context_segment(ui, p);
             self.network_segment(ui, p);
+            // `.share-dock-pill`: what is minimized, at the right end.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                for area in self.areas.iter_mut().rev() {
+                    area.status_ui(ui, &ctx);
+                }
+            });
         });
     }
 

@@ -6,14 +6,16 @@
 //! The engine mints the room, keys and links (`/api/collab/*`); this only asks. It fails closed:
 //! a share is shown as stopped only after the engine confirmed the stop, Start is offered only
 //! while a status read says nothing is shared, and a gated relay is refused here as the engine
-//! would refuse it.
+//! would refuse it. Whether guests may drive is what the engine says of the live share, never
+//! what was ticked here.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lucid_api::remote::CollabShareStatus;
+use lucid_api::remote::{CollabParticipant, CollabRelay, CollabShareStatus};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use crate::areas::providers::picker_families::parse_favs;
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 const STATUS: &str = "/api/collab/status";
@@ -21,7 +23,18 @@ const START: &str = "/api/collab/start";
 const STOP: &str = "/api/collab/stop";
 const RELAY: &str = "/api/collab/relay";
 /// The roster poll (`setInterval(pollRoster, 2500)`).
-pub(super) const POLL_EVERY: f64 = 2.5;
+const POLL_EVERY: f64 = 2.5;
+/// The guest inbox poll (`startCollabHostPoll`): a share that guests may drive is read this often
+/// even with the dock closed.
+const INBOX_EVERY: f64 = 2.0;
+/// How long a status read may take, and a start, stop or relay change.
+pub(super) const READ_WITHIN: f64 = 10.0;
+pub(super) const ACT_WITHIN: f64 = 30.0;
+pub(super) const NO_ANSWER: &str = "The engine has not answered yet.";
+/// The favorite models a guest's picker offers (`FAVS_KEY`).
+const FAVS_KEY: &str = "lucid.model-favs";
+/// `SHARE_SNAPSHOT_KEY`: what the dock paints before the first answer. Never a link or a key.
+const SNAPSHOT_KEY: &str = "lucid.shareDock.snapshot";
 
 /// The relay form's own refusals (`data-share-relay-save`).
 const NO_RELAY_CHOSEN: &str = "Enter a self-hosted wss:// URL, or tick the public relay.";
@@ -64,6 +77,7 @@ pub(super) struct RelayForm {
 }
 
 #[derive(Debug, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub(super) struct Share {
     /// The last status the engine answered.
     pub(super) status: Option<CollabShareStatus>,
@@ -71,10 +85,21 @@ pub(super) struct Share {
     pub(super) unread: Option<String>,
     pub(super) busy: Option<Busy>,
     pub(super) form: RelayForm,
+    /// "Let a guest drive this session" for the next share.
+    pub(super) allow_edit: bool,
+    /// `status` is the relay of the last run, not an answer: it is painted, never acted on.
+    pub(super) cached: bool,
+    /// The snapshot last written, so an unchanged relay is not written again.
+    snapshot: Option<String>,
+    /// The engine said guests may drive: their inbox is due.
+    inbox_due: bool,
+    /// When the action under way began.
+    busy_at: f64,
     /// Bumped by every action, so a status read asked before it cannot undo it.
     generation: u64,
     polling: bool,
-    next_poll: f64,
+    /// When the status was last asked for; `None` asks at once.
+    asked_at: Option<f64>,
     inbox: Arc<Mutex<Vec<Reply>>>,
 }
 
@@ -130,33 +155,98 @@ impl Share {
         );
     }
 
-    /// Reads the status when it is due and no action is under way.
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        if self.polling || self.busy.is_some() || now < self.next_poll {
-            return;
+    /// Who is here, as last answered.
+    pub(super) fn guests(&self) -> &[CollabParticipant] {
+        self.status.as_ref().map_or(&[], |s| &s.participants)
+    }
+
+    /// Whether guests may drive this machine: a live share the engine says allows it.
+    pub(super) fn drives(&self) -> bool {
+        self.live()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.allow_edit == Some(true))
+    }
+
+    /// Bumped whenever what was asked before no longer counts.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the guest inbox should be read now; true once per status answer.
+    pub(super) fn take_inbox_due(&mut self) -> bool {
+        std::mem::take(&mut self.inbox_due)
+    }
+
+    /// Reads the status when it is due: once at the start, on [`Self::refresh`], and while a share
+    /// is live as long as someone looks (`watched`) or guests may drive it. Returns when to come
+    /// back.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether the dock or its pill shows"
+    )]
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, watched: bool) -> Option<f64> {
+        let now = ctx.time();
+        if let Some(busy) = self.busy {
+            let due = self.busy_at + ACT_WITHIN;
+            if now < due {
+                return Some(due);
+            }
+            // A late answer is still taken when it comes.
+            self.busy = None;
+            self.asked_at = None;
+            let title = match busy {
+                Busy::Starting => "Couldn't start sharing",
+                Busy::Stopping => "Couldn't stop sharing",
+                Busy::Saving => "Couldn't save the relay",
+            };
+            failed(ctx, title, format!("{NO_ANSWER} The share may be live."));
+        }
+        let asked = self.asked_at.unwrap_or(f64::NEG_INFINITY);
+        if self.polling {
+            if now < asked + READ_WITHIN {
+                return Some(asked + READ_WITHIN);
+            }
+            self.generation += 1;
+            self.unread = Some(NO_ANSWER.to_owned());
+        } else if self.asked_at.is_some() {
+            let every = if self.drives() {
+                INBOX_EVERY
+            } else if watched && (self.live() || self.unread.is_some()) {
+                POLL_EVERY
+            } else {
+                return None;
+            };
+            if now < asked + every {
+                return Some(asked + every);
+            }
         }
         self.polling = true;
-        self.next_poll = now + POLL_EVERY;
+        self.asked_at = Some(now);
         let generation = self.generation;
         self.send(ctx, EngineCall::get(STATUS), move |a| {
             Reply::Status(generation, parse_status(a))
         });
+        Some(now + READ_WITHIN)
     }
 
     fn act(&mut self, ctx: &AreaCtx<'_>, busy: Busy, call: EngineCall, wrap: fn(Answer) -> Reply) {
         self.busy = Some(busy);
+        self.busy_at = ctx.time();
         self.generation += 1;
         self.polling = false;
         self.send(ctx, call, wrap);
     }
 
-    /// Starts a view-only share. Letting a guest drive needs the guest inbox, which is not ported,
-    /// so `allowEdit` is always false.
+    /// Starts a share; guests may drive it when the box was ticked. The favorites go with it: a
+    /// guest who may drive picks a model from them.
     pub(super) fn start(&mut self, ctx: &AreaCtx<'_>) {
-        if self.busy.is_some() || self.live() {
+        if self.busy.is_some() || self.live() || self.cached || self.unread.is_some() {
             return;
         }
-        let body = json!({ "allowEdit": false }).to_string();
+        let favs = parse_favs(ctx.prefs().get(FAVS_KEY).as_deref());
+        let body = json!({ "allowEdit": self.allow_edit, "favModels": favs }).to_string();
         self.act(ctx, Busy::Starting, EngineCall::post(START, body), |a| {
             Reply::Started(parse_status(a))
         });
@@ -211,8 +301,11 @@ impl Share {
                     self.polling = false;
                     match a {
                         Ok(status) => {
+                            self.keep_snapshot(ctx, status.relay.as_ref());
                             self.status = Some(status);
+                            self.cached = false;
                             self.unread = None;
+                            self.inbox_due = self.drives();
                         }
                         Err(why) => self.unread = Some(why),
                     }
@@ -222,13 +315,19 @@ impl Share {
                     match a {
                         Ok(status) if status.active => {
                             self.apply(status);
-                            ctx.toast(
-                                ToastOpts::new(
+                            // What the engine started, not what was ticked.
+                            let (title, desc) = if self.drives() {
+                                (
+                                    "Sharing started (edit)",
+                                    "Guests with this link can drive the session, through your approvals.",
+                                )
+                            } else {
+                                (
                                     "Sharing started",
                                     "Copy the invite link and send it to your guest.",
                                 )
-                                .timeout(3200.0),
-                            );
+                            };
+                            ctx.toast(ToastOpts::new(title, desc).timeout(3200.0));
                         }
                         Ok(_) => failed(
                             ctx,
@@ -279,20 +378,53 @@ impl Share {
         }
     }
 
+    /// Paints the relay of the last run until the engine answers (`cachedShareSnapshot`).
+    pub(super) fn show_cached(&mut self, ctx: &AreaCtx<'_>) {
+        if self.status.is_some() {
+            return;
+        }
+        let relay = ctx
+            .prefs()
+            .get(SNAPSHOT_KEY)
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .map(|mut v| v["relay"].take())
+            .filter(Value::is_object);
+        let Some(relay) = relay else { return };
+        let idle =
+            json!({ "active": false, "participantCount": 0, "participants": [], "relay": relay });
+        self.status = serde_json::from_value(idle).ok();
+        self.cached = self.status.is_some();
+    }
+
+    /// Keeps the relay's name for the next first paint. Its addresses stay out: they can carry a
+    /// password.
+    fn keep_snapshot(&mut self, ctx: &AreaCtx<'_>, relay: Option<&CollabRelay>) {
+        let relay = relay.map(|r| {
+            json!({
+                "wsBase": "", "httpBase": "",
+                "label": r.label, "source": r.source, "gated": r.gated,
+            })
+        });
+        let raw = json!({ "relay": relay }).to_string();
+        if self.snapshot.as_ref() != Some(&raw) && ctx.prefs().set(SNAPSHOT_KEY, &raw).is_ok() {
+            self.snapshot = Some(raw);
+        }
+    }
+
     /// The engine is not running: what it last said, links included, may name a room that died
     /// with it. Read again before showing anything.
     pub(super) fn forget(&mut self) {
         self.status = None;
+        self.cached = false;
         self.unread = None;
-        self.generation += 1;
-        self.polling = false;
-        self.next_poll = 0.0;
+        self.busy = None;
+        self.refresh();
     }
 
     /// An action was answered: read the status again at once.
     fn done(&mut self) {
         self.busy = None;
-        self.next_poll = 0.0;
+        self.asked_at = None;
     }
 
     /// Hosting here replaced the relay: the form that was changing it is done with.
@@ -301,11 +433,19 @@ impl Share {
         self.form.error = None;
     }
 
-    /// The relay changed under the screen: drops what was read and any read under way.
+    /// What was read may be out of date: drops any read under way and reads again.
     pub(super) fn refresh(&mut self) {
         self.generation += 1;
         self.polling = false;
-        self.next_poll = 0.0;
+        self.asked_at = None;
+        self.inbox_due = false;
+    }
+
+    /// [`Self::refresh`], unless an answer is already on its way.
+    pub(super) fn refresh_unless_asked(&mut self) {
+        if !self.polling && self.busy.is_none() {
+            self.refresh();
+        }
     }
 
     /// Takes a start or stop answer, which names no relay: keeps the one already known.
@@ -314,6 +454,7 @@ impl Share {
             status.relay = self.status.take().and_then(|s| s.relay);
         }
         self.status = Some(status);
+        self.cached = false;
         self.unread = None;
     }
 }

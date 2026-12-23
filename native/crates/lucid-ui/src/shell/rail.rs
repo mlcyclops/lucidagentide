@@ -15,7 +15,7 @@ use super::paint::{self, color};
 use crate::areas::{AreaCtx, AreaId};
 
 /// `.rail`: 54 wide, `padding: 10px 0; gap: 4px`.
-pub(super) const WIDTH: f32 = 54.0;
+pub(crate) const WIDTH: f32 = 54.0;
 const PAD: f32 = 10.0;
 const GAP: f32 = 4.0;
 /// `.rail-btn`.
@@ -39,6 +39,8 @@ enum Press {
     Sidebar,
     Open(AreaId),
     Inspect(Tab),
+    /// Session Share, a dock over the page.
+    Share,
     /// Its surface is not in the Rust app yet; the press says so.
     Later,
 }
@@ -115,7 +117,7 @@ const ITEMS: &[Item] = &[
     item(
         "shareLive",
         "Share session (live)|Invite someone to watch this session live, end-to-end encrypted through your relay - view-only",
-        Press::Open(AreaId::Remote),
+        Press::Share,
     ),
 ];
 
@@ -206,6 +208,18 @@ fn badge(ui: &Ui, p: &Palette, rect: Rect, text: &str, urgent: bool) {
     paint::put(painter, x, pill.center().y, text);
 }
 
+/// `.rail-live-dot`: a share is live. It does not pulse: a still window costs nothing.
+fn live_dot(ui: &Ui, p: &Palette, rect: Rect) {
+    let at = Rect::from_min_size(rect.right_top() + vec2(-14.0, 6.0), vec2(8.0, 8.0));
+    let green = color(p, "green");
+    let painter = ui.painter();
+    paint::shadow(painter, at, 4, (0, 8, 0.0), green);
+    painter.circle_filled(at.center(), 6.0, color(p, "bg-1"));
+    painter.circle_filled(at.center(), 4.0, green);
+    let r = ui.interact(at, ui.scope_id().with("share-live"), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, "A share is live"));
+}
+
 impl Shell {
     pub(super) fn rail(&mut self, ui: &mut Ui, p: &'static Palette) {
         let rail = ui.max_rect();
@@ -247,6 +261,9 @@ impl Shell {
                     if button(ui, p, at, i.icon, i.tip, on).clicked() {
                         pressed = Some(i);
                     }
+                    if i.press == Press::Share && crate::areas::remote::is_live(ui.ctx()) {
+                        live_dot(ui, p, at);
+                    }
                     if i.press == Press::Inspect(Tab::Security) {
                         match self.frame.awaiting() {
                             Awaiting::Nothing => {}
@@ -283,6 +300,10 @@ impl Shell {
             }
             Press::Open(id) => self.open_area(id),
             Press::Inspect(tab) => self.inspect(tab),
+            Press::Share => {
+                let event = crate::areas::ShellEvent::of(crate::areas::remote::OpenShare);
+                AreaCtx::new(p, &self.requests, self.engine.as_ref()).raise(event);
+            }
             Press::Later => {
                 let name = name_of(i.tip);
                 self.toasts.push(ToastOpts::new(
