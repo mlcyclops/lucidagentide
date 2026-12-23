@@ -49,6 +49,7 @@ struct State {
     claimed: bool,
     marked: Option<(String, bool)>,
     hello_key: String,
+    hello_status: u16,
     timeouts: Vec<Duration>,
     /// A second listener that only proves itself.
     replacement: Option<(u16, String)>,
@@ -66,6 +67,7 @@ impl Default for State {
             claimed: false,
             marked: None,
             hello_key: "f".repeat(64),
+            hello_status: 200,
             timeouts: Vec::new(),
             replacement: None,
         }
@@ -148,7 +150,7 @@ impl HubTransport for FakeHub {
         if path == "/ext/hello" {
             let nonce = req.url.split_once("nonce=").expect("nonce").1;
             return reply(
-                200,
+                s.hello_status,
                 &json!({"v": 1, "proof": proof(&s.hello_key, self.port, nonce)}),
             );
         }
@@ -198,6 +200,7 @@ impl HubTransport for FakeHub {
                     &json!({"enabled": true, "vault_unlocked": !locked, "next_event": next}),
                 )
             }
+            "/ext/meeting/locked.json.enc" => reply(403, &json!({"error": "vault locked"})),
             "/ext/meeting/missing.json.enc" => reply(404, &json!({"error": "meeting not found"})),
             "/ext/todos/mark" if req.method == HubMethod::Post => {
                 let body: Value =
@@ -969,4 +972,199 @@ fn char_meetings_hub_debug_never_prints_a_token_key_code_or_meeting_content() {
     for secret in ["PRINTME", "hub-bearer-token", KEY] {
         assert!(!shown.contains(secret), "{shown}");
     }
+}
+
+/// Runs the test `name` again in a process of its own with `envs` set, marked by `LUCID_TEST_ENV_CHILD`.
+#[cfg(unix)]
+fn run_alone(name: &str, envs: &[(&str, &std::ffi::OsStr)]) {
+    let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("LUCID_TEST_ENV_CHILD", "1")
+        .envs(envs.iter().copied())
+        .output()
+        .expect("child runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_meetings_hub_a_url_that_is_not_utf8_is_refused_not_unset() {
+    use std::os::unix::ffi::OsStrExt as _;
+    if std::env::var_os("LUCID_TEST_ENV_CHILD").is_some() {
+        assert_eq!(resolve_hub(&HostEnv::current()), HubResolution::Refused);
+        return;
+    }
+    run_alone(
+        "char_meetings_hub_a_url_that_is_not_utf8_is_refused_not_unset",
+        &[
+            (
+                "LUCID_MEETING_HUB_URL",
+                std::ffi::OsStr::from_bytes(b"http://127.0.0.1:6123/\xff"),
+            ),
+            (
+                "LUCID_MEETING_HUB_ENDPOINT",
+                "/nonexistent/hub.json".as_ref(),
+            ),
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn char_meetings_hub_an_environment_snapshot_never_holds_the_bearer() {
+    if std::env::var_os("LUCID_TEST_ENV_CHILD").is_some() {
+        // Without `take_env_token` first: the wrong order.
+        let host = HostEnv::current();
+        assert!(!host.env.contains_key(MEETING_HUB_TOKEN_ENV));
+        assert!(host.env.contains_key("LUCID_TEST_ENV_CHILD"));
+        return;
+    }
+    run_alone(
+        "char_meetings_hub_an_environment_snapshot_never_holds_the_bearer",
+        &[(MEETING_HUB_TOKEN_ENV, "from-the-os-vault".as_ref())],
+    );
+}
+
+#[test]
+fn char_meetings_hub_windows_reads_the_guard_variables_in_any_case() {
+    let endpoint = Endpoint::new();
+    let windows = |name: &str, value: &str| {
+        let mut host = env(None, &endpoint);
+        host.platform = "win32".into();
+        host.env.insert(name.into(), value.into());
+        host
+    };
+    assert_eq!(
+        resolve_hub(&windows("Lucid_Shared_Host", "1")),
+        HubResolution::Absent
+    );
+    assert_eq!(
+        resolve_hub(&windows("lucid_meeting_hub_url", "http://evil.example")),
+        HubResolution::Refused
+    );
+    let mut moved = windows("Lucid_Meeting_Hub_Endpoint", "elsewhere.json");
+    moved.env.remove("LUCID_MEETING_HUB_ENDPOINT");
+    assert_eq!(hub_endpoint_path(&moved), PathBuf::from("elsewhere.json"));
+}
+
+#[test]
+fn char_meetings_hub_a_proof_on_an_error_status_proves_nothing() {
+    let fake = FakeHub::new(PORT);
+    let endpoint = Endpoint::new();
+    endpoint.write(PORT, &"f".repeat(64));
+    fake.set(|s| s.hello_status = 500);
+    let hub = by_endpoint(&fake, &endpoint, "hub-bearer-token");
+    assert_eq!(
+        hub.meeting_detail(FILE).error.as_deref(),
+        Some("unreachable")
+    );
+    assert!(fake.get(|s| s.seen_auth.is_empty()));
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &std::path::Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo failed");
+}
+
+/// [`resolve_hub`] on another thread: an open that blocks fails the test instead of hanging it.
+#[cfg(unix)]
+fn resolve_within_limit(host: HostEnv) -> HubResolution {
+    let (done, waited) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        done.send(resolve_hub(&host)).expect("the test is waiting");
+    });
+    // The limit only runs out when the open blocks.
+    waited
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the lookup returned")
+}
+
+#[cfg(unix)]
+#[test]
+fn char_meetings_hub_a_fifo_for_an_endpoint_file_does_not_hang_the_lookup() {
+    let endpoint = Endpoint::new();
+    mkfifo(&endpoint.0);
+    let found = resolve_within_limit(env(None, &endpoint));
+    assert!(matches!(found, HubResolution::Hub(t) if t.port == 5123 && t.key.is_none()));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_meetings_hub_an_endpoint_file_that_is_not_a_regular_file_is_no_file() {
+    use std::io::Write as _;
+    let endpoint = Endpoint::new();
+    mkfifo(&endpoint.0);
+    // A reader stays open, so a well-formed endpoint waits in the pipe with no writer left.
+    let both = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&endpoint.0)
+        .expect("both ends");
+    let _reader = std::fs::File::open(&endpoint.0).expect("reader");
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&endpoint.0)
+        .expect("writer");
+    let body = json!({"v": 1, "port": PORT, "key": "f".repeat(64)}).to_string();
+    writer.write_all(body.as_bytes()).expect("write");
+    drop((writer, both));
+    let found = resolve_within_limit(env(None, &endpoint));
+    assert!(matches!(found, HubResolution::Hub(t) if t.port == 5123 && t.key.is_none()));
+}
+
+#[test]
+fn char_meetings_hub_a_403_detail_is_locked() {
+    let r = paired().hub.meeting_detail("locked.json.enc");
+    assert!(!r.ok);
+    assert!(r.locked);
+    assert_eq!(r.error.as_deref(), Some("vault locked"));
+}
+
+#[test]
+fn char_meetings_hub_an_unparsable_open_items_body_is_unknown_never_all_done() {
+    for body in [
+        &b"<html>"[..],
+        // JSON.parse reads this one as Infinity; serde_json rejects it.
+        br#"{"todos":[{"id":"1","todo":"t"}],"total":1e999}"#,
+    ] {
+        let v = fixed(200, body).meetings_view(&query());
+        assert_eq!((v.error, v.open_todos), (None, None));
+    }
+}
+
+#[test]
+fn char_meetings_hub_debug_never_prints_the_search_text() {
+    let query = MeetingsQuery {
+        q: Some("PRINTME".into()),
+        ..query()
+    };
+    let shown = format!("{query:?}");
+    assert!(!shown.contains("PRINTME"), "{shown}");
+}
+
+#[test]
+fn char_meetings_hub_a_panicking_listing_call_is_unreachable() {
+    struct Panics;
+    impl HubTransport for Panics {
+        #[expect(clippy::panic_in_result_fn, reason = "a transport that panics")]
+        fn send(&self, req: &HubRequest) -> Result<HubResponse, HubTransportError> {
+            assert!(!req.url.contains("/ext/meetings"), "transport panic");
+            reply(200, &json!({}))
+        }
+    }
+    let endpoint = Endpoint::new();
+    let hub = MeetingHub::new(Arc::new(Panics), env(Some(&origin(PORT)), &endpoint), "t");
+    assert_eq!(
+        hub.meetings_view(&query()).error.as_deref(),
+        Some("unreachable")
+    );
 }

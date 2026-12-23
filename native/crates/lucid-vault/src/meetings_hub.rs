@@ -10,7 +10,8 @@
 //! The HTTP client is injected ([`HubTransport`]); this module decides what is sent where and reads the replies.
 
 use std::fmt::{self, Write as _};
-use std::io::Read as _;
+use std::io::{self, Read as _};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -50,10 +51,15 @@ const UNREACHABLE: &str = "unreachable";
 const NO_ANSWER: &str = "The Meeting Hub did not answer.";
 
 /// Takes the vault-injected bearer out of the process environment, so no child process inherits it
-/// (TS does this when the module loads). Call it first thing in `main`, before any child is spawned.
+/// (TS does this when the module loads).
+///
+/// Call it as the first statement of a synchronous `main`: before [`HostEnv::current`], logging setup, any
+/// thread and any child. Not inside `#[tokio::main]`, whose worker threads already run by then.
+/// [`HostEnv::current`] leaves the bearer out whatever the order; a child that inherits the environment does not.
 ///
 /// # Safety
-/// As [`std::env::remove_var`]: no other thread may be reading or writing the environment.
+/// As [`std::env::remove_var`]: no other thread may be reading or writing the environment, which is only
+/// certain before the first one starts.
 pub unsafe fn take_env_token() -> String {
     let token = std::env::var_os(MEETING_HUB_TOKEN_ENV)
         .map(|v| v.to_string_lossy().into_owned())
@@ -152,10 +158,7 @@ pub trait HubTransport: Send + Sync {
 
 /// The endpoint file's path: `LUCID_MEETING_HUB_ENDPOINT`, else `~/.lucid-meetings/hub-endpoint.json`.
 pub fn hub_endpoint_path(host: &HostEnv) -> PathBuf {
-    let moved = host
-        .env
-        .get("LUCID_MEETING_HUB_ENDPOINT")
-        .map_or("", |v| js_trim(v));
+    let moved = host.var("LUCID_MEETING_HUB_ENDPOINT").map_or("", js_trim);
     if moved.is_empty() {
         Path::new(&host.home)
             .join(".lucid-meetings")
@@ -265,10 +268,7 @@ fn loopback_target(raw: &str) -> Option<HubTarget> {
 }
 
 fn resolve_with(host: &HostEnv, read: &dyn Fn(&Path) -> Option<String>) -> HubResolution {
-    let raw = host
-        .env
-        .get("LUCID_MEETING_HUB_URL")
-        .map_or("", |v| js_trim(v));
+    let raw = host.var("LUCID_MEETING_HUB_URL").map_or("", js_trim);
     if !raw.is_empty() {
         return loopback_target(raw).map_or(HubResolution::Refused, HubResolution::Hub);
     }
@@ -279,7 +279,7 @@ fn resolve_with(host: &HostEnv, read: &dyn Fn(&Path) -> Option<String>) -> HubRe
             key: Some(e.key),
         });
     }
-    if host.env.get("LUCID_SHARED_HOST").is_some_and(|v| v == "1") {
+    if host.var("LUCID_SHARED_HOST") == Some("1") {
         return HubResolution::Absent;
     }
     HubResolution::Hub(HubTarget {
@@ -622,7 +622,7 @@ pub struct MeetingsView {
 }
 
 /// The panel's query.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
 pub struct MeetingsQuery {
     /// Page size, a JS number; 50 when unset, clamped to 1..=200.
@@ -631,6 +631,16 @@ pub struct MeetingsQuery {
     pub offset: Option<f64>,
     /// Search text, cut to 200 UTF-16 units.
     pub q: Option<String>,
+}
+
+impl fmt::Debug for MeetingsQuery {
+    /// The search text is about meeting content.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MeetingsQuery")
+            .field("limit", &self.limit)
+            .field("offset", &self.offset)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The reply of [`MeetingHub::meeting_detail`].
@@ -730,20 +740,6 @@ fn is_ok(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
-/// JS `encodeURIComponent`.
-fn encode_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(char::from(b));
-        } else {
-            // Writing to a String cannot fail.
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
 /// Equality in time that depends only on the lengths.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len()
@@ -821,7 +817,7 @@ impl MeetingHub {
     }
 
     /// An exchange that must not have been redirected (TS `redirect: "error"`), with its JSON body
-    /// (`null` when the body is not JSON).
+    /// (`None` when the body is not JSON).
     fn direct(
         &self,
         method: HubMethod,
@@ -829,7 +825,7 @@ impl MeetingHub {
         headers: Vec<(&'static str, String)>,
         body: Option<String>,
         timeout: Duration,
-    ) -> Option<(u16, Value)> {
+    ) -> Option<(u16, Option<Value>)> {
         let response = self.exchange(HubRequest {
             method,
             url,
@@ -843,7 +839,7 @@ impl MeetingHub {
         }
         let text = String::from_utf8_lossy(&response.body);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        Some((response.status, js::parse_json(text).unwrap_or(Value::Null)))
+        Some((response.status, js::parse_json(text)))
     }
 
     /// Does the listener hold the endpoint key? Another user's process on the port cannot answer this.
@@ -870,6 +866,7 @@ impl MeetingHub {
             // Writing to a String cannot fail.
             let _ = write!(want, "{b:02x}");
         }
+        let body = body.unwrap_or_default();
         is_ok(status) && constant_time_eq(text(&body, "proof").as_bytes(), want.as_bytes())
     }
 
@@ -883,13 +880,13 @@ impl MeetingHub {
         }
     }
 
-    /// One authenticated `/ext/*` call to a proven origin.
+    /// One authenticated `/ext/*` call to a proven origin; `Ok(None)` for a 2xx body that is not JSON.
     fn call(
         &self,
         method: HubMethod,
         url: String,
         body: Option<String>,
-    ) -> Result<Value, HubFailure> {
+    ) -> Result<Option<Value>, HubFailure> {
         let token = self.token();
         if token.is_empty() {
             return Err(HubFailure {
@@ -909,12 +906,12 @@ impl MeetingHub {
         } else {
             Err(HubFailure {
                 status,
-                error: error_text(&reply, || format!("hub error {status}")),
+                error: error_text(&reply.unwrap_or_default(), || format!("hub error {status}")),
             })
         }
     }
 
-    fn get(&self, url: String) -> Result<Value, HubFailure> {
+    fn get(&self, url: String) -> Result<Option<Value>, HubFailure> {
         self.call(HubMethod::Get, url, None)
     }
 
@@ -1000,18 +997,22 @@ impl MeetingHub {
         let listing = format!("{origin}/ext/meetings?{}", params.finish());
 
         let (page, todos, next) = thread::scope(|scope| {
-            let todos = scope.spawn(|| self.get(format!("{origin}/ext/todos?open=1")));
-            let next = scope.spawn(|| self.get(format!("{origin}/ext/premeeting")));
-            let page = self.get(listing);
-            // A transport that panics is a transport that did not answer.
-            let join = |h: thread::ScopedJoinHandle<'_, Result<Value, HubFailure>>| {
-                h.join().unwrap_or_else(|_| Err(HubFailure::unreachable()))
+            let spawn =
+                |url: String| thread::Builder::new().spawn_scoped(scope, move || self.get(url));
+            let todos = spawn(format!("{origin}/ext/todos?open=1"));
+            let next = spawn(format!("{origin}/ext/premeeting"));
+            // A transport that panics, or a thread the OS refuses, is a call that got no answer.
+            let silent = || Err(HubFailure::unreachable());
+            let page = panic::catch_unwind(AssertUnwindSafe(|| self.get(listing)))
+                .unwrap_or_else(|_| silent());
+            let join = |h: io::Result<thread::ScopedJoinHandle<'_, _>>| {
+                h.ok().and_then(|h| h.join().ok()).unwrap_or_else(silent)
             };
             (page, join(todos), join(next))
         });
 
         let page = match page {
-            Ok(body) => normalize_meetings_page(&body),
+            Ok(body) => normalize_meetings_page(&body.unwrap_or_default()),
             Err(failure) => {
                 // 401: the bearer was revoked on the Hub side, so the panel offers a fresh code.
                 let revoked = failure.status == 401;
@@ -1030,8 +1031,8 @@ impl MeetingHub {
             offset: page.offset,
             rows: page.rows,
             // A failed read is unknown, not empty: the panel reads absence from this list as "done".
-            open_todos: todos.ok().map(|b| normalize_todos(&b).todos),
-            upcoming: next.ok().and_then(|b| normalize_upcoming(&b)),
+            open_todos: todos.ok().flatten().map(|b| normalize_todos(&b).todos),
+            upcoming: next.ok().flatten().and_then(|b| normalize_upcoming(&b)),
             ..installed
         }
     }
@@ -1053,9 +1054,12 @@ impl MeetingHub {
             Ok(origin) => origin,
             Err(why) => return failed(false, why.into()),
         };
-        match self.get(format!("{origin}/ext/meeting/{}", encode_component(name))) {
+        match self.get(format!(
+            "{origin}/ext/meeting/{}",
+            js::encode_uri_component(name)
+        )) {
             Ok(body) => {
-                let d = normalize_meeting_detail(&body, name);
+                let d = normalize_meeting_detail(&body.unwrap_or_default(), name);
                 DetailReply {
                     ok: true,
                     locked: d.locked,
@@ -1091,7 +1095,10 @@ impl MeetingHub {
         ) {
             Ok(reply) => MarkReply {
                 ok: true,
-                todo: reply.get("todo").and_then(normalize_todo),
+                todo: reply
+                    .as_ref()
+                    .and_then(|r| r.get("todo"))
+                    .and_then(normalize_todo),
                 error: None,
             },
             Err(f) => failed(f.error),
@@ -1125,6 +1132,7 @@ impl MeetingHub {
         let Some((status, body)) = reply else {
             return failed(NO_ANSWER.into());
         };
+        let body = body.unwrap_or_default();
         if !is_ok(status) {
             return failed(error_text(&body, || format!("pairing failed ({status})")));
         }

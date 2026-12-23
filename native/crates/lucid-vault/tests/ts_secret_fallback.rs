@@ -10,8 +10,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(unix)]
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use lucid_base::synced_path::{SyncedPathEnv, is_synced_path};
 use lucid_vault::secret_fallback::*;
 
 /// A scratch folder removed when the test ends.
@@ -115,6 +118,7 @@ fn ts_secret_fallback_create_user_only_file_real_host_permissions_readable_by_th
     let base = Scratch::new();
     let host = HostEnv::current();
     let platform = host.platform.clone();
+    let sync_host = host.clone();
     let opts = DirOptions {
         bases: Some(vec![base.path().to_path_buf()]),
         ..DirOptions::new(host)
@@ -125,6 +129,12 @@ fn ts_secret_fallback_create_user_only_file_real_host_permissions_readable_by_th
     assert!(is_user_only(&made.dir, &platform));
     assert!(is_user_only(&made.file, &platform));
     assert!(made.file.ends_with("paste-OPENAI_API_KEY-here.txt"));
+    let sync = SyncedPathEnv {
+        env: &sync_host.env,
+        home: &sync_host.home,
+        platform: &sync_host.platform,
+    };
+    assert!(!is_synced_path(made.file.to_str().expect("utf-8"), &sync));
 }
 
 #[test]
@@ -595,4 +605,156 @@ fn char_secret_fallback_the_platform_temp_candidates() {
     let got = temp_base_candidates(&h);
     assert_eq!(got[0], PathBuf::from("C:\\T"));
     assert_eq!(got[1], Path::new("C:\\L").join("Temp"));
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+/// Root ignores the permissions some tests rely on. `ours` is something this process created.
+#[cfg(unix)]
+fn is_root(ours: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    fs::metadata(ours).expect("metadata").uid() == 0
+}
+
+#[cfg(unix)]
+#[test]
+fn char_secret_fallback_a_file_that_cannot_be_removed_is_reported_and_retried_on_drop() {
+    let stub = Stubbed::new();
+    if is_root(stub.base.path()) {
+        return;
+    }
+    let s = stub.start();
+    let file = s.path().to_path_buf();
+    let dir = file.parent().expect("dir").to_path_buf();
+    fs::write(&file, "sk-fake-LEFT").expect("save");
+    set_mode(&file, 0o400);
+    set_mode(&dir, 0o500);
+    s.poll();
+    s.poll();
+    let (read, left) = (s.wait(), s.left_behind());
+    let on_disk = fs::read_to_string(&file);
+    // Restored before the assertions, so a failure still lets the scratch folder be removed.
+    set_mode(&dir, 0o700);
+    set_mode(&file, 0o600);
+    assert_eq!(value(read), "sk-fake-LEFT");
+    assert_eq!(on_disk.expect("still there"), "sk-fake-LEFT");
+    assert!(left, "the caller is told the file was left behind");
+    drop(s);
+    assert!(!dir.exists(), "dropping the session tries again");
+
+    let s = stub.start();
+    s.dispose();
+    assert!(!s.left_behind());
+}
+
+#[test]
+fn char_secret_fallback_settling_zeroes_the_bytes_before_the_file_is_deleted() {
+    let stub = Stubbed::new();
+    for saved in [true, false] {
+        let s = stub.start();
+        // A second name for the same file, so its bytes can be read after the delete.
+        let link = stub.base.path().join(format!("link-{saved}"));
+        fs::hard_link(s.path(), &link).expect("hard link");
+        fs::write(s.path(), "sk-fake-ZERO").expect("save");
+        if saved {
+            s.poll();
+            s.poll();
+            assert_eq!(value(s.wait()), "sk-fake-ZERO");
+        } else {
+            s.dispose();
+        }
+        assert!(!s.path().exists());
+        assert_eq!(fs::read(&link).expect("link"), [0u8; 12], "saved={saved}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn char_secret_fallback_a_fifo_in_place_of_the_secret_file_does_not_hang_the_poll() {
+    let stub = Stubbed::new();
+    let s = Arc::new(stub.start());
+    fs::remove_file(s.path()).expect("remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(s.path())
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let (done, waited) = mpsc::channel();
+    let poller = Arc::clone(&s);
+    std::thread::spawn(move || {
+        poller.poll();
+        done.send(()).expect("the test is waiting");
+    });
+    // The limit only runs out when the open blocks.
+    waited
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the poll returned");
+    assert_eq!(s.try_wait(), None);
+}
+
+#[test]
+fn char_secret_fallback_an_editor_that_panics_leaves_nothing() {
+    let base = Scratch::new();
+    let panics = |_: &Path| -> io::Result<()> { panic!("editor") };
+    let opts = FallbackOptions {
+        open_editor: Some(&panics),
+        ticker: Ticker::Manual,
+        ..FallbackOptions::new("GITHUB_TOKEN", seamed(base.path()))
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| start_fallback(&opts)));
+    assert!(outcome.is_err());
+    assert_eq!(entries(base.path()).len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_secret_fallback_a_symlinked_owner_marker_is_not_believed() {
+    let base = Scratch::new();
+    let outside = Scratch::new();
+    let pid_file = outside.path().join("pid");
+    let live = std::os::unix::process::parent_id().to_string();
+    fs::write(&pid_file, &live).expect("pid");
+    let orphan = leftover(base.path(), "lucid-secret-linked", None);
+    std::os::unix::fs::symlink(&pid_file, orphan.join("owner.pid")).expect("symlink");
+    let opts = SweepOptions {
+        bases: Some(vec![base.path().to_path_buf()]),
+        ..SweepOptions::new(host(base.path()))
+    };
+    let r = sweep_orphan_temp_dirs(&[FALLBACK_DIR_PREFIX], &opts);
+    assert_eq!(
+        r,
+        SweepResult {
+            removed: 1,
+            kept: 0
+        }
+    );
+    assert_eq!(fs::read_to_string(&pid_file).expect("untouched"), live);
+}
+
+#[cfg(unix)]
+#[test]
+fn char_secret_fallback_a_live_owner_we_may_not_signal_keeps_its_folder() {
+    let base = Scratch::new();
+    // Signalling pid 1 is refused (EPERM) for anyone but root.
+    if is_root(base.path()) {
+        return;
+    }
+    let orphan = leftover(base.path(), "lucid-secret-init", Some(1));
+    let opts = SweepOptions {
+        bases: Some(vec![base.path().to_path_buf()]),
+        ..SweepOptions::new(host(base.path()))
+    };
+    let r = sweep_orphan_temp_dirs(&[FALLBACK_DIR_PREFIX], &opts);
+    assert_eq!(
+        r,
+        SweepResult {
+            removed: 0,
+            kept: 1
+        }
+    );
+    assert!(orphan.exists());
 }

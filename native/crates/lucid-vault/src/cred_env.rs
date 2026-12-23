@@ -3,6 +3,8 @@
 
 //! Which stored credential becomes which engine env var (port of `cred_env.ts`, ADR-0474): one pure plan,
 //! so the two sides of the vault migration cannot drift. Values pass through; nothing here logs or stores them.
+//!
+//! The Meeting Hub bearer is held in the engine's memory, never in its own environment ([`CredEnv::take_meeting_hub`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -74,7 +76,15 @@ impl CredEnv {
         self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
-    /// The map, to hand to a child's environment.
+    /// Takes the Meeting Hub bearer out of the plan. The engine keeps it in memory; a plan it applies to
+    /// itself, or hands to a child of its own (omp, fleet lanes, the scanner), must not carry it.
+    pub fn take_meeting_hub(&mut self) -> Option<String> {
+        self.0.remove(MEETING_HUB_ENV)
+    }
+
+    /// The whole map, the Meeting Hub bearer included. Only the engine process may be started with it (it
+    /// removes the bearer first thing, [`crate::meetings_hub::take_env_token`]); for anything else call
+    /// [`CredEnv::take_meeting_hub`] first.
     pub fn into_map(self) -> BTreeMap<String, String> {
         self.0
     }

@@ -60,10 +60,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | oscrypt_seed.test.ts | 11 | tests/oscrypt_seed.rs | 11 `ts_oscrypt_seed_*` |
 | vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
 | cred_vault.test.ts | 16 | tests/ts_cred_vault.rs | 16 `ts_cred_vault_*`, 4 `char_cred_vault_*` |
-| secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 11 `char_secret_fallback_*`. No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
-| meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 6 `char_meetings_hub_*` |
-| (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 6 `char_cred_env_*`, one per branch |
-| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` over an in-memory store (TS uses SQLite), 8 `char_auth_vault_*` |
+| secret_fallback.test.ts | 18 | tests/ts_secret_fallback.rs | 18 `ts_secret_fallback_*` (1 Windows-only, ignored elsewhere), 17 `char_secret_fallback_*`, plus one unit test in `src/secret_fallback.rs` (the swap between the sweep's check and its open). No differential cases: the module is file system, process and timer work; its pure helpers are the ported tests. |
+| meetings_hub.test.ts | 33 | tests/ts_meetings_hub.rs | 33 `ts_meetings_hub_*` (the fake Hub answers through `HubTransport`, not a socket), 16 `char_meetings_hub_*` |
+| (none) cred_env.ts | 0 | tests/ts_cred_env.rs | 7 `char_cred_env_*` |
+| auth_vault.test.ts | 34 | tests/ts_auth_vault.rs | 34 `ts_auth_vault_*` over an in-memory store (TS uses SQLite), 10 `char_auth_vault_*` |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
@@ -106,20 +106,26 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
   - The workspace check compares path components, so a child named like `..cache` counts as inside (TS `rel.startsWith("..")` calls it outside).
   - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD): a FIFO in place of the secret file cannot hang the watcher.
   - `Debug` of the session and of `UserOnlyFile` prints no path, since the path never reaches the agent.
+- A file or folder that cannot be removed when the session ends: TS throws out of the poll and never settles. Here the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
+- `create_user_only_dir` and `create_user_only_file` ignore a failure to remove what they created before refusing: the files are still empty.
+- As in TS, only the named file is zeroed when a session ends. Editor backup or swap files in the folder are deleted without zeroing; the orphan sweep zeroes every regular file.
+- `HostEnv::current` reads text that is not UTF-8 lossily, as JS does, and never includes `LUCID_MEETING_HUB_TOKEN`.
+- Not tested: the sweep's refusal of another user's directory needs a second uid.
 - UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
 - A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
 - The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
-- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. `whoami` and `icacls` get a 10 s and 256 KiB limit (TS has none). A trustee removal order is sorted, not listing order.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`; `cargo clippy --target x86_64-pc-windows-gnu` type-checks it, but it has not run on Windows. CI runs Linux and macOS only, so it needs one manual Windows run before a Windows build uses it. `whoami` and `icacls` get a 10 s and 256 KiB limit (TS has none). A trustee removal order is sorted, not listing order.
 
 ## meetings_hub
 
 - The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe (TS probes with a redirect-following `HEAD`; here the 3xx itself proves the Hub is there).
-- Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot; the endpoint file is read per call.
-- TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the binary must call `unsafe take_env_token()` at the top of `main`, before any thread or child. Nothing calls it yet.
+- Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot (in any letter case on Windows, as Node reads `process.env`); the endpoint file is read per call.
+- TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the process that receives the credential env (the future Rust engine) must call `unsafe take_env_token()` as the first statement of a synchronous `main`: before `HostEnv::current()`, logging setup, any thread and any child, and not inside `#[tokio::main]`, whose workers already run. Nothing calls it yet.
 - A reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable (TS has no limit). The endpoint file is read once, bounded to 64 KiB, regular files only.
 - `meeting_detail` also refuses the ids `.` and `..`, which a URL parser folds out of the path.
 - A lone surrogate escape in a reply or the endpoint file reads as U+FFFD; a `q` cut through a surrogate pair drops the pair.
-- Quirk kept: a 200 open-items reply that is not JSON gives `open_todos: Some([])`, which the panel reads as all done.
+- A 200 open-items reply that does not parse gives `open_todos: None` (unknown). TS reads a body that is not JSON as `[]`, which the panel shows as all done. `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
+- A panic in any of the three view calls, or a thread the OS refuses, reads as no answer. `MeetingsQuery`'s `Debug` omits the search text.
 - `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
 - Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
 
@@ -128,14 +134,19 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
 - When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
+- The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
+
+## delete_credential
+
+As in TS, `delete_credential` answers `true` when the blob exists but could not be removed, and still deletes the metadata; its first caller must not show that as deleted.
 
 ## auth_vault
 
-**Not finished: nothing here opens `agent.db`.** No workspace dependency reads SQLite, so the SQLite adapter is not written and adding a crate is an owner or lead decision. What is ported is every decision the TS makes, over the `AuthStore` trait (`rows`, and `update` under one write lock).
+**Not finished: nothing here opens `agent.db`.** No workspace dependency reads SQLite, so the SQLite adapter is not written and adding a crate is an owner or lead decision. What is ported is every decision the TS makes, over the `AuthStore` trait: `rows`, `active_oauth` and `prints` (reads), `update` and `update_active` (under one write lock), `delete_oauth`.
 
 - The SQL `WHERE` clauses are Rust predicates. `diff/cases_auth_vault.ts` runs the TS against real SQLite files and the port against the same rows, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
-- The adapter must: not create a missing file (`StoreError::NotFound`, message `vault not found`), set `busy_timeout = 2000`, read `order by id`, run `update` inside `BEGIN IMMEDIATE` with rollback on any failure, map a NULL `updated_at` to 0, and keep row content out of `StoreError::Failed`.
-- `rows()` returns every row, token blobs included, where TS selects only the columns and provider it needs. `AuthRow`'s `Debug` omits the blob and identity.
+- The adapter must: not create a missing file (`StoreError::NotFound`, message `vault not found`), set `busy_timeout = 2000`, read `order by id`, run `update` and `update_active` inside `BEGIN IMMEDIATE` with rollback on any failure, run `delete_oauth` as one `delete` statement, map a NULL `updated_at` to 0, and keep row content out of `StoreError::Failed`.
+- `rows` returns `id`, `provider`, `credential_type`, `identity_key`, `disabled_cause` for every provider (TS also filters by provider). Only `active_oauth` and `prints` name `updated_at`, and only `prints` reads `data`, which the adapter hashes with `data_hash`. A vault without `updated_at` still disconnects, lists and parks, as in TS.
 - `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
 - `exitedOk: boolean` is `BrokerExit`.
 - Quirk kept: `clear_disabled_credential` judges the provider's first row, then clears every disabled row of that provider, LUCID-parked ones included.

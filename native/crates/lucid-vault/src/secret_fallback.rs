@@ -30,6 +30,7 @@ use lucid_base::exe_path::system32_exe;
 use lucid_base::synced_path::{SyncedPathEnv, is_synced_path};
 use regex::Regex;
 
+use crate::meetings_hub::MEETING_HUB_TOKEN_ENV;
 use crate::{js, js_trim};
 
 /// A secret file larger than this is not a secret someone pasted; it is refused and wiped.
@@ -116,11 +117,26 @@ impl fmt::Debug for HostEnv {
 }
 
 impl HostEnv {
-    /// This process. Variables that are not UTF-8 are left out. The home folder is Node's `os.homedir()`
-    /// (on Windows `USERPROFILE`, never `HOME`); empty when the OS knows none.
+    /// This process. Text that is not UTF-8 is read lossily, as JS reads it: a guard variable must not pass
+    /// for unset. The Meeting Hub bearer is never part of the snapshot, which is handed on to children
+    /// ([`crate::meetings_hub::take_env_token`]). The home folder is Node's `os.homedir()` (on Windows
+    /// `USERPROFILE`, never `HOME`); empty when the OS knows none.
     pub fn current() -> HostEnv {
+        let is_bearer = |name: &str| {
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(MEETING_HUB_TOKEN_ENV)
+            } else {
+                name == MEETING_HUB_TOKEN_ENV
+            }
+        };
         let env = std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .filter(|(k, _)| !is_bearer(k))
             .collect();
         let home = std::env::home_dir()
             .and_then(|h| h.into_os_string().into_string().ok())
@@ -138,7 +154,7 @@ impl HostEnv {
     }
 
     /// A variable's value, `None` when unset or empty. Windows names are case-insensitive.
-    fn var(&self, name: &str) -> Option<&str> {
+    pub(crate) fn var(&self, name: &str) -> Option<&str> {
         let value = if self.platform == "win32" {
             lucid_base::exe_path::env_value(&self.env, name)
         } else {
@@ -476,7 +492,8 @@ mod windows {
             .ok()?;
         let pipe = child.stdout.take()?;
         let (send, receive) = mpsc::channel();
-        thread::spawn(move || {
+        // A thread the OS refuses drops the sender, which reads below as no output.
+        let _ = thread::Builder::new().spawn(move || {
             let mut out = Vec::new();
             let read = pipe.take(MAX_OUTPUT + 1).read_to_end(&mut out);
             // The receiver is gone when the caller already gave up.
@@ -988,12 +1005,21 @@ fn owned_by_us(meta: &fs::Metadata) -> bool {
     }
 }
 
-/// Zeroes and deletes a regular file that is not a link, checked on the opened handle.
+/// Zeroes and deletes a regular file that is not a link.
 fn wipe_orphan(path: &Path, after_overwrite: &dyn Fn(&Path)) -> io::Result<()> {
     let by_name = fs::symlink_metadata(path)?;
     if !by_name.is_file() {
         return Ok(());
     }
+    wipe_checked(path, &by_name, after_overwrite)
+}
+
+/// Wipes `path` only when the opened handle is still the file `by_name` describes.
+fn wipe_checked(
+    path: &Path,
+    by_name: &fs::Metadata,
+    after_overwrite: &dyn Fn(&Path),
+) -> io::Result<()> {
     let mut f = open_existing(path, Access::ReadWrite)?;
     #[cfg(unix)]
     {
@@ -1004,6 +1030,8 @@ fn wipe_orphan(path: &Path, after_overwrite: &dyn Fn(&Path)) -> io::Result<()> {
             return Ok(());
         }
     }
+    #[cfg(not(unix))]
+    let _ = by_name;
     zero_fill(&mut f)?;
     drop(f);
     after_overwrite(path);
@@ -1110,10 +1138,13 @@ fn open_in_editor(file: &Path, host: &HostEnv) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    thread::spawn(move || {
-        // The exit status says nothing about the save; waiting only prevents a zombie.
-        let _ = child.wait();
-    });
+    // The exit status says nothing about the save; waiting only prevents a zombie. A machine out of threads
+    // keeps the zombie rather than refusing an editor that is already open.
+    let _ = thread::Builder::new()
+        .name("lucid-editor-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
     Ok(())
 }
 
@@ -1170,6 +1201,8 @@ impl fmt::Debug for FallbackOptions<'_> {
 #[derive(Default)]
 struct State {
     done: bool,
+    /// The file or its folder could not be removed.
+    left_behind: bool,
     /// Set when done, taken by the first reader.
     read: Option<FallbackRead>,
     /// Size and mtime at the previous poll.
@@ -1200,11 +1233,20 @@ impl Shared {
             return;
         }
         state.done = true;
-        // Best effort: the directory removal below still takes the file when the overwrite fails.
-        let _ = wipe_and_delete(&self.files.file);
-        let _ = fs::remove_dir_all(&self.files.dir);
+        // The value is still handed over (TS throws and never settles); the caller reads `left_behind`.
+        state.left_behind = !self.remove_files();
         state.read = Some(read);
         self.settled.notify_all();
+    }
+
+    /// Zeroes and deletes the file and its folder. False when something is still on disk.
+    fn remove_files(&self) -> bool {
+        // The overwrite is best effort: the folder removal below still takes the file when it fails.
+        let _ = wipe_and_delete(&self.files.file);
+        match fs::remove_dir_all(&self.files.dir) {
+            Ok(()) => true,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
     }
 
     /// Size, mtime and bytes all come from one open handle.
@@ -1345,10 +1387,20 @@ impl FallbackSession {
         state.read.take().unwrap_or(FallbackRead::Closed)
     }
 
+    /// True when the settled session could not remove its file or folder, so the typed text may still be on
+    /// disk: tell the user to delete [`FallbackSession::path`]. [`FallbackSession::dispose`] and dropping the
+    /// session try again.
+    pub fn left_behind(&self) -> bool {
+        self.shared.lock().left_behind
+    }
+
     /// Stops watching; wipes and deletes whatever is left. Idempotent.
     pub fn dispose(&self) {
-        self.shared
-            .finish(&mut self.shared.lock(), FallbackRead::Closed);
+        let mut state = self.shared.lock();
+        if state.left_behind {
+            state.left_behind = !self.shared.remove_files();
+        }
+        self.shared.finish(&mut state, FallbackRead::Closed);
     }
 }
 
@@ -1373,20 +1425,21 @@ pub fn start_fallback(opts: &FallbackOptions<'_>) -> Result<FallbackSession, Fal
         state: Mutex::default(),
         settled: Condvar::new(),
     });
-    let opened = match opts.open_editor {
-        Some(f) => f(&shared.files.file),
-        None => open_in_editor(&shared.files.file, &opts.dir.host),
-    };
+    // The session exists before the editor runs, so a refusal or a panic removes the file and folder.
     let mut session = FallbackSession {
-        shared: Arc::clone(&shared),
+        shared,
         timer: None,
     };
+    let opened = match opts.open_editor {
+        Some(f) => f(session.path()),
+        None => open_in_editor(session.path(), &opts.dir.host),
+    };
     if opened.is_err() {
-        // Dropping the session removes the file and folder.
         return Err(FallbackRefused::new(
             "no text editor could be opened on this computer",
         ));
     }
+    let shared = Arc::clone(&session.shared);
     let now = Instant::now();
     let deadline = now
         .checked_add(opts.timeout)
@@ -1400,4 +1453,27 @@ pub fn start_fallback(opts: &FallbackOptions<'_>) -> Result<FallbackSession, Fal
             .map_err(|e| FallbackRefused::creating(&e))?,
     );
     Ok(session)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The window between `wipe_orphan`'s check and its open has no seam in the public API.
+    #[test]
+    fn a_name_swapped_after_the_check_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("lucid-swap-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).expect("scratch");
+        let (orphan, other) = (dir.join("orphan"), dir.join("other"));
+        fs::write(&orphan, "orphan").expect("orphan");
+        fs::write(&other, "ours").expect("other");
+        let checked = fs::symlink_metadata(&orphan).expect("checked");
+        fs::remove_file(&orphan).expect("remove");
+        std::os::unix::fs::symlink(&other, &orphan).expect("swap");
+        wipe_checked(&orphan, &checked, &|_| {}).expect("left alone");
+        let kept = fs::read(&other).expect("other");
+        fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!(kept, b"ours");
+    }
 }

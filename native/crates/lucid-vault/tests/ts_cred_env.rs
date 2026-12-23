@@ -152,3 +152,18 @@ fn char_cred_env_debug_names_the_variables_and_never_the_values() {
     assert!(!shown.contains("PRINTME"), "{shown}");
     assert_eq!(env.into_map().len(), 1);
 }
+
+#[test]
+fn char_cred_env_the_hub_bearer_is_taken_out_before_the_map_reaches_another_child() {
+    let src = Source::new(&[
+        ("figma_pat", "fake-figma"),
+        ("meeting_hub_token", "fake-hub"),
+    ]);
+    let mut env = cred_env_plan(&src, None);
+    assert_eq!(env.take_meeting_hub().as_deref(), Some("fake-hub"));
+    assert_eq!(env.take_meeting_hub(), None);
+    assert_eq!(
+        env.into_map().into_keys().collect::<Vec<_>>(),
+        ["LUCID_FIGMA_TOKEN"]
+    );
+}

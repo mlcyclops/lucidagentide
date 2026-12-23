@@ -3,6 +3,8 @@
 
 //! The JavaScript string, number and JSON behaviour several ported modules share.
 
+use std::fmt::Write as _;
+
 use serde_json::{Number, Value};
 
 /// JS `s.slice(0, n)` in UTF-16 units. A surrogate pair the cut would split is dropped whole.
@@ -99,6 +101,20 @@ fn fix_lone_surrogates(s: &str) -> String {
         };
         out.push_str(text);
         chars.by_ref().take(skip).for_each(drop);
+    }
+    out
+}
+
+/// JS `encodeURIComponent`.
+pub(crate) fn encode_uri_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            // Writing to a String cannot fail.
+            let _ = write!(out, "%{b:02X}");
+        }
     }
     out
 }
