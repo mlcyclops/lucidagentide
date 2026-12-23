@@ -72260,5 +72260,2318 @@
     }
    ]
   }
+ ],
+ "market_auth_read": [
+  {
+   "name": "0",
+   "input": null,
+   "expected": null
+  },
+  {
+   "name": "1",
+   "input": "not json",
+   "expected": null
+  },
+  {
+   "name": "2",
+   "input": "[]",
+   "expected": null
+  },
+  {
+   "name": "3",
+   "input": "null",
+   "expected": null
+  },
+  {
+   "name": "4",
+   "input": "3",
+   "expected": null
+  },
+  {
+   "name": "5",
+   "input": "{}",
+   "expected": null
+  },
+  {
+   "name": "6",
+   "input": "{\"idToken\":\"\",\"expiresAt\":1}",
+   "expected": null
+  },
+  {
+   "name": "7",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":0}",
+   "expected": null
+  },
+  {
+   "name": "8",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":5}",
+   "expected": {
+    "idToken": "i",
+    "expiresAt": 5
+   }
+  },
+  {
+   "name": "9",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":1.8e12,\"email\":\"a@x.test\",\"refreshToken\":\"fake-r\",\"extra\":1}",
+   "expected": {
+    "idToken": "i",
+    "expiresAt": 1800000000000,
+    "email": "a@x.test",
+    "refreshToken": "fake-r"
+   }
+  },
+  {
+   "name": "10",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":5,\"email\":\"\"}",
+   "expected": null
+  },
+  {
+   "name": "11",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":5,\"driveToken\":\"fake-d\",\"driveExpiresAt\":9}",
+   "expected": {
+    "idToken": "i",
+    "expiresAt": 5,
+    "driveToken": "fake-d",
+    "driveExpiresAt": 9
+   }
+  },
+  {
+   "name": "12",
+   "input": "{\"idToken\":\"i\",\"expiresAt\":5,\"driveToken\":\"fake-d\"}",
+   "expected": {
+    "idToken": "i",
+    "expiresAt": 5
+   }
+  }
+ ],
+ "market_receipts": [
+  {
+   "name": "0",
+   "input": {
+    "raw": null,
+    "patches": []
+   },
+   "expected": {
+    "counts": [],
+    "held": {},
+    "stored": false
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "raw": null,
+    "patches": [
+     {}
+    ]
+   },
+   "expected": {
+    "counts": [
+     0
+    ],
+    "held": {},
+    "stored": false
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "raw": "not json",
+    "patches": [
+     {
+      "set": {
+       "a": 1
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     1
+    ],
+    "held": {
+     "a": 1
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "raw": "[1]",
+    "patches": [
+     {
+      "set": {
+       "a": 1
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     1
+    ],
+    "held": {
+     "a": 1
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "raw": "{\"a\":5,\"B\":5,\"c\":0,\"d\":-1,\"e\":\"5\",\"f\":null,\"g\":1.5,\"h\":1e21,\"-i\":2,\"__proto__\":3}",
+    "patches": []
+   },
+   "expected": {
+    "counts": [],
+    "held": {
+     "a": 5,
+     "g": 1.5,
+     "h": 1e+21
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "raw": "{\"a\":5}",
+    "patches": [
+     {
+      "set": {
+       "a": 4,
+       "b": 2
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     2
+    ],
+    "held": {
+     "a": 5,
+     "b": 2
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "raw": "{\"a\":5}",
+    "patches": [
+     {
+      "set": {
+       "a": 6
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     1
+    ],
+    "held": {
+     "a": 6
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "raw": "{\"a\":5}",
+    "patches": [
+     {
+      "set": {
+       "a": 5
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     1
+    ],
+    "held": {
+     "a": 5
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "raw": "{\"a\":5}",
+    "patches": [
+     {
+      "drop": [
+       "a"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     0
+    ],
+    "held": {},
+    "stored": false
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "raw": "{\"a\":5,\"b\":6}",
+    "patches": [
+     {
+      "drop": [
+       "a",
+       7,
+       null,
+       "zz"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     1
+    ],
+    "held": {
+     "b": 6
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "raw": null,
+    "patches": [
+     {
+      "drop": [
+       "a"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     0
+    ],
+    "held": {},
+    "stored": false
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "raw": null,
+    "patches": [
+     {
+      "set": {
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 2,
+       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 3,
+       "": 4,
+       "A": 5,
+       "_a": 6,
+       ".a": 7,
+       "a/b": 8,
+       "a b": 9,
+       "0.-_": 10
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     2
+    ],
+    "held": {
+     "0.-_": 10,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 2
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "raw": null,
+    "patches": [
+     {
+      "set": {
+       "a": 1e+300,
+       "b": 9007199254740992,
+       "c": 0.1
+      }
+     },
+     {
+      "set": {
+       "d": 1800000000000
+      },
+      "drop": [
+       "a"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     3,
+     3
+    ],
+    "held": {
+     "b": 9007199254740992,
+     "d": 1800000000000,
+     "c": 0.1
+    },
+    "stored": true
+   }
+  },
+  {
+   "name": "13",
+   "input": {
+    "raw": null,
+    "patches": [
+     {
+      "set": {
+       "w0": 1,
+       "w1": 2,
+       "w2": 3,
+       "w3": 4,
+       "w4": 5,
+       "w5": 6,
+       "w6": 7,
+       "w7": 1,
+       "w8": 2,
+       "w9": 3,
+       "w10": 4,
+       "w11": 5,
+       "w12": 6,
+       "w13": 7,
+       "w14": 1,
+       "w15": 2,
+       "w16": 3,
+       "w17": 4,
+       "w18": 5,
+       "w19": 6,
+       "w20": 7,
+       "w21": 1,
+       "w22": 2,
+       "w23": 3,
+       "w24": 4,
+       "w25": 5,
+       "w26": 6,
+       "w27": 7,
+       "w28": 1,
+       "w29": 2,
+       "w30": 3,
+       "w31": 4,
+       "w32": 5,
+       "w33": 6,
+       "w34": 7,
+       "w35": 1,
+       "w36": 2,
+       "w37": 3,
+       "w38": 4,
+       "w39": 5,
+       "w40": 6,
+       "w41": 7,
+       "w42": 1,
+       "w43": 2,
+       "w44": 3,
+       "w45": 4,
+       "w46": 5,
+       "w47": 6,
+       "w48": 7,
+       "w49": 1,
+       "w50": 2,
+       "w51": 3,
+       "w52": 4,
+       "w53": 5,
+       "w54": 6,
+       "w55": 7,
+       "w56": 1,
+       "w57": 2,
+       "w58": 3,
+       "w59": 4,
+       "w60": 5,
+       "w61": 6,
+       "w62": 7,
+       "w63": 1,
+       "w64": 2,
+       "w65": 3,
+       "w66": 4,
+       "w67": 5,
+       "w68": 6,
+       "w69": 7,
+       "w70": 1,
+       "w71": 2,
+       "w72": 3,
+       "w73": 4,
+       "w74": 5,
+       "w75": 6,
+       "w76": 7,
+       "w77": 1,
+       "w78": 2,
+       "w79": 3,
+       "w80": 4,
+       "w81": 5,
+       "w82": 6,
+       "w83": 7,
+       "w84": 1,
+       "w85": 2,
+       "w86": 3,
+       "w87": 4,
+       "w88": 5,
+       "w89": 6,
+       "w90": 7,
+       "w91": 1,
+       "w92": 2,
+       "w93": 3,
+       "w94": 4,
+       "w95": 5,
+       "w96": 6,
+       "w97": 7,
+       "w98": 1,
+       "w99": 2,
+       "w100": 3,
+       "w101": 4,
+       "w102": 5,
+       "w103": 6,
+       "w104": 7,
+       "w105": 1,
+       "w106": 2,
+       "w107": 3,
+       "w108": 4,
+       "w109": 5,
+       "w110": 6,
+       "w111": 7,
+       "w112": 1,
+       "w113": 2,
+       "w114": 3,
+       "w115": 4,
+       "w116": 5,
+       "w117": 6,
+       "w118": 7,
+       "w119": 1,
+       "w120": 2,
+       "w121": 3,
+       "w122": 4,
+       "w123": 5,
+       "w124": 6,
+       "w125": 7,
+       "w126": 1,
+       "w127": 2,
+       "w128": 3,
+       "w129": 4,
+       "w130": 5,
+       "w131": 6,
+       "w132": 7,
+       "w133": 1,
+       "w134": 2,
+       "w135": 3,
+       "w136": 4,
+       "w137": 5,
+       "w138": 6,
+       "w139": 7,
+       "w140": 1,
+       "w141": 2,
+       "w142": 3,
+       "w143": 4,
+       "w144": 5,
+       "w145": 6,
+       "w146": 7,
+       "w147": 1,
+       "w148": 2,
+       "w149": 3,
+       "w150": 4,
+       "w151": 5,
+       "w152": 6,
+       "w153": 7,
+       "w154": 1,
+       "w155": 2,
+       "w156": 3,
+       "w157": 4,
+       "w158": 5,
+       "w159": 6,
+       "w160": 7,
+       "w161": 1,
+       "w162": 2,
+       "w163": 3,
+       "w164": 4,
+       "w165": 5,
+       "w166": 6,
+       "w167": 7,
+       "w168": 1,
+       "w169": 2,
+       "w170": 3,
+       "w171": 4,
+       "w172": 5,
+       "w173": 6,
+       "w174": 7,
+       "w175": 1,
+       "w176": 2,
+       "w177": 3,
+       "w178": 4,
+       "w179": 5,
+       "w180": 6,
+       "w181": 7,
+       "w182": 1,
+       "w183": 2,
+       "w184": 3,
+       "w185": 4,
+       "w186": 5,
+       "w187": 6,
+       "w188": 7,
+       "w189": 1,
+       "w190": 2,
+       "w191": 3,
+       "w192": 4,
+       "w193": 5,
+       "w194": 6,
+       "w195": 7,
+       "w196": 1,
+       "w197": 2,
+       "w198": 3,
+       "w199": 4,
+       "w200": 5,
+       "w201": 6,
+       "w202": 7,
+       "w203": 1,
+       "w204": 2,
+       "w205": 3,
+       "w206": 4,
+       "w207": 5,
+       "w208": 6,
+       "w209": 7,
+       "w210": 1,
+       "w211": 2,
+       "w212": 3,
+       "w213": 4,
+       "w214": 5,
+       "w215": 6,
+       "w216": 7,
+       "w217": 1,
+       "w218": 2,
+       "w219": 3,
+       "w220": 4,
+       "w221": 5,
+       "w222": 6,
+       "w223": 7,
+       "w224": 1,
+       "w225": 2,
+       "w226": 3,
+       "w227": 4,
+       "w228": 5,
+       "w229": 6,
+       "w230": 7,
+       "w231": 1,
+       "w232": 2,
+       "w233": 3,
+       "w234": 4,
+       "w235": 5,
+       "w236": 6,
+       "w237": 7,
+       "w238": 1,
+       "w239": 2,
+       "w240": 3,
+       "w241": 4,
+       "w242": 5,
+       "w243": 6,
+       "w244": 7,
+       "w245": 1,
+       "w246": 2,
+       "w247": 3,
+       "w248": 4,
+       "w249": 5,
+       "w250": 6,
+       "w251": 7,
+       "w252": 1,
+       "w253": 2,
+       "w254": 3,
+       "w255": 4,
+       "w256": 5,
+       "w257": 6,
+       "w258": 7,
+       "w259": 1,
+       "w260": 2,
+       "w261": 3,
+       "w262": 4,
+       "w263": 5,
+       "w264": 6,
+       "w265": 7,
+       "w266": 1,
+       "w267": 2,
+       "w268": 3,
+       "w269": 4,
+       "w270": 5,
+       "w271": 6,
+       "w272": 7,
+       "w273": 1,
+       "w274": 2,
+       "w275": 3,
+       "w276": 4,
+       "w277": 5,
+       "w278": 6,
+       "w279": 7,
+       "w280": 1,
+       "w281": 2,
+       "w282": 3,
+       "w283": 4,
+       "w284": 5,
+       "w285": 6,
+       "w286": 7,
+       "w287": 1,
+       "w288": 2,
+       "w289": 3,
+       "w290": 4,
+       "w291": 5,
+       "w292": 6,
+       "w293": 7,
+       "w294": 1,
+       "w295": 2,
+       "w296": 3,
+       "w297": 4,
+       "w298": 5,
+       "w299": 6,
+       "w300": 7,
+       "w301": 1,
+       "w302": 2,
+       "w303": 3,
+       "w304": 4,
+       "w305": 5,
+       "w306": 6,
+       "w307": 7,
+       "w308": 1,
+       "w309": 2,
+       "w310": 3,
+       "w311": 4,
+       "w312": 5,
+       "w313": 6,
+       "w314": 7,
+       "w315": 1,
+       "w316": 2,
+       "w317": 3,
+       "w318": 4,
+       "w319": 5,
+       "w320": 6,
+       "w321": 7,
+       "w322": 1,
+       "w323": 2,
+       "w324": 3,
+       "w325": 4,
+       "w326": 5,
+       "w327": 6,
+       "w328": 7,
+       "w329": 1,
+       "w330": 2,
+       "w331": 3,
+       "w332": 4,
+       "w333": 5,
+       "w334": 6,
+       "w335": 7,
+       "w336": 1,
+       "w337": 2,
+       "w338": 3,
+       "w339": 4,
+       "w340": 5,
+       "w341": 6,
+       "w342": 7,
+       "w343": 1,
+       "w344": 2,
+       "w345": 3,
+       "w346": 4,
+       "w347": 5,
+       "w348": 6,
+       "w349": 7,
+       "w350": 1,
+       "w351": 2,
+       "w352": 3,
+       "w353": 4,
+       "w354": 5,
+       "w355": 6,
+       "w356": 7,
+       "w357": 1,
+       "w358": 2,
+       "w359": 3,
+       "w360": 4,
+       "w361": 5,
+       "w362": 6,
+       "w363": 7,
+       "w364": 1,
+       "w365": 2,
+       "w366": 3,
+       "w367": 4,
+       "w368": 5,
+       "w369": 6,
+       "w370": 7,
+       "w371": 1,
+       "w372": 2,
+       "w373": 3,
+       "w374": 4,
+       "w375": 5,
+       "w376": 6,
+       "w377": 7,
+       "w378": 1,
+       "w379": 2,
+       "w380": 3,
+       "w381": 4,
+       "w382": 5,
+       "w383": 6,
+       "w384": 7,
+       "w385": 1,
+       "w386": 2,
+       "w387": 3,
+       "w388": 4,
+       "w389": 5,
+       "w390": 6,
+       "w391": 7,
+       "w392": 1,
+       "w393": 2,
+       "w394": 3,
+       "w395": 4,
+       "w396": 5,
+       "w397": 6,
+       "w398": 7,
+       "w399": 1,
+       "w400": 2,
+       "w401": 3,
+       "w402": 4,
+       "w403": 5,
+       "w404": 6,
+       "w405": 7,
+       "w406": 1,
+       "w407": 2,
+       "w408": 3,
+       "w409": 4,
+       "w410": 5,
+       "w411": 6,
+       "w412": 7,
+       "w413": 1,
+       "w414": 2,
+       "w415": 3,
+       "w416": 4,
+       "w417": 5,
+       "w418": 6,
+       "w419": 7,
+       "w420": 1,
+       "w421": 2,
+       "w422": 3,
+       "w423": 4,
+       "w424": 5,
+       "w425": 6,
+       "w426": 7,
+       "w427": 1,
+       "w428": 2,
+       "w429": 3,
+       "w430": 4,
+       "w431": 5,
+       "w432": 6,
+       "w433": 7,
+       "w434": 1,
+       "w435": 2,
+       "w436": 3,
+       "w437": 4,
+       "w438": 5,
+       "w439": 6,
+       "w440": 7,
+       "w441": 1,
+       "w442": 2,
+       "w443": 3,
+       "w444": 4,
+       "w445": 5,
+       "w446": 6,
+       "w447": 7,
+       "w448": 1,
+       "w449": 2,
+       "w450": 3,
+       "w451": 4,
+       "w452": 5,
+       "w453": 6,
+       "w454": 7,
+       "w455": 1,
+       "w456": 2,
+       "w457": 3,
+       "w458": 4,
+       "w459": 5,
+       "w460": 6,
+       "w461": 7,
+       "w462": 1,
+       "w463": 2,
+       "w464": 3,
+       "w465": 4,
+       "w466": 5,
+       "w467": 6,
+       "w468": 7,
+       "w469": 1,
+       "w470": 2,
+       "w471": 3,
+       "w472": 4,
+       "w473": 5,
+       "w474": 6,
+       "w475": 7,
+       "w476": 1,
+       "w477": 2,
+       "w478": 3,
+       "w479": 4,
+       "w480": 5,
+       "w481": 6,
+       "w482": 7,
+       "w483": 1,
+       "w484": 2,
+       "w485": 3,
+       "w486": 4,
+       "w487": 5,
+       "w488": 6,
+       "w489": 7,
+       "w490": 1,
+       "w491": 2,
+       "w492": 3,
+       "w493": 4,
+       "w494": 5,
+       "w495": 6,
+       "w496": 7,
+       "w497": 1,
+       "w498": 2,
+       "w499": 3,
+       "w500": 4,
+       "w501": 5,
+       "w502": 6
+      }
+     }
+    ]
+   },
+   "expected": {
+    "counts": [
+     500
+    ],
+    "held": {
+     "w6": 7,
+     "w13": 7,
+     "w20": 7,
+     "w27": 7,
+     "w34": 7,
+     "w41": 7,
+     "w48": 7,
+     "w55": 7,
+     "w62": 7,
+     "w69": 7,
+     "w76": 7,
+     "w83": 7,
+     "w90": 7,
+     "w97": 7,
+     "w104": 7,
+     "w111": 7,
+     "w118": 7,
+     "w125": 7,
+     "w132": 7,
+     "w139": 7,
+     "w146": 7,
+     "w153": 7,
+     "w160": 7,
+     "w167": 7,
+     "w174": 7,
+     "w181": 7,
+     "w188": 7,
+     "w195": 7,
+     "w202": 7,
+     "w209": 7,
+     "w216": 7,
+     "w223": 7,
+     "w230": 7,
+     "w237": 7,
+     "w244": 7,
+     "w251": 7,
+     "w258": 7,
+     "w265": 7,
+     "w272": 7,
+     "w279": 7,
+     "w286": 7,
+     "w293": 7,
+     "w300": 7,
+     "w307": 7,
+     "w314": 7,
+     "w321": 7,
+     "w328": 7,
+     "w335": 7,
+     "w342": 7,
+     "w349": 7,
+     "w356": 7,
+     "w363": 7,
+     "w370": 7,
+     "w377": 7,
+     "w384": 7,
+     "w391": 7,
+     "w398": 7,
+     "w405": 7,
+     "w412": 7,
+     "w419": 7,
+     "w426": 7,
+     "w433": 7,
+     "w440": 7,
+     "w447": 7,
+     "w454": 7,
+     "w461": 7,
+     "w468": 7,
+     "w475": 7,
+     "w482": 7,
+     "w489": 7,
+     "w496": 7,
+     "w5": 6,
+     "w12": 6,
+     "w19": 6,
+     "w26": 6,
+     "w33": 6,
+     "w40": 6,
+     "w47": 6,
+     "w54": 6,
+     "w61": 6,
+     "w68": 6,
+     "w75": 6,
+     "w82": 6,
+     "w89": 6,
+     "w96": 6,
+     "w103": 6,
+     "w110": 6,
+     "w117": 6,
+     "w124": 6,
+     "w131": 6,
+     "w138": 6,
+     "w145": 6,
+     "w152": 6,
+     "w159": 6,
+     "w166": 6,
+     "w173": 6,
+     "w180": 6,
+     "w187": 6,
+     "w194": 6,
+     "w201": 6,
+     "w208": 6,
+     "w215": 6,
+     "w222": 6,
+     "w229": 6,
+     "w236": 6,
+     "w243": 6,
+     "w250": 6,
+     "w257": 6,
+     "w264": 6,
+     "w271": 6,
+     "w278": 6,
+     "w285": 6,
+     "w292": 6,
+     "w299": 6,
+     "w306": 6,
+     "w313": 6,
+     "w320": 6,
+     "w327": 6,
+     "w334": 6,
+     "w341": 6,
+     "w348": 6,
+     "w355": 6,
+     "w362": 6,
+     "w369": 6,
+     "w376": 6,
+     "w383": 6,
+     "w390": 6,
+     "w397": 6,
+     "w404": 6,
+     "w411": 6,
+     "w418": 6,
+     "w425": 6,
+     "w432": 6,
+     "w439": 6,
+     "w446": 6,
+     "w453": 6,
+     "w460": 6,
+     "w467": 6,
+     "w474": 6,
+     "w481": 6,
+     "w488": 6,
+     "w495": 6,
+     "w502": 6,
+     "w4": 5,
+     "w11": 5,
+     "w18": 5,
+     "w25": 5,
+     "w32": 5,
+     "w39": 5,
+     "w46": 5,
+     "w53": 5,
+     "w60": 5,
+     "w67": 5,
+     "w74": 5,
+     "w81": 5,
+     "w88": 5,
+     "w95": 5,
+     "w102": 5,
+     "w109": 5,
+     "w116": 5,
+     "w123": 5,
+     "w130": 5,
+     "w137": 5,
+     "w144": 5,
+     "w151": 5,
+     "w158": 5,
+     "w165": 5,
+     "w172": 5,
+     "w179": 5,
+     "w186": 5,
+     "w193": 5,
+     "w200": 5,
+     "w207": 5,
+     "w214": 5,
+     "w221": 5,
+     "w228": 5,
+     "w235": 5,
+     "w242": 5,
+     "w249": 5,
+     "w256": 5,
+     "w263": 5,
+     "w270": 5,
+     "w277": 5,
+     "w284": 5,
+     "w291": 5,
+     "w298": 5,
+     "w305": 5,
+     "w312": 5,
+     "w319": 5,
+     "w326": 5,
+     "w333": 5,
+     "w340": 5,
+     "w347": 5,
+     "w354": 5,
+     "w361": 5,
+     "w368": 5,
+     "w375": 5,
+     "w382": 5,
+     "w389": 5,
+     "w396": 5,
+     "w403": 5,
+     "w410": 5,
+     "w417": 5,
+     "w424": 5,
+     "w431": 5,
+     "w438": 5,
+     "w445": 5,
+     "w452": 5,
+     "w459": 5,
+     "w466": 5,
+     "w473": 5,
+     "w480": 5,
+     "w487": 5,
+     "w494": 5,
+     "w501": 5,
+     "w3": 4,
+     "w10": 4,
+     "w17": 4,
+     "w24": 4,
+     "w31": 4,
+     "w38": 4,
+     "w45": 4,
+     "w52": 4,
+     "w59": 4,
+     "w66": 4,
+     "w73": 4,
+     "w80": 4,
+     "w87": 4,
+     "w94": 4,
+     "w101": 4,
+     "w108": 4,
+     "w115": 4,
+     "w122": 4,
+     "w129": 4,
+     "w136": 4,
+     "w143": 4,
+     "w150": 4,
+     "w157": 4,
+     "w164": 4,
+     "w171": 4,
+     "w178": 4,
+     "w185": 4,
+     "w192": 4,
+     "w199": 4,
+     "w206": 4,
+     "w213": 4,
+     "w220": 4,
+     "w227": 4,
+     "w234": 4,
+     "w241": 4,
+     "w248": 4,
+     "w255": 4,
+     "w262": 4,
+     "w269": 4,
+     "w276": 4,
+     "w283": 4,
+     "w290": 4,
+     "w297": 4,
+     "w304": 4,
+     "w311": 4,
+     "w318": 4,
+     "w325": 4,
+     "w332": 4,
+     "w339": 4,
+     "w346": 4,
+     "w353": 4,
+     "w360": 4,
+     "w367": 4,
+     "w374": 4,
+     "w381": 4,
+     "w388": 4,
+     "w395": 4,
+     "w402": 4,
+     "w409": 4,
+     "w416": 4,
+     "w423": 4,
+     "w430": 4,
+     "w437": 4,
+     "w444": 4,
+     "w451": 4,
+     "w458": 4,
+     "w465": 4,
+     "w472": 4,
+     "w479": 4,
+     "w486": 4,
+     "w493": 4,
+     "w500": 4,
+     "w2": 3,
+     "w9": 3,
+     "w16": 3,
+     "w23": 3,
+     "w30": 3,
+     "w37": 3,
+     "w44": 3,
+     "w51": 3,
+     "w58": 3,
+     "w65": 3,
+     "w72": 3,
+     "w79": 3,
+     "w86": 3,
+     "w93": 3,
+     "w100": 3,
+     "w107": 3,
+     "w114": 3,
+     "w121": 3,
+     "w128": 3,
+     "w135": 3,
+     "w142": 3,
+     "w149": 3,
+     "w156": 3,
+     "w163": 3,
+     "w170": 3,
+     "w177": 3,
+     "w184": 3,
+     "w191": 3,
+     "w198": 3,
+     "w205": 3,
+     "w212": 3,
+     "w219": 3,
+     "w226": 3,
+     "w233": 3,
+     "w240": 3,
+     "w247": 3,
+     "w254": 3,
+     "w261": 3,
+     "w268": 3,
+     "w275": 3,
+     "w282": 3,
+     "w289": 3,
+     "w296": 3,
+     "w303": 3,
+     "w310": 3,
+     "w317": 3,
+     "w324": 3,
+     "w331": 3,
+     "w338": 3,
+     "w345": 3,
+     "w352": 3,
+     "w359": 3,
+     "w366": 3,
+     "w373": 3,
+     "w380": 3,
+     "w387": 3,
+     "w394": 3,
+     "w401": 3,
+     "w408": 3,
+     "w415": 3,
+     "w422": 3,
+     "w429": 3,
+     "w436": 3,
+     "w443": 3,
+     "w450": 3,
+     "w457": 3,
+     "w464": 3,
+     "w471": 3,
+     "w478": 3,
+     "w485": 3,
+     "w492": 3,
+     "w499": 3,
+     "w1": 2,
+     "w8": 2,
+     "w15": 2,
+     "w22": 2,
+     "w29": 2,
+     "w36": 2,
+     "w43": 2,
+     "w50": 2,
+     "w57": 2,
+     "w64": 2,
+     "w71": 2,
+     "w78": 2,
+     "w85": 2,
+     "w92": 2,
+     "w99": 2,
+     "w106": 2,
+     "w113": 2,
+     "w120": 2,
+     "w127": 2,
+     "w134": 2,
+     "w141": 2,
+     "w148": 2,
+     "w155": 2,
+     "w162": 2,
+     "w169": 2,
+     "w176": 2,
+     "w183": 2,
+     "w190": 2,
+     "w197": 2,
+     "w204": 2,
+     "w211": 2,
+     "w218": 2,
+     "w225": 2,
+     "w232": 2,
+     "w239": 2,
+     "w246": 2,
+     "w253": 2,
+     "w260": 2,
+     "w267": 2,
+     "w274": 2,
+     "w281": 2,
+     "w288": 2,
+     "w295": 2,
+     "w302": 2,
+     "w309": 2,
+     "w316": 2,
+     "w323": 2,
+     "w330": 2,
+     "w337": 2,
+     "w344": 2,
+     "w351": 2,
+     "w358": 2,
+     "w365": 2,
+     "w372": 2,
+     "w379": 2,
+     "w386": 2,
+     "w393": 2,
+     "w400": 2,
+     "w407": 2,
+     "w414": 2,
+     "w421": 2,
+     "w428": 2,
+     "w435": 2,
+     "w442": 2,
+     "w449": 2,
+     "w456": 2,
+     "w463": 2,
+     "w470": 2,
+     "w477": 2,
+     "w484": 2,
+     "w491": 2,
+     "w498": 2,
+     "w0": 1,
+     "w7": 1,
+     "w14": 1,
+     "w21": 1,
+     "w28": 1,
+     "w35": 1,
+     "w42": 1,
+     "w49": 1,
+     "w56": 1,
+     "w63": 1,
+     "w70": 1,
+     "w77": 1,
+     "w84": 1,
+     "w91": 1,
+     "w98": 1,
+     "w105": 1,
+     "w112": 1,
+     "w119": 1,
+     "w126": 1,
+     "w133": 1,
+     "w140": 1,
+     "w147": 1,
+     "w154": 1,
+     "w161": 1,
+     "w168": 1,
+     "w175": 1,
+     "w182": 1,
+     "w189": 1,
+     "w196": 1,
+     "w203": 1,
+     "w210": 1,
+     "w217": 1,
+     "w224": 1,
+     "w231": 1,
+     "w238": 1,
+     "w245": 1,
+     "w252": 1,
+     "w259": 1,
+     "w266": 1,
+     "w273": 1,
+     "w280": 1,
+     "w287": 1,
+     "w294": 1,
+     "w301": 1,
+     "w308": 1,
+     "w315": 1,
+     "w322": 1,
+     "w329": 1,
+     "w336": 1,
+     "w343": 1,
+     "w350": 1,
+     "w357": 1,
+     "w364": 1,
+     "w371": 1,
+     "w378": 1,
+     "w385": 1,
+     "w392": 1,
+     "w399": 1,
+     "w406": 1,
+     "w413": 1,
+     "w420": 1,
+     "w427": 1,
+     "w434": 1,
+     "w441": 1,
+     "w448": 1,
+     "w455": 1,
+     "w462": 1,
+     "w469": 1,
+     "w476": 1
+    },
+    "stored": true
+   }
+  }
+ ],
+ "market_auth_renew": [
+  {
+   "name": "0",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "throw": true
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"expires_in\":\"60\"}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"refresh_token\":\"fake-rolled\",\"expires_in\":3600}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 200,
+     "body": "nope"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"OTHER\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "rec": null,
+    "fetch": {
+     "status": 503,
+     "body": ""
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "throw": true
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "unavailable",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1799999999000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"expires_in\":\"60\"}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-new-id",
+      "expiresAt": 1800000060000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-new-id",
+     "expiresAt": 1800000060000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"refresh_token\":\"fake-rolled\",\"expires_in\":3600}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-new-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-new-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-rolled"
+    }
+   }
+  },
+  {
+   "name": "10",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "nope"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "unavailable",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1799999999000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "11",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "12",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"OTHER\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "unavailable",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1799999999000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "13",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 503,
+     "body": ""
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "unavailable",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1799999999000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1799999999000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "14",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "throw": true
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "15",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"expires_in\":\"60\"}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "16",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"refresh_token\":\"fake-rolled\",\"expires_in\":3600}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "17",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 200,
+     "body": "nope"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "18",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "19",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"OTHER\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "20",
+   "input": {
+    "rec": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    },
+    "fetch": {
+     "status": 503,
+     "body": ""
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-old-id",
+      "expiresAt": 1800003600000,
+      "renewable": true,
+      "email": "a@x.test"
+     }
+    },
+    "held": {
+     "idToken": "fake-old-id",
+     "expiresAt": 1800003600000,
+     "email": "a@x.test",
+     "refreshToken": "fake-refresh"
+    }
+   }
+  },
+  {
+   "name": "21",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "throw": true
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "22",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"expires_in\":\"60\"}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "23",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"refresh_token\":\"fake-rolled\",\"expires_in\":3600}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "24",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 200,
+     "body": "nope"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "25",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "26",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"OTHER\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "27",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1799999999999
+    },
+    "fetch": {
+     "status": 503,
+     "body": ""
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "signed-out",
+     "view": null
+    },
+    "held": null
+   }
+  },
+  {
+   "name": "28",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "throw": true
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "29",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"expires_in\":\"60\"}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "30",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 200,
+     "body": "{\"id_token\":\"fake-new-id\",\"refresh_token\":\"fake-rolled\",\"expires_in\":3600}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "31",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 200,
+     "body": "nope"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "32",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"INVALID_REFRESH_TOKEN\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "33",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 400,
+     "body": "{\"error\":{\"message\":\"OTHER\"}}"
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  },
+  {
+   "name": "34",
+   "input": {
+    "rec": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    },
+    "fetch": {
+     "status": 503,
+     "body": ""
+    },
+    "now": 1800000000000
+   },
+   "expected": {
+    "reply": {
+     "status": "ok",
+     "view": {
+      "idToken": "fake-id",
+      "expiresAt": 1800000000001,
+      "renewable": false
+     }
+    },
+    "held": {
+     "idToken": "fake-id",
+     "expiresAt": 1800000000001
+    }
+   }
+  }
  ]
 }

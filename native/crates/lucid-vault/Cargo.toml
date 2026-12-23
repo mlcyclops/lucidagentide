@@ -16,7 +16,7 @@ lucid-policy.workspace = true
 regex = "1"
 rusqlite.workspace = true
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
 url.workspace = true
 

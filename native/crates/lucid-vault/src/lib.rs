@@ -12,6 +12,7 @@ pub mod device_code;
 pub mod env_file;
 pub mod env_name_policy;
 mod js;
+pub mod market_auth_store;
 pub mod market_token;
 pub mod meetings_hub;
 pub mod oauth_failure;

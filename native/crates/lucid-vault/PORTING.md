@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -14,7 +14,7 @@ Rust port of `desktop/*.ts` modules: `auth_vault`, `cred_env`, `cred_vault`, `de
 | `hmac`, `sha2` | `meetings_hub`: the `/ext/hello` proof (std has no SHA-256; `lucid-relay-client` already uses both). |
 | `base64` | `meetings_hub`: the base64url nonce. |
 | `regex` | `device_code`, `oauth_failure`: the JS regexes are ported verbatim. JS `\b`, `\w`, `\d` and the `i` flag are ASCII-only without the `u` flag, so those parts use `(?i-u:...)` and explicit classes. JS `\s` is spelled out as an explicit set (includes U+FEFF, excludes U+0085). |
-| `serde_json` (`preserve_order`) | `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
+| `serde_json` (`preserve_order`, `float_roundtrip`) | `float_roundtrip` so numbers read exactly as `JSON.parse` reads them. `market_token`, `oscrypt_seed`, `secret_intake_view`: key order and compact output are observable (`JSON.stringify`). |
 | `serde` (derive) | camelCase wire names on `secret_intake_view` structs and manager kinds. |
 
 `device_code` does not use the `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/space, drop tab/CR/LF, case-fold scheme and host, skip userinfo, validate port). Only the fixture-relevant `new URL` behaviour is matched.
@@ -68,6 +68,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | env_file.test.ts | 13 | tests/ts_env_file.rs | 13 `ts_env_file_*`, 5 `char_env_file_*` |
 | oauth_relogin.test.ts | 10 | tests/ts_oauth_relogin.rs | 10 `ts_oauth_relogin_*`, 6 `char_oauth_relogin_*` |
 | (none) env_name_policy.ts | 0 | tests/ts_env_name_policy.rs | 7 `char_env_name_policy_*` |
+| market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 11 `char_market_auth_store_*`. The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 43 `diff_*`, one per public function, >= 10 cases each |
@@ -196,6 +197,16 @@ Differences from TS:
 - `OauthMemory.displaced` is a sorted map; TS keeps insertion order in the settings file.
 - A `detail` cut through a surrogate pair drops the pair (JS keeps the lone half).
 - `Debug` of `VaultRowLite` and `ReloginNeed` omits the cause text, which holds a sign-in server's response.
+- Nothing calls it yet.
+
+## market_auth_store
+
+- The vault is the `MarketVault` trait (`get`, `put`, `delete`). **No implementation exists:** `vault_store.ts` sits on `engine_vault.ts` and `harness/crypto`, neither ported.
+- Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
+- The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
+- `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
+- TS can never store the receipt id `constructor` (its merge compares against the inherited `Object.prototype` member); here it is an ordinary id.
+- A lone surrogate escape in a stored value reads as U+FFFD. A number outside the f64 range (`1e999`) makes the whole receipts value read as empty.
 - Nothing calls it yet.
 
 ## Gitignore trap

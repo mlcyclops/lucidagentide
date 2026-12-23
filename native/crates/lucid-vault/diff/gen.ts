@@ -19,6 +19,7 @@ import credVaultCases from "./cases_cred_vault.ts";
 import meetingsHubCases from "./cases_meetings_hub.ts";
 import credEnvCases from "./cases_cred_env.ts";
 import authVaultCases from "./cases_auth_vault.ts";
+import marketAuthStoreCases from "./cases_market_auth_store.ts";
 import oauthReloginCases from "./cases_oauth_relogin.ts";
 import envFileCases from "./cases_env_file.ts";
 import envNamePolicyCases from "./cases_env_name_policy.ts";
@@ -259,6 +260,9 @@ envFileCases(add);
 
 // ---- oauth_relogin ----
 oauthReloginCases(add);
+
+// ---- market_auth_store ----
+marketAuthStoreCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

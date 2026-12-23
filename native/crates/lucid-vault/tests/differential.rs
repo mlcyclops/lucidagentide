@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
+use std::rc::Rc;
 
 use lucid_vault::auth_vault;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
@@ -17,8 +18,8 @@ use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
-    device_code, env_file, env_name_policy, market_token, meetings_hub, oauth_failure,
-    oauth_relogin, oscrypt_seed, secret_intake_view, vault_hint,
+    device_code, env_file, env_name_policy, market_auth_store, market_token, meetings_hub,
+    oauth_failure, oauth_relogin, oscrypt_seed, secret_intake_view, vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -1080,5 +1081,125 @@ fn diff_annotate_relogin() {
         all.into_iter()
             .map(|c| json!({"relogin": need_json(c.relogin), "restoreModel": c.restore_model}))
             .collect()
+    });
+}
+
+// ---- market_auth_store ----
+
+#[derive(Default, Clone)]
+struct MemVault(Rc<RefCell<BTreeMap<String, String>>>);
+
+impl market_auth_store::MarketVault for MemVault {
+    fn get(&self, reference: &str) -> Option<String> {
+        self.0.borrow().get(reference).cloned()
+    }
+    fn put(&self, write: &market_auth_store::VaultWrite<'_>) -> io::Result<()> {
+        self.0
+            .borrow_mut()
+            .insert(write.reference.into(), write.value.into());
+        Ok(())
+    }
+    fn delete(&self, reference: &str) -> io::Result<()> {
+        self.0.borrow_mut().remove(reference);
+        Ok(())
+    }
+}
+
+fn market_store(
+    reference: &str,
+    seed: &Value,
+) -> (MemVault, market_auth_store::MarketAuthStore<MemVault>) {
+    let vault = MemVault::default();
+    if let Some(raw) = seed.as_str() {
+        vault.0.borrow_mut().insert(reference.into(), raw.into());
+    }
+    let store = market_auth_store::MarketAuthStore::new(vault.clone());
+    (vault, store)
+}
+
+/// A number as the fixture holds it: JS writes integers without `.0`.
+fn js_json(n: f64) -> Value {
+    let text = if n.fract() == 0.0 && n.abs() < 1e18 {
+        format!("{n:.0}")
+    } else {
+        format!("{n:e}")
+    };
+    serde_json::from_str(&text).expect("a finite number")
+}
+
+#[test]
+fn diff_market_auth_read() {
+    check("market_auth_read", |i| {
+        market_store(market_auth_store::MARKET_AUTH_REF, i)
+            .1
+            .read_market_auth()
+            .map_or(Value::Null, |r| rec_json(&r))
+    });
+}
+
+#[test]
+fn diff_market_receipts() {
+    check("market_receipts", |i| {
+        let (vault, store) = market_store(market_auth_store::MARKET_RECEIPTS_REF, &i["raw"]);
+        let counts: Vec<usize> = list(&i["patches"])
+            .iter()
+            .map(|p| {
+                let patch = market_auth_store::ReceiptPatch {
+                    set: p["set"].as_object().cloned().unwrap_or_default(),
+                    drop: p["drop"].as_array().cloned().unwrap_or_default(),
+                };
+                store.write_receipts(&patch).expect("the vault accepts")
+            })
+            .collect();
+        let held: serde_json::Map<String, Value> = store
+            .read_receipts()
+            .into_iter()
+            .map(|(id, at)| (id, js_json(at)))
+            .collect();
+        let stored = vault
+            .0
+            .borrow()
+            .contains_key(market_auth_store::MARKET_RECEIPTS_REF);
+        json!({"counts": counts, "held": held, "stored": stored})
+    });
+}
+
+#[test]
+fn diff_market_auth_renew() {
+    use market_token::{FetchError, FetchRequest, FetchResponse, RenewOptions, RenewStatus};
+    check("market_auth_renew", |i| {
+        let raw = if i["rec"].is_null() {
+            Value::Null
+        } else {
+            Value::String(i["rec"].to_string())
+        };
+        let store = market_store(market_auth_store::MARKET_AUTH_REF, &raw).1;
+        let options = RenewOptions {
+            api_key: "fake-key".into(),
+            now: i["now"].as_i64().expect("now"),
+            ..RenewOptions::default()
+        };
+        let reply = store.renew_market_auth(&options, &mut |_: &FetchRequest| {
+            let fetch = &i["fetch"];
+            if fetch.get("throw").is_some() {
+                return Err(FetchError);
+            }
+            Ok(FetchResponse {
+                status: fetch["status"]
+                    .as_u64()
+                    .and_then(|s| u16::try_from(s).ok())
+                    .expect("status"),
+                body: s(&fetch["body"]).to_owned(),
+            })
+        });
+        let status = match reply.status {
+            RenewStatus::Ok => "ok",
+            RenewStatus::SignedOut => "signed-out",
+            RenewStatus::Unavailable => "unavailable",
+        };
+        json!({
+            "reply": {"status": status, "view": reply.view.as_ref().map(view_json)},
+            "held": store.read_market_auth().map(|r| rec_json(&r)),
+        })
     });
 }
