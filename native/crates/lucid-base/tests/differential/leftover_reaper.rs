@@ -44,6 +44,7 @@ fn row(v: &Value) -> ProcRow {
         exe: text("exe"),
         command: text("command"),
         started_at: v["startedAt"].as_f64(),
+        start_ticks: None,
         cpu_ms: v["cpuMs"].as_f64(),
         io_bytes: v["ioBytes"].as_f64(),
     }
@@ -70,15 +71,17 @@ fn plain(r: &ProcRow) -> Value {
     Value::Object(o)
 }
 
-/// Stricter than the original: the orphans of a dead engine are unproven, not targets.
-fn ts_targets(plan: &LeftoverPlan) -> &[LeftoverTarget] {
-    let (picked, empty) = if plan.engine_verdict == EngineVerdict::AliveOurs {
-        (&plan.targets, &plan.unproven)
-    } else {
-        (&plan.unproven, &plan.targets)
+/// The processes the original picks. Stricter than the original: only what is proven is a target, the
+/// rest is unproven, which also names what the original has no place for.
+fn ts_targets(plan: &LeftoverPlan) -> Vec<&LeftoverTarget> {
+    if plan.engine_verdict != EngineVerdict::AliveOurs {
+        assert_eq!(plan.targets, [], "nothing is proven without the engine");
+    }
+    let extra = |t: &&LeftoverTarget| {
+        t.why.ends_with("start time unknown") || t.why.ends_with("but not its start time")
     };
-    assert_eq!(empty.as_slice(), [], "only one list is ever filled");
-    picked
+    let all = plan.targets.iter().chain(&plan.unproven);
+    all.filter(|t| !extra(t)).collect()
 }
 
 #[test]
@@ -146,17 +149,13 @@ fn diff_leftover_reaper_engine_record_from_probe() {
 }
 
 #[test]
-fn diff_leftover_reaper_process_list_spec_and_taskkill_args() {
+fn diff_leftover_reaper_process_list_spec() {
     replay("list_spec", 9, |i| {
         let one = i["pid"]
             .is_number()
             .then(|| NonZeroU32::new(pid(&i["pid"])).expect("pid"));
         let spec = process_list_spec(st(&i["platform"]), one, &HashMap::new());
         json!({"cmd": spec.cmd, "args": spec.args})
-    });
-    replay("taskkill_args", 3, |i| {
-        let pids: Vec<u32> = i.as_array().expect("pids").iter().map(pid).collect();
-        json!(taskkill_args(&pids))
     });
 }
 
@@ -239,8 +238,4 @@ fn golden_leftover_reaper_records_queries_and_parsing() {
         let got = parse_process_list(st(&c["platform"]), st(&c["stdout"]));
         assert_eq!(got, rows(&c["rows"]), "{c}");
     }
-    assert_eq!(
-        json!(taskkill_args(&[1, 22, 333])),
-        json!(cases("taskkill"))
-    );
 }

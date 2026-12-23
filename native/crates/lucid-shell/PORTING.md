@@ -57,7 +57,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | Tee output to the console and engine.log; 4000-char tail | `desktop/main.ts:206-213`, `:565-566` | `StdSpawner { log }`, `EngineChild::tail` (the banner line: not in this unit: lead) |
 | Spawn error marks exit and lands in the tail | `desktop/main.ts:573-579` | `Supervisor::start` |
 | Exit of a replaced child does not mark the new one dead | `desktop/main.ts:568` | `Supervisor` keeps only the current child |
-| Record engine in run ledger (spawn time + command, refined from the process table) | `desktop/main.ts:261-269` | `Supervisor::start`, `Supervisor::engine_record`, `lucid_base::leftover_reaper::engine_record_from_probe` (ledger file: not in this unit: `os` run ledger) |
+| Record engine in run ledger (spawn time + command, refined from the process table) | `desktop/main.ts:261-269` | `Supervisor::start`, `Supervisor::recorded`, `lucid_base::leftover_reaper::engine_record_from_probe` (ledger file: not in this unit: `os` run ledger) |
 | `waitForServer`: 180ms polls, 30s, ready on our nonce, foreign at once, down on exit | `desktop/main.ts:590-607` | `Supervisor::wait_for_server` |
 | Health GET `http://127.0.0.1:<PORT>/api/health`, no token header | `desktop/main.ts:594`, dev.ts `/api/health` exemption | `supervisor::http_health`, `LoopbackNet` |
 | `healthVerdict` | `port_guard.ts:42` | `port_guard::health_verdict`, `health_body` |
@@ -75,7 +75,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `restartEngineNow` gates (exiting, healthy, 60s) then stop, port wait 6s, start, wait | `desktop/main.ts:415-447` | `Supervisor::restart`, `RestartReason`, `RESTART_MIN_INTERVAL` |
 | Shared in-flight restart | `desktop/main.ts:449` | `&mut self` serializes calls |
 | Restart incident record, engine.log lines | `desktop/main.ts:421`, `:431-446` | not in this unit: incident owner (events returned in `RestartOutcome`) |
-| `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request and 20s cap: lead) |
+| `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request: lead; the 20s cap is `QUIT_BUDGET`) |
 | Startup recovery from an unclean run | `desktop/main.ts:296-346` | `lucid_base::leftover_reaper` (incident: incident owner) |
 | `leftover_reaper.ts` | whole file | `lucid_base::leftover_reaper` |
 | `system32Exe`, `powershellExe` | `exe_path.ts:87`, `:93` | `engine::system32_exe`, `powershell_exe` |
@@ -113,9 +113,12 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
-- Stricter than the original: `Supervisor::stop` of an engine that had already exited leaves running what
-  `plan_leftovers` returns as unproven (see `lucid-base/PORTING.md`), lists it in `StopReport::unproven`, the event
-  and the log, and is then not `verified`.
+- Stricter than the original: what a stop ends, what it only reports (`StopReport::unproven`, the event and the log) and
+  when it is `verified` follow `lucid_base::leftover_reaper`. The engine gets a process group or job of its own
+  (`lucid_base::owned_child`); `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over
+  restarts. A process list that could not be read leaves the whole run not `verified`.
+- Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
+  a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
 - Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
 - Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
@@ -123,10 +126,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Windows env merging: Node spawns with the case-insensitively duplicate keys of the spread object and keeps the
   lexicographically first (`PATH` before `Path`); `EnvPlan` on `win32` keeps one key per case-folded name, later
   wins. For the inherited `Path` vs runtime `PATH` case both give the runtime PATH.
-- The run ledger's provisional engine record: TS writes it at spawn time and refines it when an async `ps`
-  answers (`desktop/main.ts:261-269`). `Supervisor::start` runs that `ps` synchronously before returning, so
-  `engine_record()` is already refined (or provisional when the lookup failed); start blocks up to the 15s list
-  timeout on a hung `ps`.
+- The run ledger's engine record: `Supervisor::start` hands the caller the provisional record right after the spawn and
+  the refined one after a bounded `ps`, both before it returns.
 - Concurrent restarts: TS hands every concurrent caller the one in-flight restart's result
   (`desktop/main.ts:449`). `Supervisor::restart` takes `&mut self`, so callers serialize and a second caller
   gets its own answer: `engine-healthy` after a successful restart, `rate-limited` within the minute.
@@ -135,7 +136,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Untested platforms
 
-- Windows: `Token::generate` / `Nonce::generate` use `getrandom` (BCrypt) there, not run here. The PowerShell probe and process-list scripts, `taskkill`, `tasklist`
+- Windows: `Token::generate` / `Nonce::generate` use `getrandom` (BCrypt) there, not run here. The PowerShell probe and process-list scripts, `tasklist`
   liveness, `CREATE_NO_WINDOW`, `system32_exe` path joining and case-insensitive env keys are compiled but not run.
 - macOS: `pid_alive` through `ps -p`, uid through `id -ru`, `lsof`/`ps` output formats. Not run here.
 - Linux is the tested path.
@@ -144,15 +145,16 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 - Goldens: `port_guard.json`, `orphan.json`, `parent_watch.json`, `discovery.json`, `launch.json`. `reaper.json` is
   written by the same `export.ts` and read by `lucid-base/tests/differential/leftover_reaper.rs`.
-- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, exited engine with and without
-  possible orphans), restart gates.
+- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, late and recorded helpers, held lanes, a process list that
+  never answers), restart gates.
+- Real processes (unix): a crashed engine, a helper started during the stop, a helper without its parent, a helper outside
+  the group.
 - Real sockets: `http_health` against a loopback server, `pick_free_loopback_port`, `port_accepting`.
 - `real_engine_boots_and_stops` boots `bun desktop/dev.ts` on a free port with an isolated data root, sees the
   nonce handshake and a verified stop in about 2.5s (3 runs: 2.49s, 2.62s, 2.48s). It is `#[ignore]` only because
   it needs bun and a `bun install`ed repo, which the Rust workspace CI does not have. Run with
-  `LUCID_TEST_BUN=<bun> cargo test -p lucid-shell -- --ignored`. Its first run caught a real bug: std does not
-  reap an exited child, so the zombie read as a survivor and the stop was never verified; `Supervisor::stop` now
-  reaps before each listing (`Reaping`).
+  `LUCID_TEST_BUN=<bun> cargo test -p lucid-shell -- --ignored`. The engine is not reaped before its supervisor lets go of it,
+  so `Engineless` leaves it out of every listing once it has exited.
 
 ## lucid-shell `os` module: porting notes
 
@@ -253,6 +255,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 - Attention: `seen` takes the highest seq of the reply even when the reply is shown nowhere (unsupported OS), so a later supported tick does not replay it.
 - Run ledger: a missing `engine` key voids the whole ledger (TS `parseEngine(undefined)` returns undefined), while `engine: null` is valid.
 - Run ledger: its own file, `run-state-native.json`. Electron keeps `run-state.json`. Both apps may run at the same time, and with one file each would stop the engine of the other as a leftover. A crashed Electron run is therefore cleaned up by Electron, not by this app. An engine whose recorded main process still runs is never stopped.
+- Run ledger: two keys of its own, written only when not empty: `earlierEngines` (engines not known to be gone) and `children` (helpers when last seen). A run never writes over the ledger of a main process that still runs; it takes the file over once that one is gone.
 - Run ledger: `appVersion` that is not a string reads back as "" instead of voiding the ledger.
 - `show_in_folder` returns true once asked, even when the file manager fails, as Electron's `showItemInFolder` reports nothing.
 - `admin_bounds` accepts a position only when the title bar lands on a screen, using `x + width > s.x + 40`, `x < s.x + s.width - 40`, `y >= s.y`, `y < s.y + s.height - 40` (all fixture-checked at each edge).

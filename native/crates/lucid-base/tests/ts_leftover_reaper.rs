@@ -27,6 +27,7 @@ fn row(pid: u32, parent: u32, name: &str, exe: Option<&str>, started_at: Option<
         exe: exe.map(Into::into),
         command: None,
         started_at,
+        start_ticks: None,
         cpu_ms: None,
         io_bytes: None,
     }
@@ -54,9 +55,17 @@ fn pids(plan: &LeftoverPlan) -> Vec<u32> {
     p
 }
 
+/// Proven or not: without the engine's job, Rust ends only the engine on Windows (see the module docs).
+fn picked(plan: &LeftoverPlan) -> Vec<u32> {
+    let mut p = [pids(plan), unproven(plan)].concat();
+    p.sort_unstable();
+    p
+}
+
 fn target(plan: &LeftoverPlan, pid: u32) -> &LeftoverTarget {
     plan.targets
         .iter()
+        .chain(&plan.unproven)
         .find(|t| t.row.pid == pid)
         .expect("target")
 }
@@ -103,7 +112,8 @@ fn ts_leftover_reaper_the_recorded_engine_and_its_whole_descendant_chain_are_sel
 {
     let p = plan(&[live_tree(), bystanders()].concat(), Some(&prev()));
     assert_eq!(p.engine_verdict, EngineVerdict::AliveOurs);
-    assert_eq!(pids(&p), [100, 101, 102, 103, 104]);
+    assert_eq!(pids(&p), [100]);
+    assert_eq!(picked(&p), [100, 101, 102, 103, 104]);
     assert_eq!(p.targets[0].row.pid, 100);
     assert_eq!(target(&p, 100).role, "engine");
     assert_eq!(target(&p, 102).role, "agent (omp)");
@@ -161,7 +171,8 @@ fn ts_leftover_reaper_a_stale_parent_process_id_older_than_the_engine_is_not_a_d
         -10_000.0,
     ));
     rows.push(win(161, 160, "cmd.exe", "C:\\Windows\\cmd.exe", -9_000.0));
-    assert_eq!(pids(&plan(&rows, Some(&prev()))), [100, 101, 102, 103, 104]);
+    let p = plan(&rows, Some(&prev()));
+    assert_eq!(picked(&p), [100, 101, 102, 103, 104]);
 }
 
 #[test]
@@ -306,14 +317,6 @@ fn ts_leftover_reaper_posix_ps_lstart_becomes_epoch_ms_and_the_command_keeps_its
 }
 
 #[test]
-fn ts_leftover_reaper_taskkill_names_every_proven_pid_and_never_walks_the_tree_itself() {
-    assert_eq!(
-        taskkill_args(&[100, 101]),
-        ["/F", "/PID", "100", "/PID", "101"]
-    );
-}
-
-#[test]
 fn ts_leftover_reaper_a_single_pid_probe_refuses_a_non_integer_pid_it_is_interpolated_into_the_query()
  {
     // A non-integer pid cannot be expressed: the parameter is `NonZeroU32`, and 0 is not one.
@@ -329,6 +332,9 @@ fn ts_leftover_reaper_a_single_pid_probe_refuses_a_non_integer_pid_it_is_interpo
 
 // ---- characterization ----
 
+/// Far off: the time limit has its own test.
+const END: Duration = Duration::from_secs(3600);
+
 /// A table on a fake clock that records every signal.
 struct Fake {
     rows: Vec<ProcRow>,
@@ -337,18 +343,30 @@ struct Fake {
     /// Pids that SIGTERM ends; SIGKILL ends any.
     dies: Vec<u32>,
     list_fails: bool,
+    /// A listing takes all the time it is given.
+    hangs: bool,
+    /// The answer to the next listing after the first signal, instead of the table.
+    once: Option<Vec<ProcRow>>,
     signals: Vec<(u32, Signal)>,
     clock: Duration,
 }
 
 impl ProcessOps for Fake {
-    fn list(&mut self, _pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+    fn list(&mut self, _pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
+        if self.hangs {
+            self.clock += limit;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if let Some(rows) = self.once.take() {
+            return Ok(rows);
+        }
         if self.list_fails {
             return Err(io::Error::other("ps failed"));
         }
         Ok(self.rows.clone())
     }
-    fn signal(&mut self, pid: u32, signal: Signal) {
+    fn signal(&mut self, row: &ProcRow, signal: Signal) {
+        let pid = row.pid;
         self.signals.push((pid, signal));
         if let Some(rows) = self.after_signal.take() {
             self.rows = rows;
@@ -356,9 +374,6 @@ impl ProcessOps for Fake {
         if signal == Signal::Kill || self.dies.contains(&pid) {
             self.rows.retain(|r| r.pid != pid);
         }
-    }
-    fn taskkill(&mut self, pids: &[u32]) {
-        self.rows.retain(|r| !pids.contains(&r.pid));
     }
     fn pause(&mut self, d: Duration) {
         self.clock += d;
@@ -374,6 +389,8 @@ fn fake(rows: Vec<ProcRow>) -> Fake {
         after_signal: None,
         dies: Vec::new(),
         list_fails: false,
+        hangs: false,
+        once: None,
         signals: Vec::new(),
         clock: Duration::ZERO,
     }
@@ -423,14 +440,14 @@ fn char_leftover_reaper_an_unknown_start_time_never_gets_sigkill_nor_counts_as_s
     let unknown = row(10, 1, "x", None, None);
     for (target, now) in [(&unknown, &unknown), (&unknown, &known), (&known, &unknown)] {
         let mut t = fake(vec![now.clone()]);
-        let fate = stop_processes(&mut t, std::slice::from_ref(target), "linux", None);
+        let fate = stop_processes(&mut t, std::slice::from_ref(target), "linux", None, END);
         assert_eq!(fate, [(10, StopFate::StopFailed)], "{target:?} {now:?}");
         assert_eq!(t.signals, [(10, Signal::Term)], "{target:?} {now:?}");
     }
     // Gone from the table is gone, whatever its start time was.
     let mut t = fake(vec![unknown.clone()]);
     t.dies = vec![10];
-    let fate = stop_processes(&mut t, &[unknown], "linux", None);
+    let fate = stop_processes(&mut t, &[unknown], "linux", None, END);
     assert_eq!(fate, [(10, StopFate::Stopped)]);
 }
 
@@ -439,7 +456,7 @@ fn char_leftover_reaper_sigkill_waits_for_the_grace_period() {
     let targets = [10, 11].map(|pid| row(pid, 1, "x", None, Some(T0)));
     let mut t = fake(targets.to_vec());
     t.dies = vec![10];
-    let fate = stop_processes(&mut t, &targets, "linux", None);
+    let fate = stop_processes(&mut t, &targets, "linux", None, END);
     assert_eq!(fate, [(10, StopFate::Stopped), (11, StopFate::Stopped)]);
     assert_eq!(
         t.signals,
@@ -454,10 +471,10 @@ fn char_leftover_reaper_an_unobservable_stop_is_never_reported_as_stopped() {
     for platform in ["win32", "linux"] {
         let mut t = fake(Vec::new());
         t.list_fails = true;
-        let fate = stop_processes(&mut t, &targets, platform, Some(Duration::ZERO));
+        let fate = stop_processes(&mut t, &targets, platform, Some(Duration::ZERO), END);
         assert_eq!(fate, [(10, StopFate::StopFailed)], "{platform}");
         assert!(
-            t.signals.iter().all(|(_, s)| *s == Signal::Term),
+            t.signals.len() == 1 && (platform == "win32" || t.signals == [(10, Signal::Term)]),
             "SIGKILL without a listing that shows the target"
         );
     }
@@ -468,7 +485,7 @@ fn char_leftover_reaper_a_pid_recycled_during_the_wait_is_not_still_ours_and_get
     let targets = [row(10, 1, "x", None, Some(T0))];
     let mut t = fake(targets.to_vec());
     t.after_signal = Some(vec![row(10, 1, "stranger", None, Some(T0 + 1000.0))]);
-    let fate = stop_processes(&mut t, &targets, "linux", Some(Duration::ZERO));
+    let fate = stop_processes(&mut t, &targets, "linux", Some(Duration::ZERO), END);
     assert_eq!(fate, [(10, StopFate::Stopped)]);
     assert_eq!(t.signals, [(10, Signal::Term)]);
 }
@@ -477,22 +494,22 @@ fn char_leftover_reaper_a_pid_recycled_during_the_wait_is_not_still_ours_and_get
 fn char_leftover_reaper_a_full_listing_that_cannot_be_read_is_an_error_not_an_empty_table() {
     for (platform, stdout) in [("win32", ""), ("win32", "not json"), ("linux", "junk\n")] {
         assert!(
-            read_process_list(platform, None, Some(0), stdout).is_err(),
+            read_process_list(platform, None, SELF, Some(0), stdout).is_err(),
             "{platform} {stdout:?}"
         );
     }
     let one = NonZeroU32::new(5);
     assert_eq!(
-        read_process_list("linux", one, Some(1), "").expect("gone pid"),
+        read_process_list("linux", one, SELF, Some(1), "").expect("gone pid"),
         []
     );
     assert_eq!(
-        read_process_list("win32", one, Some(0), "").expect("gone pid"),
+        read_process_list("win32", one, SELF, Some(0), "").expect("gone pid"),
         []
     );
-    assert!(read_process_list("linux", None, Some(1), "").is_err());
-    assert!(read_process_list("win32", one, Some(1), "").is_err());
-    assert!(read_process_list("linux", one, None, "").is_err());
+    assert!(read_process_list("linux", None, SELF, Some(1), "").is_err());
+    assert!(read_process_list("win32", one, SELF, Some(1), "").is_err());
+    assert!(read_process_list("linux", one, SELF, None, "").is_err());
 }
 
 #[test]
@@ -512,6 +529,98 @@ fn char_leftover_reaper_debug_never_prints_a_command_line() {
         ..row(10, 1, "lucid", None, None)
     };
     assert!(!format!("{r:?}").contains("hunter2"));
+}
+
+#[test]
+fn char_leftover_reaper_a_listing_with_a_gap_is_an_error() {
+    let own = format!("{SELF} 1 Wed Sep  3 10:04:05 2026 lucid-app\n");
+    let other = "4242 1 Wed Sep  3 10:04:05 2026 /opt/bun x\n";
+    let read = |text: &str| read_process_list("linux", None, SELF, Some(0), text);
+    assert_eq!(read(&format!("{own}{other}")).expect("complete").len(), 2);
+    assert!(read(other).is_err(), "this process is missing");
+    assert!(read(&format!("{own}4242 1 Wed Sep")).is_err(), "cut short");
+    // A process with an empty command line is there all the same.
+    let blank = read(&format!("{own}4243 1 Wed Sep  3 10:04:05 2026 \n")).expect("complete");
+    assert_eq!(blank.last().map(|r| r.pid), Some(4243));
+    let win = |text: &str| read_process_list("win32", None, SELF, Some(0), text);
+    let own = format!(r#"{{"p":{SELF},"pp":1,"n":"a","c":5}}"#);
+    assert_eq!(win(&format!("[{own}]")).expect("complete").len(), 1);
+    assert!(win(&format!(r#"[{own},{{"p":null,"pp":1}}]"#)).is_err());
+    assert!(win(r#"[{"p":9,"pp":1,"n":"a","c":5}]"#).is_err());
+}
+
+#[test]
+fn char_leftover_reaper_missing_from_one_listing_is_not_stopped() {
+    let targets = [row(10, 1, "x", None, Some(T0))];
+    let mut t = fake(targets.to_vec());
+    t.once = Some(vec![row(SELF, 1, "self", None, Some(T0))]);
+    let fate = stop_processes(&mut t, &targets, "linux", Some(Duration::ZERO), END);
+    assert_eq!(fate, [(10, StopFate::StopFailed)]);
+}
+
+#[test]
+fn char_leftover_reaper_setting_the_clock_is_not_a_stop() {
+    let targets = [row(10, 1, "x", None, Some(T0))];
+    let mut t = fake(vec![row(10, 1, "x", None, Some(T0 + 1000.0))]);
+    let fate = stop_processes(&mut t, &targets, "linux", None, END);
+    assert_eq!(fate, [(10, StopFate::StopFailed)]);
+    assert_eq!(t.signals, [(10, Signal::Term)], "it cannot be told apart");
+    // Clock ticks since boot can tell.
+    let ticks = |started_at, start_ticks| ProcRow {
+        start_ticks: Some(start_ticks),
+        ..row(10, 1, "x", None, Some(started_at))
+    };
+    assert_eq!(identity(&ticks(1.0, 7), &ticks(2.0, 7)), Identity::Same);
+    assert_eq!(identity(&ticks(1.0, 7), &ticks(1.0, 8)), Identity::Other);
+}
+
+#[test]
+fn char_leftover_reaper_an_engine_with_another_start_time_is_reported() {
+    let rows = [win(100, 50, "lucid-engine.exe", ENGINE_EXE, 3_600_000.0)];
+    let p = plan(&rows, Some(&prev()));
+    assert_eq!(p.engine_verdict, EngineVerdict::PidReused);
+    assert_eq!((pids(&p), unproven(&p)), (vec![], vec![100]));
+}
+
+#[test]
+fn char_leftover_reaper_a_listing_that_never_answers_ends_with_the_time_given() {
+    let targets = [row(10, 1, "x", None, Some(T0))];
+    let mut t = fake(targets.to_vec());
+    t.hangs = true;
+    let end = Duration::from_secs(7);
+    let fate = stop_processes(&mut t, &targets, "linux", None, end);
+    assert_eq!(fate, [(10, StopFate::StopFailed)]);
+    assert!(t.clock <= end, "{:?}", t.clock);
+    let late = list_until(&mut t, None, Duration::ZERO).expect_err("no time");
+    assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn char_leftover_reaper_recorded_helpers_match_by_pid_and_name() {
+    let child = |pid, name: &str| ChildRecord {
+        pid,
+        started_at: None,
+        name: name.into(),
+    };
+    let rows = [
+        row(10, 1, "omp", None, Some(T0)),
+        row(11, 1, "vim", None, Some(T0)),
+        row(12, 1, "lucid-holder", None, Some(T0)),
+        row(13, 12, "omp", None, Some(T0)),
+        row(SELF, 1, "lucid-app", None, Some(T0)),
+        row(SELF + 1, SELF, "omp", None, Some(T0)),
+    ];
+    let recorded = [
+        child(10, "omp"),
+        child(11, "bun"),
+        child(12, "lucid-holder"),
+        child(13, "omp"),
+        child(SELF + 1, "omp"),
+        child(99, "omp"),
+    ];
+    let alive = recorded_alive(&rows, &recorded, SELF);
+    // Not the stranger, not a held lane, not our own.
+    assert_eq!(alive.iter().map(|t| t.row.pid).collect::<Vec<_>>(), [10]);
 }
 
 /// Real processes, all of them children of this test.
@@ -548,7 +657,7 @@ mod real {
     fn sleeping_row(ops: &mut SystemProcesses, pid: u32) -> ProcRow {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let rows = ops.list(NonZeroU32::new(pid)).expect("ps");
+            let rows = ops.list(NonZeroU32::new(pid), QUERY_LIMIT).expect("ps");
             if let Some(r) = rows.into_iter().find(|r| {
                 r.command
                     .as_deref()
@@ -567,7 +676,7 @@ mod real {
             started_at,
             exe: "sleep".into(),
         };
-        let rows = ops.list(None).expect("ps");
+        let rows = ops.list(None, QUERY_LIMIT).expect("ps");
         // A self pid that owns nothing here: the children under test are this process's own.
         plan_leftovers(&rows, Some(&rec), u32::MAX, "linux", None)
     }
@@ -601,6 +710,7 @@ mod real {
             &targets,
             "linux",
             Some(Duration::from_millis(600)),
+            END,
         );
         assert_eq!(fate, [(child.pid, StopFate::Stopped)]);
         child
@@ -613,6 +723,25 @@ mod real {
     fn char_leftover_reaper_stops_a_real_child_with_sigterm() {
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(stop("exec sleep 30").signal(), Some(15));
+    }
+
+    /// The pid now belongs to a process with another start: nobody is signalled.
+    #[test]
+    fn char_leftover_reaper_checks_who_a_pid_is_before_every_signal() {
+        let mut ops = SystemProcesses::new("linux");
+        let child = sleeper("exec sleep 30");
+        let row = sleeping_row(&mut ops, child.pid);
+        let mut other = row.clone();
+        other.start_ticks = row.start_ticks.map(|t| t + 1);
+        other.started_at = row.started_at.map(|s| s - 2000.0);
+        ops.signal(&other, Signal::Kill);
+        let wait = child.exited.recv_timeout(Duration::from_millis(300));
+        assert!(wait.is_err(), "a stranger was ended");
+        ops.signal(&row, Signal::Kill);
+        child
+            .exited
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the right process ended");
     }
 
     #[test]
