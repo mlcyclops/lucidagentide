@@ -1,11 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Replays fixtures/diff_lane_runtime.json (from diff/cases_lane_runtime.ts, the original
-// desktop/lane_runtime.ts) through the Rust port. The install is named by a relative path, so this
-// binary changes its working directory: it must stay the only test here. POSIX paths.
+//! Replays `fixtures/diff_lane_runtime.json` (from `diff/cases_lane_runtime.ts`, the original
+//! `desktop/lane_runtime.ts`) through the Rust port. The install is named by a relative path, so this
+//! binary changes its working directory: it must stay the only test here. POSIX paths.
 #![cfg(unix)]
-#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 mod common;
 
 use std::collections::BTreeMap;
