@@ -192,6 +192,10 @@ pub(super) enum Act {
     ToggleIngest,
     ToggleArchived,
     ClearIngest,
+    /// The History button, at this rect.
+    History(Rect),
+    /// The auto-archive rule button, at this rect.
+    ArchiveRule(Rect),
 }
 
 /// The two groups under the chats.
@@ -214,6 +218,11 @@ const ACTION_INSET: f32 = 6.0;
 /// Height of a group's header.
 const HEADER: f32 = 30.0;
 
+const HISTORY_TIP: &str =
+    "History|Export this project's sessions to one plain-text file, or import one. Works offline.";
+
+const RULE_TIP: &str =
+    "Auto-archive|Archive sessions you have not touched for a while, automatically or right now.";
 const SEARCH_NAME: &str = "Search sessions by title or by what was said";
 const SEARCH_ERROR: &str =
     "Search did not answer. The engine may be restarting; try again in a moment.";
@@ -227,7 +236,7 @@ pub(super) fn draw(
     state: State<'_>,
     groups: Groups<'_>,
 ) -> Option<Act> {
-    let mut act = side_head(ui, palette).then_some(Act::New);
+    let mut act = side_head(ui, palette);
     ui.add_space(ROW_GAP);
     if let Some(found) = find_bar(ui, palette, bar) {
         act = Some(found);
@@ -382,9 +391,19 @@ fn archived_group(
         open: groups.archived_open,
         tip: "Archived sessions|Moved out of the way so the list and startup stay fast. Nothing is deleted; search finds them and opening one restores it.",
     };
-    if group_header(ui, palette, header) {
-        *act = Some(Act::ToggleArchived);
-    }
+    let size = vec2(ui.available_width(), HEADER);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        let at = ui
+            .allocate_exact_size(Vec2::splat(ACTION), Sense::hover())
+            .0;
+        let id = ui.scope_id().with("archive-rule");
+        if action_button(ui, palette, at, id, RowIcon::Rule, "Auto-archive", RULE_TIP) {
+            *act = Some(Act::ArchiveRule(at));
+        }
+        if group_header(ui, palette, header) {
+            *act = Some(Act::ToggleArchived);
+        }
+    });
     if !groups.archived_open {
         return;
     }
@@ -458,6 +477,7 @@ enum RowIcon {
     Archive,
     Restore,
     Trash,
+    Rule,
 }
 
 /// A painted icon button at `rect` (the UI fonts have no such glyphs).
@@ -476,7 +496,7 @@ fn action_button(
     let token = match glyph {
         _ if !hot => "txt-3",
         RowIcon::Trash => "red",
-        RowIcon::Archive | RowIcon::Restore => "accent",
+        RowIcon::Archive | RowIcon::Restore | RowIcon::Rule => "accent",
     };
     let tint = color(palette, token, ui);
     let painter = ui.painter();
@@ -516,6 +536,11 @@ fn action_button(
             line(&[(0.0, 2.0), (0.0, -5.5)]);
             line(&[(-3.5, -2.0), (0.0, -5.5), (3.5, -2.0)]);
         }
+        // The download glyph: an arrow into a tray.
+        RowIcon::Rule => {
+            let square = Rect::from_center_size(c, Vec2::splat(13.0));
+            glyph::paint(painter, square, Glyph::Sliders, tint);
+        }
         RowIcon::Trash => {
             line(&[(-6.0, -3.5), (6.0, -3.5)]);
             line(&[(-2.0, -3.5), (-2.0, -6.0), (2.0, -6.0), (2.0, -3.5)]);
@@ -535,9 +560,9 @@ fn note(ui: &mut Ui, text: &str) {
         .show(ui, |ui| TypeStyle::new(12.0).line(1.6).label(ui, text, ink));
 }
 
-/// `.side-head`: the title with the new and collapse buttons. True when New session is pressed.
-fn side_head(ui: &mut Ui, palette: &Palette) -> bool {
-    let mut new = false;
+/// `.side-head`: the title with the new, history and collapse buttons. Returns what was pressed.
+fn side_head(ui: &mut Ui, palette: &Palette) -> Option<Act> {
+    let mut act = None;
     ui.horizontal(|ui| {
         let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
         let head = RichText::new("SESSIONS").size(11.0).color(ink);
@@ -551,12 +576,20 @@ fn side_head(ui: &mut Ui, palette: &Palette) -> bool {
             if ui.add(small("expand", "Collapse panel")).clicked() {
                 signals::collapse_sidebar(ui.ctx());
             }
+            let history = ui.add(small("download", HISTORY_TIP));
+            // The tip's title is one word; the button's name says what it does.
+            ui.ctx().accesskit_node_builder(history.id, |n| {
+                n.set_label("Export or import session history");
+            });
+            if history.clicked() {
+                act = Some(Act::History(history.rect));
+            }
             if ui.add(small("plus", "New session")).clicked() {
-                new = true;
+                act = Some(Act::New);
             }
         });
     });
-    new
+    act
 }
 
 /// The search box (Esc clears it) and the Agents toggle.
@@ -847,6 +880,27 @@ fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
     [Some(RowIcon::Trash), shelve]
 }
 
+/// A row button's name, tip and what pressing it asks.
+type RowButton = (&'static str, &'static str, fn(String) -> Act);
+
+/// `None` for the header glyphs.
+fn row_button(glyph: RowIcon) -> Option<RowButton> {
+    match glyph {
+        RowIcon::Archive => Some((
+            "Archive session",
+            "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
+            Act::Archive,
+        )),
+        RowIcon::Restore => Some((
+            "Restore session",
+            "Restore|Back to the sessions list. Opening it does the same.",
+            Act::Restore,
+        )),
+        RowIcon::Trash => Some(("Delete session", "Delete session", Act::Delete)),
+        RowIcon::Rule => None,
+    }
+}
+
 fn session_row(
     ui: &mut Ui,
     palette: &Palette,
@@ -937,24 +991,11 @@ fn session_row(
             Vec2::splat(ACTION),
         );
         right -= ACTION + ACTION_GAP;
-        let (name, tip) = match glyph {
-            RowIcon::Archive => (
-                "Archive session",
-                "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
-            ),
-            RowIcon::Restore => (
-                "Restore session",
-                "Restore|Back to the sessions list. Opening it does the same.",
-            ),
-            RowIcon::Trash => ("Delete session", "Delete session"),
+        let Some((name, tip, pressed)) = row_button(glyph) else {
+            continue;
         };
         if action_button(ui, palette, at, id, glyph, name, tip) {
-            let id = row.id.clone();
-            act = Some(match glyph {
-                RowIcon::Archive => Act::Archive(id),
-                RowIcon::Restore => Act::Restore(id),
-                RowIcon::Trash => Act::Delete(id),
-            });
+            act = Some(pressed(row.id.clone()));
         }
     }
     act
