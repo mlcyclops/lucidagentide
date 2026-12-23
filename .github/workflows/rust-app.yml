@@ -100,6 +100,10 @@ jobs:
       - name: fmt
         if: steps.tests.outputs.scope != 'none'
         run: cargo fmt --all -- --check
+      # lucid-audio links ALSA on Linux, and the runner images do not carry its headers.
+      - name: ALSA headers
+        if: runner.os == 'Linux' && steps.tests.outputs.scope != 'none'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
       - name: clippy (-D warnings)
         if: steps.tests.outputs.scope != 'none'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

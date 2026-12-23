@@ -39,11 +39,14 @@
 //! `view_code.rs` (stateless) are the worked examples.
 
 use std::fmt;
+use std::rc::Rc;
 
-use egui::Ui;
+use egui::{Rect, Ui};
+use lucid_audio::Audio;
 
 use super::ChatArea;
 use super::events::ChatEvent;
+use super::transcript::AssistantTurn;
 use crate::areas::{AreaCtx, ShellEvent};
 
 pub(crate) mod send_to_chat;
@@ -54,6 +57,7 @@ pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
         Box::new(send_to_chat::Part::default()),
         Box::new(view_code::Part),
+        Box::new(super::voice::Part::default()),
     ]
 }
 
@@ -88,6 +92,15 @@ pub(super) trait ChatPart: fmt::Debug {
 
     /// At the end of the tools row under the composer.
     fn tools_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
+    /// The sound card to use (tests pass their own).
+    fn set_audio(&mut self, _audio: &Rc<dyn Audio>) {}
+
+    /// In the tools row under the composer, after "+": the prompt's own input controls.
+    fn input_tools_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
+    /// After the answer of the turn at entry `i`, which was drawn in `body`.
+    fn answer_ui(&mut self, _ui: &mut Ui, _i: usize, _turn: &AssistantTurn, _body: Rect) {}
 
     /// Just before the composer field draws.
     fn composer_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}

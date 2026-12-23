@@ -27,6 +27,7 @@ mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
+mod voice;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -1088,8 +1089,12 @@ impl Area for ChatArea {
             let staged = self.staged.len();
             let model = self.model.as_str();
             let transcript = &mut self.transcript;
+            // Borrowed by the hook for this draw; nothing it calls reaches the area.
+            let parts = &mut self.parts;
+            let mut answer_top = 0.0;
             let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
                 Slot::BeforeAnswer(i, t) => {
+                    answer_top = ui.cursor().top();
                     if let Some(v) = turns.get_mut(&i)
                         && !t.thinking().is_empty()
                     {
@@ -1111,6 +1116,13 @@ impl Area for ChatArea {
                     }
                 }
                 Slot::AfterAnswer(i, t) => {
+                    let body = egui::Rect::from_min_max(
+                        egui::pos2(ui.max_rect().left(), answer_top),
+                        egui::pos2(ui.max_rect().right(), ui.cursor().top()),
+                    );
+                    for p in parts.iter_mut() {
+                        p.answer_ui(ui, i, t, body);
+                    }
                     if let Some(p) = approvals.inline_ui(ui, i) {
                         picked = Some(p);
                     }
@@ -1295,6 +1307,11 @@ impl ChatArea {
     /// Pins the Timeline's clock (tests and evidence).
     pub fn set_timeline_clock(&mut self, clock: timeline_model::Clock) {
         self.timeline.set_clock(clock);
+    }
+
+    /// Speaks and listens through `audio` instead of this machine's sound card.
+    pub fn set_audio(&mut self, audio: &std::rc::Rc<dyn lucid_audio::Audio>) {
+        self.each_part(|p, _| p.set_audio(audio));
     }
 
     /// The staged prompts, in run order.

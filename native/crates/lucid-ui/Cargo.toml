@@ -18,6 +18,8 @@ lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-features.workspace = true
 png.workspace = true
+# The read-aloud text rules, ported pattern by pattern from the TypeScript ones.
+regex = "1"
 lucid-scene.workspace = true
 egui.workspace = true
 base64 = "0.22"

@@ -32,20 +32,7 @@ impl ChatArea {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             self.composer.plus_ui(ui, ctx);
-            later(
-                ui,
-                ctx,
-                "mic",
-                "Dictate|Speak your prompt instead of typing it.",
-                "Dictation",
-            );
-            later(
-                ui,
-                ctx,
-                "volume",
-                "Voice - read aloud|Choose the speech engine and voice, and switch on auto-speak to have replies read to you as they stream.",
-                "Reading aloud",
-            );
+            self.each_part(|p, chat| p.input_tools_ui(chat, ui, ctx));
             if tool(
                 ui,
                 "bolt",
