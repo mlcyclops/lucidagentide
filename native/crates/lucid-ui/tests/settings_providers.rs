@@ -263,3 +263,13 @@ fn a_failed_relock_does_not_say_relocked() {
     assert_eq!(titles, ["Restricted-origin models not changed"]);
     assert!(has(&h, "3 China-origin model(s) are unlocked"));
 }
+
+#[test]
+fn providers_card_shows_the_subscription_notice() {
+    // APPA-557: app.ts secProviders puts providerQuotaNotice above the provider cards.
+    let mut h = harness(lucid_dark(), WIDE, engine("ack-locked"), |a| {
+        show_card(a, "models", "providers");
+    });
+    h.run();
+    assert!(has(&h, "Subscriptions are not unlimited agent time."));
+}
