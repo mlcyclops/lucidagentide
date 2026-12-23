@@ -78,7 +78,7 @@ fn ts_env_file_parse_multi_line_quoted_values_span_lines_and_record_their_span()
     assert_eq!((key.start_line, key.end_line), (1, 3));
     assert_eq!(values(text)["NEXT"], "1");
     assert_eq!(values(text)["SQ"], "a\nb");
-    assert!(p.problems.is_empty());
+    assert_eq!(p.problems, []);
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn ws_ref(n: &str) -> String {
 }
 
 fn slot(name: &str) -> EnvSlot {
-    map_env_name(name, "v", &providers(), ws_ref).unwrap()
+    map_env_name(name, "v", &providers(), ws_ref).expect("a valid env name")
 }
 
 #[test]

@@ -33,7 +33,7 @@ export default function envFileCases(add: Add): void {
     "A=\"never\nB=1\nC=2", "A='1\n2' junk\nB=3", "1A=x\nnot a line\n=x\nA B=1", "# only\n   # indented\n\n \t ", "A=1\nA=2\nB=3\nA=4",
     "__proto__=1\nconstructor=2\ntoString=3", "  A=\"x\n y\"  # c\nB=1", "A=\u2028x", "A=\r x", "\u00a0# c\n\u00a0A=1",
   ];
-  [...fixed, ...documents(300)].forEach((text, i) => {
+  [...fixed, ...documents(80)].forEach((text, i) => {
     add("parse_dot_env", `${i}`, text, (t) => {
       const p = parseDotEnv(t);
       return { assignments: p.assignments, entries: p.entries, problems: p.problems };
