@@ -205,7 +205,7 @@ fn count_lines(s: &str) -> usize {
 }
 
 /// A hashline patch, else a written content, else an old and new pair.
-fn chip_diffstat(code: &ChipCode<'_>) -> Option<DiffStat> {
+pub(crate) fn chip_diffstat(code: &ChipCode<'_>) -> Option<DiffStat> {
     if let Some(patch) = code.patch {
         return Some(patch_stat(patch));
     }

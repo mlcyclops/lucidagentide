@@ -11,6 +11,8 @@ mod device_stt_policy;
 mod drive_file;
 #[path = "differential/drive_relay_codes.rs"]
 mod drive_relay_codes;
+#[path = "differential/fanout_host.rs"]
+mod fanout_host;
 #[path = "differential/fleet_status.rs"]
 mod fleet_status;
 #[path = "differential/headed_browser_reveal.rs"]
@@ -27,6 +29,8 @@ mod net_addrs;
 mod netdiag;
 #[path = "differential/preview_snapshot.rs"]
 mod preview_snapshot;
+#[path = "differential/pwa_history.rs"]
+mod pwa_history;
 #[path = "differential/qr.rs"]
 mod qr;
 #[path = "differential/relay_auth.rs"]
@@ -35,6 +39,8 @@ mod relay_auth;
 mod relay_presence;
 #[path = "differential/relay_token_cache.rs"]
 mod relay_token_cache;
+#[path = "differential/remote_entitlement.rs"]
+mod remote_entitlement;
 #[path = "differential/share_awareness.rs"]
 mod share_awareness;
 #[path = "differential/signaling.rs"]
@@ -45,6 +51,8 @@ mod store;
 mod sync_state;
 #[path = "differential/tool_describe.rs"]
 mod tool_describe;
+#[path = "differential/turn_journal.rs"]
+mod turn_journal;
 
 use serde_json::Value;
 
