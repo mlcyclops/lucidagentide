@@ -124,3 +124,65 @@ fn char_env_name_policy_a_workspace_secret_never_takes_a_reserved_name() {
     assert!(!may_hold_workspace_env("PATH"));
     assert!(!may_hold_workspace_env("1BAD"));
 }
+
+#[test]
+fn char_env_name_policy_stricter_than_the_original() {
+    for name in [
+        "NPM_CONFIG_REGISTRY",
+        "electron_run_as_node",
+        "BASHOPTS",
+        "BROWSER",
+        "CLASSPATH",
+        "DOTNET_STARTUP_HOOKS",
+        "EDITOR",
+        "GCONV_PATH",
+        "GOFLAGS",
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+        "LESSCLOSE",
+        "LESSOPEN",
+        "MAKEFLAGS",
+        "OPENSSL_CONF",
+        "OPENSSL_ENGINES",
+        "OPENSSL_MODULES",
+        "PAGER",
+        "PERL5DB",
+        "PERL5LIB",
+        "perl5opt",
+        "PS4",
+        "PSModulePath",
+        "RUBYLIB",
+        "RUBYOPT",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "RUSTFLAGS",
+        "SHELLOPTS",
+        "SSH_ASKPASS",
+        "SSLKEYLOGFILE",
+        "SUDO_ASKPASS",
+        "VISUAL",
+        "XDG_CONFIG_HOME",
+        "ZDOTDIR",
+        "OPENAI_API_BASE",
+        "AWS_ENDPOINT_URL",
+        "AWS_ENDPOINT_URL_S3",
+    ] {
+        assert!(is_reserved_env_name(name), "{name}");
+        assert!(!may_hold_global_env(name), "{name}");
+        assert!(!may_hold_workspace_env(name), "{name}");
+    }
+    // Ordinary secrets stay storable.
+    for name in [
+        "DATABASE_URL",
+        "NPM_TOKEN",
+        "CARGO_REGISTRY_TOKEN",
+        "GH_TOKEN",
+        "RUSTUP_TOKEN",
+        "EDITOR_API_KEY",
+        "API_BASE",
+    ] {
+        assert!(may_hold_workspace_env(name), "{name}");
+    }
+}

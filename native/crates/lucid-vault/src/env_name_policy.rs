@@ -7,6 +7,8 @@
 //! A reserved name steers the process, the agent runtime, the network path or LUCID, so setting it would
 //! change what runs or where traffic goes. The one exception is a name Settings > Providers configures:
 //! the user typed it there.
+//!
+//! Stricter than the original: the `STRICTER_*` names are reserved as well.
 
 use std::collections::BTreeSet;
 
@@ -44,6 +46,47 @@ const RESERVED_NAMES: [&str; 17] = [
     "NO_PROXY",
 ];
 const RESERVED_SUFFIXES: [&str; 3] = ["_PROXY", "_BASE_URL", "_ENDPOINT"];
+
+const STRICTER_PREFIXES: [&str; 2] = ["NPM_CONFIG_", "ELECTRON_"];
+const STRICTER_NAMES: [&str; 35] = [
+    "BASHOPTS",
+    "BROWSER",
+    "CLASSPATH",
+    "DOTNET_STARTUP_HOOKS",
+    "EDITOR",
+    "GCONV_PATH",
+    "GOFLAGS",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "_JAVA_OPTIONS",
+    "LESSCLOSE",
+    "LESSOPEN",
+    "MAKEFLAGS",
+    "OPENSSL_CONF",
+    "OPENSSL_ENGINES",
+    "OPENSSL_MODULES",
+    "PAGER",
+    "PERL5DB",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PS4",
+    "PSMODULEPATH",
+    "RUBYLIB",
+    "RUBYOPT",
+    "RUSTC",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTFLAGS",
+    "SHELLOPTS",
+    "SSH_ASKPASS",
+    "SSLKEYLOGFILE",
+    "SUDO_ASKPASS",
+    "VISUAL",
+    "XDG_CONFIG_HOME",
+    "ZDOTDIR",
+];
+const STRICTER_SUFFIXES: [&str; 1] = ["_API_BASE"];
+const STRICTER_INFIXES: [&str; 1] = ["_ENDPOINT_URL"];
 
 /// The primary key env of every provider in `auth_status.ts` (`GATEWAY`, `MAJORS`, `OTHERS`).
 const PROVIDER_KEY_ENVS: [&str; 18] = [
@@ -87,10 +130,16 @@ const PROVIDER_FIELD_ENVS: [&str; 13] = [
 /// because Windows env names are.
 pub fn is_reserved_env_name(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    RESERVED_PREFIXES.iter().any(|p| n.starts_with(p))
+    let prefixed = |all: &[&str]| all.iter().any(|p| n.starts_with(p));
+    let suffixed = |all: &[&str]| all.iter().any(|s| n.ends_with(s));
+    prefixed(&RESERVED_PREFIXES)
+        || prefixed(&STRICTER_PREFIXES)
         || RESERVED_NAMES.contains(&n.as_str())
-        || RESERVED_SUFFIXES.iter().any(|s| n.ends_with(s))
+        || STRICTER_NAMES.contains(&n.as_str())
+        || suffixed(&RESERVED_SUFFIXES)
+        || suffixed(&STRICTER_SUFFIXES)
         || n.contains("_CA_")
+        || STRICTER_INFIXES.iter().any(|i| n.contains(i))
 }
 
 /// The provider key slots (`key:<ENV>`): the only names an agent may store as a global env secret.
