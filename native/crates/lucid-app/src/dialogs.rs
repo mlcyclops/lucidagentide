@@ -109,6 +109,12 @@ fn can_pick_folder() -> bool {
     true
 }
 
+/// A panic in the dialog thread still owes its caller an answer.
+fn guarded(dialog: impl FnOnce() -> FileDialogResult) -> FileDialogResult {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(dialog))
+        .unwrap_or_else(|_| FileDialogResult::Failed("the file dialog stopped working".into()))
+}
+
 type Done = Arc<Mutex<Vec<(DialogTicket, FileDialogResult)>>>;
 
 /// The window's file dialogs. `ctx` is set on the first frame; results wake the window.
@@ -135,11 +141,13 @@ impl FileDialogs for AppDialogs {
         // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
         // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
         std::thread::spawn(move || {
-            let r = if matches!(dialog, FileDialog::PickFolder { .. }) && !can_pick_folder() {
-                FileDialogResult::Failed("no folder dialog on this system".into())
-            } else {
-                run(&RfdDialogs, dialog)
-            };
+            let r = guarded(|| {
+                if matches!(dialog, FileDialog::PickFolder { .. }) && !can_pick_folder() {
+                    FileDialogResult::Failed("no folder dialog on this system".into())
+                } else {
+                    run(&RfdDialogs, dialog)
+                }
+            });
             done.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((ticket, r));
@@ -184,6 +192,12 @@ mod tests {
             self.saves.borrow_mut().push(o.clone());
             self.answer.clone()
         }
+    }
+
+    #[test]
+    fn a_panic_in_the_dialog_is_a_failure() {
+        let r = guarded(|| panic!("boom"));
+        assert!(matches!(r, FileDialogResult::Failed(_)), "{r:?}");
     }
 
     #[test]
