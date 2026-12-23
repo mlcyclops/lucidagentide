@@ -166,9 +166,15 @@ impl PulseTracker {
             }
         }
         let mover = self.ev.as_ref().and_then(|prev| {
-            mover_between(&self.prev, &next).or_else(|| {
-                (look.subagent.last_write_at > prev.sampled_at).then(|| "a subagent".to_owned())
-            })
+            let moved = mover_between(&self.prev, &next);
+            // An empty name is no mover, as in the TS `!mover`; alone it is still the label.
+            if moved.as_deref().is_none_or(str::is_empty)
+                && look.subagent.last_write_at > prev.sampled_at
+            {
+                Some("a subagent".to_owned())
+            } else {
+                moved
+            }
         });
         let prev = self.ev.take();
         let active = mover.as_deref().is_some_and(|m| !m.is_empty());

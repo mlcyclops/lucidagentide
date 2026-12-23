@@ -115,13 +115,20 @@ const LINES = [
   "[]", "not json", '{"model":"a","totalMs":"7"}', '\ufeff{"model":"c","totalMs":9}\u00a0',
 ];
 
+// A process without a name starts, moves and exits, with and without a subagent write in the same look.
+function unnamed(): Look[][] {
+  const node: [number, string, number, number, number] = [40, "node.exe", NOW - 900_000, 16, 0];
+  const nameless = (cpu: number): [number, string, number, number, number] => [41, "", NOW - 800_000, cpu, 0];
+  return [true, false].map((written) => [[node], [node, nameless(0)], [node, nameless(16)], [node]].map((procs, i): Look => {
+    const at = NOW - 600_000 + i * 15_000;
+    return { at, work: { procs, measurable: true }, callStartedAt: NOW - 900_500, lastWriteAt: written ? at : 0, live: 0 };
+  }));
+}
+
 export function cases(): Record<string, { in: unknown; out: unknown }[]> {
   const many = <T>(n: number, f: (seed: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i + 1));
   return {
-    pulse: many(150, (seed) => {
-      const run = looks(prng(seed + 7_000));
-      return { in: run, out: watch(run).seen };
-    }),
+    pulse: [...many(150, (seed) => looks(prng(seed + 7_000))), ...unnamed()].map((run) => ({ in: run, out: watch(run).seen })),
     view: many(600, view),
     ledger: [{ in: LINES, out: [...ledgerTurns(LINES)] }],
     note: [0, 89_999, 90_000, 3_600_000].map((flat) => ({ in: flat, out: stoppedCallNote("bash: x", flat) })),

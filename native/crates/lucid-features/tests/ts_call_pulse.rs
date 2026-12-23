@@ -327,3 +327,26 @@ fn finds_the_oldest_open_call_and_words_the_stop_note() {
     let step = OpenStep::from(view);
     assert!(!format!("{step:?}").contains("secret-token"));
 }
+
+// Not in the TS tests.
+
+#[test]
+fn a_subagent_write_counts_when_the_process_that_started_has_no_name() {
+    let unnamed = || proc(41, "", CALL + 1000.0, 0.0, 0.0);
+    let second = CALL + 30_000.0 + PULSE_SAMPLE_MS;
+    let written = SubagentSignal {
+        last_write_at: second,
+        live: 1.0,
+    };
+    for (sub, mover, active_at) in [
+        (written, "a subagent", second),
+        (NO_SUB, "", CALL + 30_000.0),
+    ] {
+        let mut t = PulseTracker::default();
+        look(&mut t, CALL + 30_000.0, work(&[node(0.0)]), NO_SUB);
+        look(&mut t, second, work(&[node(0.0), unnamed()]), sub);
+        let seen = t.evidence().expect("evidence");
+        assert_eq!(seen.mover.as_deref(), Some(mover));
+        assert!((seen.last_active_at - active_at).abs() < f64::EPSILON);
+    }
+}
