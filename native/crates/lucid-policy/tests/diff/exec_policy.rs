@@ -5,7 +5,7 @@
 use crate::common::{arr, b, check, get, s, strs, varr, vb, vobj, vopt, vs};
 use lucid_policy::exec_policy::*;
 use lucid_policy::json::Value;
-use lucid_policy::managed_config::{ManagedConfig, ManagedExecPolicy, RiskTier};
+use lucid_policy::managed_config::{ManagedExecPolicy, PolicyList, RiskTier};
 
 fn list(v: &[String]) -> Value {
     varr(v.iter().map(|x| vs(x)).collect())
@@ -24,7 +24,6 @@ fn store(v: &Value) -> ExecStore {
         danger_mode: b(get(v, "dangerMode")),
         allow_programs: strs(get(v, "allowPrograms")),
         deny_programs: strs(get(v, "denyPrograms")),
-        managed_unreadable: false,
     }
 }
 
@@ -38,11 +37,13 @@ fn class_value(c: &ExecClass) -> Value {
     ])
 }
 
+/// The policy as it stands, not as a loaded one reads.
 fn managed_policy(v: &Value) -> Option<ManagedExecPolicy> {
-    s(v).and_then(|t| {
-        ManagedConfig::parse(&format!(r#"{{"security":{{"exec":{t}}}}}"#))
-            .expect("policy parses")
-            .exec_policy()
+    let policy = Value::parse(s(v)?).expect("policy parses");
+    Some(ManagedExecPolicy {
+        disable_danger_mode: b(get(&policy, "disableDangerMode")),
+        denylist: PolicyList::from_value(policy.get("denylist")),
+        ..ManagedExecPolicy::default()
     })
 }
 
@@ -108,7 +109,7 @@ pub(crate) fn run(m: &Value) {
         let managed = managed_policy(get(input, "managed"));
         let clamped = clamp_exec(&store(get(input, "store")), managed.as_ref());
         if b(get(want, "throws")) {
-            assert!(clamped.managed_unreadable, "throwing clamp {i}");
+            assert!(denies(&clamped, None), "throwing clamp {i}");
             continue;
         }
         check(

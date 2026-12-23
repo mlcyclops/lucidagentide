@@ -12,11 +12,13 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | network_whitelist | desktop/network_whitelist.ts | 7069aa69abeba6b885c2c86914908be54573dd5f |
 | sandbox_control | desktop/sandbox_control.ts | 973fe5e52b723187e23f87935dd2e0710cb08ce9 |
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
-| managed_config | desktop/managed_config.ts | 3e98a3412a004fa0be8e363a017eafd86246c579 |
+| managed_config | desktop/managed_config.ts | 886768a58237cd7ad472fb657a953aa204ce7706 |
 | egress_policy | desktop/egress_policy.ts | 955e8e9aa020ae7a11414f845ea85a63b7a4577f |
 | exec_policy | desktop/exec_policy.ts | f7fc136533e7ecd46a41437510b5921722ff91b3 |
 
 `network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843), not the copies under `desktop/` on this branch. Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
+
+`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way.
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -54,22 +56,17 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 ## managed_config
 
-The policy stays the parsed JSON (`ManagedConfig`, an object or an array, as `fileConfig` adopts both) and each helper reads it with the TS rules: truthiness for `lock`, `disableDangerMode`, `requireIsolation`, `asksageOnly`; literal comparison for `requireFips`, `allowServe`, `enabled`. TS defaults that read the live policy are explicit `mc` parameters; `managed_config()` is the live value. `__resetManagedCache` has no port: tests use `load_managed_config`, `policy_damaged` and `require_fips_by` with explicit `PolicyPaths` and `RegistryPolicy`.
+`load_policy` takes the three sources (`PolicySources`) and answers with a `Policy`: `Unmanaged`, `Managed(config)` or `Unusable { source, reason }`. `Policy::config` gives the settings that apply, which for `Unusable` are the strictest ones, so a gate that reads settings needs no check of its own; a reader that has to tell the user why matches on `Policy`. `managed_config()` is the live value, `LoadedPolicy::fips_by` is `managedRequireFipsBy`, and `attachment_retention_days` takes the `Policy`. TS defaults that read the live policy are explicit `mc` parameters.
 
-Kept quirks:
+A `ManagedConfig` is only made by loading or parsing, which gives every known setting its type or its strictest value (`rules.rs`, the TS `RULES`); null is absent and unknown keys are kept. The helpers therefore read types they can rely on. `From<ManagedConfig> for Value` gives the whole object. `group_policy.rs` reads `reg query` text, and `query.rs` asks for it (`reg.exe`, then Windows PowerShell).
 
-- Which policy source is read, and how its text is parsed, are kept as in the original (`ts_managed_config_live_a_user_file_saying_false_cannot_override_the_machine_file`, `ts_managed_config_live_malformed_non_object_and_array_files_are_damaged_by_path`).
-- An array policy counts as managed (a LAN relay bind is refused) and sets nothing.
-- `managedWorkspaceRoots([""])` is `Some([])`.
+The rules as data are in `native/fixtures/policy_cases/policy_file.json`; `policy_file.rs` holds the other TS tests and `query.rs` those of `policy_registry.test.ts`. `__resetManagedCache` and `__setWindowsFoldersForTest` have no port: tests pass the sources.
 
-Deliberate differences (all refuse, none allow more):
+Differences:
 
-- Where the TS throws on a value of the wrong type (`models.denied`/`allowed`, `allowedEmailDomains`, a relay allowlist entry), the helper returns the refusal. `PolicyList::Malformed` marks such a list for egress and exec.
-- A policy file over 64 MiB, or a policy file or GPO `Json` value nested deeper than 512, is not evaluated (TS reads it). If it passes the trust check, the strictest policy stands in for it: allow-all off, isolation and FIPS required, and the host, command and model lists refuse. It is reported as damaged. `require_fips_by`, which has no trust check, counts such a file as requiring FIPS.
-- The policy file is opened once (`O_NONBLOCK`, then `fstat` on the handle), so a FIFO cannot hang the start and the trust check and the read see the same file.
-- `reg.exe` output is capped at 1 MiB (node's default `maxBuffer`) and 4 s.
+- A policy file that cannot be opened for another reason than a missing one or a missing permission is reported with the system's text instead of node's error code.
 
-Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.exe` read and `is_absolute` for drive paths.
+On Windows only: `machine_policy_path`, `query::read`, `is_absolute` for drive paths. CI compares the PowerShell query with `reg.exe` on a real key there (`the_powershell_query_prints_a_key_as_reg_exe_does`).
 
 ## network_whitelist and egress_policy
 
@@ -90,7 +87,7 @@ The regexes are the TS ones with JS classes spelled out; the `regex` crate has n
 
 Deliberate differences (all gate more):
 
-- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks.
+- Only a literal `true` in the store file turns danger mode on.
 - A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
 - The store file is written by temp file and rename, mode 0600.
 - A command over 64 KiB is not analysed: T4, always prompts, keyed by its program so the denylist still applies.
@@ -100,7 +97,7 @@ Other differences:
 
 - `officecli constructor`, `toString` and `__proto__` are rated T3, like any unknown subcommand.
 
-`managed_denied` is the check a caller of `loop_verdict` makes first.
+`denies` is the check a caller of `loop_verdict` makes first. The denylist entry `*` stands for every program (ADR-0844).
 
 Some classifications are kept as in the original, each with a test (`char_exec_policy_kept_as_in_the_original`).
 
@@ -111,7 +108,7 @@ Some classifications are kept as in the original, each with a test (`char_exec_p
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, policy_file 19, policy_file_cases 2 (the shared case file), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 

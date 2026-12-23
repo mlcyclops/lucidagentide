@@ -5,7 +5,7 @@
 use crate::common::{arr, b, check, get, s, strs, varr, vb, vobj, vopt, vs};
 use lucid_policy::egress_policy::*;
 use lucid_policy::json::Value;
-use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy};
+use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
 use lucid_policy::network_whitelist::{
     EgressPosture, WhitelistContext, WhitelistStore, sanitize_store,
 };
@@ -96,11 +96,14 @@ fn decisions(
         .collect()
 }
 
+/// The policy as it stands, not as a loaded one reads.
 fn managed_policy(v: &Value) -> Option<ManagedEgressPolicy> {
-    s(v).and_then(|t| {
-        ManagedConfig::parse(&format!(r#"{{"security":{{"egress":{t}}}}}"#))
-            .expect("policy parses")
-            .egress_policy()
+    let policy = Value::parse(s(v)?).expect("policy parses");
+    Some(ManagedEgressPolicy {
+        allowed_hosts: PolicyList::from_value(policy.get("allowedHosts")),
+        denied_hosts: PolicyList::from_value(policy.get("deniedHosts")),
+        disable_danger_mode: b(get(&policy, "disableDangerMode")),
+        lock: false,
     })
 }
 

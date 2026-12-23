@@ -18,7 +18,9 @@ use regex::Regex;
 use crate::fsread::{FileRead, read_bounded};
 use crate::json::Value;
 use crate::jsutil::{Json, WS_CLASS, js_trim, os_home_dir};
-use crate::managed_config::{ManagedExecPolicy, PolicyList, RiskTier, managed_config, truthy};
+use crate::managed_config::{
+    EVERY_PROGRAM, ManagedExecPolicy, PolicyList, RiskTier, managed_config,
+};
 
 /// The longest command that is analysed; a longer one is never auto-allowed or pinned.
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
@@ -140,8 +142,6 @@ pub struct ExecStore {
     pub allow_programs: Vec<String>,
     /// Programs that may never be auto-allowed (the managed denylist).
     pub deny_programs: Vec<String>,
-    /// The managed denylist cannot be read, so nothing is auto-allowed. Set by [`clamp_exec`], never saved.
-    pub managed_unreadable: bool,
 }
 
 /// The classification of one command. `Debug` leaves out the key and reason, which quote the command.
@@ -832,7 +832,7 @@ pub enum LoopVerdict {
 
 /// Auto when `tier` is within the dial; an absent dial is T0, and T4 runs only under a T4 dial (ADR-0639).
 ///
-/// This reads the tier only: a caller checks [`managed_denied`] first and blocks on it.
+/// This reads the tier only: a caller checks [`denies`] first and blocks on it.
 pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     if tier <= dial_max.unwrap_or(RiskTier::T0) {
         LoopVerdict::Auto
@@ -863,10 +863,12 @@ fn pinned_in(key: Option<&str>, list: &[String]) -> bool {
     key.is_some_and(|k| !k.is_empty() && list.iter().any(|p| p == k))
 }
 
-/// Whether the managed policy refuses `cls` whatever the user or a dial allows: its program is on the denylist, or
-/// the denylist cannot be read.
-pub fn managed_denied(store: &ExecStore, cls: &ExecClass) -> bool {
-    store.managed_unreadable || pinned_in(cls.key.as_deref(), &store.deny_programs)
+/// Whether the denylist names this program (`denies`). The entry `*` stands for every program, also one without a name.
+pub fn denies(store: &ExecStore, key: Option<&str>) -> bool {
+    store
+        .deny_programs
+        .iter()
+        .any(|p| p == EVERY_PROGRAM || Some(p.as_str()) == key)
 }
 
 /// The verdict for a classified call.
@@ -876,14 +878,14 @@ pub fn exec_verdict(store: &ExecStore, cls: &ExecClass, opts: ExecOpts) -> ExecV
     } else {
         ExecVerdict::Prompt
     };
-    if store.managed_unreadable {
-        return gate;
+    if denies(store, None) {
+        return gate; // every program is denied, read-only ones too
     }
     if cls.risk == ExecRisk::Safe {
         return ExecVerdict::Allow;
     }
     // A managed denylisted program beats danger mode and pins.
-    if pinned_in(cls.key.as_deref(), &store.deny_programs) {
+    if denies(store, cls.key.as_deref()) {
         return gate;
     }
     // Danger mode is full auto, catastrophic commands included (ADR-0639).
@@ -976,15 +978,10 @@ pub fn exec_managed_deny(
     request_tools: &[&Value],
 ) -> Option<String> {
     let cls = classify_ask(tool_call, request_tools)?;
-    if !managed_denied(store, &cls) {
-        return None;
-    }
-    Some(if store.managed_unreadable {
-        "your organization's exec policy cannot be read".to_owned()
-    } else {
+    denies(store, cls.key.as_deref()).then(|| {
         format!(
             "{} is denied by your organization's policy",
-            cls.key.unwrap_or_default()
+            cls.key.as_deref().unwrap_or("this command")
         )
     })
 }
@@ -1074,7 +1071,7 @@ pub fn apply_exec_choice(store: &ExecStore, cls: &ExecClass, choice: ExecChoice)
 }
 
 /// The user's store tightened by the managed ceiling: denylisted programs leave the allow list and are pinned to
-/// prompt, and `disableDangerMode` ends allow-all. A denylist that cannot be read allows nothing.
+/// prompt, and `disableDangerMode` ends allow-all. A denylist that cannot be read denies every program.
 pub fn clamp_exec(store: &ExecStore, managed: Option<&ManagedExecPolicy>) -> ExecStore {
     let Some(managed) = managed else {
         return store.clone();
@@ -1083,14 +1080,7 @@ pub fn clamp_exec(store: &ExecStore, managed: Option<&ManagedExecPolicy>) -> Exe
     let denied: Vec<String> = match &managed.denylist {
         PolicyList::Unset => Vec::new(),
         PolicyList::Strings(list) => list.iter().map(norm).filter(|p| !p.is_empty()).collect(),
-        PolicyList::Malformed => {
-            return ExecStore {
-                danger_mode: false,
-                allow_programs: Vec::new(),
-                deny_programs: store.deny_programs.clone(),
-                managed_unreadable: true,
-            };
-        }
+        PolicyList::Malformed => vec![EVERY_PROGRAM.to_owned()],
     };
     ExecStore {
         danger_mode: !managed.disable_danger_mode && store.danger_mode,
@@ -1108,7 +1098,6 @@ pub fn clamp_exec(store: &ExecStore, managed: Option<&ManagedExecPolicy>) -> Exe
                 .map(norm)
                 .chain(denied.iter().cloned()),
         ),
-        managed_unreadable: store.managed_unreadable,
     }
 }
 
@@ -1119,7 +1108,7 @@ pub fn default_exec_path() -> Option<PathBuf> {
 
 /// Reads the store. A missing, unreadable or mistyped file is the empty store, so risky calls prompt.
 pub fn load_exec(path: &Path) -> ExecStore {
-    let FileRead::Text { text, .. } = read_bounded(path) else {
+    let FileRead::Text(text) = read_bounded(path) else {
         return ExecStore::default();
     };
     Value::parse(&text)
@@ -1138,10 +1127,9 @@ fn store_from(v: &Value) -> Option<ExecStore> {
         PolicyList::Malformed => None,
     };
     Some(ExecStore {
-        danger_mode: truthy(v.get("dangerMode")),
+        danger_mode: v.get("dangerMode") == Some(&Value::Bool(true)),
         allow_programs: list("allowPrograms")?,
         deny_programs: list("denyPrograms")?,
-        managed_unreadable: false,
     })
 }
 
@@ -1165,8 +1153,8 @@ fn live_store(path: Option<&Path>) -> ExecStore {
 /// The user's store clamped by the live policy (`execStore`).
 pub fn exec_store() -> ExecStore {
     let managed = managed_config()
-        .config
-        .as_ref()
+        .policy
+        .config()
         .and_then(crate::managed_config::ManagedConfig::exec_policy);
     clamp_exec(
         &live_store(default_exec_path().as_deref()),

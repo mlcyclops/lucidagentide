@@ -1091,19 +1091,28 @@ fn char_exec_policy_an_option_that_takes_a_value_stops_at_the_next_command() {
 }
 
 #[test]
-fn char_exec_policy_managed_denied_covers_the_list_and_an_unreadable_policy() {
+fn char_exec_policy_denies_covers_the_list_and_every_program() {
     let denied = ExecStore {
         deny_programs: strings(&["npm"]),
         ..danger()
     };
-    assert!(managed_denied(&denied, &risky()));
-    assert!(!managed_denied(&denied, &safe()));
-    let unreadable = ExecStore {
-        managed_unreadable: true,
+    assert!(lucid_policy::exec_policy::denies(
+        &denied,
+        risky().key.as_deref()
+    ));
+    assert!(!lucid_policy::exec_policy::denies(
+        &denied,
+        safe().key.as_deref()
+    ));
+    let every = ExecStore {
+        deny_programs: strings(&["*"]),
         ..ExecStore::default()
     };
     for cls in [safe(), risky(), cata()] {
-        assert!(managed_denied(&unreadable, &cls));
+        assert!(lucid_policy::exec_policy::denies(
+            &every,
+            cls.key.as_deref()
+        ));
     }
 }
 
