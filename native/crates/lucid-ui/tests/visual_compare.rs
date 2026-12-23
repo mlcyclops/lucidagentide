@@ -177,7 +177,9 @@ fn flatten(shapes: &[ClippedShape]) -> Vec<(Rect, &Shape)> {
 fn over(top: Color32, under: Color32) -> Color32 {
     // `Color32` is premultiplied and egui blends in gamma space.
     let keep = 255 - u16::from(top.a());
-    let ch = |t: u8, u: u8| t.saturating_add(((u16::from(u) * keep + 127) / 255) as u8);
+    let ch = |t: u8, u: u8| {
+        t.saturating_add(u8::try_from((u16::from(u) * keep + 127) / 255).unwrap_or(u8::MAX))
+    };
     Color32::from_rgba_premultiplied(
         ch(top.r(), under.r()),
         ch(top.g(), under.g()),
@@ -318,7 +320,9 @@ fn frame(h: &Harness<'_, App>, inner: Rect, level: u64) -> Option<Rect> {
     boxes.sort_by(|a, b| a.area().total_cmp(&b.area()));
     // A fill and its border are one box.
     boxes.dedup_by(|a, b| (a.min - b.min).length() < 3.0 && (a.max - b.max).length() < 3.0);
-    boxes.get(level.saturating_sub(1) as usize).copied()
+    boxes
+        .get(usize::try_from(level.saturating_sub(1)).ok()?)
+        .copied()
 }
 
 /// The box a manifest's `new` locator names: `{"panel": id}`, or an accesskit node by any of
@@ -344,7 +348,7 @@ fn locate(h: &Harness<'_, App>, spec: &Value) -> Option<Rect> {
                 n.label().is_some_and(|l| l.contains(p)) || n.value().is_some_and(|v| v.contains(p))
             })
     });
-    let nth = spec["nth"].as_u64().unwrap_or(0) as usize;
+    let nth = usize::try_from(spec["nth"].as_u64().unwrap_or(0)).ok()?;
     h.query_all(by)
         .map(|n| n.rect())
         .filter(|r| r.width() > 0.0 && r.height() > 0.0 && within.contains(r.center()))
@@ -400,6 +404,7 @@ fn step(h: &mut Harness<'_, App>, s: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[expect(clippy::print_stdout, reason = "the run log is this test's output")]
 fn capture_one(screen: &Value, theme: &str, size: Vec2, old: &Path, out: &Path) {
     let id = screen["id"].as_str().expect("a screen id");
     let stem = format!("{id}-{theme}-{}x{}", size.x, size.y);
