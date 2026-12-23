@@ -10,7 +10,6 @@
 
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { createHash } from "node:crypto";
-import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import type { Finding } from "../contracts.ts";
@@ -28,14 +27,14 @@ export type BesideRecord =
   /** The program could not answer. Recorded once; it is then left alone for a while. */
   | {
       kind: "unavailable";
-      why: "not-absolute" | "spawn-failed" | "exited" | "timeout" | "malformed";
+      why: "spawn-failed" | "exited" | "timeout" | "malformed";
       /** The oldest text it had not answered, when there was one. */
       textSha256?: string;
       length?: number;
     };
 
 export interface BesideOptions {
-  /** The program and its arguments; the program as an absolute path. */
+  /** The program and its arguments. */
   command: string[];
   /** Where records go; by default one stderr line each. */
   record?: (r: BesideRecord) => void;
@@ -96,7 +95,6 @@ export class ScannerBeside {
     if (Date.now() < this.#retryAt) return;
     try {
       const proc = this.#proc ?? this.#start(python);
-      if (!proc) return;
       const timer = setTimeout(() => this.#fail(proc, "timeout"), this.#timeoutMs);
       this.#waiting.set(id, { text, timer, python: answer.catch(() => null) });
       proc.stdin.write(line);
@@ -122,14 +120,8 @@ export class ScannerBeside {
     } catch { /* a record that cannot be written never reaches the scan */ }
   }
 
-  #start(python: string): ChildProcessByStdio<Writable, Readable, null> | undefined {
-    const [program, ...args] = this.#command;
-    // A bare or relative name would be looked up from the working folder, which is usually the project.
-    if (!program || !isAbsolute(program)) {
-      this.#retryAt = Number.POSITIVE_INFINITY;
-      this.#record({ kind: "unavailable", why: "not-absolute" });
-      return undefined;
-    }
+  #start(python: string): ChildProcessByStdio<Writable, Readable, null> {
+    const [program = "", ...args] = this.#command;
     const proc = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"] });
     this.#proc = proc;
     this.#buf = "";

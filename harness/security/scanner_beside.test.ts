@@ -9,10 +9,9 @@ import { test, expect, describe, beforeAll, afterAll, afterEach, setSystemTime, 
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ScannerClient, chooseSidecarDir } from "./scanner_client.ts";
+import { ScannerClient, besideProgram, chooseSidecarDir } from "./scanner_client.ts";
 import type { BesideOptions, BesideRecord } from "./scanner_beside.ts";
 import { scanAndDecide } from "./gate.ts";
-import { repoAsset } from "../../desktop/repo_root.ts";
 
 const ZWSP = String.fromCodePoint(0x200b);
 const SECRET = "do-not-record-this";
@@ -165,13 +164,20 @@ describe("a Rust program that cannot answer changes nothing and is recorded", ()
     });
   });
 
-  test("a relative path is never started", async () => {
-    const rec = recorder();
-    await withClient({ command: ["lucid-scanner"], record: rec.record }, async (client) => {
-      expect((await scanAndDecide(client, "benign")).block).toBe(false);
-      await rec.until("unavailable");
-      expect(rec.of("unavailable")[0]!.why).toBe("not-absolute");
+  test("by default a record is one stderr line", async () => {
+    const { promise: line, resolve: seen } = Promise.withResolvers<string>();
+    const spy = spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+      if (String(chunk).includes("scanner-beside")) seen(String(chunk));
+      return true;
     });
+    try {
+      await withClient({ command: [join(dir, "no-such-scanner")] }, async (client) => {
+        expect((await scanAndDecide(client, "benign")).block).toBe(false);
+        expect(await line).toContain('"why":"spawn-failed"');
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -191,6 +197,9 @@ test("FAIL-CLOSED: a dead Python scanner blocks, whatever the Rust one would say
   }
 });
 
+// The real program, where it has been built. The wide comparison is scanner-sidecar/tests/test_rust_parity.py.
+const built = existsSync(besideProgram());
+
 describe("the setting", () => {
   const saved = process.env.LUCID_SCANNER_BESIDE;
   afterEach(() => {
@@ -198,26 +207,29 @@ describe("the setting", () => {
     else process.env.LUCID_SCANNER_BESIDE = saved;
   });
 
-  test("is off unless LUCID_SCANNER_BESIDE is set", () => {
+  test("is off unless LUCID_SCANNER_BESIDE is 1, and a path in it names no program", () => {
     delete process.env.LUCID_SCANNER_BESIDE;
     expect(new ScannerClient().comparing).toBe(false);
-    process.env.LUCID_SCANNER_BESIDE = "  ";
-    expect(new ScannerClient().comparing).toBe(false);
+    for (const value of ["", "0", join(dir, "some-program")]) {
+      process.env.LUCID_SCANNER_BESIDE = value;
+      expect(new ScannerClient().comparing).toBe(false);
+    }
+    process.env.LUCID_SCANNER_BESIDE = "1";
+    expect(new ScannerClient().comparing).toBe(true);
   });
 
-  test("names the program, and by default records on stderr", async () => {
-    process.env.LUCID_SCANNER_BESIDE = join(dir, "no-such-scanner");
+  test.skipIf(!built)("set to 1, runs the built program", async () => {
+    process.env.LUCID_SCANNER_BESIDE = "1";
     const { promise: line, resolve: seen } = Promise.withResolvers<string>();
     const spy = spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-      if (String(chunk).includes("scanner-beside")) seen(String(chunk));
+      if (String(chunk).includes('"kind":"versions"')) seen(String(chunk));
       return true;
     });
     const client = new ScannerClient({ timeoutMs: 4000 });
     client.start();
     try {
-      expect(client.comparing).toBe(true);
-      expect((await scanAndDecide(client, "benign")).block).toBe(false);
-      expect(await line).toContain('"why":"spawn-failed"');
+      await client.scan("benign");
+      expect(await line).toContain("lucid-scanner 0.1.0 scanner 0.2.0 unicode 15.0.0");
     } finally {
       client.stop();
       spy.mockRestore();
@@ -225,12 +237,9 @@ describe("the setting", () => {
   });
 });
 
-// The real program, where it has been built. The wide comparison is scanner-sidecar/tests/test_rust_parity.py.
-const BUILT = join(repoAsset("native"), "lucid-scanner", "target", "release", process.platform === "win32" ? "lucid-scanner.exe" : "lucid-scanner");
-
-test.skipIf(!existsSync(BUILT))("the built Rust scanner agrees through the client", async () => {
+test.skipIf(!built)("the built Rust scanner agrees through the client", async () => {
   const rec = recorder();
-  await withClient({ command: [BUILT], record: rec.record }, async (client) => {
+  await withClient({ command: [besideProgram()], record: rec.record }, async (client) => {
     const tag = String.fromCodePoint(0xe0041);
     for (const text of ["benign", `a\u{1f389}${ZWSP}b${tag}`, "p\u0430ypal", "half \ud800 pair"]) {
       await client.scan(text);

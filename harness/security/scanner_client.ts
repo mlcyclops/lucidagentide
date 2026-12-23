@@ -51,6 +51,11 @@ export function resolveSidecarDir(): SidecarDir {
   return chooseSidecarDir(process.env.LUCID_SCANNER_DIR, repoAsset("scanner-sidecar"), (d) => existsSync(join(d, "server.py")));
 }
 
+/** Where cargo puts the Rust scanner of this install (ADR-R008). No installer ships it yet. */
+export function besideProgram(): string {
+  return repoAsset("native", "lucid-scanner", "target", "release", process.platform === "win32" ? "lucid-scanner.exe" : "lucid-scanner");
+}
+
 /** Which directory the sidecar is spawned from, where that came from, and whether it can run at all. */
 export interface SidecarDir {
   dir: string;
@@ -183,13 +188,13 @@ export class ScannerClient {
   #python = "";
 
   /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable.
-   *  `beside` defaults to the program LUCID_SCANNER_BESIDE names (an absolute path), and is off without it. */
+   *  `beside` is off unless LUCID_SCANNER_BESIDE is "1"; the program is then the one cargo builds in
+   *  native/lucid-scanner of this install. The variable is a switch and never names a program. */
   constructor(opts: { timeoutMs?: number; onExit?: (e: ScannerExit) => void; resolveDir?: () => SidecarDir; beside?: BesideOptions } = {}) {
     this.#timeoutMs = opts.timeoutMs ?? 5000;
     this.#onExit = opts.onExit;
     this.#resolveDir = opts.resolveDir ?? resolveSidecarDir;
-    const program = process.env.LUCID_SCANNER_BESIDE?.trim();
-    const beside = opts.beside ?? (program ? { command: [program] } : undefined);
+    const beside = opts.beside ?? (process.env.LUCID_SCANNER_BESIDE === "1" ? { command: [besideProgram()] } : undefined);
     if (beside) this.#beside = new ScannerBeside({ timeoutMs: this.#timeoutMs, ...beside });
   }
 
