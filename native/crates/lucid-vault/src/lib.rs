@@ -9,6 +9,7 @@ pub mod auth_vault;
 pub mod cred_env;
 pub mod cred_vault;
 pub mod device_code;
+pub mod env_name_policy;
 mod js;
 pub mod market_token;
 pub mod meetings_hub;
@@ -17,6 +18,7 @@ pub mod oscrypt_seed;
 pub mod secret_fallback;
 pub mod secret_intake_view;
 pub mod vault_hint;
+pub mod vault_types;
 
 /// JS `String.prototype.trim` whitespace set (differs from `char::is_whitespace`: includes U+FEFF, excludes U+0085).
 pub(crate) fn is_js_space(c: char) -> bool {

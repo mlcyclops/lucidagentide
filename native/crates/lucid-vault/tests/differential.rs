@@ -17,8 +17,8 @@ use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::{
-    device_code, market_token, meetings_hub, oauth_failure, oscrypt_seed, secret_intake_view,
-    vault_hint,
+    device_code, env_name_policy, market_token, meetings_hub, oauth_failure, oscrypt_seed,
+    secret_intake_view, vault_hint,
 };
 use serde_json::{Value, json};
 
@@ -862,4 +862,42 @@ fn diff_landed_identity() {
         auth_vault::landed_identity(&before, &after, exit)
             .map_or(Value::Null, |l| json!({"identityKey": l.identity_key}))
     });
+}
+
+// ---- env_name_policy ----
+
+#[test]
+fn diff_is_reserved_env_name() {
+    check("is_reserved_env_name", |i| {
+        json!(env_name_policy::is_reserved_env_name(s(i)))
+    });
+}
+
+#[test]
+fn diff_may_hold_global_env() {
+    check("may_hold_global_env", |i| {
+        json!(env_name_policy::may_hold_global_env(s(i)))
+    });
+}
+
+#[test]
+fn diff_may_hold_workspace_env() {
+    check("may_hold_workspace_env", |i| {
+        json!(env_name_policy::may_hold_workspace_env(s(i)))
+    });
+}
+
+#[test]
+fn diff_provider_envs() {
+    let fx = fixtures();
+    assert_eq!(
+        json!(env_name_policy::provider_key_envs()),
+        fx["provider_key_envs"][0]["expected"],
+        "provider_key_envs differs from auth_status.ts"
+    );
+    assert_eq!(
+        json!(env_name_policy::provider_config_envs()),
+        fx["provider_config_envs"][0]["expected"],
+        "provider_config_envs differs from auth_status.ts"
+    );
 }

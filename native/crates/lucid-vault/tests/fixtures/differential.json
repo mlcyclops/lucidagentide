@@ -43936,5 +43936,1066 @@
    },
    "expected": null
   }
+ ],
+ "is_reserved_env_name": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": false
+  },
+  {
+   "name": "1",
+   "input": "A",
+   "expected": false
+  },
+  {
+   "name": "2",
+   "input": "_",
+   "expected": false
+  },
+  {
+   "name": "3",
+   "input": "1A",
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": "A-B",
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": "A B",
+   "expected": false
+  },
+  {
+   "name": "6",
+   "input": "A\n",
+   "expected": false
+  },
+  {
+   "name": "7",
+   "input": "PATH\n",
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": "é",
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": false
+  },
+  {
+   "name": "10",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": "LUCID_X",
+   "expected": true
+  },
+  {
+   "name": "12",
+   "input": "lucid_x",
+   "expected": true
+  },
+  {
+   "name": "13",
+   "input": "LUCIDX",
+   "expected": false
+  },
+  {
+   "name": "14",
+   "input": "omp_a",
+   "expected": true
+  },
+  {
+   "name": "15",
+   "input": "PI_A",
+   "expected": true
+  },
+  {
+   "name": "16",
+   "input": "PIE",
+   "expected": false
+  },
+  {
+   "name": "17",
+   "input": "BUN_A",
+   "expected": true
+  },
+  {
+   "name": "18",
+   "input": "NODE_A",
+   "expected": true
+  },
+  {
+   "name": "19",
+   "input": "NODE_OPTIONS",
+   "expected": true
+  },
+  {
+   "name": "20",
+   "input": "node_extra_ca_certs",
+   "expected": true
+  },
+  {
+   "name": "21",
+   "input": "NODE_EXTRA_CA_CERTS",
+   "expected": true
+  },
+  {
+   "name": "22",
+   "input": "GIT_DIR",
+   "expected": true
+  },
+  {
+   "name": "23",
+   "input": "GITHUB_TOKEN",
+   "expected": false
+  },
+  {
+   "name": "24",
+   "input": "PYTHONPATH",
+   "expected": true
+  },
+  {
+   "name": "25",
+   "input": "PYTHON",
+   "expected": true
+  },
+  {
+   "name": "26",
+   "input": "SSL_CERT_DIR",
+   "expected": true
+  },
+  {
+   "name": "27",
+   "input": "DYLD_X",
+   "expected": true
+  },
+  {
+   "name": "28",
+   "input": "LD_PRELOAD",
+   "expected": true
+  },
+  {
+   "name": "29",
+   "input": "PATH",
+   "expected": true
+  },
+  {
+   "name": "30",
+   "input": "Path",
+   "expected": true
+  },
+  {
+   "name": "31",
+   "input": "PATHEXT",
+   "expected": true
+  },
+  {
+   "name": "32",
+   "input": "MY_PATH",
+   "expected": false
+  },
+  {
+   "name": "33",
+   "input": "HOME",
+   "expected": true
+  },
+  {
+   "name": "34",
+   "input": "HOMEPAGE",
+   "expected": false
+  },
+  {
+   "name": "35",
+   "input": "USERPROFILE",
+   "expected": true
+  },
+  {
+   "name": "36",
+   "input": "APPDATA",
+   "expected": true
+  },
+  {
+   "name": "37",
+   "input": "LOCALAPPDATA",
+   "expected": true
+  },
+  {
+   "name": "38",
+   "input": "SYSTEMROOT",
+   "expected": true
+  },
+  {
+   "name": "39",
+   "input": "WINDIR",
+   "expected": true
+  },
+  {
+   "name": "40",
+   "input": "COMSPEC",
+   "expected": true
+  },
+  {
+   "name": "41",
+   "input": "TEMP",
+   "expected": true
+  },
+  {
+   "name": "42",
+   "input": "TMP",
+   "expected": true
+  },
+  {
+   "name": "43",
+   "input": "TMPDIR",
+   "expected": true
+  },
+  {
+   "name": "44",
+   "input": "SHELL",
+   "expected": true
+  },
+  {
+   "name": "45",
+   "input": "BASH_ENV",
+   "expected": true
+  },
+  {
+   "name": "46",
+   "input": "ENV",
+   "expected": true
+  },
+  {
+   "name": "47",
+   "input": "PROMPT_COMMAND",
+   "expected": true
+  },
+  {
+   "name": "48",
+   "input": "NO_PROXY",
+   "expected": true
+  },
+  {
+   "name": "49",
+   "input": "HTTPS_PROXY",
+   "expected": true
+  },
+  {
+   "name": "50",
+   "input": "PROXY",
+   "expected": false
+  },
+  {
+   "name": "51",
+   "input": "A_BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "52",
+   "input": "BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "53",
+   "input": "A_ENDPOINT",
+   "expected": true
+  },
+  {
+   "name": "54",
+   "input": "ENDPOINT",
+   "expected": false
+  },
+  {
+   "name": "55",
+   "input": "A_CA_B",
+   "expected": true
+  },
+  {
+   "name": "56",
+   "input": "CA_B",
+   "expected": false
+  },
+  {
+   "name": "57",
+   "input": "A_CA",
+   "expected": false
+  },
+  {
+   "name": "58",
+   "input": "AZURE_OPENAI_BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "59",
+   "input": "azure_openai_base_url",
+   "expected": true
+  },
+  {
+   "name": "60",
+   "input": "OPENAI_API_KEY",
+   "expected": false
+  },
+  {
+   "name": "61",
+   "input": "OPENAI_BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "62",
+   "input": "GOOGLE_APPLICATION_CREDENTIALS",
+   "expected": false
+  },
+  {
+   "name": "63",
+   "input": "STRIPE_SECRET_KEY",
+   "expected": false
+  },
+  {
+   "name": "64",
+   "input": "pſth",
+   "expected": false
+  },
+  {
+   "name": "65",
+   "input": "LUCıD_X",
+   "expected": false
+  }
+ ],
+ "may_hold_global_env": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": false
+  },
+  {
+   "name": "1",
+   "input": "A",
+   "expected": true
+  },
+  {
+   "name": "2",
+   "input": "_",
+   "expected": true
+  },
+  {
+   "name": "3",
+   "input": "1A",
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": "A-B",
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": "A B",
+   "expected": false
+  },
+  {
+   "name": "6",
+   "input": "A\n",
+   "expected": false
+  },
+  {
+   "name": "7",
+   "input": "PATH\n",
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": "é",
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": true
+  },
+  {
+   "name": "10",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": "LUCID_X",
+   "expected": false
+  },
+  {
+   "name": "12",
+   "input": "lucid_x",
+   "expected": false
+  },
+  {
+   "name": "13",
+   "input": "LUCIDX",
+   "expected": true
+  },
+  {
+   "name": "14",
+   "input": "omp_a",
+   "expected": false
+  },
+  {
+   "name": "15",
+   "input": "PI_A",
+   "expected": false
+  },
+  {
+   "name": "16",
+   "input": "PIE",
+   "expected": true
+  },
+  {
+   "name": "17",
+   "input": "BUN_A",
+   "expected": false
+  },
+  {
+   "name": "18",
+   "input": "NODE_A",
+   "expected": false
+  },
+  {
+   "name": "19",
+   "input": "NODE_OPTIONS",
+   "expected": false
+  },
+  {
+   "name": "20",
+   "input": "node_extra_ca_certs",
+   "expected": false
+  },
+  {
+   "name": "21",
+   "input": "NODE_EXTRA_CA_CERTS",
+   "expected": true
+  },
+  {
+   "name": "22",
+   "input": "GIT_DIR",
+   "expected": false
+  },
+  {
+   "name": "23",
+   "input": "GITHUB_TOKEN",
+   "expected": true
+  },
+  {
+   "name": "24",
+   "input": "PYTHONPATH",
+   "expected": false
+  },
+  {
+   "name": "25",
+   "input": "PYTHON",
+   "expected": false
+  },
+  {
+   "name": "26",
+   "input": "SSL_CERT_DIR",
+   "expected": false
+  },
+  {
+   "name": "27",
+   "input": "DYLD_X",
+   "expected": false
+  },
+  {
+   "name": "28",
+   "input": "LD_PRELOAD",
+   "expected": false
+  },
+  {
+   "name": "29",
+   "input": "PATH",
+   "expected": false
+  },
+  {
+   "name": "30",
+   "input": "Path",
+   "expected": false
+  },
+  {
+   "name": "31",
+   "input": "PATHEXT",
+   "expected": false
+  },
+  {
+   "name": "32",
+   "input": "MY_PATH",
+   "expected": true
+  },
+  {
+   "name": "33",
+   "input": "HOME",
+   "expected": false
+  },
+  {
+   "name": "34",
+   "input": "HOMEPAGE",
+   "expected": true
+  },
+  {
+   "name": "35",
+   "input": "USERPROFILE",
+   "expected": false
+  },
+  {
+   "name": "36",
+   "input": "APPDATA",
+   "expected": false
+  },
+  {
+   "name": "37",
+   "input": "LOCALAPPDATA",
+   "expected": false
+  },
+  {
+   "name": "38",
+   "input": "SYSTEMROOT",
+   "expected": false
+  },
+  {
+   "name": "39",
+   "input": "WINDIR",
+   "expected": false
+  },
+  {
+   "name": "40",
+   "input": "COMSPEC",
+   "expected": false
+  },
+  {
+   "name": "41",
+   "input": "TEMP",
+   "expected": false
+  },
+  {
+   "name": "42",
+   "input": "TMP",
+   "expected": false
+  },
+  {
+   "name": "43",
+   "input": "TMPDIR",
+   "expected": false
+  },
+  {
+   "name": "44",
+   "input": "SHELL",
+   "expected": false
+  },
+  {
+   "name": "45",
+   "input": "BASH_ENV",
+   "expected": false
+  },
+  {
+   "name": "46",
+   "input": "ENV",
+   "expected": false
+  },
+  {
+   "name": "47",
+   "input": "PROMPT_COMMAND",
+   "expected": false
+  },
+  {
+   "name": "48",
+   "input": "NO_PROXY",
+   "expected": false
+  },
+  {
+   "name": "49",
+   "input": "HTTPS_PROXY",
+   "expected": false
+  },
+  {
+   "name": "50",
+   "input": "PROXY",
+   "expected": true
+  },
+  {
+   "name": "51",
+   "input": "A_BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "52",
+   "input": "BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "53",
+   "input": "A_ENDPOINT",
+   "expected": false
+  },
+  {
+   "name": "54",
+   "input": "ENDPOINT",
+   "expected": true
+  },
+  {
+   "name": "55",
+   "input": "A_CA_B",
+   "expected": false
+  },
+  {
+   "name": "56",
+   "input": "CA_B",
+   "expected": true
+  },
+  {
+   "name": "57",
+   "input": "A_CA",
+   "expected": true
+  },
+  {
+   "name": "58",
+   "input": "AZURE_OPENAI_BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "59",
+   "input": "azure_openai_base_url",
+   "expected": false
+  },
+  {
+   "name": "60",
+   "input": "OPENAI_API_KEY",
+   "expected": true
+  },
+  {
+   "name": "61",
+   "input": "OPENAI_BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "62",
+   "input": "GOOGLE_APPLICATION_CREDENTIALS",
+   "expected": true
+  },
+  {
+   "name": "63",
+   "input": "STRIPE_SECRET_KEY",
+   "expected": true
+  },
+  {
+   "name": "64",
+   "input": "pſth",
+   "expected": false
+  },
+  {
+   "name": "65",
+   "input": "LUCıD_X",
+   "expected": false
+  }
+ ],
+ "may_hold_workspace_env": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": false
+  },
+  {
+   "name": "1",
+   "input": "A",
+   "expected": true
+  },
+  {
+   "name": "2",
+   "input": "_",
+   "expected": true
+  },
+  {
+   "name": "3",
+   "input": "1A",
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": "A-B",
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": "A B",
+   "expected": false
+  },
+  {
+   "name": "6",
+   "input": "A\n",
+   "expected": false
+  },
+  {
+   "name": "7",
+   "input": "PATH\n",
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": "é",
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": true
+  },
+  {
+   "name": "10",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": "LUCID_X",
+   "expected": false
+  },
+  {
+   "name": "12",
+   "input": "lucid_x",
+   "expected": false
+  },
+  {
+   "name": "13",
+   "input": "LUCIDX",
+   "expected": true
+  },
+  {
+   "name": "14",
+   "input": "omp_a",
+   "expected": false
+  },
+  {
+   "name": "15",
+   "input": "PI_A",
+   "expected": false
+  },
+  {
+   "name": "16",
+   "input": "PIE",
+   "expected": true
+  },
+  {
+   "name": "17",
+   "input": "BUN_A",
+   "expected": false
+  },
+  {
+   "name": "18",
+   "input": "NODE_A",
+   "expected": false
+  },
+  {
+   "name": "19",
+   "input": "NODE_OPTIONS",
+   "expected": false
+  },
+  {
+   "name": "20",
+   "input": "node_extra_ca_certs",
+   "expected": false
+  },
+  {
+   "name": "21",
+   "input": "NODE_EXTRA_CA_CERTS",
+   "expected": false
+  },
+  {
+   "name": "22",
+   "input": "GIT_DIR",
+   "expected": false
+  },
+  {
+   "name": "23",
+   "input": "GITHUB_TOKEN",
+   "expected": true
+  },
+  {
+   "name": "24",
+   "input": "PYTHONPATH",
+   "expected": false
+  },
+  {
+   "name": "25",
+   "input": "PYTHON",
+   "expected": false
+  },
+  {
+   "name": "26",
+   "input": "SSL_CERT_DIR",
+   "expected": false
+  },
+  {
+   "name": "27",
+   "input": "DYLD_X",
+   "expected": false
+  },
+  {
+   "name": "28",
+   "input": "LD_PRELOAD",
+   "expected": false
+  },
+  {
+   "name": "29",
+   "input": "PATH",
+   "expected": false
+  },
+  {
+   "name": "30",
+   "input": "Path",
+   "expected": false
+  },
+  {
+   "name": "31",
+   "input": "PATHEXT",
+   "expected": false
+  },
+  {
+   "name": "32",
+   "input": "MY_PATH",
+   "expected": true
+  },
+  {
+   "name": "33",
+   "input": "HOME",
+   "expected": false
+  },
+  {
+   "name": "34",
+   "input": "HOMEPAGE",
+   "expected": true
+  },
+  {
+   "name": "35",
+   "input": "USERPROFILE",
+   "expected": false
+  },
+  {
+   "name": "36",
+   "input": "APPDATA",
+   "expected": false
+  },
+  {
+   "name": "37",
+   "input": "LOCALAPPDATA",
+   "expected": false
+  },
+  {
+   "name": "38",
+   "input": "SYSTEMROOT",
+   "expected": false
+  },
+  {
+   "name": "39",
+   "input": "WINDIR",
+   "expected": false
+  },
+  {
+   "name": "40",
+   "input": "COMSPEC",
+   "expected": false
+  },
+  {
+   "name": "41",
+   "input": "TEMP",
+   "expected": false
+  },
+  {
+   "name": "42",
+   "input": "TMP",
+   "expected": false
+  },
+  {
+   "name": "43",
+   "input": "TMPDIR",
+   "expected": false
+  },
+  {
+   "name": "44",
+   "input": "SHELL",
+   "expected": false
+  },
+  {
+   "name": "45",
+   "input": "BASH_ENV",
+   "expected": false
+  },
+  {
+   "name": "46",
+   "input": "ENV",
+   "expected": false
+  },
+  {
+   "name": "47",
+   "input": "PROMPT_COMMAND",
+   "expected": false
+  },
+  {
+   "name": "48",
+   "input": "NO_PROXY",
+   "expected": false
+  },
+  {
+   "name": "49",
+   "input": "HTTPS_PROXY",
+   "expected": false
+  },
+  {
+   "name": "50",
+   "input": "PROXY",
+   "expected": true
+  },
+  {
+   "name": "51",
+   "input": "A_BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "52",
+   "input": "BASE_URL",
+   "expected": true
+  },
+  {
+   "name": "53",
+   "input": "A_ENDPOINT",
+   "expected": false
+  },
+  {
+   "name": "54",
+   "input": "ENDPOINT",
+   "expected": true
+  },
+  {
+   "name": "55",
+   "input": "A_CA_B",
+   "expected": false
+  },
+  {
+   "name": "56",
+   "input": "CA_B",
+   "expected": true
+  },
+  {
+   "name": "57",
+   "input": "A_CA",
+   "expected": true
+  },
+  {
+   "name": "58",
+   "input": "AZURE_OPENAI_BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "59",
+   "input": "azure_openai_base_url",
+   "expected": false
+  },
+  {
+   "name": "60",
+   "input": "OPENAI_API_KEY",
+   "expected": true
+  },
+  {
+   "name": "61",
+   "input": "OPENAI_BASE_URL",
+   "expected": false
+  },
+  {
+   "name": "62",
+   "input": "GOOGLE_APPLICATION_CREDENTIALS",
+   "expected": true
+  },
+  {
+   "name": "63",
+   "input": "STRIPE_SECRET_KEY",
+   "expected": true
+  },
+  {
+   "name": "64",
+   "input": "pſth",
+   "expected": false
+  },
+  {
+   "name": "65",
+   "input": "LUCıD_X",
+   "expected": false
+  }
+ ],
+ "provider_key_envs": [
+  {
+   "name": "all",
+   "input": null,
+   "expected": [
+    "ANTHROPIC_API_KEY",
+    "ASKSAGE_API_KEY",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AZURE_OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_CLOUD_API_KEY",
+    "GROQ_API_KEY",
+    "MINIMAX_API_KEY",
+    "MOONSHOT_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "PERPLEXITY_API_KEY",
+    "QWEN_PORTAL_API_KEY",
+    "TYPESAFE_API_KEY",
+    "XAI_API_KEY",
+    "ZAI_API_KEY"
+   ]
+  }
+ ],
+ "provider_config_envs": [
+  {
+   "name": "all",
+   "input": null,
+   "expected": [
+    "ANTHROPIC_API_KEY",
+    "ASKSAGE_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_REGION",
+    "AWS_SECRET_ACCESS_KEY",
+    "AZURE_OPENAI_API_KEY",
+    "AZURE_OPENAI_API_VERSION",
+    "AZURE_OPENAI_AUTH_MODE",
+    "AZURE_OPENAI_BASE_URL",
+    "AZURE_OPENAI_CLIENT_ID",
+    "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+    "AZURE_OPENAI_RESOURCE_NAME",
+    "DEEPSEEK_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_API_KEY",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_CLOUD_PROJECT",
+    "GROQ_API_KEY",
+    "MINIMAX_API_KEY",
+    "MOONSHOT_API_KEY",
+    "NODE_EXTRA_CA_CERTS",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "PERPLEXITY_API_KEY",
+    "QWEN_PORTAL_API_KEY",
+    "TYPESAFE_API_KEY",
+    "XAI_API_KEY",
+    "ZAI_API_KEY"
+   ]
+  }
  ]
 }
