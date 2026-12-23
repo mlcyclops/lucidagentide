@@ -1010,13 +1010,22 @@ pub fn goal_progress(s: &AosSnapshot) -> GoalProgress {
     }
 }
 
-/// One check of a task request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One check of a task request. `Debug` prints no command text.
+#[derive(Clone, PartialEq, Eq)]
 pub struct AosCheckInput {
     /// Command or human.
     pub kind: AosCheckKind,
     /// The command or the question.
     pub text: String,
+}
+
+impl fmt::Debug for AosCheckInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AosCheckInput")
+            .field("kind", &self.kind)
+            .field("text_len", &self.text.len())
+            .finish()
+    }
 }
 
 /// A validated task request. `Debug` prints no prompt, contract or command.

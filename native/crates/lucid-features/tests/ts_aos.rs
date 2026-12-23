@@ -805,6 +805,12 @@ fn debug_output_does_not_print_prompts_commands_or_results() {
     let mut g = with_tasks(&[
         json!({ "prompt": "PROMPT-SECRET", "outputContract": "OUTPUT-SECRET", "checks": ["$ curl -H TOKEN-SECRET"] }),
     ]);
+    let input = validate_task_input(
+        &spec(&json!({ "checks": ["$ TOKEN-SECRET"] })),
+        Some(&g),
+        &["a"],
+    );
+    assert!(!format!("{input:?}").contains("SECRET"));
     let (_, dispatch) = plan_tasks(&mut g, &[idle("a")], T0);
     assert!(work_prompt(&g, &g.tasks[0]).contains("PROMPT-SECRET"));
     end(&mut g, AosTurn::Work, Ok("RESULT-SECRET"), T0 + 1.0);
