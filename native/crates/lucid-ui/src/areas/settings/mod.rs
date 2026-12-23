@@ -20,7 +20,7 @@ use super::{Area, AreaCtx, AreaId};
 mod card;
 pub use card::{DrawnCard, drawn_cards};
 mod cards;
-mod fetch;
+pub(crate) mod fetch;
 pub mod nav;
 pub mod security;
 
