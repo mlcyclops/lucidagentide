@@ -9,6 +9,8 @@ mod child;
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
 pub mod design_doc;
+/// Sustained-pressure lane admission (port of `desktop/fleet_resources.ts`).
+pub mod fleet_resources;
 /// Bounded file reads.
 mod fsread;
 /// Git broker port.

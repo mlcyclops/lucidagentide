@@ -179,3 +179,9 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 - POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database; the TS reads local time).
 - `Debug` of `ProcRow` redacts the command line.
 - Untested: every `cfg(windows)` path (PowerShell query, `taskkill`, window flags) and macOS `ps`.
+
+### fleet_resources (desktop/fleet_resources.ts)
+
+- 13 of 13 TS tests; differential cases for `push_sample` + `lane_admission` and `mem_pct_of`.
+- API: `mem_pct_of`, `pressure_of`, `push_sample(&mut Vec, sample)`, `hot_ms(history, metric)`, `lane_admission(history)`. Snapshots are `lucid_base::system_profile::SystemSnapshot`.
+- Differences: the optional window, line and sustain parameters are not exposed (every TS caller passes the constants). `push_sample` trims the caller's buffer instead of returning a copy. Times are `i64` ms.
