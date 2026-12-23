@@ -33,6 +33,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/turn_journal.ts` | `2345cf26fd73d4464020071df9c7c9d02608d10d` | `src/turn_journal.rs` |
 | `desktop/collab/pwa_history.ts` | `d692c99a46acd19a5d39d8506cc20b7a7a03c487` | `src/pwa_history.rs` |
 | `desktop/collab/remote_entitlement.ts` | `39bfbc142fec0635d8f9acb7f590a1d898c06520` | `src/remote_entitlement.rs` |
+| `desktop/collab/fanout_host.ts` | `fec852b5d18e8ad7793df433467f28e42cb71888` | `src/fanout_host.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -92,6 +93,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 - `headed_browser_reveal`: `HeadedBrowserRevealer`, the user32, kernel32 and ntdll bindings (`bun:ffi`, Windows only, timers).
   `is_headed_omp_browser`, `windows_to_reveal` and the constants are ported.
 - `@oh-my-pi/pi-wire`: only the two size constants used by `link` (32 and 16) are mirrored.
+- `collab/webrtc_coordinator.ts`: wiring only, over `relay_client.ts`, `host.ts`, `guest.ts`, `prefer_p2p.ts` and
+  `webrtc_transport.ts` (browser `RTCPeerConnection`), none of which is ported. It waits for them.
 - `relay_auth_gate.test.ts`: its 13 tests drive `relay_server` and `CollabSocket` (other crate).
 - Not differentially checkable: see the per-module mapping below (random output, clocks, the WebSocket gate).
 
@@ -685,3 +688,17 @@ error.
 
 Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
 checkout 47 with every recorded request.
+
+# fanout_host mapping
+
+Source: desktop/collab/fanout_host.test.ts (5 `it`) -> tests/ts_fanout_host.rs (5 tests plus a re-entrant
+handler).
+
+- The frame type is a parameter: the fan-out never reads a frame.
+- `GuestLink` is one trait (transport and the two relay feeds); the callbacks are `set_on_*`. `onOpen`, which the
+  TS never calls here, is left out.
+- Methods take `&self` and release every borrow before calling out, so a handler may send or close.
+  A broadcast goes to the pipes that existed when it started.
+- `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
+
+Differential (diff/fanout_host.ts): 30 op scripts; the log of pipe calls and callbacks is compared.

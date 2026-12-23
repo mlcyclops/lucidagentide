@@ -113122,5 +113122,4941 @@
       ],
       "output": null
     }
+  ],
+  "fanout_host": [
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f0",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f5",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 0
+        }
+      ],
+      "output": [
+        "connect 3",
+        "relay 3 f0 3",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "connect 2",
+        "count 2",
+        "close 3",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f4",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f6",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f8",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f13",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f14",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "control peer-left 3",
+        "count 0",
+        "connect 2",
+        "send 2 f2",
+        "count 1",
+        "frame f3 2",
+        "count 1",
+        "frame f4 1",
+        "count 1",
+        "connect 1",
+        "send 1 f5",
+        "count 2",
+        "connect 3",
+        "send 3 f6",
+        "count 3",
+        "connect 0",
+        "count 4",
+        "frame f8 3",
+        "count 4",
+        "send 2 f9",
+        "count 4",
+        "count 4",
+        "count 4",
+        "count 4",
+        "frame f13 2",
+        "count 4",
+        "frame f14 3",
+        "count 4"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f0",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f2",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f6",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f7",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f12",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f15",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f16",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f19",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f20",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f25",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f26",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f27",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f30",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f31",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "connect 2",
+        "relay 2 f0 2",
+        "count 1",
+        "connect 1",
+        "send 1 f1",
+        "count 2",
+        "frame f2 1",
+        "count 2",
+        "connect 3",
+        "count 3",
+        "count 3",
+        "send 1 f5",
+        "count 3",
+        "frame f6 2",
+        "count 3",
+        "count 3",
+        "control peer-left 0",
+        "count 3",
+        "send 3 f9",
+        "count 3",
+        "frame f10 2",
+        "count 3",
+        "send 2 f11",
+        "send 1 f11",
+        "send 3 f11",
+        "count 3",
+        "frame f12 3",
+        "count 3",
+        "count 3",
+        "close 2",
+        "close 1",
+        "close 3",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f0",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f1",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f8",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f12",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f14",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "connect 3",
+        "relay 3 f0 3",
+        "count 1",
+        "relay 3 f1 3",
+        "count 1",
+        "send 3 f2",
+        "count 1",
+        "connect 2",
+        "send 2 f3",
+        "count 2",
+        "count 2",
+        "send 3 f5",
+        "count 2",
+        "count 2",
+        "frame f7 3",
+        "count 2",
+        "frame f8 3",
+        "count 2",
+        "send 2 f9",
+        "count 2",
+        "count 2",
+        "send 3 f11",
+        "count 2",
+        "send 3 f12",
+        "count 2",
+        "count 2",
+        "frame f14 3",
+        "count 2"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f4",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "connect 0",
+        "count 1",
+        "send 0 f1",
+        "count 1",
+        "connect 1",
+        "count 2",
+        "connect 2",
+        "signal 2",
+        "count 3",
+        "frame f4 2",
+        "count 3"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f9",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f16",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f17",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f19",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f20",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f21",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f22",
+          "peer": 2
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "send",
+          "frame": "f24",
+          "peer": 0
+        }
+      ],
+      "output": [
+        "control peer-left 3",
+        "count 0",
+        "connect 1",
+        "send 1 f3",
+        "count 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "connect 3",
+        "count 2",
+        "count 2",
+        "count 2",
+        "frame f9 1",
+        "count 2",
+        "frame f10 1",
+        "count 2",
+        "frame f11 1",
+        "count 2",
+        "connect 0",
+        "count 3",
+        "connect 2",
+        "send 2 f13",
+        "count 4",
+        "count 4",
+        "close 1",
+        "close 3",
+        "close 0",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f4",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f6",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f12",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f14",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f15",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "control peer-left 1",
+        "count 0",
+        "connect 1",
+        "send 1 f1",
+        "count 1",
+        "frame f2 2",
+        "count 1",
+        "signal 1",
+        "count 1",
+        "frame f4 2",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "frame f6 2",
+        "count 2",
+        "close 1",
+        "control peer-left 1",
+        "count 1",
+        "connect 1",
+        "send 1 f8",
+        "count 2",
+        "close 0",
+        "close 1",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "send",
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f12",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f13",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f16",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f17",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f20",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f22",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f23",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "count 0",
+        "count 0",
+        "control peer-left 1",
+        "count 0",
+        "count 0",
+        "connect 1",
+        "send 1 f8",
+        "count 1",
+        "send 1 f9",
+        "count 1",
+        "frame f10 3",
+        "count 1",
+        "connect 3",
+        "relay 3 f11 3",
+        "count 2",
+        "send 3 f12",
+        "count 2",
+        "relay 1 f13 1",
+        "count 2",
+        "signal 1",
+        "count 2",
+        "count 2",
+        "frame f16 2",
+        "count 2",
+        "connect 2",
+        "send 2 f17",
+        "count 3",
+        "close 1",
+        "control peer-left 1",
+        "count 2",
+        "control peer-left 1",
+        "count 2",
+        "frame f20 1",
+        "count 2",
+        "connect 1",
+        "signal 1",
+        "count 3",
+        "frame f22 1",
+        "count 3",
+        "relay 2 f23 2",
+        "count 3"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f1",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f7",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "session",
+          "frame": "f13",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f15",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f16",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f19",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f22",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f26",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f29",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "connect 2",
+        "signal 2",
+        "count 1",
+        "connect 1",
+        "relay 1 f1 1",
+        "count 2",
+        "close 2",
+        "close 1",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "send",
+          "frame": "f0",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f1",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f11",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f14",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f16",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f21",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f22",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f24",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f25",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "session",
+          "frame": "f27",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f28",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f29",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "session",
+          "frame": "f31",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "connect 1",
+        "send 1 f0",
+        "count 1",
+        "frame f1 3",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "send 1 f5",
+        "count 1",
+        "control peer-left 2",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "connect 2",
+        "count 3",
+        "count 3",
+        "send 1 f10",
+        "count 3",
+        "frame f11 2",
+        "count 3",
+        "connect 3",
+        "signal 3",
+        "count 4",
+        "signal 3",
+        "count 4",
+        "frame f14 2",
+        "count 4",
+        "count 4",
+        "frame f16 0",
+        "count 4",
+        "close 0",
+        "control peer-left 0",
+        "count 3",
+        "control peer-left 0",
+        "count 3",
+        "count 3",
+        "signal 3",
+        "count 3",
+        "frame f21 3",
+        "count 3",
+        "frame f22 2",
+        "count 3",
+        "close 3",
+        "control peer-left 3",
+        "count 2",
+        "send 1 f24",
+        "count 2",
+        "send 2 f25",
+        "count 2",
+        "close 1",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "session",
+          "frame": "f1",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f2",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f5",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f9",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f16",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f24",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f25",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f30",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f32",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f35",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f36",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f37",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f43",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "count 0",
+        "connect 1",
+        "relay 1 f1 1",
+        "count 1",
+        "count 1",
+        "count 1",
+        "control peer-left 2",
+        "count 1",
+        "frame f5 3",
+        "count 1",
+        "connect 3",
+        "count 2",
+        "close 3",
+        "control peer-left 3",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "frame f9 0",
+        "count 2",
+        "count 2",
+        "frame f11 3",
+        "count 2",
+        "connect 3",
+        "count 3",
+        "count 3",
+        "close 0",
+        "control peer-left 0",
+        "count 2",
+        "count 2",
+        "send 3 f16",
+        "count 2",
+        "count 2",
+        "send 1 f18",
+        "send 3 f18",
+        "count 2",
+        "close 1",
+        "close 3",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f0",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "session",
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f12",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f16",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f18",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f19",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f24",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        }
+      ],
+      "output": [
+        "connect 3",
+        "relay 3 f0 3",
+        "count 1",
+        "close 3",
+        "control peer-left 3",
+        "count 0",
+        "connect 3",
+        "count 1",
+        "send 3 f3",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "send 3 f5",
+        "count 2",
+        "count 2",
+        "relay 3 f7 3",
+        "count 2",
+        "count 2",
+        "frame f9 1",
+        "count 2",
+        "send 3 f10",
+        "count 2",
+        "connect 1",
+        "count 3",
+        "connect 2",
+        "send 2 f12",
+        "count 4",
+        "count 4",
+        "count 4",
+        "close 3",
+        "close 0",
+        "close 1",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f2",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f3",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f7",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f8",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "session",
+          "frame": "f10",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f15",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f16",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f17",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f19",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f22",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f23",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f24",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f25",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f28",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f30",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f31",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f32",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f34",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f35",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f36",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f38",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f40",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        }
+      ],
+      "output": [
+        "connect 0",
+        "count 1",
+        "connect 3",
+        "signal 3",
+        "count 2",
+        "frame f2 3",
+        "count 2",
+        "frame f3 1",
+        "count 2",
+        "connect 2",
+        "count 3",
+        "connect 1",
+        "send 1 f5",
+        "count 4",
+        "close 0",
+        "control peer-left 0",
+        "count 3",
+        "count 3",
+        "frame f8 3",
+        "count 3",
+        "close 3",
+        "close 2",
+        "close 1",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f0",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f4",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f6",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f8",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f11",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 3,
+          "frame": "f14",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f19",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f28",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f33",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f34",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "connect 1",
+        "relay 1 f0 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "connect 2",
+        "relay 2 f2 2",
+        "count 2",
+        "send 1 f3",
+        "send 2 f3",
+        "count 2",
+        "frame f4 3",
+        "count 2",
+        "send 1 f5",
+        "count 2",
+        "connect 3",
+        "send 3 f6",
+        "count 3",
+        "close 2",
+        "control peer-left 2",
+        "count 2",
+        "connect 2",
+        "relay 2 f8 2",
+        "count 3",
+        "count 3",
+        "frame f10 1",
+        "count 3",
+        "relay 2 f11 2",
+        "count 3",
+        "close 1",
+        "close 3",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "session",
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f6",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f13",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f14",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f15",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f16",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f17",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f19",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f20",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f21",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f22",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f24",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f25",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f26",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f29",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f31",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f35",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        }
+      ],
+      "output": [
+        "count 0",
+        "connect 3",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "connect 1",
+        "send 1 f6",
+        "count 2",
+        "close 1",
+        "control peer-left 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "frame f9 1",
+        "count 1",
+        "close 3",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 4,
+          "frame": "f12",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f16",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f19",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f21",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f27",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f28",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f29",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "control peer-left 2",
+        "count 0",
+        "connect 0",
+        "count 1",
+        "frame f2 2",
+        "count 1",
+        "connect 3",
+        "send 3 f3",
+        "count 2",
+        "connect 1",
+        "send 1 f4",
+        "count 3",
+        "close 0",
+        "control peer-left 0",
+        "count 2",
+        "connect 0",
+        "count 3",
+        "count 3",
+        "control peer-left 2",
+        "count 3",
+        "signal 3",
+        "count 3",
+        "connect 2",
+        "count 4",
+        "relay 3 f11 3",
+        "count 4",
+        "frame f12 2",
+        "count 4",
+        "send 3 f13",
+        "send 1 f13",
+        "send 0 f13",
+        "send 2 f13",
+        "count 4",
+        "count 4",
+        "count 4",
+        "send 3 f16",
+        "send 1 f16",
+        "send 0 f16",
+        "send 2 f16",
+        "count 4",
+        "signal 1",
+        "count 4",
+        "send 3 f18",
+        "send 1 f18",
+        "send 0 f18",
+        "send 2 f18",
+        "count 4",
+        "frame f19 0",
+        "count 4",
+        "count 4",
+        "frame f21 2",
+        "count 4",
+        "close 3",
+        "close 1",
+        "close 0",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 2
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "control peer-left 0",
+        "count 0",
+        "connect 2",
+        "send 2 f5",
+        "count 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "control peer-left 1",
+        "count 1",
+        "count 1",
+        "connect 3",
+        "send 3 f10",
+        "count 2",
+        "frame f11 2",
+        "count 2"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f7",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f5",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f13",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f14",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f15",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f16",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f19",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f20",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 4,
+          "frame": "f24",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "connect 1",
+        "signal 1",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "connect 3",
+        "signal 3",
+        "count 3",
+        "send 1 f4",
+        "send 0 f4",
+        "send 3 f4",
+        "count 3",
+        "frame f5 1",
+        "count 3",
+        "close 1",
+        "control peer-left 1",
+        "count 2",
+        "frame f7 3",
+        "count 2",
+        "connect 2",
+        "count 3",
+        "count 3",
+        "frame f10 1",
+        "count 3",
+        "count 3",
+        "control peer-left 1",
+        "count 3",
+        "frame f13 1",
+        "count 3",
+        "frame f14 3",
+        "count 3",
+        "relay 3 f15 3",
+        "count 3",
+        "send 0 f16",
+        "send 3 f16",
+        "send 2 f16",
+        "count 3",
+        "control peer-left 1",
+        "count 3",
+        "close 2",
+        "control peer-left 2",
+        "count 2",
+        "send 0 f19",
+        "send 3 f19",
+        "count 2",
+        "connect 1",
+        "send 1 f20",
+        "count 3",
+        "close 0",
+        "control peer-left 0",
+        "count 2",
+        "connect 0",
+        "count 3",
+        "count 3",
+        "frame f24 2",
+        "count 3",
+        "count 3"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "send",
+          "frame": "f0",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f7",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f12",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "send",
+          "frame": "f15",
+          "peer": 3
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f17",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f18",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f19",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f21",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f23",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f24",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f28",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f30",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f31",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f32",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        }
+      ],
+      "output": [
+        "connect 3",
+        "send 3 f0",
+        "count 1",
+        "count 1",
+        "connect 2",
+        "send 2 f2",
+        "count 2",
+        "close 3",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "send",
+          "frame": "f0",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f1",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f5",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "session",
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f8",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f12",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f13",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f15",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f20",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f22",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f23",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f24",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f25",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f26",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f28",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f31",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f32",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f34",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f35",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f37",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "connect 3",
+        "send 3 f0",
+        "count 1",
+        "frame f1 3",
+        "count 1",
+        "send 3 f2",
+        "count 1",
+        "connect 2",
+        "count 2",
+        "send 3 f4",
+        "send 2 f4",
+        "count 2",
+        "frame f5 3",
+        "count 2",
+        "close 3",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f1",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f3",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f6",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f8",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "connect 2",
+        "count 1",
+        "frame f1 2",
+        "count 1",
+        "close 2",
+        "control peer-left 2",
+        "count 0",
+        "count 0",
+        "connect 2",
+        "count 1",
+        "connect 3",
+        "count 2",
+        "frame f6 2",
+        "count 2",
+        "relay 3 f7 3",
+        "count 2",
+        "frame f8 2",
+        "count 2",
+        "connect 1",
+        "send 1 f9",
+        "count 3",
+        "control peer-left 0",
+        "count 3",
+        "send 3 f11",
+        "count 3",
+        "count 3"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f4",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f11",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 4,
+          "frame": "f13",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f14",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f15",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f20",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f21",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f23",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f24",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f25",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f26",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f27",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f32",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f35",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "control peer-left 1",
+        "count 0",
+        "count 0",
+        "connect 2",
+        "relay 2 f2 2",
+        "count 1",
+        "count 1",
+        "frame f4 2",
+        "count 1",
+        "connect 0",
+        "count 2",
+        "connect 3",
+        "count 3",
+        "frame f7 3",
+        "count 3",
+        "close 3",
+        "control peer-left 3",
+        "count 2",
+        "frame f9 2",
+        "count 2",
+        "connect 3",
+        "count 3",
+        "frame f11 2",
+        "count 3",
+        "connect 1",
+        "signal 1",
+        "count 4",
+        "frame f13 3",
+        "count 4",
+        "send 2 f14",
+        "count 4",
+        "frame f15 0",
+        "count 4",
+        "count 4",
+        "close 1",
+        "control peer-left 1",
+        "count 3",
+        "send 3 f18",
+        "count 3",
+        "count 3",
+        "frame f20 2",
+        "count 3",
+        "send 2 f21",
+        "send 0 f21",
+        "send 3 f21",
+        "count 3",
+        "count 3",
+        "send 2 f23",
+        "send 0 f23",
+        "send 3 f23",
+        "count 3",
+        "frame f24 1",
+        "count 3",
+        "send 2 f25",
+        "count 3",
+        "frame f26 2",
+        "count 3",
+        "send 3 f27",
+        "count 3",
+        "count 3",
+        "count 3",
+        "count 3",
+        "count 3",
+        "send 2 f32",
+        "send 0 f32",
+        "send 3 f32",
+        "count 3",
+        "count 3",
+        "connect 1",
+        "count 4",
+        "frame f35 1",
+        "count 4"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "send",
+          "frame": "f0",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f1",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f4",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f5",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f13",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f14",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f15",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f16",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f17",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f20",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f21",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f22",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f24",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f25",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f26",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f30",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "roomClosed"
+        }
+      ],
+      "output": [
+        "connect 1",
+        "send 1 f0",
+        "count 1",
+        "frame f1 1",
+        "count 1",
+        "signal 1",
+        "count 1",
+        "count 1",
+        "frame f4 1",
+        "count 1",
+        "connect 2",
+        "relay 2 f5 2",
+        "count 2",
+        "count 2",
+        "control peer-left 3",
+        "count 2",
+        "send 1 f8",
+        "count 2",
+        "relay 1 f9 1",
+        "count 2",
+        "connect 3",
+        "count 3",
+        "send 1 f11",
+        "count 3",
+        "control peer-left 0",
+        "count 3",
+        "send 3 f13",
+        "count 3",
+        "send 1 f14",
+        "count 3",
+        "relay 3 f15 3",
+        "count 3",
+        "frame f16 3",
+        "count 3",
+        "send 2 f17",
+        "count 3",
+        "send 1 f18",
+        "send 2 f18",
+        "send 3 f18",
+        "count 3",
+        "count 3",
+        "relay 1 f20 1",
+        "count 3",
+        "frame f21 3",
+        "count 3",
+        "send 1 f22",
+        "count 3",
+        "count 3",
+        "frame f24 3",
+        "count 3",
+        "frame f25 3",
+        "count 3",
+        "send 1 f26",
+        "count 3",
+        "count 3",
+        "count 3",
+        "signal 1",
+        "count 3",
+        "send 1 f30",
+        "send 2 f30",
+        "send 3 f30",
+        "count 3",
+        "signal 2",
+        "count 3",
+        "count 3"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "close"
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 2
+        }
+      ],
+      "output": [
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "session",
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f12",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f17",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f18",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f19",
+          "peer": 1
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f25",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f27",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f30",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f31",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f33",
+          "peer": 0
+        }
+      ],
+      "output": [
+        "count 0",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f1",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f3",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f8",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f12",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "connect 2",
+        "count 1",
+        "send 2 f1",
+        "count 1",
+        "count 1",
+        "frame f3 1",
+        "count 1",
+        "count 1",
+        "control peer-left 3",
+        "count 1",
+        "count 1",
+        "control peer-left 1",
+        "count 1",
+        "frame f8 1",
+        "count 1",
+        "control peer-left 0",
+        "count 1",
+        "connect 1",
+        "send 1 f10",
+        "count 2",
+        "close 1",
+        "control peer-left 1",
+        "count 1",
+        "frame f12 1",
+        "count 1"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f1",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f2",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f8",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 3
+        }
+      ],
+      "output": [
+        "connect 3",
+        "count 1",
+        "connect 2",
+        "relay 2 f1 2",
+        "count 2",
+        "send 2 f2",
+        "count 2",
+        "send 2 f3",
+        "count 2",
+        "count 2",
+        "close 2",
+        "control peer-left 2",
+        "count 1",
+        "connect 1",
+        "count 2",
+        "frame f7 2",
+        "count 2",
+        "send 3 f8",
+        "send 1 f8",
+        "count 2",
+        "signal 1",
+        "count 2",
+        "frame f10 1",
+        "count 2",
+        "send 3 f11",
+        "count 2"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f4",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f9",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f10",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f11",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f16",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "session",
+          "frame": "f18",
+          "peer": 3
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f21",
+          "peer": 3
+        },
+        {
+          "op": "session",
+          "frame": "f22",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f23",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f25",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f27",
+          "peer": 2
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f32",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f33",
+          "peer": 1
+        },
+        {
+          "op": "session",
+          "frame": "f34",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "send",
+          "frame": "f36",
+          "peer": 0
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f38",
+          "peer": 2
+        },
+        {
+          "op": "send",
+          "frame": "f39",
+          "peer": 2
+        },
+        {
+          "op": "leave",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f41",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 0,
+          "frame": "f42",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f43",
+          "peer": 0
+        }
+      ],
+      "output": [
+        "connect 0",
+        "count 1",
+        "close 0",
+        "control peer-left 0",
+        "count 0",
+        "connect 1",
+        "count 1",
+        "send 1 f4",
+        "count 1",
+        "close 1",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f3",
+          "peer": 2
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f5",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f7",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f12",
+          "peer": 0
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f13",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f14",
+          "peer": 3
+        },
+        {
+          "op": "send",
+          "frame": "f15",
+          "peer": 1
+        },
+        {
+          "op": "signal",
+          "peer": 2
+        },
+        {
+          "op": "session",
+          "frame": "f17",
+          "peer": 1
+        },
+        {
+          "op": "leave",
+          "peer": 0
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f21",
+          "peer": 3
+        },
+        {
+          "op": "join",
+          "peer": 3
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f26",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f28",
+          "peer": 3
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f29",
+          "peer": 1
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "send",
+          "frame": "f31",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f32",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 1,
+          "frame": "f33",
+          "peer": 0
+        },
+        {
+          "op": "send",
+          "frame": "f34",
+          "peer": 1
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f35",
+          "peer": 2
+        },
+        {
+          "op": "emit",
+          "index": 2,
+          "frame": "f36",
+          "peer": 1
+        },
+        {
+          "op": "join",
+          "peer": 0
+        },
+        {
+          "op": "roomClosed"
+        },
+        {
+          "op": "session",
+          "frame": "f39",
+          "peer": 2
+        },
+        {
+          "op": "close"
+        },
+        {
+          "op": "leave",
+          "peer": 1
+        }
+      ],
+      "output": [
+        "connect 0",
+        "count 1",
+        "count 1",
+        "connect 3",
+        "count 2",
+        "connect 2",
+        "send 2 f3",
+        "count 3",
+        "count 3",
+        "send 0 f5",
+        "send 3 f5",
+        "send 2 f5",
+        "count 3",
+        "close 0",
+        "close 3",
+        "close 2",
+        "closed closed false",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0",
+        "count 0"
+      ]
+    }
   ]
 }

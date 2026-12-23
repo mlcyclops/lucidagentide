@@ -11,6 +11,8 @@ mod device_stt_policy;
 mod drive_file;
 #[path = "differential/drive_relay_codes.rs"]
 mod drive_relay_codes;
+#[path = "differential/fanout_host.rs"]
+mod fanout_host;
 #[path = "differential/fleet_status.rs"]
 mod fleet_status;
 #[path = "differential/headed_browser_reveal.rs"]

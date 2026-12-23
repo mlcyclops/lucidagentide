@@ -9,6 +9,7 @@ pub mod cli_forwarder;
 pub mod device_stt_policy;
 pub mod drive_file;
 pub mod drive_relay_codes;
+pub mod fanout_host;
 pub mod fleet_status;
 pub mod headed_browser_reveal;
 pub mod lane_transcript;
