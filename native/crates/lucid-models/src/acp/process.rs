@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{AcpClient, AcpSpawn, ContainedSpawn, Ended, Inner, Stop, locked, pipe};
+use super::{AcpClient, AcpSpawn, Agent, ContainedSpawn, Ended, Inner, Stop, locked, pipe};
 
 /// Bounds for a stop: Windows `taskkill`'s own run, then the child's exit.
 #[cfg(windows)]
@@ -52,9 +52,13 @@ impl AcpClient {
         }
         let ends = {
             let mut slot = locked(&self.inner.child);
-            // A child started now would answer nobody, or orphan the one that runs.
-            if slot.is_some() || self.is_dead() {
-                return Ok(());
+            {
+                // A child started now would answer nobody, or orphan the agent that runs.
+                let mut state = self.inner.state();
+                if state.dead.is_some() || state.agent != Agent::None {
+                    return Ok(());
+                }
+                state.agent = Agent::Taken;
             }
             let header = format!(
                 "\n[acp spawn {} cmd={} cwd={}]\n",
@@ -122,68 +126,59 @@ impl AcpClient {
         Ok(())
     }
 
-    /// End the agent and fail everything waiting. True only once the end is CONFIRMED; false when
-    /// part of it may still run, so a caller must not start a replacement in the same workspace.
-    /// Idempotent; a failed attempt is retried while the child still runs. Blocks for the bounds
-    /// of the kill. Called from `on_exit` during a stop it answers false: nothing is confirmed
-    /// yet. `on_exit` runs once the first signal is out, so a replacement it starts comes after it.
+    /// End the agent and fail everything waiting. True only once the end is CONFIRMED, for every
+    /// agent this client was handed; false when part of one may still run or be about to, so a
+    /// caller must not start a replacement in the same workspace. May be called again: what is not
+    /// confirmed is tried again, what is stays true. Blocks for the bounds of the kill. Called
+    /// from `on_exit` during a stop it answers false: nothing is confirmed yet. `on_exit` runs
+    /// once the first signal is out, so a replacement it starts comes after it.
     ///
     /// # Panics
     /// Never in practice: only if a thread panicked while holding the stop lock.
     pub fn stop(&self) -> bool {
         let me = thread::current().id();
         let mut state = locked(&self.inner.stopping);
-        loop {
-            match *state {
-                Stop::Done(outcome) => return outcome,
-                Stop::Running(by) if by == me => return false,
-                Stop::Running(_) => {
-                    state = self.inner.stop_done.wait(state).expect("acp lock poisoned");
-                }
-                Stop::Idle => break,
+        while let Stop::Running(by) = *state {
+            if by == me {
+                return false;
             }
+            state = self.inner.stop_done.wait(state).expect("acp lock poisoned");
         }
         *state = Stop::Running(me);
         drop(state);
-        let mut attempt = StopAttempt {
-            inner: &self.inner,
-            then: Stop::Idle,
-        };
-        let outcome = self.end_tree();
-        if outcome || !self.inner.running() {
-            attempt.then = Stop::Done(outcome);
-        }
-        outcome
+        let _attempt = StopAttempt(&self.inner);
+        self.end_agents()
     }
 
-    fn end_tree(&self) -> bool {
-        let (held, ended) = {
+    fn end_agents(&self) -> bool {
+        let (links, ended) = {
             let mut state = self.inner.state();
             state.stopped = true;
             let ended = state.end("acp: agent connection stopped");
-            (state.held.clone(), ended)
+            (state.unended.clone(), ended)
         };
-        // The holder owns the agent's tree and ends it whole.
-        if let Some(io) = held {
+        // A holder owns its agent's tree and ends it whole.
+        for io in &links {
             io.send_kill();
-            self.inner.tell(ended, None);
-            return io.confirm_kill();
         }
-        self.inner.kill_child(ended)
+        // Without a child this only tells.
+        let child_ended = self.inner.kill_child(ended);
+        for io in &links {
+            self.inner.confirm_end(io);
+        }
+        let state = self.inner.state();
+        child_ended && state.unended.is_empty() && state.agent != Agent::Launching
     }
 }
 
 /// Hands the stop on when it is over, also when a handler panicked in it: the next call then tries
 /// again instead of waiting for ever.
-struct StopAttempt<'a> {
-    inner: &'a Inner,
-    then: Stop,
-}
+struct StopAttempt<'a>(&'a Inner);
 
 impl Drop for StopAttempt<'_> {
     fn drop(&mut self) {
-        *locked(&self.inner.stopping) = self.then;
-        self.inner.stop_done.notify_all();
+        *locked(&self.0.stopping) = Stop::Idle;
+        self.0.stop_done.notify_all();
     }
 }
 
@@ -215,9 +210,9 @@ fn write_loop(inner: &Inner, mut stdin: File, queue: &Receiver<Vec<u8>>) {
 }
 
 /// Ends the connection if a handler panics, so no request waits on a reader that is gone.
-struct ReaderGuard<'a>(&'a Inner);
+pub(super) struct HandlerGuard<'a>(pub(super) &'a Inner);
 
-impl Drop for ReaderGuard<'_> {
+impl Drop for HandlerGuard<'_> {
     fn drop(&mut self) {
         if thread::panicking() {
             self.0.die("acp: a message handler panicked", None);
@@ -226,7 +221,7 @@ impl Drop for ReaderGuard<'_> {
 }
 
 fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
-    let _guard = ReaderGuard(inner);
+    let _guard = HandlerGuard(inner);
     let mut lines = pipe::Lines::default();
     pipe::pump(
         stdout,
@@ -349,7 +344,8 @@ impl Inner {
             .and_then(|c| (!matches!(c.try_wait(), Ok(Some(_)))).then(|| c.id()));
         let Some(pid) = pid else {
             self.tell(ended, None);
-            return true;
+            // Once the shim is gone nothing can walk its tree again: the last answer stands.
+            return !self.tree_left.load(Ordering::SeqCst);
         };
         let env: std::collections::HashMap<String, String> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
@@ -357,12 +353,16 @@ impl Inner {
         let mut taskkill = Command::new(lucid_base::exe_path::system32_exe("taskkill.exe", &env));
         taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
         std::os::windows::process::CommandExt::creation_flags(&mut taskkill, 0x0800_0000);
+        // Until it is known to have worked, also when `on_exit` panics below.
+        self.tree_left.store(true, Ordering::SeqCst);
         let taskkill = crate::proc::Tool::start(&mut taskkill, TASKKILL);
         self.tell(ended, None);
         let tree_ended = taskkill
             .and_then(crate::proc::Tool::finish)
             .is_some_and(|c| c.success);
-        if !tree_ended && let Some(child) = locked(&self.child).as_mut() {
+        if tree_ended {
+            self.tree_left.store(false, Ordering::SeqCst);
+        } else if let Some(child) = locked(&self.child).as_mut() {
             let _ = child.kill();
         }
         let exited = self.gone_within(STOP_EXIT);

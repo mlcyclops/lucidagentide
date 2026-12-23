@@ -91,14 +91,17 @@ impl HeldIo for FakeIo {
     fn resume(&self, sink: HeldSink) {
         *self.sink.lock().expect("sink") = Some(sink);
     }
-    fn write(&self, data: &str) {
+    fn write(&self, data: &str) -> bool {
         self.sent.lock().expect("sent").push(data.to_owned());
+        true
     }
-    fn trim(&self, offset: u64) {
+    fn trim(&self, offset: u64) -> bool {
         self.trimmed.lock().expect("trimmed").push(offset);
+        true
     }
-    fn keep_for(&self, keep: Duration) {
+    fn keep_for(&self, keep: Duration) -> bool {
         self.kept.lock().expect("kept").push(keep);
+        true
     }
     fn send_kill(&self) {}
     fn confirm_kill(&self) -> bool {
@@ -147,7 +150,7 @@ fn ts_acp_the_client_attaches_again_from_the_last_handled_line_and_sends_go_to_t
             Ok(Arc::clone(&second))
         })
     };
-    client.attach_held(&held(&first));
+    assert!(client.attach_held(&held(&first)));
     first
         .sink()
         .stdout(format!("{}{{\"partial", line()).as_bytes(), handled + 9);
@@ -166,7 +169,7 @@ fn ts_acp_the_client_attaches_again_from_the_last_handled_line_and_sends_go_to_t
 fn ts_acp_a_failed_reconnect_or_a_second_close_with_nothing_handled_ends_the_client() {
     let (failing, exits) = idle_client();
     let lost = FakeIo::new(0, |_| Err("the holder is gone".into()));
-    failing.attach_held(&held(&lost));
+    assert!(failing.attach_held(&held(&lost)));
     lost.sink().closed();
     until("the client to end", || failing.is_dead());
     assert_eq!(exits.load(Ordering::SeqCst), 1);
@@ -177,7 +180,7 @@ fn ts_acp_a_failed_reconnect_or_a_second_close_with_nothing_handled_ends_the_cli
         let again = held(&again);
         FakeIo::new(0, move |_| Ok(Arc::clone(&again)))
     };
-    looping.attach_held(&held(&first));
+    assert!(looping.attach_held(&held(&first)));
     first.sink().closed();
     until("the new link to be wired", || again.resumed());
     again.sink().closed();
@@ -189,7 +192,7 @@ fn ts_acp_a_failed_reconnect_or_a_second_close_with_nothing_handled_ends_the_cli
 fn acp_a_held_agent_is_adopted_trimmed_kept_and_let_go() {
     let (client, exits) = idle_client();
     let io = FakeIo::new(100, |_| Err("no".into()));
-    client.attach_held(&held(&io));
+    assert!(client.attach_held(&held(&io)));
     assert_eq!((client.pid(), client.is_held()), (Some(1), true));
     let turn = client.adopt(7);
     assert_eq!(client.last_request_id(), 7);
@@ -226,7 +229,7 @@ fn acp_a_held_agent_is_adopted_trimmed_kept_and_let_go() {
 fn acp_a_held_exit_reports_the_code_and_the_last_stderr_line() {
     let (client, exits) = idle_client();
     let io = FakeIo::new(0, |_| Err("no".into()));
-    client.attach_held(&held(&io));
+    assert!(client.attach_held(&held(&io)));
     let waiting = client.request("initialize", None, RequestOpts::default());
     io.sink().stderr(b"first\nbo");
     io.sink().stderr(b"om\n\n");

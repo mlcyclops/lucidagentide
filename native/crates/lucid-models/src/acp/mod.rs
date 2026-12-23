@@ -334,6 +334,16 @@ enum Queued {
     KeepFor(Duration),
 }
 
+/// The one agent a client gets, claimed before it is started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Agent {
+    #[default]
+    None,
+    /// [`AcpClient::start_held`] is launching it: it may run, and nobody has a link to it yet.
+    Launching,
+    Taken,
+}
+
 #[derive(Default)]
 struct State {
     next_id: u64,
@@ -348,17 +358,20 @@ struct State {
     writer: Option<Sender<Vec<u8>>>,
     /// The agent runs under a holder instead of as this process's child.
     held: Option<Arc<dyn HeldIo>>,
+    /// `held` closed: it says nothing more, and a reconnect follows.
+    link_closed: bool,
+    /// Every link this client was handed whose agent may still run.
+    unended: Vec<Arc<dyn HeldIo>>,
+    agent: Agent,
     /// Offset one past the last held stdout byte received.
     held_end: u64,
     held_lines: pipe::Lines,
-    /// Bytes of the held line a handler is working on.
-    handling: usize,
+    /// Set while a call of [`HeldSink::stdout`] handles lines: the bytes of the one in hand.
+    handling: Option<usize>,
     /// Sends waiting for the new holder connection.
     reconnecting: Option<Vec<Queued>>,
     /// The offset the last reconnect replayed from.
     reconnected_from: Option<u64>,
-    /// Counts the closes, so only the newest reconnect sends what waited.
-    closes: u64,
     stderr_tail: String,
     stderr_stream: pipe::Utf8Stream,
     after_start: Option<Box<dyn FnOnce() + Send>>,
@@ -405,12 +418,16 @@ struct Inner {
     spawn: Mutex<AcpSpawn>,
     log: Option<PathBuf>,
     state: Mutex<State>,
-    /// Keeps holder sends in order, and a detach after the send in progress. Held only around
-    /// calls into the holder link and a detach's mark; taken before `state`.
+    /// Keeps holder sends in order. Held only around sends into the holder link; taken before
+    /// `state`.
     send_order: Mutex<()>,
     /// Held from a start's check that the client lives until its child is stored, so a stop finds
     /// the child or prevents it. Taken before `state`.
     child: Mutex<Option<Child>>,
+    /// The child's tree was signaled and not seen to end, which cannot be asked again once the
+    /// child itself is gone.
+    #[cfg(windows)]
+    tree_left: AtomicBool,
     /// Bytes queued for stdin and not yet written.
     queued: AtomicUsize,
     stopping: Mutex<Stop>,
@@ -421,7 +438,6 @@ struct Inner {
 enum Stop {
     Idle,
     Running(ThreadId),
-    Done(bool),
 }
 
 /// A connection to one agent. Clones share it. Dropping every clone does not end the agent: call
@@ -618,7 +634,7 @@ impl Inner {
         };
         let mut state = self.state();
         // Whoever waits for this reply may ask at once for the handled offset.
-        state.handling = 0;
+        state.handling = state.handling.map(|_| 0);
         // Sent under the lock, so a wait that gives up finds the reply or prevents it.
         if let Some(tx) = state.pending.remove(&id) {
             let _ = tx.send(reply);
@@ -661,6 +677,8 @@ impl AcpClient {
                 }),
                 send_order: Mutex::new(()),
                 child: Mutex::new(None),
+                #[cfg(windows)]
+                tree_left: AtomicBool::new(false),
                 queued: AtomicUsize::new(0),
                 stopping: Mutex::new(Stop::Idle),
                 stop_done: Condvar::new(),

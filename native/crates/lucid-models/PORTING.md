@@ -432,6 +432,8 @@ Deliberate differences (each one refuses or protects where TS would destroy):
 - Two launches at once in one process take turns over the read, the merge and both writes (TS does this in one synchronous step). Another process is not kept out, as in TS.
 - Both files are replaced by temp file and rename, mode 0600 (TS writes in place; the mode applies only on creation). A symlinked file is written at its target. A dangling link is replaced by a file.
 
+`register_local_provider_egress` goes through `lucid_policy::network_whitelist::update_whitelist`, which holds one lock over the load, the change and the save.
+
 Preserved quirks: `register_local_provider_egress` loads an unreadable or corrupt whitelist as empty and saves over it (as TS `loadWhitelist` does; the result is stricter egress, but the user's entries are lost). An unreadable id list is treated as empty, orphaning earlier LUCID entries.
 
 Differences in order only: LUCID's own providers and the id list are sorted by id (`OmpConfigOverlay` is a BTreeMap); TS keeps definition order. JS also moves integer-like keys first.
@@ -465,8 +467,10 @@ Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` ho
 | `new ACPClient(cmd, args, cwd, env, {windowsHide})` + callback fields | `AcpClient::new(AcpSpawn, Handlers, log)`, a cloneable handle |
 | `request()` promise, `{timeoutMs, signal}` | `request() -> Pending`, `Pending::wait`; `RequestOpts { timeout, signal: AbortSignal }` |
 | `onRequest` async result or throw | `on_request(method, params, Responder)`; answer now or later |
-| `stop()` promise | blocking `stop() -> bool`, shared by concurrent callers |
+| `stop()` promise | blocking `stop() -> bool`; a concurrent caller waits for the one that runs, then asks for what is left |
 | `HeldIO` callbacks + `resume()` | `HeldIo` trait, `resume(HeldSink)` |
+| `HeldIO.write()`, `trim()`, `keepFor()` (dropped on a closed link) | the same, returning false when the link is closed or let go of; what was refused waits for the next link |
+| `attachHeld(link)` | `attach_held(link) -> bool`: whether the client speaks through it |
 | `HeldIO.kill()` (sends at once, resolves when confirmed) | `HeldIo::send_kill()`, then `confirm_kill()` |
 | `holdFor(ms, trim)` | `hold_for(Duration, Trim)` |
 | `setDefaultWindowsHide` | `AcpSpawn::windows_hide` (no global: console_host is not ported) |
@@ -478,16 +482,19 @@ Threads, not an event loop: handlers run on the reading thread in wire order and
 What TS does in one synchronous step is one step here too:
 
 - The end of a client is marked under the state lock (`State::end`), then the kill is sent, then `on_exit` and the waiting requests are told (`Inner::tell`). Starting, attaching, reconnecting and sending check the mark under the lock they act under. So `stop()` finds the child or link, or prevents it, and a replacement started from `on_exit` comes after the kill, as in TS.
-- Lock order: `send_order` or `child`, then `state`. No handler runs under a lock.
-- A handler that panics during `stop()` leaves the next `stop()` able to try again.
+- A link that closes and `onClose` are one step in TS. Here the client learns of the close later, so the link itself refuses a send (`false`) and the client keeps it, in order, for the next link.
+- A link speaks for the agent until it closed or was replaced; what it still delivers is dropped, because the next link replays it. A close during a handler is acted on when the handler returned, so no line is handled twice.
+- Which thread may call what, and which lock guards what: the module doc of `src/acp/held.rs`. No handler runs under a lock.
+- A handler that panics during `stop()` leaves the next `stop()` able to try again. One that panics on output, of a child or a held agent, ends the client, so no request waits for ever.
 
 Deliberate differences:
 
 - Bounds TS does not have: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole (TS decodes each chunk, which corrupts a character split across two).
 - Unanswered is refused: the default `on_request` replies with an error (TS replies `{}`), and so does a dropped `Responder`.
 - `serde_json` reads JSON up to 128 levels deep; `JSON.parse` has no such limit. A `{` line nested deeper ends the client with a reason (and the agent, when it is a child), because it may be the reply a request waits for. Any other line that does not parse is skipped, as in TS.
-- `start()` after the client ended, or while its agent runs, does nothing (TS spawns a child that nothing can reach, or orphans the first one).
-- `start_held()` on an ended client launches nothing. An agent whose launch ends after `stop()` is killed at once; its `stop()` had already answered true, so a caller that must know checks `is_dead()` after `start_held`. `attach_held()` on a stopped client kills the agent; on one that ended otherwise it lets go of it. TS attaches in all these cases and leaves it to `fleet_lanes.ts`.
+- A client gets one agent. `start()` and `start_held()` do nothing after the client ended or once it has its agent (TS spawns a child that nothing can reach, or orphans the first one); a launch that failed leaves it free. `attach_held()` on a client that has its agent, or that was lost, lets go of the link and answers false; on a stopped one it asks for the agent's end. TS attaches in all these cases and leaves it to `fleet_lanes.ts`.
+- `stop()` answers for every agent the client was handed, also a refused one, and asks again for each end not yet confirmed (TS keeps the first answer of a held kill). It answers false while `start_held` is launching, so a caller asks once more after that returned.
+- Windows: when the tree kill was not seen to work and the shim is gone, every later `stop()` answers false, also when `on_exit` panicked in between or the client gave the agent up itself (TS answers the last one from a cache; the agent it gave up it counts as ended).
 - `release_after_start()` on an ended client runs the closure at once (in TS `start()` still spawns, and that output runs it).
 - An answer to an agent request on a dead or detached client sends nothing and does not call `on_answered` (TS calls it regardless), so the next engine still answers.
 - `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over (TS counts it once the handler starts). `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
