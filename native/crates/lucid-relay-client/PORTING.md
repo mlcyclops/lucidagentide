@@ -42,8 +42,8 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/guest.ts` | `ef759f392e6326d983811fc0212a3808eb685d99` | `src/guest.rs` |
 | `desktop/collab/webrtc_coordinator.ts` | `664b6c36470488ecd1961f91e5eabdb960d8adf7` | `src/webrtc_coordinator.rs` |
 | `desktop/managed_config.ts` (`authorizeRelayConnect`, `authorizeRelayBind`) | `3e98a3412a004fa0be8e363a017eafd86246c579` | `src/relay_policy.rs` |
-| `desktop/collab/manager.ts` at `76ab623ff` | `25bce6fde2d5ccd6185295964e39f0ea5e432579` | `src/manager.rs`, the hosting check in `src/relay_policy.rs` |
-| `desktop/renderer/collab_p2p.ts` at `76ab623ff` (host half) | `16f9862fb8a41e6d4be99eb130f85ae19aaf4879` | `src/direct_share.rs` |
+| `desktop/collab/manager.ts` at `f119a30ef` | `8d13b67f9aefc2def4784397dc1cf4866524688c` | `src/manager.rs`, the hosting check in `src/relay_policy.rs` |
+| `desktop/renderer/collab_p2p.ts` at `f119a30ef` (host half) | `14a306c9d446853c9af488188d5e4c0577e61014` | `src/direct_share.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -791,11 +791,12 @@ Differential (diff/relay_client.ts): 28 close cases (14 codes, with and without 
 Source: desktop/managed_config.test.ts, the one `authorizeRelayConnect` test (of 57 in the file; the rest is not
 this crate's) -> tests/ts_relay_policy.rs (1 test plus refusals, entry forms and `RelayUrl`).
 
-- A `CollabSocket` takes only a `RelayUrl`, so hosting and joining both pass a check: joining makes one with
-  `RelayUrl::authorize`, hosting through an `ApprovedRelay` (next section).
+- A guest's `CollabSocket` takes only a `RelayUrl`, made by the check for joining. A host's takes only a `HostUrl`,
+  made by the check for hosting (next section).
 - `RelayPolicy::from_config` reads the parsed managed configuration. Stricter than the original: what cannot be read
   is `RelayPolicy::Unreadable` and refuses every relay.
-- A `RelayUrl` is always a parsed ws(s) address, and that is what is dialed.
+- A `RelayUrl` is always a parsed ws(s) address without a user name, password, query or fragment, and that is what is
+  dialed.
 - `split_host_port` and the entry match are also in `native/lucid-relay/src/collab_policy.rs` (the bind half);
   that crate is outside this workspace. `lucid-policy` gets both halves with its `managed_config` module, which is
   not on this branch; once it is, the rules here move there.
@@ -804,42 +805,47 @@ Differential (diff/relay_policy.ts): 136 (4 policies x 34 endpoints).
 
 # Hosting relay check mapping (ADR-0847)
 
-Source at commit `76ab623ff`: desktop/collab/hosting_relay_cases.json (11 cases) and the address tests of
-hosting_relay_lifecycle.test.ts -> tests/ts_hosting_relay_policy.rs. The case file is an unchanged copy in
-tests/fixtures/hosting_relay/.
+Source at commit `f119a30ef`: desktop/collab/hosting_relay_cases.json (11 cases),
+desktop/fixtures/policy_cases/hosting_relay.json (17 cases) and the address tests of hosting_relay_lifecycle.test.ts ->
+tests/ts_hosting_relay_policy.rs. The case files are unchanged copies in tests/fixtures/hosting_relay/.
 
 - `authorize_relay_host` is `hostingAuthz`. This device's own relay is told by the address it serves at the moment
   of the check; the `source` label is for display and no check reads it.
-- `HostingPolicy::from_config` reads the parsed managed configuration. Stricter than the original: what cannot be
-  read or used approves nothing it governs (`HostingPolicy::unreadable`).
+- `HostingPolicy::from_config` reads the parsed managed configuration. One that is not an object, or a `collab` setting
+  of the wrong type, approves nothing, and the refusal names the setting.
+- `HostUrl` carries the check: the socket asks it before the first dial, each retry and each rotation, and once more
+  before it presents the sign-in token. A refusal closes the socket for good. `HostingFacts` is what the check reads,
+  anew each time; it cannot be left out.
 - An `ApprovedRelay` holds the parsed address, and rooms are made from that. Stricter than the original: an address
   that is not ws or wss is refused at the start.
 - The token rule is applied again where the socket is made (`ApprovedRelay::sends_token`).
 
-Differential (diff/hosting_relay.ts, its own fixture, run with a checkout of that commit): 810 answers (15 policies x
-54 addresses) and 71 addresses for the hosted relay, token and ws(s) rules.
+Differential (diff/hosting_relay.ts, its own fixture, run with a checkout of that commit): 795 answers (15 policies x
+53 addresses) and 70 addresses for the hosted relay, token and ws(s) rules.
 
 # manager mapping
 
-Source at commit `76ab623ff`: desktop/collab/manager.test.ts (7 tests), and the `CollabManager` tests of
-hosting_relay_policy.test.ts (6) and hosting_relay_lifecycle.test.ts (6) -> tests/ts_manager.rs, plus an unreadable
-policy, late events, a refused restart and the real relay client. The two `dev.ts` wiring tests and the two audit
+Source at commit `f119a30ef`: desktop/collab/manager.test.ts (7 tests), and the `CollabManager` tests of
+hosting_relay_policy.test.ts (6), hosting_relay_lifecycle.test.ts (6) and hosting_relay_dial.test.ts (2; its 2 socket
+tests are in tests/ts_relay_client.rs) -> tests/ts_manager.rs, plus an unreadable policy, late events, a refused restart and the real relay client. The two `dev.ts` wiring tests and the two audit
 tests have no counterpart here.
 
 - The callbacks are one trait, `ShareApp`; it hands over the relay, the policy and the served address, and the
   manager runs the check. `status` is `None` when idle.
 - `start` is synchronous. A callback may start or stop a share while it runs; the older start then returns
-  `StartError::Superseded` and closes what it made. Every relay is checked a second time just before it is dialed.
-- Kept as in the original: a terminal close of the transport leaves the share up until it is stopped.
+  `StartError::Superseded` and closes what it made. A refused first dial is the start's error.
+- A close, an open after one, and every dial check the relay; a refusal ends the share.
 
 # direct_share mapping
 
-Source at commit `76ab623ff`: desktop/renderer/collab_p2p_relay_check.test.ts, 9 of 10 tests
-(`hostedAnswerToKeep` is the dock's) -> tests/ts_direct_share.rs, plus overlapping checks and a stopped share.
+Source at commit `f119a30ef`: desktop/renderer/collab_p2p_relay_check.test.ts, 10 of 11 tests (`hostedAnswerToKeep` is
+the dock's; the one on a failed first dial is here the check before the retry) -> tests/ts_direct_share.rs, plus
+overlapping checks, a stopped share, and dials that wait for their answer.
 
 - The owner holds the one `DirectShare` where the original has a module variable. `pump` runs the check, so an
   answer is polled (`RelayQuestion`).
-- `start` takes an `ApprovedRelay`, so the first check cannot be left out.
+- Stricter than the original: `start` asks as well, and no dial goes out before its answer.
+- `RelayCheck::ask` names the relay of the share.
 - `RelayCheck::managed` is also true when it is not known whether the device is managed.
 - `WebRtcHostCoordinator::reconnects` counts what the check reacts to.
 

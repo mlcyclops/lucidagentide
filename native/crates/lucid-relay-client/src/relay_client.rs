@@ -9,7 +9,7 @@
 //! calls [`CollabSocket::pump`], which delivers socket events and fires due timers.
 //!
 //! An implementation of [`WebSocket`] must bound a message while reading it at [`MAX_ENVELOPE_BYTES`] and hold a
-//! bounded event queue.
+//! bounded event queue. It does not follow a redirect: the address it is given is the one that was checked.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -22,7 +22,7 @@ use crate::fanout_host::RelayControlMessage;
 use crate::frames::{Frame, HostFrame};
 use crate::host::JOIN_AGAIN;
 use crate::intake::{Intake, MAX_SEEN_MESSAGES, Notice};
-use crate::relay_policy::RelayUrl;
+use crate::relay_policy::{AskDial, DialAddress as _, DialAnswer, DialQuestion};
 use crate::support::{Clock, LogSink, Tick, system_clock, utf16_prefix};
 
 /// The close reason of a signed-in, unentitled user (the PWA offers Subscribe on it).
@@ -155,8 +155,9 @@ impl Role {
 
 /// `CollabSocketOptions` and the test knobs. `None` takes the TS default. The kind of the key says which end it is.
 pub struct CollabSocketOptions<K = RoomKey> {
-    /// The room address, already checked against the managed policy.
-    url: RelayUrl,
+    url: String,
+    /// Asked before every dial.
+    ask: Option<AskDial>,
     key: K,
     /// Dials sockets.
     pub factory: WebSocketFactory,
@@ -192,9 +193,11 @@ impl<K: EndKey> std::fmt::Debug for CollabSocketOptions<K> {
 impl<K: EndKey> CollabSocketOptions<K> {
     /// The required options, the rest at their defaults.
     #[must_use]
-    pub fn new(url: RelayUrl, key: K, factory: WebSocketFactory) -> Self {
+    pub fn new(address: K::Address, key: K, factory: WebSocketFactory) -> Self {
+        let (url, ask) = address.into_parts();
         Self {
             url,
+            ask,
             key,
             factory,
             auth_token: None,
@@ -212,6 +215,7 @@ impl<K: EndKey> CollabSocketOptions<K> {
     fn split(self) -> (K, CollabSocketOptions<()>) {
         let rest = CollabSocketOptions {
             url: self.url,
+            ask: self.ask,
             key: (),
             factory: self.factory,
             auth_token: self.auth_token,
@@ -242,8 +246,25 @@ struct Rotation {
     reason: String,
 }
 
+/// What an approved question goes on with.
+enum Next {
+    /// The first dial or a retry.
+    Dial,
+    /// A replacement for the live socket, for this reason.
+    Rotate(String),
+    /// The sign-in token on this socket.
+    Token(u64),
+}
+
+struct Asking {
+    question: DialQuestion,
+    next: Next,
+}
+
 #[derive(Default)]
 struct State {
+    /// A question without its answer.
+    asking: Option<Asking>,
     ws: Option<Conn>,
     rotation: Option<Rotation>,
     retry_at: Option<i64>,
@@ -273,6 +294,11 @@ impl State {
             .as_mut()
             .map(|r| &mut r.conn)
             .filter(|c| c.id == id)
+    }
+
+    /// Connected, connecting or about to.
+    fn busy(&self) -> bool {
+        self.ws.is_some() || self.rotation.is_some() || self.asking.is_some()
     }
 
     fn is_live(&self, id: u64) -> bool {
@@ -470,7 +496,7 @@ impl CollabSocket {
     pub fn connect(&self) {
         {
             let mut s = self.inner.state.borrow_mut();
-            if s.ws.is_some() || s.retry_at.is_some() || s.rotation.is_some() {
+            if s.busy() || s.retry_at.is_some() {
                 return;
             }
             s.closed = false;
@@ -483,7 +509,7 @@ impl CollabSocket {
     pub fn reconnect_now(&self) {
         {
             let mut s = self.inner.state.borrow_mut();
-            if s.closed || s.ws.is_some() || s.rotation.is_some() {
+            if s.closed || s.busy() {
                 return;
             }
             s.retry_at = None;
@@ -552,7 +578,8 @@ impl CollabSocket {
     pub fn close(&self) {
         let (report, live, rotation) = {
             let mut s = self.inner.state.borrow_mut();
-            let had_activity = s.ws.is_some() || s.retry_at.is_some() || s.rotation.is_some();
+            let had_activity = s.busy() || s.retry_at.is_some();
+            s.asking = None;
             let report = had_activity && !s.closed;
             s.closed = true;
             s.ready = false;
@@ -652,7 +679,7 @@ impl CollabSocket {
 
     fn dial(&self) -> Conn {
         let opts = &self.inner.opts;
-        let url = format!("{}?role={}", opts.url.as_str(), self.inner.role.as_str());
+        let url = format!("{}?role={}", opts.url, self.inner.role.as_str());
         let ws = (opts.factory)(&url);
         let mut s = self.inner.state.borrow_mut();
         s.next_id += 1;
@@ -666,8 +693,42 @@ impl CollabSocket {
     }
 
     fn open_socket(&self) {
-        let conn = self.dial();
-        self.inner.state.borrow_mut().ws = Some(conn);
+        self.ask(Next::Dial);
+    }
+
+    /// Goes on with `next` once the address may be dialed; a refusal is the end.
+    fn ask(&self, next: Next) {
+        match &self.inner.opts.ask {
+            Some(ask) => {
+                let question = ask();
+                self.answer(Asking { question, next });
+            }
+            None => self.go_on(next),
+        }
+    }
+
+    fn answer(&self, mut asking: Asking) {
+        let answer = (asking.question)();
+        // The app may have closed the socket from inside the question.
+        if self.is_closed() {
+            return;
+        }
+        match answer {
+            Some(DialAnswer::Approved) => self.go_on(asking.next),
+            Some(DialAnswer::Refused(why)) => self.fail_fatal(&why),
+            None => self.inner.state.borrow_mut().asking = Some(asking),
+        }
+    }
+
+    fn go_on(&self, next: Next) {
+        match next {
+            Next::Dial => {
+                let conn = self.dial();
+                self.inner.state.borrow_mut().ws = Some(conn);
+            }
+            Next::Rotate(reason) => self.replace_socket(reason),
+            Next::Token(id) => self.present_token(id),
+        }
     }
 
     fn on_event(&self, id: u64, event: SocketEvent) {
@@ -712,8 +773,15 @@ impl CollabSocket {
     }
 
     fn on_socket_open(&self, id: u64) {
-        let Some(provider) = &self.inner.opts.auth_token else {
+        if self.inner.opts.auth_token.is_some() {
+            self.ask(Next::Token(id));
+        } else {
             self.settle(id);
+        }
+    }
+
+    fn present_token(&self, id: u64) {
+        let Some(provider) = &self.inner.opts.auth_token else {
             return;
         };
         let token = provider().filter(|t| !t.is_empty());
@@ -762,6 +830,7 @@ impl CollabSocket {
                 s.stop_timers();
                 s.ready = false;
                 s.ws = None;
+                s.asking = None;
             }
             (live, s.rotation.is_some())
         };
@@ -916,7 +985,7 @@ impl CollabSocket {
     fn rotate(&self, reason: &str) {
         {
             let mut s = self.inner.state.borrow_mut();
-            if s.closed || s.rotation.is_some() || s.ws.is_none() || !s.ready {
+            if s.closed || s.asking.is_some() || s.rotation.is_some() || !s.ready {
                 return;
             }
             s.probe_at = None;
@@ -935,6 +1004,10 @@ impl CollabSocket {
             self.handle_close(1000, reason);
             return;
         }
+        self.ask(Next::Rotate(reason.to_owned()));
+    }
+
+    fn replace_socket(&self, reason: String) {
         // Sends are held until the replacement (or the survivor) is confirmed.
         self.inner.state.borrow_mut().ready = false;
         let conn = self.dial();
@@ -947,7 +1020,7 @@ impl CollabSocket {
         self.inner.state.borrow_mut().rotation = Some(Rotation {
             conn,
             deadline,
-            reason: reason.to_owned(),
+            reason,
         });
     }
 
@@ -1160,6 +1233,7 @@ impl CollabSocket {
             s.closed = true;
             s.ready = false;
             s.retry_at = None;
+            s.asking = None;
             s.stop_timers();
             s.drop_pending();
             (s.ws.take(), s.rotation.take())
@@ -1190,6 +1264,10 @@ impl CollabSocket {
     fn run_timers(&self) {
         if self.inner.role == Role::Guest && self.inner.intake.is_full() {
             self.join_again();
+        }
+        let asking = self.inner.state.borrow_mut().asking.take();
+        if let Some(asking) = asking {
+            self.answer(asking);
         }
         let now = self.timer_now();
         let due = |at: &(u64, i64)| at.1 <= now;

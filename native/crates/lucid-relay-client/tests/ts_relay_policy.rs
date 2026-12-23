@@ -97,6 +97,9 @@ fn a_relay_url_dials_exactly_what_was_checked_and_never_prints_it() {
         "",
         "file:///r/x",
         "wss://",
+        "wss://user@my.omp.sh/r/x",
+        "wss://my.omp.sh/r/x?a=b",
+        "wss:\\\\my.omp.sh/r/x",
     ] {
         for policy in [&RelayPolicy::Open, &mc] {
             assert!(RelayUrl::authorize(url, policy).is_err(), "{url}");
@@ -107,6 +110,7 @@ fn a_relay_url_dials_exactly_what_was_checked_and_never_prints_it() {
 #[test]
 fn a_value_of_the_wrong_type_is_an_unreadable_policy() {
     for config in [
+        "[]",
         "7",
         r#""text""#,
         "null",

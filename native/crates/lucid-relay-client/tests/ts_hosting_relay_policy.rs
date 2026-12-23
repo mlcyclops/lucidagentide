@@ -13,6 +13,7 @@ use lucid_relay_client::relay_policy::{
 use serde_json::Value;
 
 const CASES: &str = include_str!("fixtures/hosting_relay/hosting_relay_cases.json");
+const SHAPE_CASES: &str = include_str!("fixtures/hosting_relay/policy_shape_cases.json");
 const DIFFERENTIAL: &str = include_str!("fixtures/hosting_relay/hosting_differential.json");
 
 fn json(text: &str) -> Value {
@@ -32,6 +33,10 @@ fn acme() -> HostingPolicy {
     policy(&json(
         r#"{ "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"] } }"#,
     ))
+}
+
+fn listing(host: &str) -> HostingPolicy {
+    policy(&serde_json::json!({ "orgName": "Acme", "collab": { "allowedRelays": [host] } }))
 }
 
 const OWN: &str = "ws://127.0.0.1:8790";
@@ -54,6 +59,27 @@ fn the_shared_cases_hold() {
 }
 
 #[test]
+fn the_policy_shape_cases_hold() {
+    let all = json(SHAPE_CASES);
+    let cases = all.as_array().expect("cases");
+    assert_eq!(cases.len(), 17);
+    for case in cases {
+        let ws_base = case["relay"]["wsBase"].as_str().expect("wsBase");
+        let serving = (case["relay"]["source"] == "embedded").then_some(ws_base);
+        let policy = if case["damaged"] == true {
+            HostingPolicy::unreadable()
+        } else {
+            policy(&case["policy"])
+        };
+        let got = authorize_relay_host(ws_base, serving, &policy);
+        assert_eq!(got.is_ok(), case["ok"] == true, "{case}");
+        if let Some(part) = case["reasonContains"].as_str() {
+            assert!(got.expect_err("refused").contains(part), "{case}");
+        }
+    }
+}
+
+#[test]
 fn the_original_and_the_port_agree() {
     let all = json(DIFFERENTIAL);
     let policies: Vec<HostingPolicy> = all["policies"]
@@ -64,7 +90,7 @@ fn the_original_and_the_port_agree() {
         .collect();
     let index = |v: &Value| usize::try_from(v.as_u64().expect("index")).expect("small");
     let checks = all["check"].as_array().expect("check");
-    assert_eq!(checks.len(), 810);
+    assert_eq!(checks.len(), 795);
     for case in checks {
         let pair = &all["pairs"][index(&case["pair"])];
         let ws_base = pair[0].as_str().expect("wsBase");
@@ -95,21 +121,25 @@ fn only_the_relay_this_device_serves_now_is_its_own() {
 }
 
 #[test]
-fn an_unreadable_or_damaged_policy_approves_nothing_it_governs() {
+fn an_unreadable_or_damaged_policy_approves_nothing() {
     let unreadable = HostingPolicy::unreadable();
     assert!(unreadable.is_managed());
     assert!(authorize_relay_host(OWN, Some(OWN), &unreadable).is_err());
     assert!(authorize_relay_host("wss://relay.corp.example", None, &unreadable).is_err());
-    for config in [
-        r#""text""#,
-        "7",
-        "null",
-        "true",
-        r#"{ "collab": 7 }"#,
-        r#"{ "collab": [] }"#,
+    for (config, part) in [
+        (r#""text""#, "not a set of settings"),
+        ("7", "not a set of settings"),
+        ("null", "not a set of settings"),
+        ("[]", "not a set of settings"),
+        (r#"{ "collab": 7 }"#, "the collab setting"),
+        (r#"{ "collab": [] }"#, "the collab setting"),
     ] {
         let policy = HostingPolicy::from_config(&Config::parse(config).expect("json"));
-        assert_eq!(policy, unreadable, "{config}");
+        assert!(policy.is_managed());
+        for (url, serving) in [(OWN, Some(OWN)), ("wss://relay.corp.example", None)] {
+            let why = authorize_relay_host(url, serving, &policy).expect_err("refused");
+            assert!(why.contains(part), "{config}: {why}");
+        }
     }
     let damaged = |collab: &str| {
         let text = format!(r#"{{ "orgName": "Acme", "collab": {collab} }}"#);
@@ -139,10 +169,12 @@ fn an_unreadable_or_damaged_policy_approves_nothing_it_governs() {
     }
     for value in [r#""false""#, "0", "[]"] {
         let policy = damaged(&format!(r#"{{ "allowServe": {value} }}"#));
-        assert_eq!(
-            authorize_relay_host(OWN, Some(OWN), &policy).expect_err("refused"),
-            "the managed relay policy cannot be read"
-        );
+        for (url, serving) in [(OWN, Some(OWN)), ("wss://relay.corp.example", None)] {
+            assert_eq!(
+                authorize_relay_host(url, serving, &policy).expect_err("refused"),
+                "the allowServe setting of Acme's policy is not true or false, so sharing is turned off"
+            );
+        }
     }
     assert!(!HostingPolicy::unmanaged().is_managed());
     assert!(damaged("{}").is_managed());
@@ -198,15 +230,21 @@ fn the_sign_in_token_travels_over_wss_or_plain_ws_to_this_machine() {
         assert_eq!(relay.expect("unmanaged").sends_token(), want, "{url}");
     }
     assert!(!token_transport_ok("not a url"));
-    for url in [
-        "not a url",
-        "relay.corp.example",
-        "https://relay.corp.example",
+    let bare = "a relay address is a scheme, a host and a port, without a user name, password, query or fragment";
+    let scheme = "a relay address starts with ws:// or wss://";
+    for (url, why) in [
+        ("not a url", bare),
+        ("relay.corp.example", bare),
+        ("wss://user:secret@relay.corp.example", bare),
+        ("wss://relay.corp.example/?a=b", bare),
+        ("https://relay.corp.example", scheme),
+        // Spelled in a way that two readers could take for two hosts.
+        ("wss:\\\\relay.corp.example", scheme),
+        ("wss:/relay.corp.example", scheme),
+        ("w\tss://relay.corp.example", scheme),
     ] {
         let relay = ApprovedRelay::check(target(url), None, &HostingPolicy::unmanaged());
-        assert_eq!(
-            relay.expect_err("no socket can dial it"),
-            "a relay address starts with ws:// or wss://"
-        );
+        assert_eq!(relay.expect_err("no socket dials it"), why, "{url}");
+        assert!(ApprovedRelay::check(target(url), None, &listing("wss")).is_err());
     }
 }

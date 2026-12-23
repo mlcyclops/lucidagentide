@@ -4,6 +4,8 @@
 //! One Rust end and one TypeScript end of a share, both directions, over the in-memory relay. The TS end is
 //! `diff/interop_peer.ts` under `bun` (on PATH, as in CI), with its socket bridged over stdio.
 
+#[expect(dead_code, reason = "ts_relay_client changes the policy")]
+mod hosting;
 mod memory_relay;
 
 use std::cell::RefCell;
@@ -14,9 +16,8 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use lucid_relay_client::crypto::{
-    EndKey, RoomKey, ShareKey, generate_room_key, generate_write_token,
-};
+use hosting::host_url;
+use lucid_relay_client::crypto::{RoomKey, ShareKey, generate_room_key, generate_write_token};
 use lucid_relay_client::frames::{Frame, HostFrame, Participant, Posture, SessionHeader, Welcome};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestPhase, GuestStartOpts};
 use lucid_relay_client::host::{CollabHost, GuestPrompt, HostHooks, HostStartOpts};
@@ -140,8 +141,13 @@ fn run_until(ts: &mut Ts, socket: &CollabSocket, what: &str, done: impl Fn(&Ts) 
     }
 }
 
-fn socket(relay: &MemoryRelay, key: impl EndKey) -> CollabSocket {
+fn socket(relay: &MemoryRelay, key: RoomKey) -> CollabSocket {
     let url = RelayUrl::authorize("ws://interop/r/room", &RelayPolicy::Open).expect("open");
+    CollabSocket::new(CollabSocketOptions::new(url, key, relay.factory()))
+}
+
+fn hosting_socket(relay: &MemoryRelay, key: ShareKey) -> CollabSocket {
+    let (url, _) = host_url("ws://interop", "room");
     CollabSocket::new(CollabSocketOptions::new(url, key, relay.factory()))
 }
 
@@ -210,7 +216,7 @@ fn a_rust_host_serves_a_typescript_guest() {
     let key = *share.link_bytes();
     let token = generate_write_token().expect("rng");
     let app = Rc::new(App::default());
-    let host_socket = socket(&relay, share);
+    let host_socket = hosting_socket(&relay, share);
     let host = CollabHost::new(host_socket.clone(), writing_host(&app, &token));
     host.start();
     host.push_user_turn("earlier", None);
@@ -330,7 +336,7 @@ fn a_typescript_guest_that_reconnects_writes_to_a_rust_host_again() {
     let key = *share.link_bytes();
     let token = generate_write_token().expect("rng");
     let app = Rc::new(App::default());
-    let host_socket = socket(&relay, share);
+    let host_socket = hosting_socket(&relay, share);
     let host = CollabHost::new(host_socket.clone(), writing_host(&app, &token));
     host.start();
     host_socket.pump();

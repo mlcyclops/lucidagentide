@@ -3,9 +3,11 @@
 
 //! The managed list of allowed relays: `authorizeRelayConnect` and `authorizeRelayBind` of
 //! `desktop/managed_config.ts`, and the hosting check of `desktop/collab/manager.ts` over both (ADR-0847). Reading
-//! the managed configuration is not here; the caller passes what it read. A [`RelayUrl`] is the only address a
-//! [`crate::relay_client::CollabSocket`] takes: joining makes one with [`RelayUrl::authorize`], hosting through an
-//! [`ApprovedRelay`].
+//! the managed configuration is not here; the caller passes what it read. A guest's
+//! [`crate::relay_client::CollabSocket`] takes a [`RelayUrl`], a host's a [`HostUrl`], which asks again before every
+//! dial.
+
+use std::rc::Rc;
 
 use lucid_policy::json::Value;
 use url::Url;
@@ -47,8 +49,7 @@ struct WrongType;
 
 /// `orgName` and the `collab` section.
 fn sections(config: &Value) -> Result<(Option<String>, Option<&Value>), WrongType> {
-    // A JSON array counts as a configuration with every key absent, as in the original.
-    if !config.is_object() && config.as_array().is_none() {
+    if !config.is_object() {
         return Err(WrongType);
     }
     let collab = config.get("collab").filter(|c| **c != Value::Null);
@@ -169,23 +170,15 @@ impl std::fmt::Debug for RelayUrl {
 }
 
 impl RelayUrl {
-    /// Checks `ws_url`, which has to be a ws(s) address. The address kept is the parsed one, so the socket dials
-    /// what was checked.
+    /// Checks `ws_url`, which has to be a ws(s) address without a user name, password, query or fragment. The address
+    /// kept is the parsed one, so the socket dials what was checked.
     ///
     /// # Errors
     ///
-    /// As [`authorize_relay_connect`], or that the address is not a ws(s) one.
+    /// As [`authorize_relay_connect`], or what is wrong with the address.
     pub fn authorize(ws_url: &str, policy: &RelayPolicy) -> Result<Self, String> {
         authorize_relay_connect(ws_url, policy)?;
-        Self::parse(ws_url)
-    }
-
-    fn parse(ws_url: &str) -> Result<Self, String> {
-        Url::parse(ws_url)
-            .ok()
-            .filter(is_ws)
-            .map(|url| Self(url.into()))
-            .ok_or_else(|| "a relay address starts with ws:// or wss://".to_owned())
+        parse_room(ws_url).map(Self)
     }
 
     /// The address to dial.
@@ -193,6 +186,135 @@ impl RelayUrl {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The parsed form of a ws(s) address. The scheme has to be spelled out: the check above reads it that way too.
+fn parse_room(ws_url: &str) -> Result<String, String> {
+    let url = Url::parse(ws_url)
+        .ok()
+        .filter(|url| has_ws_scheme(ws_url) && is_ws(url))
+        .ok_or("a relay address starts with ws:// or wss://")?;
+    if !is_bare(ws_url) {
+        return Err(NOT_BARE.to_owned());
+    }
+    Ok(url.into())
+}
+
+const NOT_BARE: &str = "a relay address is a scheme, a host and a port, without a user name, password, query or fragment";
+
+/// An address without a user name, password, query or fragment (`isRelayOrigin`).
+fn is_bare(url: &str) -> bool {
+    !url.contains(['?', '#'])
+        && Url::parse(url).is_ok_and(|u| u.username().is_empty() && u.password().is_none())
+}
+
+/// What an end of a share dials.
+pub trait DialAddress: sealed::Sealed {
+    /// The address, and for a host the question asked before every dial.
+    #[doc(hidden)]
+    fn into_parts(self) -> (String, Option<AskDial>);
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::RelayUrl {}
+    impl Sealed for super::HostUrl {}
+}
+
+impl DialAddress for RelayUrl {
+    fn into_parts(self) -> (String, Option<AskDial>) {
+        (self.0, None)
+    }
+}
+
+/// Whether a host may dial its relay now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "yes or no")]
+pub enum DialAnswer {
+    /// It may.
+    Approved,
+    /// The share is over, for this reason.
+    Refused(String),
+}
+
+/// A question on its way: polled until it returns the answer. Nothing is dialed before.
+pub type DialQuestion = Box<dyn FnMut() -> Option<DialAnswer>>;
+
+/// Asks whether the relay may be dialed now.
+pub type AskDial = Rc<dyn Fn() -> DialQuestion>;
+
+/// What the hosting check needs to know, read anew each time.
+pub trait HostingFacts {
+    /// The managed policy in force right now. One that is there but cannot be read is [`HostingPolicy::unreadable`].
+    fn policy(&self) -> HostingPolicy;
+    /// The address of the relay this device serves right now.
+    fn serving(&self) -> Option<String>;
+}
+
+/// A room to host, on a relay that passed the hosting check, with the check itself: the socket asks before each dial
+/// and before it presents a sign-in token. The room id is part of the invite, so `Debug` does not print it.
+///
+/// It is the only address a host takes, so an address that passed the check for joining does not compile:
+///
+/// ```compile_fail,E0308
+/// use lucid_relay_client::crypto::ShareKey;
+/// use lucid_relay_client::relay_client::{CollabSocketOptions, WebSocketFactory};
+/// use lucid_relay_client::relay_policy::RelayUrl;
+/// fn host(joining: RelayUrl, key: ShareKey, factory: WebSocketFactory) {
+///     CollabSocketOptions::new(joining, key, factory);
+/// }
+/// ```
+#[derive(Clone)]
+pub struct HostUrl {
+    url: String,
+    ask: AskDial,
+}
+
+impl std::fmt::Debug for HostUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostUrl")
+    }
+}
+
+impl DialAddress for HostUrl {
+    fn into_parts(self) -> (String, Option<AskDial>) {
+        (self.url, Some(self.ask))
+    }
+}
+
+impl HostUrl {
+    /// The room `room_id` on `relay`, which is checked now and before every dial.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovedRelay::check`].
+    pub fn approve(
+        relay: RelayTarget,
+        room_id: &str,
+        facts: Rc<dyn HostingFacts>,
+    ) -> Result<Self, String> {
+        let approved = ApprovedRelay::check(relay, facts.serving().as_deref(), &facts.policy())?;
+        Ok(approved.room(room_id, ask_facts(approved.target.clone(), facts)))
+    }
+
+    /// The address to dial.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.url
+    }
+}
+
+/// The hosting check of `relay` as the question before a dial.
+pub(crate) fn ask_facts(relay: RelayTarget, facts: Rc<dyn HostingFacts>) -> AskDial {
+    Rc::new(move || {
+        let answer =
+            match authorize_relay_host(&relay.ws_base, facts.serving().as_deref(), &facts.policy())
+            {
+                Ok(()) => DialAnswer::Approved,
+                Err(why) => DialAnswer::Refused(why),
+            };
+        Box::new(move || Some(answer.clone()))
+    })
 }
 
 /// Listening with this device's own relay.
@@ -207,78 +329,118 @@ enum ServePolicy {
         org_name: Option<String>,
         binds: Option<Vec<String>>,
     },
-    /// A managed configuration exists but cannot be read.
-    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Rules {
+    Set {
+        relays: RelayPolicy,
+        serve: ServePolicy,
+    },
+    /// There is a policy that is not one, with the reason to show.
+    Unreadable(&'static str),
+    /// A `collab` setting has the wrong type, with the reason to show.
+    WrongSetting(String),
 }
 
 /// The managed policy for hosting a share: `collab.allowedRelays` for every relay but this device's own, which
 /// `collab.allowServe` and `collab.allowedBinds` govern.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostingPolicy {
-    relays: RelayPolicy,
-    serve: ServePolicy,
-}
+pub struct HostingPolicy(Rules);
 
 impl HostingPolicy {
     /// No managed configuration on this device.
     #[must_use]
     pub fn unmanaged() -> Self {
-        Self {
+        Self(Rules::Set {
             relays: RelayPolicy::Open,
             serve: ServePolicy::Unmanaged,
-        }
+        })
     }
 
     /// A managed configuration exists but cannot be read: nothing is approved.
     #[must_use]
     pub fn unreadable() -> Self {
-        Self {
-            relays: RelayPolicy::Unreadable,
-            serve: ServePolicy::Unreadable,
-        }
+        Self(Rules::Unreadable(
+            "the organization's policy is present but cannot be read, so sharing is turned off",
+        ))
     }
 
-    /// From the parsed managed configuration. A `collab` key of the wrong type makes what it governs unreadable: no
-    /// relay it would decide about is approved.
+    /// From the parsed managed configuration. One that is not an object, or a `collab` setting of the wrong type,
+    /// approves nothing.
     #[must_use]
     pub fn from_config(config: &Value) -> Self {
-        let serve = || {
-            let (org_name, collab) = sections(config)?;
-            let binds = entries(collab.and_then(|c| c.get("allowedBinds")))?;
-            match collab.and_then(|c| c.get("allowServe")) {
-                None | Some(Value::Null | Value::Bool(true)) => Ok(ServePolicy::Binds {
-                    org_name,
-                    binds: binds.filter(|b| !b.is_empty()),
-                }),
-                Some(Value::Bool(false)) => Ok(ServePolicy::Off { org_name }),
-                Some(_) => Err(WrongType),
-            }
-        };
-        Self {
-            relays: RelayPolicy::from_config(config),
-            serve: serve().unwrap_or(ServePolicy::Unreadable),
+        if !config.is_object() {
+            return Self(Rules::Unreadable(
+                "the organization's policy is not a set of settings, so sharing is turned off",
+            ));
         }
+        let org_name = config.get("orgName").and_then(Value::as_str);
+        let wrong = |setting: &str, what: &str| {
+            let org = org_or_default(org_name);
+            Self(Rules::WrongSetting(format!(
+                "the {setting} setting of {org}'s policy is not {what}, so sharing is turned off"
+            )))
+        };
+        let collab = config.get("collab").filter(|c| **c != Value::Null);
+        if collab.is_some_and(|c| !c.is_object()) {
+            return wrong("collab", "a set of collaboration settings");
+        }
+        let setting = |key: &str| collab.and_then(|c| c.get(key));
+        // Only an absent key is no setting: `null` has the wrong type.
+        let list = |key: &str| match (setting(key), entries(setting(key))) {
+            (None, _) => Ok(None),
+            (Some(_), Ok(Some(list))) => Ok(Some(list).filter(|l| !l.is_empty())),
+            _ => Err(WrongType),
+        };
+        let Ok(relays) = list("allowedRelays") else {
+            return wrong("allowedRelays", "a list of relay addresses");
+        };
+        let Ok(binds) = list("allowedBinds") else {
+            return wrong("allowedBinds", "a list of addresses");
+        };
+        let org_name = org_name.map(str::to_owned);
+        let serve = match setting("allowServe") {
+            None | Some(Value::Bool(true)) => ServePolicy::Binds {
+                org_name: org_name.clone(),
+                binds,
+            },
+            Some(Value::Bool(false)) => ServePolicy::Off {
+                org_name: org_name.clone(),
+            },
+            Some(_) => return wrong("allowServe", "true or false"),
+        };
+        let relays = match relays {
+            Some(relays) => RelayPolicy::Allow { org_name, relays },
+            None => RelayPolicy::Open,
+        };
+        Self(Rules::Set { relays, serve })
     }
 
     /// Whether an organization manages this device; true also when its configuration cannot be read.
     #[must_use]
     pub fn is_managed(&self) -> bool {
-        self.serve != ServePolicy::Unmanaged
-    }
-
-    fn authorize_bind(&self, host: &str, port: u16) -> Result<(), String> {
-        let (org_name, binds) = match &self.serve {
-            ServePolicy::Unmanaged => return Ok(()),
-            ServePolicy::Unreadable => {
-                return Err("the managed relay policy cannot be read".to_owned());
+        !matches!(
+            self.0,
+            Rules::Set {
+                serve: ServePolicy::Unmanaged,
+                ..
             }
-            ServePolicy::Off { org_name } => {
+        )
+    }
+}
+
+impl ServePolicy {
+    fn authorize(&self, host: &str, port: u16) -> Result<(), String> {
+        let (org_name, binds) = match self {
+            Self::Unmanaged => return Ok(()),
+            Self::Off { org_name } => {
                 return Err(format!(
                     "hosting a collaboration relay is disabled by {}",
                     org_or_default(org_name.as_deref())
                 ));
             }
-            ServePolicy::Binds { org_name, binds } => (org_name.as_deref(), binds),
+            Self::Binds { org_name, binds } => (org_name.as_deref(), binds),
         };
         let host = host.to_lowercase();
         if matches!(host.as_str(), "127.0.0.1" | "::1" | "localhost") {
@@ -313,13 +475,24 @@ pub fn authorize_relay_host(
     serving: Option<&str>,
     policy: &HostingPolicy,
 ) -> Result<(), String> {
+    if let Rules::Unreadable(why) = &policy.0 {
+        return Err((*why).to_owned());
+    }
+    if !is_bare(ws_base) {
+        return Err(NOT_BARE.to_owned());
+    }
+    let (relays, serve) = match &policy.0 {
+        Rules::Set { relays, serve } => (relays, serve),
+        Rules::WrongSetting(why) => return Err(why.clone()),
+        Rules::Unreadable(why) => return Err((*why).to_owned()),
+    };
     if !serving.is_some_and(|own| same_origin(ws_base, own)) {
-        return authorize_relay_connect(ws_base, &policy.relays);
+        return authorize_relay_connect(ws_base, relays);
     }
     let malformed = || "malformed relay endpoint".to_owned();
     let url = Url::parse(ws_base).map_err(|_| malformed())?;
     let (host, port) = host_port(&url).ok_or_else(malformed)?;
-    policy.authorize_bind(host, port)
+    serve.authorize(host, port)
 }
 
 /// A relay to host through (`RelayTarget`).
@@ -345,7 +518,7 @@ pub struct RelayTarget {
 pub struct ApprovedRelay {
     target: RelayTarget,
     /// The parsed `<wsBase>/r/`, so what is dialed is what was checked.
-    rooms: RelayUrl,
+    rooms: String,
 }
 
 impl ApprovedRelay {
@@ -353,21 +526,21 @@ impl ApprovedRelay {
     ///
     /// # Errors
     ///
-    /// The refusal text, or that the address is not a ws(s) one.
+    /// The refusal text, or what is wrong with the address.
     pub fn check(
         target: RelayTarget,
         serving: Option<&str>,
         policy: &HostingPolicy,
     ) -> Result<Self, String> {
         authorize_relay_host(&target.ws_base, serving, policy)?;
-        RelayUrl::parse(&target.ws_base)?;
+        parse_room(&target.ws_base)?;
         let rooms = format!("{}/r/", target.ws_base.trim_end_matches('/'));
         if !same_origin(&target.ws_base, &rooms) {
             return Err("malformed relay endpoint".to_owned());
         }
         Ok(Self {
             target,
-            rooms: RelayUrl::parse(&rooms)?,
+            rooms: parse_room(&rooms)?,
         })
     }
 
@@ -377,10 +550,12 @@ impl ApprovedRelay {
         &self.target
     }
 
-    /// The address of a room minted by [`crate::link::generate_room_id`].
-    #[must_use]
-    pub(crate) fn room(&self, room_id: &str) -> RelayUrl {
-        RelayUrl(format!("{}{room_id}", self.rooms.as_str()))
+    /// The address of a room, with the question asked before each dial.
+    pub(crate) fn room(&self, room_id: &str, ask: AskDial) -> HostUrl {
+        HostUrl {
+            url: format!("{}{room_id}", self.rooms),
+            ask,
+        }
     }
 
     /// Whether the socket presents the sign-in token: the relay asks for it and [`token_transport_ok`].
@@ -411,8 +586,8 @@ fn is_ws(url: &Url) -> bool {
     matches!(url.scheme(), "ws" | "wss") && url.host_str().is_some_and(|h| !h.is_empty())
 }
 
-/// A relay address a socket can dial: ws or wss with a host.
+/// A relay address a socket can dial: ws or wss with a host, and nothing but the scheme, host and port before a path.
 #[must_use]
 pub fn is_relay_ws_url(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|u| is_ws(&u))
+    is_bare(url) && Url::parse(url).is_ok_and(|u| is_ws(&u))
 }

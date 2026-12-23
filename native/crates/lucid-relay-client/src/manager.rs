@@ -2,20 +2,23 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Port of `desktop/collab/manager.ts`: the one share the engine hosts over a relay. It checks the relay against
-//! the managed policy before any room, key or link exists, and again whenever the transport reconnects (ADR-0847).
+//! the managed policy before any room, key or link exists, before every dial, and again whenever the transport closes
+//! or reopens (ADR-0847).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use serde_json::Value;
 
-use crate::crypto::{CryptoError, RoomKey, generate_room_key, generate_write_token};
+use crate::crypto::{CryptoError, ShareKey, generate_write_token};
 use crate::frames::{Access, CollabOptions, Frame, Participant, SessionHeader};
 use crate::host::{CollabHost, HostHooks, HostStartOpts, HostTransport};
 use crate::intake::Intake;
 use crate::link::{LinkError, RelayBases, RoomLinks, generate_room_id, mint_room_links};
 use crate::relay_client::CollabSocket;
-use crate::relay_policy::{ApprovedRelay, HostingPolicy, RelayTarget, RelayUrl};
+use crate::relay_policy::{
+    ApprovedRelay, AskDial, HostUrl, HostingFacts, HostingPolicy, RelayTarget, ask_facts,
+};
 use crate::support::{CloseHandler, ControlHandler, FrameHandler, OpenHandler};
 
 /// A [`HostTransport`] over a connection that can drop and come back.
@@ -39,10 +42,10 @@ impl ShareTransport for CollabSocket {
 #[derive(Debug)]
 #[expect(clippy::exhaustive_structs, reason = "the arguments of the TS factory")]
 pub struct RoomSetup {
-    /// The room address on the relay that was checked.
-    pub url: RelayUrl,
+    /// The room address on the relay that was checked. The socket asks the check again before each dial.
+    pub url: HostUrl,
     /// The room key.
-    pub key: RoomKey,
+    pub key: ShareKey,
     /// Whether the relay is to get the sign-in token.
     pub sends_token: bool,
 }
@@ -59,7 +62,7 @@ pub trait ShareApp {
     fn policy(&self) -> HostingPolicy;
     /// The session a guest is told about. The manager sets `started_at`.
     fn session(&self) -> SessionHeader;
-    /// Makes the transport of a room, not yet connected.
+    /// Makes the transport of a room, not yet connected: a [`CollabSocket`] from the address and key as they are.
     ///
     /// # Errors
     ///
@@ -145,23 +148,24 @@ impl std::fmt::Debug for ShareStatus {
 
 /// Everything of a room that does not change while it is shared.
 pub(crate) struct Room {
-    pub(crate) url: RelayUrl,
-    pub(crate) key: RoomKey,
+    pub(crate) url: HostUrl,
+    pub(crate) key: ShareKey,
     pub(crate) write_token: Vec<u8>,
     /// With an empty roster.
     pub(crate) status: ShareStatus,
 }
 
 impl Room {
-    /// Mints a room on `relay`.
+    /// Mints a room on `relay`, which `ask` is asked about before each dial.
     pub(crate) fn mint(
         relay: &ApprovedRelay,
         access: Access,
         started_at: f64,
+        ask: AskDial,
     ) -> Result<Self, StartError> {
         let target = relay.target();
         let room_id = generate_room_id();
-        let raw_key = generate_room_key().map_err(StartError::Crypto)?;
+        let key = ShareKey::generate().map_err(StartError::Crypto)?;
         let write_token = generate_write_token().map_err(StartError::Crypto)?;
         let bases = RelayBases {
             ws_base: target.ws_base.clone(),
@@ -170,10 +174,9 @@ impl Room {
         };
         let edit = access == Access::Edit;
         Ok(Self {
-            url: relay.room(&room_id),
-            key: RoomKey::import(&raw_key).map_err(StartError::Crypto)?,
+            url: relay.room(&room_id, ask),
             status: ShareStatus {
-                links: mint_room_links(&bases, &room_id, &raw_key, &write_token, edit)
+                links: mint_room_links(&bases, &room_id, key.link_bytes(), &write_token, edit)
                     .map_err(StartError::Link)?,
                 room_id,
                 relay_label: target.label.clone(),
@@ -183,6 +186,7 @@ impl Room {
                 participants: Vec::new(),
             },
             write_token: write_token.to_vec(),
+            key,
         })
     }
 }
@@ -192,6 +196,20 @@ struct Share {
     transport: Rc<dyn ShareTransport>,
     /// With an empty roster.
     room: ShareStatus,
+}
+
+/// The app's facts as long as the manager lives; after that nothing is approved.
+struct Facts(Weak<Inner>);
+
+impl HostingFacts for Facts {
+    fn policy(&self) -> HostingPolicy {
+        self.0
+            .upgrade()
+            .map_or_else(HostingPolicy::unreadable, |inner| inner.app.policy())
+    }
+    fn serving(&self) -> Option<String> {
+        self.0.upgrade()?.app.serving()
+    }
 }
 
 struct Inner {
@@ -259,7 +277,9 @@ impl CollabManager {
         self.stop("restarting the share");
         let generation = self.inner.generation.get();
         let app = &self.inner.app;
-        let room = Room::mint(&relay, access, app.now_ms())?;
+        let facts = Rc::new(Facts(Rc::downgrade(&self.inner)));
+        let ask = ask_facts(relay.target().clone(), facts);
+        let room = Room::mint(&relay, access, app.now_ms(), ask)?;
         let mut header = app.session();
         header.started_at = room.status.started_at;
         let mut opts = HostStartOpts::new(header);
@@ -288,12 +308,16 @@ impl CollabManager {
             manager: Rc::downgrade(&self.inner),
             generation,
             relay: relay.target().clone(),
+            opened: Cell::new(false),
         });
         let on_close = Rc::clone(&watch);
         transport.set_on_close(Box::new(move |_, will_reconnect| {
             if will_reconnect {
-                on_close.still_approved();
+                // The next open is a reconnect, also when the first dial never opened.
+                on_close.opened.set(true);
             }
+            // A terminal close may be a refused dial: then the share ends with the reason.
+            on_close.still_approved();
         }));
         let host = CollabHost::new(
             Watched {
@@ -308,7 +332,11 @@ impl CollabManager {
             room: room.status,
         });
         host.start();
-        self.status().ok_or(StartError::Superseded)
+        self.status()
+            .ok_or_else(|| match self.check(relay.target().clone()) {
+                Err(why) => StartError::Refused(why),
+                Ok(_) => StartError::Superseded,
+            })
     }
 
     /// Ends the share. Idempotent.
@@ -379,6 +407,8 @@ struct Watch {
     manager: Weak<Inner>,
     generation: u64,
     relay: RelayTarget,
+    /// The next open is not the one a start has checked.
+    opened: Cell<bool>,
 }
 
 impl Watch {
@@ -405,7 +435,7 @@ impl Watch {
     }
 }
 
-/// The transport as the host sees it: every open after the first is checked before the host hears of it.
+/// The transport as the host sees it: every open after the first or after a close is checked before the host hears of it.
 struct Watched {
     transport: Rc<dyn ShareTransport>,
     watch: Rc<Watch>,
@@ -416,9 +446,9 @@ impl HostTransport for Watched {
         self.transport.intake()
     }
     fn set_on_open(&self, sink: OpenHandler) {
-        let (watch, opened) = (Rc::clone(&self.watch), Cell::new(false));
+        let watch = Rc::clone(&self.watch);
         self.transport.set_on_open(Box::new(move || {
-            if !opened.replace(true) || watch.still_approved() {
+            if !watch.opened.replace(true) || watch.still_approved() {
                 sink();
             }
         }));

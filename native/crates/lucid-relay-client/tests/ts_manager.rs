@@ -26,7 +26,7 @@ use lucid_relay_client::link::parse_share_link;
 use lucid_relay_client::manager::{
     CollabManager, RoomSetup, ShareApp, ShareStatus, ShareTransport, StartError,
 };
-use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions, Role};
+use lucid_relay_client::relay_client::{CollabSocket, CollabSocketOptions};
 use lucid_relay_client::relay_policy::{HostingPolicy, RelayTarget};
 use lucid_relay_client::support::{
     CloseHandler, ControlHandler, FrameHandler, OpenHandler, system_clock,
@@ -38,6 +38,7 @@ struct Wire {
     intake: Intake,
     sent: RefCell<Vec<Frame>>,
     closed: Cell<bool>,
+    unopened: bool,
     on_open: RefCell<Option<Rc<OpenHandler>>>,
     on_frame: RefCell<Option<Rc<FrameHandler>>>,
     on_control: RefCell<Option<Rc<ControlHandler>>>,
@@ -86,7 +87,9 @@ impl HostTransport for Wire {
         *self.on_control.borrow_mut() = Some(Rc::new(sink));
     }
     fn connect(&self) {
-        self.open();
+        if !self.unopened {
+            self.open();
+        }
     }
     fn send(&self, frame: &Frame, _: u32) {
         self.sent.borrow_mut().push(frame.clone());
@@ -118,6 +121,10 @@ struct App {
     tokens: RefCell<Vec<bool>>,
     ended: RefCell<Vec<(String, ShareStatus)>>,
     broken: Cell<bool>,
+    /// The mock does not open when it connects.
+    unopened: Cell<bool>,
+    /// The policy refuses the relay after this many reads.
+    refuse_after: Cell<Option<usize>>,
     /// Runs once while a start is under way.
     during_start: RefCell<Option<Callback>>,
     /// The real relay client in place of the mock.
@@ -132,6 +139,13 @@ impl ShareApp for App {
         self.serving.borrow().clone()
     }
     fn policy(&self) -> HostingPolicy {
+        if self
+            .refuse_after
+            .get()
+            .is_some_and(|n| n <= self.asked.get())
+        {
+            self.refuse();
+        }
         self.asked.set(self.asked.get() + 1);
         self.policy.borrow().clone()
     }
@@ -154,16 +168,16 @@ impl ShareApp for App {
         }
         self.tokens.borrow_mut().push(room.sends_token);
         if let Some((sockets, clock)) = &self.sockets {
-            let mut opts =
-                CollabSocketOptions::new(room.url, Role::Host, room.key, factory(sockets));
+            let mut opts = CollabSocketOptions::new(room.url, room.key, factory(sockets));
             opts.clock = Some(clock.clock());
             return Ok(Rc::new(CollabSocket::new(opts)));
         }
         let wire = Rc::new(Wire {
             url: room.url.as_str().to_owned(),
-            intake: Intake::new(Role::Host, room.key, system_clock()),
+            intake: Intake::new(room.key, system_clock()),
             sent: RefCell::default(),
             closed: Cell::new(false),
+            unopened: self.unopened.get(),
             on_open: RefCell::default(),
             on_frame: RefCell::default(),
             on_control: RefCell::default(),
@@ -239,6 +253,8 @@ fn setup_over(
         tokens: RefCell::default(),
         ended: RefCell::default(),
         broken: Cell::new(false),
+        unopened: Cell::new(false),
+        refuse_after: Cell::new(None),
         during_start: RefCell::default(),
         sockets,
     });
@@ -546,10 +562,75 @@ fn a_late_event_of_an_ended_share_does_not_touch_the_next_one() {
     assert_eq!(app.ended.borrow().len(), 0);
 }
 
+// --- hosting_relay_dial.test.ts ---
+
+#[test]
+fn the_open_that_follows_a_failed_first_dial_is_checked() {
+    // The mock opens at once, so the share starts anew on a wire that has not.
+    let (manager, app) = setup(Some(relay("relay.example.org")));
+    app.unopened.set(true);
+    manager.start(Access::View).expect("up");
+    app.wire(0).drop_connection();
+    assert!(manager.is_active());
+    app.refuse();
+    app.wire(0).open();
+    assert!(!manager.is_active());
+    assert_eq!(app.ended.borrow()[0].0, REFUSED);
+}
+
+#[test]
+fn a_dial_the_socket_refused_ends_the_share_with_the_reason() {
+    let (manager, app, _) = started(Access::View);
+    let end = app.wire(0).on_close.borrow().clone().expect("wired");
+    end("room closed", false);
+    assert!(manager.is_active(), "any other terminal close");
+    app.refuse();
+    end(REFUSED, false);
+    assert!(!manager.is_active());
+    assert_eq!(app.ended.borrow()[0].0, REFUSED);
+}
+
+#[test]
+fn a_first_dial_refused_during_the_start_is_the_starts_error() {
+    let sockets: Sockets = Rc::default();
+    let (manager, app) = setup_over(
+        Some(relay("relay.example.org")),
+        Some((Rc::clone(&sockets), ManualClock::new())),
+    );
+    app.refuse_after.set(Some(2));
+    assert_eq!(
+        manager.start(Access::View),
+        Err(StartError::Refused(REFUSED.into()))
+    );
+    assert_eq!(sockets.borrow().len(), 0);
+    assert!(!manager.is_active());
+}
+
 // --- over the real relay client ---
 
 #[test]
-fn the_real_client_is_checked_on_its_drop_and_on_its_next_open() {
+fn the_real_client_whose_first_dial_failed_is_not_dialed_again_once_refused() {
+    let sockets: Sockets = Rc::default();
+    let clock = ManualClock::new();
+    let (manager, app) = setup_over(
+        Some(relay("relay.example.org")),
+        Some((Rc::clone(&sockets), clock.clone())),
+    );
+    manager.start(Access::View).expect("up");
+    let first = Rc::clone(&sockets.borrow()[0]);
+    first.emit_close(1006, "");
+    manager.pump();
+    assert!(manager.is_active());
+    app.refuse();
+    clock.advance(60_000);
+    manager.pump();
+    assert_eq!(sockets.borrow().len(), 1);
+    assert!(!manager.is_active());
+    assert_eq!(app.ended.borrow()[0].0, REFUSED);
+}
+
+#[test]
+fn the_real_client_is_checked_on_its_drop_and_before_its_next_dial() {
     for refuse_after_drop in [false, true] {
         let sockets: Sockets = Rc::default();
         let clock = ManualClock::new();
@@ -574,20 +655,12 @@ fn the_real_client_is_checked_on_its_drop_and_on_its_next_open() {
             app.refuse();
             clock.advance(60_000);
             manager.pump();
-            let second = Rc::clone(&sockets.borrow()[1]);
-            second.open();
-            manager.pump();
-            assert_eq!(second.closed_with.get(), Some(1000));
         }
         assert!(!manager.is_active());
         assert_eq!(app.ended.borrow().len(), 1);
         clock.advance(600_000);
         manager.pump();
-        assert_eq!(
-            sockets.borrow().len(),
-            1 + usize::from(refuse_after_drop),
-            "nothing dials again"
-        );
+        assert_eq!(sockets.borrow().len(), 1, "nothing dials again");
         // Neither the share nor its transport holds the app.
         drop(manager);
         assert_eq!(Rc::strong_count(&app), 1);

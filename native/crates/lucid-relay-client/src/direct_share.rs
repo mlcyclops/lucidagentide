@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Port of the host half of `desktop/renderer/collab_p2p.ts`: a direct peer-to-peer share. The relay carries its
-//! signaling and the fallback, so the engine's hosting check is asked again whenever the relay socket reconnects
-//! (ADR-0847).
+//! signaling and the fallback, so the engine's hosting check is asked before every dial of the relay socket, and again
+//! whenever it reconnects (ADR-0847).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,12 +15,12 @@ use serde_json::Value;
 use crate::frames::{Access, CollabOptions, SessionHeader};
 use crate::host::{HostHooks, HostStartOpts};
 use crate::manager::{Room, ShareStatus, StartError};
-use crate::relay_client::{CollabSocketOptions, Role, WebSocketFactory};
-use crate::relay_policy::ApprovedRelay;
+use crate::relay_client::{CollabSocketOptions, WebSocketFactory};
+use crate::relay_policy::{ApprovedRelay, AskDial, DialAnswer, RelayTarget};
 use crate::support::Clock;
 use crate::webrtc_coordinator::{PeerFactory, WebRtcHostCoordinator, webrtc_host_coordinator};
 
-/// How often a reconnect check asks before it goes without an answer.
+/// How often a check asks before it goes without an answer.
 const RECHECK_TRIES: u8 = 3;
 /// The wait before the second question; before the third it is twice as long.
 const RECHECK_WAIT_MS: i64 = 1_000;
@@ -65,8 +65,8 @@ impl ShareEndReason {
 
 /// The engine's hosting check, as a direct share asks it.
 pub trait RelayCheck {
-    /// Asks about the share's relay, without blocking.
-    fn ask(&self) -> RelayQuestion;
+    /// Asks whether a share may be hosted through `relay` now, without blocking.
+    fn ask(&self, relay: &RelayTarget) -> RelayQuestion;
     /// Whether an organization manages this device; true also when that is not known.
     fn managed(&self) -> bool;
     /// The check ended the share.
@@ -112,10 +112,89 @@ enum Step {
     Asked(RelayQuestion, i64),
 }
 
-/// The check that one reconnect started.
+/// What a check comes to.
+enum Verdict {
+    Approved,
+    Ended(String, ShareEndReason),
+}
+
+/// One check: up to [`RECHECK_TRIES`] questions.
 struct Recheck {
     tries: u8,
     step: Step,
+}
+
+impl Recheck {
+    fn new(now: i64) -> Self {
+        Self {
+            tries: 0,
+            step: Step::Wait(now),
+        }
+    }
+
+    /// Goes on as far as it can; the verdict once there is one.
+    fn poll(&mut self, check: &dyn RelayCheck, relay: &RelayTarget, now: i64) -> Option<Verdict> {
+        loop {
+            match &mut self.step {
+                Step::Wait(at) if *at > now => return None,
+                Step::Wait(_) => {
+                    self.tries += 1;
+                    self.step =
+                        Step::Asked(check.ask(relay), now.saturating_add(RECHECK_ANSWER_MS));
+                }
+                Step::Asked(question, until) => match question() {
+                    Some(RelayAnswer::Approved) => return Some(Verdict::Approved),
+                    Some(RelayAnswer::Refused(reason)) => {
+                        return Some(Verdict::Ended(reason, ShareEndReason::RelayNotApproved));
+                    }
+                    None if *until > now => return None,
+                    None | Some(RelayAnswer::Missing) => {
+                        if self.tries < RECHECK_TRIES {
+                            let wait = RECHECK_WAIT_MS * i64::from(self.tries);
+                            self.step = Step::Wait(now.saturating_add(wait));
+                            continue;
+                        }
+                        return Some(if check.managed() {
+                            Verdict::Ended(
+                                "LUCID could not confirm the relay is still approved".to_owned(),
+                                ShareEndReason::RelayUnreachable,
+                            )
+                        } else {
+                            Verdict::Approved
+                        });
+                    }
+                },
+            }
+        }
+    }
+}
+
+type Refusal = Rc<RefCell<Option<(String, ShareEndReason)>>>;
+
+/// The check as the question before a dial. What it refuses is left in `refusal`.
+fn ask_check(
+    check: &Rc<dyn RelayCheck>,
+    relay: &RelayTarget,
+    clock: &Clock,
+    refusal: &Refusal,
+) -> AskDial {
+    let (check, relay) = (Rc::clone(check), Rc::new(relay.clone()));
+    let (clock, refusal) = (Clock::clone(clock), Rc::clone(refusal));
+    Rc::new(move || {
+        let (check, relay) = (Rc::clone(&check), Rc::clone(&relay));
+        let (clock, refusal) = (Clock::clone(&clock), Rc::clone(&refusal));
+        let mut recheck = Recheck::new(clock());
+        Box::new(move || {
+            let verdict = recheck.poll(&*check, &relay, clock())?;
+            Some(match verdict {
+                Verdict::Approved => DialAnswer::Approved,
+                Verdict::Ended(reason, kind) => {
+                    *refusal.borrow_mut() = Some((reason.clone(), kind));
+                    DialAnswer::Refused(reason)
+                }
+            })
+        })
+    })
 }
 
 /// A running direct share.
@@ -123,8 +202,11 @@ pub struct DirectShare {
     coordinator: WebRtcHostCoordinator,
     /// With an empty roster.
     room: ShareStatus,
+    relay: RelayTarget,
     check: Rc<dyn RelayCheck>,
     clock: Clock,
+    /// Why the socket was not allowed to dial.
+    refusal: Refusal,
     /// Reconnects a check was started for.
     seen: Cell<u64>,
     rechecks: RefCell<Vec<Recheck>>,
@@ -141,29 +223,40 @@ impl std::fmt::Debug for DirectShare {
 }
 
 impl DirectShare {
-    /// Mints a room and starts to host it.
+    /// Mints a room and starts to host it. The relay is asked about first; it is dialed when the answer is there, at
+    /// once or from a later [`DirectShare::pump`].
     ///
     /// # Errors
     ///
-    /// [`StartError`] when no key or link can be made.
+    /// [`StartError`] when no key or link can be made, or the check refuses the relay at once.
     pub fn start(opts: DirectShareOpts) -> Result<Self, StartError> {
-        let room = Room::mint(&opts.relay, opts.access, opts.header.started_at)?;
-        let mut socket = CollabSocketOptions::new(room.url, Role::Host, room.key, opts.sockets);
+        let clock = opts.clock.clone().unwrap_or_else(|| {
+            let started = Instant::now();
+            Arc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX))
+        });
+        let relay = opts.relay.target().clone();
+        let refusal = Refusal::default();
+        let ask = ask_check(&opts.check, &relay, &clock, &refusal);
+        let room = Room::mint(&opts.relay, opts.access, opts.header.started_at, ask)?;
+        let mut socket = CollabSocketOptions::new(room.url, room.key, opts.sockets);
         socket.clock.clone_from(&opts.clock);
         let mut host = HostStartOpts::new(opts.header);
         host.write_token = Some(room.write_token);
         host.allow_guest_write = opts.access == Access::Edit;
         host.options = opts.options;
         host.hooks = opts.hooks;
-        let clock = opts.clock.unwrap_or_else(|| {
-            let started = Instant::now();
-            Arc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX))
-        });
+        let coordinator = webrtc_host_coordinator(socket, opts.peers, host);
+        let refused = refusal.borrow_mut().take();
+        if let Some((reason, _)) = refused {
+            return Err(StartError::Refused(reason));
+        }
         Ok(Self {
-            coordinator: webrtc_host_coordinator(socket, opts.peers, host),
+            coordinator,
             room: room.status,
+            relay,
             check: opts.check,
             clock,
+            refusal,
             seen: Cell::new(0),
             rechecks: RefCell::default(),
             over: Cell::new(false),
@@ -208,15 +301,15 @@ impl DirectShare {
             return;
         }
         self.coordinator.pump();
+        let refused = self.refusal.borrow_mut().take();
+        if let Some((reason, kind)) = refused {
+            self.end(&reason, kind);
+            return;
+        }
         let now = (self.clock)();
         let reconnects = self.coordinator.reconnects();
         let mut open = std::mem::take(&mut *self.rechecks.borrow_mut());
-        open.extend(
-            (self.seen.replace(reconnects)..reconnects).map(|_| Recheck {
-                tries: 0,
-                step: Step::Wait(now),
-            }),
-        );
+        open.extend((self.seen.replace(reconnects)..reconnects).map(|_| Recheck::new(now)));
         // The app may stop the share from inside an answer.
         open.retain_mut(|recheck| !self.over.get() && self.advance(recheck, now));
         if !self.over.get() {
@@ -226,37 +319,12 @@ impl DirectShare {
 
     /// Runs one check as far as it goes; false when it is done.
     fn advance(&self, recheck: &mut Recheck, now: i64) -> bool {
-        loop {
-            match &mut recheck.step {
-                Step::Wait(at) if *at > now => return true,
-                Step::Wait(_) => {
-                    recheck.tries += 1;
-                    recheck.step =
-                        Step::Asked(self.check.ask(), now.saturating_add(RECHECK_ANSWER_MS));
-                }
-                Step::Asked(question, until) => match question() {
-                    Some(RelayAnswer::Approved) => return false,
-                    Some(RelayAnswer::Refused(reason)) => {
-                        self.end(&reason, ShareEndReason::RelayNotApproved);
-                        return false;
-                    }
-                    None if *until > now => return true,
-                    None | Some(RelayAnswer::Missing) if recheck.tries < RECHECK_TRIES => {
-                        let wait = RECHECK_WAIT_MS * i64::from(recheck.tries);
-                        recheck.step = Step::Wait(now.saturating_add(wait));
-                    }
-                    None | Some(RelayAnswer::Missing) => {
-                        if self.check.managed() {
-                            self.end(
-                                "LUCID could not confirm the relay is still approved",
-                                ShareEndReason::RelayUnreachable,
-                            );
-                        }
-                        return false;
-                    }
-                },
-            }
+        match recheck.poll(&*self.check, &self.relay, now) {
+            None => return true,
+            Some(Verdict::Approved) => {}
+            Some(Verdict::Ended(reason, kind)) => self.end(&reason, kind),
         }
+        false
     }
 
     fn end(&self, reason: &str, kind: ShareEndReason) {

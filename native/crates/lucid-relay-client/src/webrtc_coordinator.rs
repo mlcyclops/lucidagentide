@@ -172,7 +172,8 @@ impl WebRtcHostCoordinator {
         }
     }
 
-    /// How often the relay socket has reconnected so far: closes that will be retried, and opens after the first.
+    /// How often the relay socket has reconnected so far: closes that will be retried, and opens after one of them or
+    /// after the first.
     #[must_use]
     pub fn reconnects(&self) -> u64 {
         self.reconnects.get()
@@ -238,10 +239,11 @@ pub fn webrtc_host_coordinator(
 
     // Every (re)opened socket starts with no pipe and no guest, and asks whoever is in the room to join again.
     let reconnects = Rc::new(Cell::new(0));
-    let (count, opened) = (Rc::clone(&reconnects), Cell::new(false));
+    let opened = Rc::new(Cell::new(false));
+    let (count, before) = (Rc::clone(&reconnects), Rc::clone(&opened));
     let (fan, relay) = (Rc::clone(&fanout), socket.downgrade());
     socket.set_on_open(move || {
-        if opened.replace(true) {
+        if before.replace(true) {
             count.set(count.get() + 1);
         }
         fan.reconcile(&[]);
@@ -271,6 +273,8 @@ pub fn webrtc_host_coordinator(
     let (share, count) = (host.clone(), Rc::clone(&reconnects));
     socket.set_on_close(move |reason, will_reconnect| {
         if will_reconnect {
+            // The next open is a reconnect, also when the first dial never opened.
+            opened.set(true);
             count.set(count.get() + 1);
         } else {
             share.stop(&format!("relay closed: {reason}"));

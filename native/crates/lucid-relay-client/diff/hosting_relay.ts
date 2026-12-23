@@ -3,7 +3,7 @@
 
 // Cases for the hosting relay check, written to tests/fixtures/hosting_relay/hosting_differential.json. The check is
 // not in this branch's desktop/ yet, so the checkout to read is an argument. From the repo root:
-//   bun native/crates/lucid-relay-client/diff/hosting_relay.ts <checkout of 76ab623ff>
+//   bun native/crates/lucid-relay-client/diff/hosting_relay.ts <checkout of f119a30ef>
 import { join, resolve } from "node:path";
 
 const root = resolve(process.argv[2] ?? ".");
@@ -30,7 +30,7 @@ const policies: unknown[] = [
 const OWN = ["ws://127.0.0.1:8790", "ws://10.0.0.5:8790", "ws://[::1]:8790", "ws://[fd00::5]:8790", "ws://0.0.0.0:8790"];
 const pairs: [string, string | null][] = [
   ...OWN.flatMap((own): [string, string | null][] => [[own, own], [own, null], [own + "/", own], [own.replace(":8790", ":8791"), own]]),
-  ["ws://127.1:8790", OWN[0]!], ["WS://0x7f.0.0.1:8790/x?y#z", OWN[0]!], ["ws://localhost:8790", OWN[0]!], ["wss://127.0.0.1:8790", OWN[0]!],
+  ["ws://127.1:8790", OWN[0]!], ["WS://0x7f.0.0.1:8790/x?y#z", OWN[0]!], ["wss://127.0.0.1:8790", OWN[0]!],
   ["http://127.0.0.1:8790", OWN[0]!], ["127.0.0.1:8790", OWN[0]!], ["ws://user@127.0.0.1:8790", OWN[0]!], ["ws://127.0.0.1:8790@relay.example.org", OWN[0]!],
   ["ws://127.0.0.1:8790", "not a url"], ["not a url", "not a url"], ["", ""], ["foo:x", OWN[0]!], ["ws://127.0.0.1", "ws://127.0.0.1:80"],
   ["wss://relay.corp.example", null], ["wss://relay.corp.example:443/", null], ["ws://relay.corp.example", null], ["wss://RELAY.CORP.example:8443", null], ["relay.corp.example:443", null],

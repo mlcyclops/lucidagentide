@@ -8,6 +8,8 @@
     reason = "ts_relay_client uses the rest of the socket double"
 )]
 mod common;
+#[expect(dead_code, reason = "ts_relay_client changes the policy")]
+mod hosting;
 #[expect(dead_code, reason = "the coordinator tests use the rest of the relay")]
 mod memory_relay;
 
@@ -16,6 +18,7 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use common::{ManualClock, MockWs, Sockets, envelope, factory, share_key, unseal};
+use hosting::host_url;
 use lucid_relay_client::crypto::{RoomKey, pack_envelope, unpack_envelope};
 use lucid_relay_client::frames::{Access, AnswerScope, Frame, Participant, SessionHeader};
 use lucid_relay_client::guest::{CollabGuest, GuestHooks, GuestStartOpts};
@@ -88,7 +91,8 @@ fn rig() -> Rig {
     let (share, key) = share_key();
     let sockets = Sockets::default();
     let clock = ManualClock::new();
-    let mut opts = CollabSocketOptions::new(url(), share, factory(&sockets));
+    let mut opts =
+        CollabSocketOptions::new(host_url("wss://r.test", "x").0, share, factory(&sockets));
     opts.clock = Some(clock.clock());
     opts.jitter = Some(Box::new(|| -1.5));
     opts.keepalive_ms = Some(0);
@@ -325,7 +329,8 @@ fn pair() -> Pair {
     let relay = MemoryRelay::new();
     let (share, key) = share_key();
     let clock = ManualClock::new();
-    let mut opts = CollabSocketOptions::new(url(), share, relay.factory());
+    let mut opts =
+        CollabSocketOptions::new(host_url("wss://r.test", "x").0, share, relay.factory());
     opts.clock = Some(clock.clock());
     let host_socket = CollabSocket::new(opts);
     let mut opts = CollabSocketOptions::new(url(), key, relay.factory());
