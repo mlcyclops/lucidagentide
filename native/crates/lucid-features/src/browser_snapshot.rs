@@ -472,6 +472,19 @@ pub struct BrowserFreshness {
     pub guard: Option<Value>,
 }
 
+impl BrowserFreshness {
+    /// The `fresh` of an `/api/browser/act` body: any object, as the TS route takes it. `"guard": null`
+    /// stays apart from a missing guard. Fields the type does not name are dropped.
+    pub fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        Some(Self {
+            marker: o.get("marker").cloned(),
+            page_key: o.get("page_key").cloned(),
+            guard: o.get("guard").cloned(),
+        })
+    }
+}
+
 impl fmt::Debug for BrowserFreshness {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BrowserFreshness")

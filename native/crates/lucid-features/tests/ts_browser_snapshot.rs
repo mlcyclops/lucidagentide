@@ -6,8 +6,9 @@
 //! those tests parse.
 
 use lucid_features::browser_snapshot::{
-    BrowserAction, BrowserActionKind, BrowserPage, MARKER_JS, MAX_ACTIONS, SNAPSHOT_JS,
-    freshness_js, freshness_of, is_browser_action, is_browser_page_shape, settle_js, target_js,
+    BrowserAction, BrowserActionKind, BrowserFreshness, BrowserPage, MARKER_JS, MAX_ACTIONS,
+    SNAPSHOT_JS, freshness_js, freshness_of, is_browser_action, is_browser_page_shape, settle_js,
+    target_js,
 };
 use serde_json::{Value, json};
 
@@ -271,4 +272,19 @@ fn debug_output_does_not_print_page_text_field_values_or_addresses() {
     let scoped = action(&json!({ "id": "e1", "kind": "click", "label": "Go", "node": 3 }));
     let shown = format!("{shown} {:?}", freshness_of(&p, &scoped));
     assert!(!shown.contains("SECRET"), "{shown}");
+}
+
+#[test]
+fn a_freshness_reference_reads_back_with_a_null_guard_apart_from_a_missing_one() {
+    for sent in [
+        json!({ "page_key": [1, "u"], "guard": null }),
+        json!({ "page_key": [1, "u"] }),
+        json!({ "marker": [2] }),
+    ] {
+        let read = BrowserFreshness::from_value(&sent).expect("an object");
+        assert_eq!(serde_json::to_value(read).unwrap(), sent);
+    }
+    for not_an_object in [json!(null), json!([1]), json!("x")] {
+        assert!(BrowserFreshness::from_value(&not_an_object).is_none());
+    }
 }
