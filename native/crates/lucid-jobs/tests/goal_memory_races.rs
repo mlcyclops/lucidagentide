@@ -8,12 +8,14 @@
 use lucid_jobs::goal_memory::GoalStore;
 use lucid_jobs::loop_runlog::parse_run_log;
 use lucid_jobs::report_store::Shelf;
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ROUNDS: u32 = 20_000;
 const TEXT: &str = "# After-Action Report: G\n\n**✅ Goal met** - done\n";
@@ -53,6 +55,54 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The last calls of one process and their results, for a report that is lost.
+struct Trace<'a> {
+    calls: VecDeque<(SystemTime, &'static str, String)>,
+    names: [&'a Path; 2],
+}
+
+impl<'a> Trace<'a> {
+    fn new(active: &'a Path, archived: &'a Path) -> Self {
+        Self {
+            calls: VecDeque::new(),
+            names: [active, archived],
+        }
+    }
+
+    /// Notes a call, and whether it went through.
+    fn note(&mut self, call: &'static str, done: &std::io::Result<()>) -> bool {
+        let ok = done.is_ok();
+        self.calls
+            .push_back((SystemTime::now(), call, format!("{done:?}")));
+        if self.calls.len() > 12 {
+            self.calls.pop_front();
+        }
+        ok
+    }
+
+    /// No name for a tenth of a second: then the last calls.
+    fn lost(&self) -> Option<String> {
+        for _ in 0..20 {
+            if self
+                .names
+                .iter()
+                .any(|name| fs::symlink_metadata(name).is_ok())
+            {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lines = self.calls.iter().map(|(at, call, done)| {
+            let at = at
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros();
+            format!("{at} {call} {done}\n")
+        });
+        Some(lines.collect())
     }
 }
 
@@ -130,9 +180,16 @@ fn against(peer: &str) {
         .expect("second process");
     // It has started once a move of it shows.
     let mut moved = 0;
+    let (active, archived) = (s.0.join(ACTIVE), s.0.join(ARCHIVED));
+    let mut trace = Trace::new(&active, &archived);
+    let mut lost = None;
     for round in 0..ROUNDS {
-        moved += u32::from(store.archive_report(ACTIVE).is_ok());
-        moved += u32::from(store.restore_report(ARCHIVED).is_ok());
+        moved += u32::from(trace.note("archive", &store.archive_report(ACTIVE)));
+        moved += u32::from(trace.note("restore", &store.restore_report(ARCHIVED)));
+        lost = trace.lost();
+        if lost.is_some() {
+            break;
+        }
         if round % 10 == 0 {
             store.list_reports(50, Shelf::Active);
             store.list_reports(50, Shelf::Archived);
@@ -143,6 +200,9 @@ fn against(peer: &str) {
     let out = other.stdout.take().expect("its output");
     { out }.read_to_string(&mut said).expect("text");
     assert!(other.wait().expect("end").success(), "{said}");
+    if let Some(calls) = lost {
+        panic!("lost after these calls:\n{calls}and of the other process:\n{said}");
+    }
     let theirs = said
         .lines()
         .find_map(|l| l.split_once("moved=")?.1.trim().parse::<u32>().ok());
@@ -170,18 +230,14 @@ fn char_goal_memory_a_process_that_moves_with_rename_loses_nothing() {
 }
 
 /// Moves `name` by a second name and the removal of the first; a failed removal takes the second name back.
-fn link_move(from: &Path, to: &Path) -> bool {
-    if !fs::symlink_metadata(from).is_ok_and(|m| m.is_file()) || !single(from) {
-        return false;
+fn link_move(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !fs::symlink_metadata(from)?.is_file() || !single(from) {
+        return Err(std::io::Error::other("not a file with one name"));
     }
-    if fs::hard_link(from, to).is_err() {
-        return false;
-    }
-    if fs::remove_file(from).is_ok() {
-        return true;
-    }
-    let _ = fs::remove_file(to);
-    false
+    fs::hard_link(from, to)?;
+    fs::remove_file(from).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
 }
 
 /// Removes the active one of two names, at once, as the listing of such a store does.
@@ -240,19 +296,27 @@ fn peer_process() {
             stop.store(true, Ordering::Relaxed);
         });
         let mut moved = 0_u32;
+        let mut trace = Trace::new(&active, &archived);
         while !stop.load(Ordering::Relaxed) {
             for (from, to) in [(&active, &archived), (&archived, &active)] {
-                moved += u32::from(match peer.as_str() {
-                    "same" if from == &active => store.archive_report(ACTIVE).is_ok(),
-                    "same" => store.restore_report(ARCHIVED).is_ok(),
-                    "link" => link_move(from, to),
-                    _ => fs::rename(from, to).is_ok(),
-                });
+                let (call, done) = match (peer.as_str(), from == &active) {
+                    ("same", true) => ("archive", store.archive_report(ACTIVE)),
+                    ("same", false) => ("restore", store.restore_report(ARCHIVED)),
+                    ("link", true) => ("link archive", link_move(from, to)),
+                    ("link", false) => ("link restore", link_move(from, to)),
+                    (_, true) => ("rename archive", fs::rename(from, to)),
+                    (_, false) => ("rename restore", fs::rename(from, to)),
+                };
+                moved += u32::from(trace.note(call, &done));
                 match peer.as_str() {
                     "same" => drop(store.list_reports(50, Shelf::Active)),
                     "link" => link_list(&active, &archived),
                     _ => drop(fs::read_to_string(&active)),
                 }
+            }
+            if let Some(calls) = trace.lost() {
+                println!("{calls}");
+                break;
             }
         }
         println!("moved={moved}");

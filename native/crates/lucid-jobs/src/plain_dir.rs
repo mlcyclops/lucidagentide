@@ -8,12 +8,12 @@
 //! The folder is found once, and every call then goes through its descriptor or handle (`openat` and its relatives,
 //! `NtCreateFile` with a root directory). A path that changes meanwhile leads nowhere else.
 //!
-//! A move never replaces a file and never leaves it without a name: one rename on Unix, on Windows a new name and the
-//! removal of the old one under a handle that keeps other processes from moving or removing the file. Where the system
-//! has neither the file is copied, and the old name goes only once the copy is complete.
+//! A move never replaces a file and never leaves it without a name. On Unix it is one rename; where the system has no
+//! rename that spares an existing file, and on Windows, a copy gets the new name and the old one goes only once the copy
+//! is complete.
 
 use lucid_base::atomic_file::with_retry;
-use std::fs::{File, FileTimes};
+use std::fs::{File, FileTimes, Metadata};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -284,7 +284,7 @@ mod os {
 
 #[cfg(windows)]
 mod os {
-    use super::{Info, Links, Missing, Open, moving, refused, temp_name};
+    use super::{Info, Links, Missing, Open, finish_copy, moving, refused, temp_name};
     use std::fs::{self, File, OpenOptions};
     use std::io;
     use std::os::windows::fs::OpenOptionsExt;
@@ -294,13 +294,13 @@ mod os {
     use std::time::{Duration, SystemTime};
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_DELETE,
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_DELETE,
         FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFORMATION_EX,
         FILE_DISPOSITION_POSIX_SEMANTICS, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
         FILE_OPEN_REPARSE_POINT, FILE_RENAME_IGNORE_READONLY_ATTRIBUTE,
         FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FILE_SYNCHRONOUS_IO_NONALERT,
-        FileDispositionInformation, FileDispositionInformationEx, FileLinkInformation,
-        FileRenameInformation, FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
+        FileDispositionInformation, FileDispositionInformationEx, FileRenameInformation,
+        FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
     };
     use windows_sys::Win32::Foundation::{
         ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS,
@@ -326,7 +326,7 @@ mod os {
     /// The longest file name, in UTF-16 units.
     const NAME_UNITS: usize = 255;
 
-    /// `FILE_RENAME_INFORMATION` and `FILE_LINK_INFORMATION`, which are laid out alike, with room for the name.
+    /// `FILE_RENAME_INFORMATION` with room for the name.
     #[repr(C)]
     struct Rename {
         flags: u32,
@@ -635,31 +635,51 @@ mod os {
         /// Moves a file to the same name in `to`; an existing name is an error.
         ///
         /// A Windows rename takes a second name of the same file for no obstacle and joins the two, also without
-        /// replacing. So the file gets the new name and loses the old one through one handle that shares no deletion:
-        /// until it is closed no other process can remove or move the file under either name.
+        /// replacing, so it cannot run beside a store that moves with link and unlink. Here a whole copy takes the
+        /// new name in one step and then the old file goes. Both are held without sharing deletion, so no other
+        /// process moves or removes either of them meanwhile.
         pub(super) fn rename_new(&self, name: &str, to: &Self) -> io::Result<()> {
-            let file = self.entry(name, DELETE, HELD)?;
-            if info_of(&file)?.links > 1 {
-                return Err(moving());
-            }
-            // As in `rename`: a file in `to`, gone when closed.
-            let options = FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE;
-            let _keep = open_at(
-                &to.held,
-                &temp_name("move"),
-                DELETE,
-                SHARED,
-                FILE_CREATE,
-                options,
+            let access = FILE_GENERIC_READ | DELETE;
+            let mut source = open_at(
+                &self.held,
+                name,
+                access,
+                HELD,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
             )?;
-            to.real()?;
-            match to.rename_to(&file, name, FileLinkInformation, 0) {
-                // If this fails the file keeps both names, and the next change of it finishes the move.
-                Ok(()) => dispose(&file),
-                // No second names here, so none to join.
-                Err(e) if unknown(&e) => to.rename_to(&file, name, FileRenameInformation, 0),
-                Err(e) => Err(e),
+            if !info_of(&source)?.single() {
+                return Err(refused("not a plain file"));
             }
+            let access = FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE;
+            let temp = temp_name("move");
+            let mut copy = open_at(
+                &to.held,
+                &temp,
+                access,
+                HELD,
+                FILE_CREATE,
+                FILE_NON_DIRECTORY_FILE,
+            )?;
+            let about = source.metadata()?;
+            let moved = io::copy(&mut source, &mut copy)
+                .and_then(|_| finish_copy(&copy, &about))
+                // The copy keeps the folder from being empty, so from being turned into a link.
+                .and_then(|()| to.real())
+                .and_then(|()| to.rename_to(&copy, name, FileRenameInformation, 0))
+                .and_then(|()| {
+                    let now = source.metadata()?;
+                    if now.len() == about.len() && now.modified()? == about.modified()? {
+                        dispose(&source)
+                    } else {
+                        Err(refused("the file changed while it was moved"))
+                    }
+                });
+            if moved.is_err() {
+                // The old file is still held, so this is never the last one.
+                let _ = dispose(&copy);
+            }
+            moved
         }
 
         /// `remove_second` shuts other processes out by itself.
@@ -713,6 +733,16 @@ pub(crate) fn read_whole(file: &mut File) -> io::Result<Vec<u8>> {
 /// Lossy UTF-8, as Node reads text.
 pub(crate) fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Gives a copy the times and mode of the file it was made from, and syncs it.
+fn finish_copy(copy: &File, about: &Metadata) -> io::Result<()> {
+    let times = FileTimes::new()
+        .set_accessed(about.accessed()?)
+        .set_modified(about.modified()?);
+    copy.set_times(times)?;
+    copy.set_permissions(about.permissions())?;
+    copy.sync_all()
 }
 
 impl PlainDir {
@@ -879,15 +909,9 @@ impl PlainDir {
         let info = os::info_of(&source)?;
         let bytes = read_whole(&mut source)?;
         let about = source.metadata()?;
-        let times = FileTimes::new()
-            .set_accessed(about.accessed()?)
-            .set_modified(about.modified()?);
         let mut copy = to.create_new(name)?;
         let ours = os::info_of(&copy).map(|i| i.id);
-        let copied = write(&mut copy, &bytes)
-            .and_then(|()| copy.set_times(times))
-            .and_then(|()| copy.set_permissions(about.permissions()))
-            .and_then(|()| copy.sync_all());
+        let copied = write(&mut copy, &bytes).and_then(|()| finish_copy(&copy, &about));
         drop(copy);
         if let Err(e) = copied {
             // Only the file this call made.
@@ -1194,7 +1218,8 @@ mod tests {
         use std::path::Path;
         use std::ptr;
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ, FILE_SHARE_WRITE,
         };
         use windows_sys::Win32::System::IO::DeviceIoControl;
         use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
@@ -1268,6 +1293,30 @@ mod tests {
                 assert_eq!(text, "outside", "{what}: {done:?}");
                 assert!(done.is_err(), "{what}");
             }
+        }
+
+        /// What a move relies on: a file held without sharing deletion keeps all its names.
+        #[test]
+        fn a_held_file_cannot_be_moved_or_removed_under_any_name() {
+            let s = Shelves::new("held");
+            let (here, there) = (s.active.path().join(NAME), s.archived.path().join(NAME));
+            let other = s.base.0.join("other");
+            fs::write(&here, "report").expect("report");
+            fs::hard_link(&here, &there).expect("second name");
+            let held = File::options()
+                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(&here)
+                .expect("held");
+            for name in [&here, &there] {
+                assert!(fs::remove_file(name).is_err());
+                assert!(fs::rename(name, &other).is_err());
+                assert_eq!(fs::read_to_string(name).expect("read"), "report");
+            }
+            assert!(fs::rename(&here, &there).is_err());
+            assert!(fs::rename(&there, &here).is_err());
+            drop(held);
+            assert!(here.exists() && there.exists());
         }
 
         /// What a rename relies on: the file it opens keeps the folder a folder.
