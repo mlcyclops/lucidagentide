@@ -26,7 +26,7 @@ use lucid_ui_kit::widgets::{ToastOpts, button, icon_button, text_field};
 
 use super::chat::parts::send_to_chat::SendToChat;
 use super::{Area, AreaCtx, AreaId, ShellEvent};
-use session::Session;
+use session::{Session, Write};
 use viewer::Status;
 
 pub(crate) use session::{OpenDesign, OpenStep};
@@ -108,8 +108,12 @@ impl IdeArea {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = icon_button(ui, "close", "Close (Esc)").clicked();
                 pop = icon_button(ui, "expand", "Pop out|Pop out a detached copy").clicked();
-                send = icon_button(ui, "send", "Send to chat|Send this code to the chat composer")
-                    .clicked();
+                send = icon_button(
+                    ui,
+                    "send",
+                    "Send to chat|Send this code to the chat composer",
+                )
+                .clicked();
                 if doc.editing() {
                     save = ui
                         .add_enabled(
@@ -155,11 +159,10 @@ impl IdeArea {
             });
         }
         if toggle {
-            let editing = !doc.editing();
-            doc.set_editing(editing);
+            doc.toggle_editing();
         }
         if save {
-            self.session.save(false, ctx);
+            self.session.save(Write::Checked, ctx);
         }
         if close {
             self.session.request_close();
@@ -339,7 +342,7 @@ impl Area for IdeArea {
                 ui.ctx().request_repaint();
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
-                self.session.save(false, ctx);
+                self.session.save(Write::Checked, ctx);
             }
         }
         // Keep the content clear of the drag strip.

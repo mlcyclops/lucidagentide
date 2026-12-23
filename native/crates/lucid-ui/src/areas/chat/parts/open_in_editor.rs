@@ -50,14 +50,13 @@ impl ChatPart for Part {
     }
 
     fn thread_ui(&mut self, _chat: &mut ChatArea, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let Some(code) = ui.ctx().data_mut(|d| {
+        let Some((file, content, patch)) = ui.ctx().data_mut(|d| {
             d.remove_temp::<(Option<String>, Option<String>, Option<String>)>(open_in_editor_id())
         }) else {
             return;
         };
-        let (path, content, patch) = code;
         ctx.raise(ShellEvent::of(OpenStep {
-            path,
+            path: file,
             content,
             patch,
         }));

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{
-    Color32, Id, Label, Rect, Response, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2,
-    vec2,
+    Color32, Id, Label, Rect, Response, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use lucid_ui_kit::look::{Part, look};
 use lucid_ui_kit::paint::{alpha, hairline, paint_icon};
@@ -359,7 +359,7 @@ fn colorized(ui: &Ui, id: Id, path: &str, content: &str) -> Arc<LayoutJob> {
     }
     let style = CODE.format(ui.ctx(), Color32::PLACEHOLDER);
     let text = content.strip_suffix('\n').unwrap_or(content);
-    let mut job = colorize(path, key.1, text, &style.font_id);
+    let mut job = colorize(path, ui.visuals(), text, &style.font_id);
     for s in &mut job.sections {
         s.format.line_height = style.line_height;
         s.format.extra_letter_spacing = style.extra_letter_spacing;

@@ -41,6 +41,15 @@ impl fmt::Debug for OpenStep {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OpenDesign;
 
+/// Whether a save may replace a newer file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Write {
+    /// The engine refuses when the disk changed.
+    Checked,
+    /// The user chose to replace it.
+    Overwrite,
+}
+
 /// What the strip over the document asks.
 #[derive(Debug)]
 pub(super) enum Banner {
@@ -51,7 +60,9 @@ pub(super) enum Banner {
     Conflict(String),
     Blocked(String),
     Failed(String),
-    TimedOut { overwrite: bool },
+    TimedOut {
+        write: Write,
+    },
     Restored,
 }
 
@@ -68,7 +79,10 @@ pub(super) enum Action {
 
 impl Action {
     pub(super) fn is_destructive(self) -> bool {
-        matches!(self, Self::DiscardClose | Self::DiscardOpen | Self::Overwrite)
+        matches!(
+            self,
+            Self::DiscardClose | Self::DiscardOpen | Self::Overwrite
+        )
     }
 }
 
@@ -77,9 +91,7 @@ impl Banner {
         match self {
             Self::Unsaved | Self::Replace => "You have unsaved changes.",
             Self::Conflict(m) | Self::Blocked(m) | Self::Failed(m) => m,
-            Self::TimedOut { .. } => {
-                "Saving took too long - the scanner may be busy. Try again."
-            }
+            Self::TimedOut { .. } => "Saving took too long - the scanner may be busy. Try again.",
             Self::Restored => "Unsaved changes from your last session were restored.",
         }
     }
@@ -101,7 +113,10 @@ impl Banner {
             ],
             Self::Blocked(_) | Self::Failed(_) => &[("OK", Action::Keep)],
             Self::TimedOut { .. } => &[("Retry", Action::Retry), ("OK", Action::Keep)],
-            Self::Restored => &[("OK", Action::Keep), ("Discard changes", Action::DiscardOpen)],
+            Self::Restored => &[
+                ("OK", Action::Keep),
+                ("Discard changes", Action::DiscardOpen),
+            ],
         }
     }
 
@@ -134,12 +149,14 @@ struct Saving {
     /// The text sent, with `\n` endings.
     sent: String,
     path: String,
-    overwrite: bool,
+    write: Write,
 }
 
 impl fmt::Debug for Saving {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Saving").field("id", &self.id).finish_non_exhaustive()
+        f.debug_struct("Saving")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -153,7 +170,9 @@ struct Fallback {
 
 impl fmt::Debug for Fallback {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Fallback").field("id", &self.id).finish_non_exhaustive()
+        f.debug_struct("Fallback")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -209,11 +228,7 @@ impl Session {
 
     /// Opens `code` read-only, or asks first when the open document has unsaved text.
     pub(super) fn request_open(&mut self, title: &str, code: &str, language: &str) {
-        let bound = self
-            .bind
-            .take()
-            .filter(|b| b.code == code)
-            .map(|b| b.bound);
+        let bound = self.bind.take().filter(|b| b.code == code).map(|b| b.bound);
         if self.dirty() {
             self.waiting = Some(Waiting {
                 title: title.to_owned(),
@@ -267,21 +282,23 @@ impl Session {
 
     fn read(&mut self, fallback: Fallback, ctx: &AreaCtx<'_>) {
         let id = fallback.id;
-        io::send::<EditorReadResult>(
-            ctx,
-            &self.inbox,
-            read_call(&fallback.path),
-            move |r| Reply::Opened(id, r),
-        );
+        io::send::<EditorReadResult>(ctx, &self.inbox, read_call(&fallback.path), move |r| {
+            Reply::Opened(id, r)
+        });
         self.reading = Some(fallback);
     }
 
     pub(super) fn open_design(&mut self, ctx: &AreaCtx<'_>) {
-        io::send(ctx, &self.inbox, EngineCall::get("/api/design"), Reply::Design);
+        io::send(
+            ctx,
+            &self.inbox,
+            EngineCall::get("/api/design"),
+            Reply::Design,
+        );
     }
 
     /// Saves the document through the gate; a document without a file asks where first.
-    pub(super) fn save(&mut self, overwrite: bool, ctx: &AreaCtx<'_>) {
+    pub(super) fn save(&mut self, write: Write, ctx: &AreaCtx<'_>) {
         if self.saving.is_some() || self.pick.is_some() || self.naming.is_some() {
             return;
         }
@@ -304,7 +321,7 @@ impl Session {
             Some(_) => None,
             None => doc.bound.as_ref().and_then(|b| b.sha.as_deref()),
         };
-        let mut body = json!({ "path": path, "content": doc.disk_text(), "overwrite": overwrite });
+        let mut body = json!({ "path": path, "content": doc.disk_text(), "overwrite": write == Write::Overwrite });
         if let Some(sha) = base_sha {
             body["baseSha"] = json!(sha);
         }
@@ -317,7 +334,7 @@ impl Session {
             since: ctx.time(),
             sent,
             path,
-            overwrite,
+            write,
         });
         io::send::<EditorSaveResult>(
             ctx,
@@ -337,7 +354,7 @@ impl Session {
         }
         let dir = dir.trim_end_matches(['/', '\\']);
         self.target = Some(format!("{dir}/{name}"));
-        self.save(false, ctx);
+        self.save(Write::Checked, ctx);
     }
 
     pub(super) fn act(&mut self, action: Action, ctx: &AreaCtx<'_>) {
@@ -361,10 +378,11 @@ impl Session {
                     doc.settle();
                 }
             }
-            Action::Overwrite => self.save(true, ctx),
+            Action::Overwrite => self.save(Write::Overwrite, ctx),
             Action::Retry => {
-                let overwrite = matches!(banner, Some(Banner::TimedOut { overwrite: true }));
-                self.save(overwrite, ctx);
+                if let Some(Banner::TimedOut { write }) = banner {
+                    self.save(write, ctx);
+                }
             }
             Action::Reload => self.reload(ctx),
         }
@@ -378,9 +396,13 @@ impl Session {
             let base = doc.base().to_owned();
             let sha = doc.bound.as_ref().and_then(|b| b.sha.clone());
             let crlf = doc.crlf();
-            let content = if crlf { base.replace('\n', "\r\n") } else { base };
+            let content = if crlf {
+                base.replace('\n', "\r\n")
+            } else {
+                base
+            };
             doc.reloaded(&content, sha);
-            doc.set_editing(false);
+            doc.stop_editing();
         }
     }
 
@@ -436,12 +458,12 @@ impl Session {
         if let Some(s) = &self.saving
             && ctx.time() - s.since >= SAVE_TIMEOUT
         {
-            let overwrite = s.overwrite;
+            let write = s.write;
             self.saving = None;
             if let Some(doc) = self.doc.as_mut() {
                 doc.set_status(Status::TimedOut);
             }
-            self.banner = Some(Banner::TimedOut { overwrite });
+            self.banner = Some(Banner::TimedOut { write });
         }
         if self.draft_due.is_some_and(|due| ctx.time() >= due) {
             self.sync_draft(ctx);
@@ -456,9 +478,9 @@ impl Session {
                 Ok(dir) => self.naming = Some((dir, name)),
                 Err(_) => self.fail("That folder name cannot be used.".to_owned()),
             },
-            (FileDialogResult::Failed(why), _) => ctx.toast(
-                ToastOpts::new("Couldn't choose a folder", why),
-            ),
+            (FileDialogResult::Failed(why), _) => {
+                ctx.toast(ToastOpts::new("Couldn't choose a folder", why));
+            }
             _ => {}
         }
     }
@@ -488,12 +510,15 @@ impl Session {
             ));
         } else if r.blocked == Some(true) {
             doc.set_status(Status::Blocked);
-            self.banner = Some(Banner::Blocked(
-                r.reason
-                    .unwrap_or_else(|| "The security gate blocked this save.".to_owned()),
-            ));
+            self.banner =
+                Some(Banner::Blocked(r.reason.unwrap_or_else(|| {
+                    "The security gate blocked this save.".to_owned()
+                })));
         } else if !r.ok {
-            self.fail(r.error.unwrap_or_else(|| "Couldn't save that file.".to_owned()));
+            self.fail(
+                r.error
+                    .unwrap_or_else(|| "Couldn't save that file.".to_owned()),
+            );
         } else {
             doc.saved(saving.sent, r.path.unwrap_or(saving.path), r.sha256);
             self.target = None;
@@ -590,19 +615,7 @@ impl Session {
         else {
             return;
         };
-        let bound = draft.path.map(|path| Binding {
-            path,
-            sha: draft.sha,
-        });
-        let doc = self.doc.get_or_insert_with(Viewer::new);
-        doc.restore(
-            draft.title,
-            draft.lang,
-            draft.base,
-            draft.text,
-            draft.crlf,
-            bound,
-        );
+        self.doc.get_or_insert_with(Viewer::new).restore(draft);
         self.document = self.next_id();
         self.draft_kept = true;
         self.banner = Some(Banner::Restored);

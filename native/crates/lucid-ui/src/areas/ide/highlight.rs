@@ -22,8 +22,13 @@ pub(super) static SHARED: LazyLock<Highlighter> = LazyLock::new(Highlighter::new
 
 /// The colored job of a written file's content (`colorizeCode`): the language comes from the
 /// file name `path`.
-pub(crate) fn colorize(path: &str, dark: bool, text: &str, font: &FontId) -> LayoutJob {
-    let theme = if dark {
+pub(crate) fn colorize(
+    path: &str,
+    visuals: &egui::Visuals,
+    text: &str,
+    font: &FontId,
+) -> LayoutJob {
+    let theme = if visuals.dark_mode {
         EditorTheme::Dark
     } else {
         EditorTheme::Light

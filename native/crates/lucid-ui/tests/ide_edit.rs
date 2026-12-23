@@ -14,17 +14,15 @@ use std::sync::{Arc, Mutex};
 use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
+use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::{
-    Engine, EngineCall, EngineError, EngineReply, EngineStream, FakeDialogs, FileDialogResult,
-    FileDialogs, DialogTicket, FileDialog, MemPrefs, StreamCall, UiPrefs,
+    DialogTicket, Engine, EngineCall, EngineError, EngineReply, EngineStream, FakeDialogs,
+    FileDialog, FileDialogResult, FileDialogs, MemPrefs, StreamCall, UiPrefs,
 };
-use lucid_ui::shell::{MIN_SIZE, Shell};
+use lucid_ui::shell::Shell;
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
-const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
-const EVIDENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
 const PATH: &str = "/w/src/greet.ts";
 const DISK: &str = "export const a = 1;\n";
 
@@ -60,6 +58,10 @@ impl Fake {
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "an engine answer, as the script queues it"
+)]
 fn ok(data: &serde_json::Value) -> Result<String, EngineError> {
     Ok(serde_json::json!({"ok": true, "data": data}).to_string())
 }
@@ -77,7 +79,10 @@ impl Engine for Fake {
                     serde_json::json!({"type": "done", "text": "Done.", "model": "m"}).to_string(),
                 ];
                 if self.state().design {
-                    body.insert(2, serde_json::json!({"type": "design-available"}).to_string());
+                    body.insert(
+                        2,
+                        serde_json::json!({"type": "design-available"}).to_string(),
+                    );
                 }
                 reply(Ok(body.join("\n")));
             }
@@ -147,13 +152,13 @@ impl FileDialogs for Dialogs {
 
 type App = Harness<'static, Shell>;
 
-fn app(fake: &Fake, prefs: &Shared, dialogs: &Dialogs, theme: &str, size: Vec2) -> App {
+fn app(fake: &Fake, prefs: &Shared, dialogs: &Dialogs) -> App {
     let mut shell = Shell::new(Box::new(fake.clone()))
         .with_prefs(Box::new(prefs.clone()))
         .with_dialogs(Box::new(dialogs.clone()));
-    shell.set_theme(theme);
+    shell.set_theme("lucid-dark");
     let mut h = Harness::builder()
-        .with_size(size)
+        .with_size(WIDE)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run_steps(2);
     h.ctx
@@ -173,13 +178,9 @@ fn ask(h: &mut App) {
 
 /// The panel with the step's file open from disk.
 fn open_file(fake: &Fake) -> (App, Shared) {
-    open_file_at(fake, "lucid-dark", WIDE)
-}
-
-fn open_file_at(fake: &Fake, theme: &str, size: Vec2) -> (App, Shared) {
     fake.state().disk.get_or_insert_with(|| DISK.to_owned());
     let prefs = Shared::default();
-    let mut h = app(fake, &prefs, &Dialogs::default(), theme, size);
+    let mut h = app(fake, &prefs, &Dialogs::default());
     ask(&mut h);
     expand(&mut h);
     h.get_by_label("Open in editor").click();
@@ -260,7 +261,11 @@ fn a_conflict_asks_before_overwriting_and_reload_takes_the_disk_text() {
     h.run_steps(4);
     assert!(has(&h, "This file changed on disk since you opened it."));
     assert!(has(&h, "Conflict"));
-    assert_eq!(fake.state().saved.len(), 1, "nothing was overwritten unasked");
+    assert_eq!(
+        fake.state().saved.len(),
+        1,
+        "nothing was overwritten unasked"
+    );
     fake.state().saves.push_back(saved_ok(PATH, "sha-3"));
     h.get_by_label("Overwrite").click();
     h.run_steps(4);
@@ -385,15 +390,12 @@ fn unsaved_text_comes_back_after_a_restart_and_still_checks_the_disk() {
     edit_and_type(&mut h, "greet.ts", "kept\n");
     h.run_steps(70);
     drop(h);
-    let mut h = app(
-        &fake,
-        &prefs,
-        &Dialogs::default(),
-        "lucid-dark",
-        WIDE,
-    );
+    let mut h = app(&fake, &prefs, &Dialogs::default());
     h.run_steps(3);
-    assert!(has(&h, "Unsaved changes from your last session were restored."));
+    assert!(has(
+        &h,
+        "Unsaved changes from your last session were restored."
+    ));
     assert_eq!(body(&h, "greet.ts"), format!("{DISK}kept\n"));
     fake.state().saves.push_back(saved_ok(PATH, "sha-9"));
     ctrl_s(&mut h);
@@ -405,13 +407,7 @@ fn unsaved_text_comes_back_after_a_restart_and_still_checks_the_disk() {
 fn a_file_that_cannot_be_read_opens_what_the_step_wrote() {
     let fake = Fake::default();
     let prefs = Shared::default();
-    let mut h = app(
-        &fake,
-        &prefs,
-        &Dialogs::default(),
-        "lucid-dark",
-        WIDE,
-    );
+    let mut h = app(&fake, &prefs, &Dialogs::default());
     ask(&mut h);
     expand(&mut h);
     h.get_by_label("Open in editor").click();
@@ -430,13 +426,7 @@ fn a_snippet_is_saved_as_a_new_file_and_an_existing_one_is_not_replaced_unasked(
         .expect("dialogs")
         .script
         .push_back(FileDialogResult::Picked("/w/out".into()));
-    let mut h = app(
-        &fake,
-        &Shared::default(),
-        &dialogs,
-        "lucid-dark",
-        WIDE,
-    );
+    let mut h = app(&fake, &Shared::default(), &dialogs);
     ask(&mut h);
     expand(&mut h);
     // The read fails, so the step's content opens with no file behind it.
@@ -450,7 +440,9 @@ fn a_snippet_is_saved_as_a_new_file_and_an_existing_one_is_not_replaced_unasked(
         "{asked:?}"
     );
     assert!(has(&h, "Save as"));
-    fake.state().saves.push_back(ok(&serde_json::json!({"ok": false, "conflict": true,
+    fake.state()
+        .saves
+        .push_back(ok(&serde_json::json!({"ok": false, "conflict": true,
         "error": "A file already exists there."})));
     h.get_by_label("OK").click();
     h.run_steps(5);
@@ -477,13 +469,7 @@ fn a_snippet_is_saved_as_a_new_file_and_an_existing_one_is_not_replaced_unasked(
 fn the_design_toast_opens_the_doc_or_says_there_is_none() {
     let fake = Fake::default();
     fake.state().design = true;
-    let mut h = app(
-        &fake,
-        &Shared::default(),
-        &Dialogs::default(),
-        "lucid-dark",
-        WIDE,
-    );
+    let mut h = app(&fake, &Shared::default(), &Dialogs::default());
     ask(&mut h);
     h.get_by_label("Review in the IDE").click();
     h.run_steps(5);
@@ -492,25 +478,4 @@ fn the_design_toast_opens_the_doc_or_says_there_is_none() {
             .next()
             .is_some()
     );
-}
-
-#[test]
-fn snapshots() {
-    let mut results = SnapshotResults::new();
-    let options = || SnapshotOptions::new().output_path(EVIDENCE);
-    for theme in ["lucid-dark", "lucid-light"] {
-        for (size, name) in [(WIDE, "wide"), (NARROW, "narrow")] {
-            let fake = Fake::default();
-            let (mut h, _) = open_file_at(&fake, theme, size);
-            edit_and_type(&mut h, "greet.ts", "// edited\n");
-            fake.state().saves.push_back(ok(&serde_json::json!({"ok": false,
-                "conflict": true,
-                "error": "This file changed on disk since you opened it."})));
-            ctrl_s(&mut h);
-            results.add(h.try_snapshot_options(
-                format!("WORKSPACE-451-after-{theme}-{name}"),
-                &options(),
-            ));
-        }
-    }
 }

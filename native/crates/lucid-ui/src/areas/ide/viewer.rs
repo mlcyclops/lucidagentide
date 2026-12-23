@@ -12,6 +12,7 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::theme::Palette;
 
 use super::highlight::Highlighter;
+use super::io::Draft;
 use super::lang::{LANG_EXT, guess_language};
 use super::theme::EditorTheme;
 
@@ -142,13 +143,7 @@ impl Viewer {
     }
 
     /// Shows `code` read-only; `language` wins over the title's extension, like `openIde`.
-    pub(super) fn open(
-        &mut self,
-        title: &str,
-        code: &str,
-        language: &str,
-        bound: Option<Binding>,
-    ) {
+    pub(super) fn open(&mut self, title: &str, code: &str, language: &str, bound: Option<Binding>) {
         title.clone_into(&mut self.title);
         // Electron guesses an unlabelled snippet from its title and gets the language "snippet".
         self.lang = match language {
@@ -167,21 +162,16 @@ impl Viewer {
     }
 
     /// Puts back a document with unsaved text, in Edit mode.
-    pub(super) fn restore(
-        &mut self,
-        title: String,
-        lang: String,
-        base: String,
-        text: String,
-        crlf: bool,
-        bound: Option<Binding>,
-    ) {
-        self.title = title;
-        self.lang = lang;
-        self.base = base;
-        self.text = text;
-        self.crlf = crlf;
-        self.bound = bound;
+    pub(super) fn restore(&mut self, draft: Draft) {
+        self.title = draft.title;
+        self.lang = draft.lang;
+        self.base = draft.base;
+        self.text = draft.text;
+        self.crlf = draft.crlf;
+        self.bound = draft.path.map(|path| Binding {
+            path,
+            sha: draft.sha,
+        });
         self.editing = true;
         self.text_changed();
         self.settle();
@@ -231,8 +221,16 @@ impl Viewer {
         };
     }
 
-    pub(super) fn set_editing(&mut self, editing: bool) {
-        self.editing = editing;
+    /// The Edit / View button.
+    pub(super) fn toggle_editing(&mut self) {
+        self.editing = !self.editing;
+        self.laid = None;
+        self.settle();
+    }
+
+    /// Back to View, as after a discard.
+    pub(super) fn stop_editing(&mut self) {
+        self.editing = false;
         self.laid = None;
         self.settle();
     }
