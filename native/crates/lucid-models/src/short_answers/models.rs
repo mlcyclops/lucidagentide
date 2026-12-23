@@ -8,14 +8,73 @@ use std::collections::BTreeSet;
 use lucid_policy::lockdown_route::{
     EnclaveProviderRef, LOCKDOWN_NO_ROUTE_ERROR, enclave_provider_set, is_lockdown_routable,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+/// What a policy file may say (`ManagedConfig` in `desktop/managed_config.ts`).
+const CONFIG_KEYS: [&str; 18] = [
+    "orgName",
+    "attribution",
+    "asksageOnly",
+    "updateChannel",
+    "updateFeedUrl",
+    "security",
+    "logging",
+    "models",
+    "skillRegistry",
+    "collab",
+    "workspaceRoots",
+    "mcpCatalog",
+    "browserRelay",
+    "browserRelayExtensionDir",
+    "jobs",
+    "fleet",
+    "features",
+    // Named by the original as one to come.
+    "mcpServers",
+];
+const MODELS_KEYS: [&str; 4] = ["asksageOnly", "allowed", "denied", "lock"];
+
+/// What the organization's configuration says about models. [`read`](Self::read) is the only way to
+/// one, until the loader is ported and makes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedConfig {
+    locked: bool,
+    /// Lower case.
+    allowed: Vec<String>,
+    /// Lower case.
+    denied: Vec<String>,
+}
+
+impl ManagedConfig {
+    /// Read the whole configuration: the object in the policy file, not what `managedConfig()`
+    /// wraps it in.
+    ///
+    /// # Errors
+    /// Anything in it that is not known, by its exact name, or that cannot be understood. The host
+    /// must then answer that there is no rule.
+    pub fn read(config: &Value) -> Result<Self, String> {
+        let config = known(config, "the managed configuration", &CONFIG_KEYS)?;
+        let mut read = Self {
+            locked: flag(config.get("asksageOnly"), "asksageOnly")?,
+            allowed: Vec::new(),
+            denied: Vec::new(),
+        };
+        if let Some(models) = config.get("models").filter(|m| !m.is_null()) {
+            let models = known(models, "models in the managed configuration", &MODELS_KEYS)?;
+            read.locked |= flag(models.get("asksageOnly"), "models.asksageOnly")?;
+            read.allowed = list(models.get("allowed"), "models.allowed")?;
+            read.denied = list(models.get("denied"), "models.denied")?;
+        }
+        Ok(read)
+    }
+}
 
 /// The configuration the organization manages.
 #[derive(Debug, Clone, Copy)]
 #[expect(clippy::exhaustive_enums, reason = "a new answer must be handled")]
 pub enum Managed<'a> {
-    /// The whole object as it was loaded. Its model lists and its lock are read here.
-    Config(&'a Value),
+    /// This one.
+    Config(&'a ManagedConfig),
     /// Looked for, and this machine has none. One that cannot be read is not this: then the host
     /// has no rule at all.
     NotManaged,
@@ -70,35 +129,19 @@ pub(super) struct NoneAllowed(pub(super) &'static str);
 
 impl ModelRule {
     /// The rule for the settings of now.
-    ///
-    /// # Errors
-    /// A managed model policy that cannot be understood. The host must then answer that there is
-    /// no rule.
-    pub fn new(facts: ModelFacts<'_>) -> Result<Self, String> {
-        let (mut managed_lock, mut allowed, mut denied) = (false, Vec::new(), Vec::new());
-        if let Managed::Config(config) = facts.managed {
-            let config = config
-                .as_object()
-                .ok_or("the managed configuration is no object")?;
-            managed_lock = flag(config.get("asksageOnly"), "asksageOnly")?;
-            match config.get("models") {
-                None | Some(Value::Null) => {}
-                Some(Value::Object(models)) => {
-                    managed_lock |= flag(models.get("asksageOnly"), "models.asksageOnly")?;
-                    allowed = list(models.get("allowed"), "models.allowed")?;
-                    denied = list(models.get("denied"), "models.denied")?;
-                }
-                Some(_) => return Err("models in the managed configuration is no object".into()),
-            }
-        }
-        Ok(Self {
+    pub fn new(facts: ModelFacts<'_>) -> Self {
+        let (managed_lock, allowed, denied) = match facts.managed {
+            Managed::Config(c) => (c.locked, c.allowed.clone(), c.denied.clone()),
+            Managed::NotManaged => (false, Vec::new(), Vec::new()),
+        };
+        Self {
             locked: managed_lock || facts.lockdown == Lockdown::On,
             enclave: enclave_provider_set(Some(facts.local_providers), managed_lock),
             allowed,
             denied,
             offered: facts.offered.to_vec(),
             current: facts.current.map(str::to_owned),
-        })
+        }
     }
 
     /// Whether the model must always be named, so that omp never falls back to its own.
@@ -138,6 +181,21 @@ impl ModelRule {
     }
 }
 
+/// The object, when it has no key but these.
+fn known<'a>(
+    value: &'a Value,
+    what: &str,
+    keys: &[&str],
+) -> Result<&'a Map<String, Value>, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{what} is no object"))?;
+    match object.keys().find(|key| !keys.contains(&key.as_str())) {
+        Some(key) => Err(format!("{key:?} in {what} is not known")),
+        None => Ok(object),
+    }
+}
+
 fn flag(value: Option<&Value>, name: &str) -> Result<bool, String> {
     match value {
         None | Some(Value::Null) => Ok(false),
@@ -155,9 +213,13 @@ fn list(value: Option<&Value>, name: &str) -> Result<Vec<String>, String> {
         Some(Value::Array(entries)) => entries,
         Some(_) => return Err(wrong()),
     };
-    entries
+    let texts = entries
         .iter()
         .map(|e| e.as_str().map(str::to_lowercase).ok_or_else(wrong))
         .filter(|e| e.as_ref().map_or(true, |e| !e.is_empty()))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    if texts.is_empty() && !entries.is_empty() {
+        return Err(format!("{name} in the managed configuration names nothing"));
+    }
+    Ok(texts)
 }

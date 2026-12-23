@@ -30,7 +30,7 @@ export type Step =
   | { hang: true };                        // never reply, unless canceled
 
 export interface StepScript {
-  agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "error"; refuse?: string[]; settle_model?: "hang" };
+  agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "error"; refuse?: string[]; settle_model?: "hang" };
   /** Steps by the user's part of the prompt (what follows the first blank line). */
   prompts: Record<string, Step[]>;
 }
@@ -53,7 +53,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
   const agent = side ? script.agent ?? {} : {};
   const trace = (o: object): void => appendFileSync(process.env.FAKE_ACP_TRACE!, JSON.stringify({ pid: process.pid, side, ...o }) + "\n");
   const env = Object.fromEntries(["LUCID_MODEL", "LUCID_IDENTITY", "LUCID_IDENTITY_SOURCE", "LUCID_REPO", "LUCID_JUDGE_LOCAL_PROVIDERS", "LUCID_JUDGE_BANS", "LUCID_VAULT_REDACT_NAMES"].map((k) => [k, process.env[k] ?? null]));
-  trace({ start: { args: process.argv.slice(2), cwd: process.cwd(), env, ...(process.env.FAKE_ACP_MARK ? { mark: process.env.FAKE_ACP_MARK } : {}) } });
+  trace({ start: { args: process.argv.slice(2), cwd: process.cwd(), env } });
 
   const waiting: { event: string; go: () => void }[] = [];
   const said = new Set<string>();
@@ -107,7 +107,7 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
         return;
       case "session/new":
         if (agent.new === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no session" } })); return; }
-        if (agent.new !== "hang") ok(agent.new === "no_id" ? {} : { sessionId: `s${++sessions}` });
+        if (agent.new !== "hang") ok(agent.new === "no_id" ? {} : { [agent.new === "as_id" ? "id" : "sessionId"]: `s${++sessions}` });
         return;
       case "session/set_config_option":
         if (agent.settle_model === "hang") return;

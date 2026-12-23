@@ -4,19 +4,20 @@
 //! In which sandbox the side process runs. The host has to say, for every start.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::LaunchError;
 use crate::acp::{AcpSpawn, ContainedSpawn};
 
 /// How a wrapper is told what to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::exhaustive_enums, reason = "a new way must be checked")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a new way comes with its own check"
+)]
 pub enum Carries {
     /// The program and its arguments, unchanged, at the end of the wrapper's own.
     Arguments,
-    /// A file the wrapper reads, named in its arguments. [`ContainedSpawn::release`] deletes it.
-    RequestFile(PathBuf),
 }
 
 /// Whether the organization requires a sandbox.
@@ -34,7 +35,8 @@ pub enum Isolation {
 pub enum Sandbox {
     /// This start, which wraps the one asked about.
     Wrapped {
-        /// What to run, by absolute path. Its variables are added under those of the start.
+        /// What to run, by absolute path: the sandbox plan names bubblewrap by its bare name, which
+        /// is refused here. Its variables are added under those of the start.
         start: ContainedSpawn,
         /// How the wrapped program is named.
         carries: Carries,
@@ -119,13 +121,6 @@ fn wraps(start: &ContainedSpawn, carries: &Carries, inner: &AcpSpawn) -> Result<
             unchanged
                 .then_some(())
                 .ok_or("the wrapped start does not carry the program and its arguments unchanged")
-        }
-        Carries::RequestFile(file) => {
-            let name = file.to_string_lossy();
-            let named = start.args.iter().any(|a| a.contains(&*name));
-            (!name.is_empty() && named && file.is_file())
-                .then_some(())
-                .ok_or("the request file of the wrapper is missing or not named")
         }
     }
 }

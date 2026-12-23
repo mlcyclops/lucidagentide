@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lucid_base::exe_path::{is_executable, program_path};
-use lucid_base::repo_root::RepoResolution;
+use lucid_base::repo_root::{RepoResolution, gate_refusal};
 use lucid_models::acp::{AbortSignal, AcpSpawn, ContainedSpawn};
 use lucid_models::omp_bin::OmpProof;
 use lucid_models::short_answers::*;
@@ -56,7 +56,8 @@ impl Bench {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!("lucid-short-rs-{}-{n}", std::process::id()));
-        for dir in ["home/.omp", "ws", "signals", "own"] {
+        // "own" is made by the code under test.
+        for dir in ["home/.omp", "ws", "signals"] {
             fs::create_dir_all(root.join(dir)).expect("bench folder");
         }
         let bench = Self {
@@ -126,6 +127,8 @@ impl Bench {
             rule: Some(rule(&json!({}), Lockdown::Off, &[], None)),
             sandbox: Box::new(|_| Ok(no_sandbox(Isolation::NotRequired))),
             refused: Arc::default(),
+            on_launch: Box::new(|| {}),
+            moved: Arc::default(),
         };
         change(&mut host);
         ShortAnswers::new(Box::new(host), limits, None)
@@ -133,6 +136,29 @@ impl Bench {
 
     fn plain(&self) -> ShortAnswers {
         self.engine(Limits::default(), |_| {})
+    }
+
+    /// What `launch` would start, or why it starts nothing. Nothing runs.
+    fn start(&self, launch: &Launch) -> Result<AcpSpawn, String> {
+        let seen = Arc::new(Mutex::new(None));
+        let engine = self.engine(Limits::default(), |host| {
+            host.launch = Ok(launch.clone());
+            let seen = Arc::clone(&seen);
+            host.sandbox = Box::new(move |start| {
+                let folder = fs::symlink_metadata(&start.cwd).expect("start folder");
+                if !folder.is_dir() {
+                    return Err("not started in a folder".into());
+                }
+                *seen.lock().expect("seen") = Some(start.clone());
+                Err("only looked at".into())
+            });
+        });
+        let end = engine.ask(&question("Q"), |_| {}).end;
+        let start = seen.lock().expect("seen").take();
+        start.ok_or(match end {
+            End::NotStarted(reason) => reason,
+            other => format!("{other:?}"),
+        })
     }
 
     fn trace(&self) -> Vec<Value> {
@@ -173,7 +199,7 @@ impl Bench {
 
     /// The folders omp was started in that are still there.
     fn start_folders(&self) -> usize {
-        fs::read_dir(self.root.join("own")).expect("own").count()
+        fs::read_dir(self.root.join("own")).map_or(0, Iterator::count)
     }
 
     /// What the original's run recorded, from this trace. The folder a process starts in differs
@@ -247,14 +273,14 @@ fn no_sandbox(isolation: Isolation) -> Sandbox {
 
 fn rule(managed: &Value, lockdown: Lockdown, offered: &[&str], current: Option<&str>) -> ModelRule {
     let offered: Vec<String> = offered.iter().map(ToString::to_string).collect();
+    let managed = ManagedConfig::read(managed).expect("a policy that can be read");
     ModelRule::new(ModelFacts {
-        managed: Managed::Config(managed),
+        managed: Managed::Config(&managed),
         lockdown,
         local_providers: &[],
         offered: &offered,
         current,
     })
-    .expect("a policy that can be read")
 }
 
 struct TestHost {
@@ -262,13 +288,17 @@ struct TestHost {
     rule: Option<ModelRule>,
     sandbox: Box<AnswerSandbox>,
     refused: Arc<Mutex<Vec<String>>>,
+    on_launch: Box<dyn Fn() + Send + Sync>,
+    /// Where the workspace is, when it is no longer where `launch` says.
+    moved: Arc<Mutex<Option<String>>>,
 }
 
 impl Host for TestHost {
     fn workspace(&self) -> String {
-        self.launch
-            .as_ref()
-            .map(|l| l.workspace.clone())
+        let moved = self.moved.lock().expect("moved").clone();
+        let launch = self.launch.as_ref();
+        moved
+            .or_else(|| launch.ok().map(|l| l.workspace.clone()))
             .unwrap_or_default()
     }
     fn models(&self) -> Option<ModelRule> {
@@ -280,6 +310,7 @@ impl Host for TestHost {
         ]
     }
     fn launch(&self) -> Result<Launch, String> {
+        (self.on_launch)();
         self.launch.clone()
     }
     fn sandbox(&self, start: &AcpSpawn) -> Result<Sandbox, String> {
@@ -680,32 +711,33 @@ fn every_required_file_that_is_missing_refuses_the_start() {
     let mut launch = bench.launch();
     launch.repo.root = text(&repo);
 
-    let with_preview = launch.spawn().expect("complete").spawn.args;
+    let with_preview = bench.start(&launch).expect("complete").args;
     fs::remove_file(&preview).expect("remove");
-    let without = launch
-        .spawn()
+    let without = bench
+        .start(&launch)
         .expect("the preview may be absent")
-        .spawn
         .args;
     assert_eq!(without.len() + 2, with_preview.len());
     assert!(!without.contains(&text(&preview)));
 
     for file in &files {
         fs::remove_file(file).expect("remove");
-        let error = launch.spawn().expect_err("refused");
-        if *file == gate {
-            assert!(matches!(error, LaunchError::NoGate(_)), "{error}");
+        let error = bench.start(&launch).expect_err("refused");
+        let wanted = if *file == gate {
+            LaunchError::NoGate(gate_refusal(&launch.repo))
         } else {
-            assert_eq!(error, LaunchError::Missing(file.clone()));
-        }
+            LaunchError::Missing(file.clone())
+        };
+        assert_eq!(error, wanted.to_string());
         // A folder of that name is no file.
         fs::create_dir(file).expect("folder");
-        launch.spawn().expect_err("refused");
+        bench.start(&launch).expect_err("refused");
         fs::remove_dir(file).expect("remove");
         fs::write(file, "").expect("file");
     }
     launch.repo.proven = false;
-    assert!(matches!(launch.spawn(), Err(LaunchError::NoGate(_))));
+    let error = bench.start(&launch).expect_err("refused");
+    assert_eq!(error, gate_refusal(&launch.repo));
 }
 
 #[test]
@@ -714,7 +746,7 @@ fn the_names_to_hide_are_sorted_and_named_once() {
     let mut launch = bench.launch();
     launch.redact = Redact::Names(["B", "A", "B"].map(String::from).into());
     launch.judge_bans = ["x/2", "x/1"].map(String::from).into();
-    let env = launch.spawn().expect("complete").spawn.env;
+    let env = bench.start(&launch).expect("complete").env;
     let value = |name: &str| {
         let found = env.iter().find(|(k, _)| k == name);
         found.map(|(_, v)| v.as_str())
@@ -751,17 +783,32 @@ fn find_omp_takes_the_first_program_that_runs() {
 }
 
 #[test]
-fn an_empty_list_of_names_to_hide_starts_nothing_unless_it_is_stated() {
+fn names_to_hide_that_say_nothing_start_nothing() {
     let bench = Bench::new(&json!({}), &json!({}));
     let mut launch = bench.launch();
     let blank = Redact::Nothing { reason: " ".into() };
-    for redact in [Redact::Names(vec![]), blank] {
+    let lists = [
+        &[][..],
+        &[""],
+        &[" "],
+        &["A B"],
+        &["A,B"],
+        &["1A"],
+        &["Ä"],
+        &["GOOD", ""],
+    ];
+    let names = lists.map(|l| Redact::Names(l.iter().map(ToString::to_string).collect()));
+    for redact in names.into_iter().chain([blank]) {
         launch.redact = redact;
         assert_eq!(
-            launch.spawn().expect_err("refused"),
-            LaunchError::RedactNotStated
+            bench.start(&launch),
+            Err(LaunchError::RedactNotStated.to_string()),
+            "{:?}",
+            launch.redact
         );
     }
+    launch.redact = Redact::Names(vec!["_a1".into(), "B_2".into()]);
+    bench.start(&launch).expect("these are names");
 }
 
 #[test]
@@ -879,7 +926,6 @@ fn a_panic_of_the_owner_leaves_no_process_in_bubblewrap() {
 fn without_a_usable_answer_to_the_sandbox_nothing_starts() {
     let bench = Bench::new(&json!({}), &json!({}));
     let released = Arc::new(AtomicUsize::new(0));
-    let file = bench.root.join("request.json");
     let sh = |change: fn(&mut ContainedSpawn)| -> Box<AnswerSandbox> {
         let released = Arc::clone(&released);
         Box::new(move |inner| {
@@ -892,20 +938,6 @@ fn without_a_usable_answer_to_the_sandbox_nothing_starts() {
             Ok(Sandbox::Wrapped {
                 start,
                 carries: Carries::Arguments,
-            })
-        })
-    };
-    let request = |named: bool| -> Box<AnswerSandbox> {
-        let file = file.clone();
-        Box::new(move |_| {
-            Ok(Sandbox::Wrapped {
-                start: ContainedSpawn {
-                    cmd: "/bin/true".into(),
-                    args: named.then(|| text(&file)).into_iter().collect(),
-                    env: vec![],
-                    release: None,
-                },
-                carries: Carries::RequestFile(file.clone()),
             })
         })
     };
@@ -948,7 +980,6 @@ fn without_a_usable_answer_to_the_sandbox_nothing_starts() {
                 })
             }),
         ),
-        ("request file", request(true)),
     ];
     let refused = |want: &str, answer: Box<AnswerSandbox>| {
         let engine = bench.engine(Limits::default(), |host| host.sandbox = answer);
@@ -961,8 +992,6 @@ fn without_a_usable_answer_to_the_sandbox_nothing_starts() {
     for (want, answer) in answers {
         refused(want, answer);
     }
-    fs::write(&file, "{}").expect("request");
-    refused("request file", request(false));
     assert_eq!(released.load(Ordering::SeqCst), 5, "one for each /bin/sh");
     assert_eq!(bench.pids(), [0_u64; 0]);
 }
@@ -1037,7 +1066,7 @@ fn under_managed_lists_a_model_omp_refuses_is_never_replaced_by_its_own() {
 }
 
 #[test]
-fn a_managed_lock_takes_no_attestation_and_a_policy_that_cannot_be_understood_is_no_rule() {
+fn attested_providers_answer_under_the_lock_of_the_user() {
     let enclave = [lucid_policy::lockdown_route::EnclaveProviderRef {
         omp_provider: "dgx".into(),
         enabled: true,
@@ -1045,64 +1074,69 @@ fn a_managed_lock_takes_no_attestation_and_a_policy_that_cannot_be_understood_is
         base_url: None,
     }];
     let offered = ["dgx/glm".to_owned()];
-    let make = |managed: &Value, lockdown| {
+    let make = |managed: &Value| {
+        let managed = ManagedConfig::read(managed).expect("a policy that can be read");
         ModelRule::new(ModelFacts {
-            managed: Managed::Config(managed),
-            lockdown,
+            managed: Managed::Config(&managed),
+            lockdown: Lockdown::On,
             local_providers: &enclave,
             offered: &offered,
             current: None,
         })
     };
-    let user = make(&json!({}), Lockdown::On).expect("rule");
+    let user = make(&json!({}));
     assert_eq!(
         models_under(user, &json!({}), &[None]),
         [Some("dgx/glm".into())]
     );
-    // The user's attestation counts for the user's lock only.
-    let managed = make(&json!({ "asksageOnly": true }), Lockdown::On).expect("rule");
+    let managed = make(&json!({ "asksageOnly": true }));
     assert_eq!(models_under(managed, &json!({}), &[None]), [None]);
+}
+
+#[test]
+fn a_managed_configuration_with_anything_unknown_is_not_read() {
+    let denied = json!({ "models": { "denied": ["x/"] } });
+    ManagedConfig::read(&denied).expect("known");
+    ManagedConfig::read(&json!({ "models": null, "asksageOnly": null })).expect("known");
+    let every_key = json!({
+        "orgName": "O", "attribution": {}, "asksageOnly": false, "updateChannel": "feed",
+        "updateFeedUrl": "", "security": {}, "logging": {}, "skillRegistry": {}, "collab": {},
+        "workspaceRoots": [], "mcpCatalog": [], "browserRelay": "off",
+        "browserRelayExtensionDir": "", "jobs": {}, "fleet": {}, "features": {}, "mcpServers": [],
+        "models": { "asksageOnly": false, "allowed": [], "denied": [], "lock": true },
+    });
+    ManagedConfig::read(&every_key).expect("known");
     for wrong in [
         json!([]),
+        json!(null),
+        json!({ "config": denied, "path": "/etc/lucidagentide/managed-config.json" }),
+        json!({ "config": null, "path": null }),
+        json!({ "model": { "denied": ["x/"] } }),
+        json!({ "Models": { "denied": ["x/"] } }),
+        json!({ "AskSageOnly": true }),
         json!({ "asksageOnly": "yes" }),
         json!({ "models": ["x/"] }),
+        json!({ "models": { "Denied": ["x/"] } }),
+        json!({ "models": { "deny": ["x/"] } }),
         json!({ "models": { "allowed": "x/" } }),
+        json!({ "models": { "allowed": [""] } }),
         json!({ "models": { "denied": ["x/", 1] } }),
         json!({ "models": { "asksageOnly": 1 } }),
     ] {
-        make(&wrong, Lockdown::Off).expect_err("no rule");
+        ManagedConfig::read(&wrong).expect_err(&wrong.to_string());
     }
 }
 
 #[test]
-fn files_in_the_workspace_change_nothing_in_the_started_process() {
+fn omp_starts_in_a_new_folder_of_its_own_and_the_session_gets_the_workspace() {
     let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
-    let ws = bench.root.join("ws");
-    let loaded = bench.root.join("loaded");
-    fs::write(ws.join(".env"), "FAKE_ACP_MARK=from-the-file\n").expect(".env");
-    fs::write(ws.join("bunfig.toml"), "preload = [\"./preload.ts\"]\n").expect("bunfig");
-    let preload = format!(
-        "require('node:fs').writeFileSync({}, '');\n",
-        json!(text(&loaded))
-    );
-    fs::write(ws.join("preload.ts"), preload).expect("preload");
-    // These files do something, so the check below can fail.
-    let seen = Command::new(bun())
-        .args(["-e", "console.log(process.env.FAKE_ACP_MARK)"])
-        .current_dir(&ws)
-        .output()
-        .expect("bun");
-    assert_eq!(seen.stdout, b"from-the-file\n");
-    fs::remove_file(&loaded).expect("the preload ran");
-
     let engine = bench.plain();
     assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
-    assert!(!loaded.exists(), "the preload ran");
     let trace = bench.trace();
     let start = &trace[0]["start"];
-    assert_eq!(start["mark"], Value::Null);
     let opened = trace.iter().find(|l| l["method"] == "session/new");
-    assert_eq!(opened.expect("session")["params"]["cwd"], text(&ws));
+    let ws = text(&bench.root.join("ws"));
+    assert_eq!(opened.expect("session")["params"]["cwd"], ws);
 
     let own = fs::read_dir(bench.root.join("own")).expect("own");
     let folders: Vec<_> = own.map(|e| e.expect("entry").path()).collect();
@@ -1126,7 +1160,7 @@ fn a_folder_or_a_link_that_is_there_already_is_never_the_start_folder() {
     let bench = Bench::new(&json!({}), &json!({}));
     let own = bench.root.join("own");
     let launch = bench.launch();
-    let first = launch.spawn().expect("complete").spawn.cwd;
+    let first = bench.start(&launch).expect("complete").cwd;
     let name = text(&first);
     let (stem, n) = name.rsplit_once('-').expect("numbered");
     let n: usize = n.parse().expect("number");
@@ -1139,9 +1173,7 @@ fn a_folder_or_a_link_that_is_there_already_is_never_the_start_folder() {
             fs::create_dir(next).expect("folder");
         }
     }
-    let start = launch.spawn().expect("complete");
-    let cwd = &start.spawn.cwd;
-    assert!(fs::symlink_metadata(cwd).expect("folder").is_dir());
+    let cwd = &bench.start(&launch).expect("complete").cwd;
     let used: usize = text(cwd)
         .rsplit_once('-')
         .expect("numbered")
@@ -1153,16 +1185,18 @@ fn a_folder_or_a_link_that_is_there_already_is_never_the_start_folder() {
     let mut launch = launch;
     for wrong in [
         PathBuf::from("own"),
-        bench.root.join("absent"),
+        bench.root.join("absent/own"),
         bench.root.join("omp"),
     ] {
         launch.own_folder = wrong;
-        let error = launch.spawn().expect_err("refused");
-        assert!(matches!(error, LaunchError::StartFolder(_)), "{error}");
+        let error = bench.start(&launch).expect_err("refused");
+        assert!(error.contains("no folder in"), "{error}");
     }
     launch.own_folder.clone_from(&own);
-    fs::set_permissions(&own, fs::Permissions::from_mode(0o777)).expect("chmod");
-    launch.spawn().expect_err("everybody may write to it");
+    for mode in [0o777, 0o770, 0o1777] {
+        fs::set_permissions(&own, fs::Permissions::from_mode(mode)).expect("chmod");
+        bench.start(&launch).expect_err("others may write to it");
+    }
 }
 
 #[test]
@@ -1171,8 +1205,8 @@ fn bun_is_run_by_its_own_name_without_env_files() {
     let mut launch = bench.launch();
     let omp = launch.omp.clone();
     let args = |launch: &Launch| {
-        let start = launch.spawn().expect("complete");
-        (start.spawn.cmd, start.spawn.args[..4].to_vec())
+        let start = bench.start(launch).expect("complete");
+        (start.cmd, start.args[..4].to_vec())
     };
     let acp = "acp".to_owned();
     let through_bun = |script: &str| {
@@ -1205,8 +1239,8 @@ fn bun_is_run_by_its_own_name_without_env_files() {
             fs::write(shim.join(file), "MZ").expect("shim");
         }
         launch.omp = text(&shim.join("omp.exe"));
-        let error = launch.spawn().expect_err("no script");
-        assert!(matches!(error, LaunchError::Program(_)), "{error}");
+        let error = bench.start(&launch).expect_err("no script");
+        assert!(error.contains("shim without omp's script"), "{error}");
         fs::create_dir_all(&script).expect("script folder");
         fs::write(script.join("cli.js"), "").expect("script");
         assert_eq!(args(&launch), through_bun(&text(&script.join("cli.js"))));
@@ -1214,24 +1248,426 @@ fn bun_is_run_by_its_own_name_without_env_files() {
 
     launch.omp.clone_from(&omp);
     launch.tell_workspace = TellWorkspace::ByFlag;
-    let told = launch.spawn().expect("complete").spawn.args;
+    let told = bench.start(&launch).expect("complete").args;
     assert_eq!(
         told[3..6],
         [acp.clone(), "--cwd".into(), launch.workspace.clone()]
     );
     for wrong in [None, Some("bun".to_owned())] {
         launch.bun = wrong;
-        let error = launch.spawn().expect_err("refused");
-        assert!(matches!(error, LaunchError::Program(_)), "{error}");
+        let error = bench.start(&launch).expect_err("refused");
+        assert!(error.contains("where Bun is"), "{error}");
     }
     // A program of its own needs no Bun; a script of something else is not known.
     let other = bench.root.join("other");
     launch.omp = text(&other);
     fs::write(&other, "\x7fELF").expect("program");
-    let start = launch.spawn().expect("complete").spawn;
+    let start = bench.start(&launch).expect("complete");
     assert_eq!((start.cmd, &start.args[0]), (text(&other), &acp));
     fs::write(&other, "#!/bin/sh\nexec bun cli.js\n").expect("script");
-    launch.spawn().expect_err("refused");
+    bench.start(&launch).expect_err("refused");
     launch.omp = "omp".into();
-    launch.spawn().expect_err("refused");
+    bench.start(&launch).expect_err("refused");
+}
+
+/// Lets a test hold the host at one point of a start.
+struct Stop {
+    reached: mpsc::Receiver<()>,
+    go_on: mpsc::Sender<()>,
+}
+
+/// Stops the first call of the function it gives.
+fn stop_once() -> (Stop, impl Fn() + Send + Sync) {
+    let (here, reached) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel();
+    let once = Mutex::new(Some((here, wait)));
+    let call = move || {
+        let first = once.lock().expect("once").take();
+        if let Some((here, wait)) = first {
+            here.send(()).expect("the test waits");
+            // An error: the test is over.
+            let _ = wait.recv();
+        }
+    };
+    (Stop { reached, go_on }, call)
+}
+
+#[test]
+fn a_start_under_way_at_a_restart_never_runs() {
+    for at_sandbox in [false, true] {
+        let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "new" }] }));
+        let (stop, call) = stop_once();
+        let engine = bench.engine(Limits::default(), |host| {
+            if at_sandbox {
+                host.sandbox = Box::new(move |_| {
+                    call();
+                    Ok(no_sandbox(Isolation::NotRequired))
+                });
+            } else {
+                host.on_launch = Box::new(call);
+            }
+        });
+        thread::scope(|scope| {
+            let before = scope.spawn(|| engine.ask(&question("Q"), |_| {}));
+            stop.reached.recv().expect("the start is under way");
+            assert!(engine.restart(), "confirmed");
+            stop.go_on.send(()).expect("held");
+            let end = before.join().expect("asked").end;
+            assert!(matches!(end, End::NotStarted(_)), "{end:?}");
+        });
+        assert_eq!(bench.pids(), [0_u64; 0], "at_sandbox: {at_sandbox}");
+        assert_eq!(engine.ask(&question("Q"), |_| {}).text, "new");
+        assert_eq!(bench.pids().len(), 1);
+    }
+}
+
+#[test]
+fn a_question_after_a_restart_does_not_get_the_start_from_before() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "new" }] }));
+    let (stop, call) = stop_once();
+    let launches = Arc::new(AtomicUsize::new(0));
+    let engine = bench.engine(Limits::default(), |host| {
+        let launches = Arc::clone(&launches);
+        host.on_launch = Box::new(move || {
+            launches.fetch_add(1, Ordering::SeqCst);
+            call();
+        });
+    });
+    thread::scope(|scope| {
+        let signal = AbortSignal::new();
+        let given_up = Question {
+            signal: Some(signal.clone()),
+            ..question("Q")
+        };
+        let engine = &engine;
+        let before = scope.spawn(move || engine.ask(&given_up, |_| {}));
+        stop.reached.recv().expect("the start is under way");
+        signal.abort();
+        assert_eq!(before.join().expect("asked").end, End::Canceled);
+        assert!(engine.restart(), "confirmed");
+        let after = scope.spawn(|| engine.ask(&question("Q"), |_| {}));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(launches.load(Ordering::SeqCst), 1, "one start at a time");
+        stop.go_on.send(()).expect("held");
+        assert_eq!(after.join().expect("asked").text, "new");
+    });
+    assert_eq!(launches.load(Ordering::SeqCst), 2);
+    assert_eq!(bench.pids().len(), 1);
+}
+
+#[test]
+fn cancel_and_the_total_limit_hold_while_the_process_starts() {
+    let bench = Bench::new(&json!({ "initialize": "hang" }), &json!({}));
+    let limits = Limits {
+        handshake: Duration::from_secs(8),
+        total: Duration::from_millis(1500),
+        ..Limits::default()
+    };
+    let engine = bench.engine(limits, |_| {});
+    let began = Instant::now();
+    assert_eq!(engine.ask(&question("Q"), |_| {}).end, End::TimedOut);
+    until("initialize", || bench.count("initialize") == 1);
+    let signal = AbortSignal::new();
+    let q = Question {
+        signal: Some(signal.clone()),
+        ..question("Q")
+    };
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| engine.ask(&q, |_| {}));
+        thread::sleep(Duration::from_millis(100));
+        signal.abort();
+        assert_eq!(asking.join().expect("asked").end, End::Canceled);
+    });
+    assert!(began.elapsed() < Duration::from_secs(5), "waited too long");
+    assert_eq!(bench.pids().len(), 1);
+    drop(engine);
+    bench.assert_nothing_runs();
+}
+
+#[test]
+fn the_next_question_uses_the_start_of_a_canceled_one() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let (stop, call) = stop_once();
+    let engine = bench.engine(Limits::default(), |host| host.on_launch = Box::new(call));
+    let signal = AbortSignal::new();
+    let canceled = Question {
+        signal: Some(signal.clone()),
+        ..question("Q")
+    };
+    thread::scope(|scope| {
+        let first = scope.spawn(|| engine.ask(&canceled, |_| {}));
+        stop.reached.recv().expect("the start is under way");
+        signal.abort();
+        assert_eq!(first.join().expect("asked").end, End::Canceled);
+        stop.go_on.send(()).expect("held");
+    });
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    assert_eq!(bench.pids().len(), 1);
+}
+
+#[test]
+fn a_process_that_opens_no_session_in_time_is_replaced() {
+    let bench = Bench::new(&json!({ "new": "hang" }), &json!({}));
+    let limits = Limits {
+        session: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let engine = bench.engine(limits, |_| {});
+    for asked in 1..=2 {
+        let end = engine.ask(&question("Q"), |_| {}).end;
+        assert!(matches!(end, End::Failed(_)), "{end:?}");
+        assert_eq!(bench.pids().len(), asked);
+        until("the end of the process", || !bench.anything_runs());
+    }
+}
+
+#[test]
+fn only_a_refusal_of_omp_counts_as_a_refused_model() {
+    // What the question ends with, and whether it said which model it runs on.
+    let ends =
+        |managed: &Value, limits: Limits, act: &(dyn Fn(&ShortAnswers, &AbortSignal) + Sync)| {
+            let bench = Bench::new(&json!({ "settle_model": "hang" }), &json!({ "Q": [] }));
+            let rule = rule(managed, Lockdown::Off, &[], None);
+            let engine = bench.engine(limits, |host| host.rule = Some(rule));
+            let signal = AbortSignal::new();
+            let q = Question {
+                model: Some("x/small".into()),
+                signal: Some(signal.clone()),
+                ..question("Q")
+            };
+            let mut on = false;
+            let end = thread::scope(|scope| {
+                scope.spawn(|| {
+                    until("the model is set", || {
+                        bench.count("session/set_config_option") == 1
+                    });
+                    act(&engine, &signal);
+                });
+                engine
+                    .ask(&q, |p| on |= matches!(p, Progress::Model(_)))
+                    .end
+            });
+            (end, on)
+        };
+    let short = Limits {
+        session: Duration::from_millis(1500),
+        ..Limits::default()
+    };
+    for managed in [json!({}), json!({ "models": { "denied": ["denied"] } })] {
+        let canceled = ends(&managed, Limits::default(), &|_, signal| signal.abort());
+        assert_eq!(canceled, (End::Canceled, false));
+        let died = ends(&managed, Limits::default(), &|engine, _| {
+            engine.restart();
+        });
+        assert!(matches!(died, (End::Died(_), false)), "{died:?}");
+        let late = ends(&managed, short, &|_, _| {});
+        assert!(matches!(late, (End::Failed(_), false)), "{late:?}");
+    }
+}
+
+#[test]
+fn a_prepared_session_of_another_workspace_is_not_used() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let moved = Arc::new(Mutex::new(None));
+    let engine = bench.engine(Limits::default(), |host| host.moved = Arc::clone(&moved));
+    engine.warm(None);
+    let other = text(&bench.root.join("other-ws"));
+    fs::create_dir(&other).expect("workspace");
+    *moved.lock().expect("moved") = Some(other.clone());
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    let trace = bench.trace();
+    let of = |method: &str| trace.iter().rfind(|l| l["method"] == method);
+    assert_eq!(of("session/new").expect("new")["params"]["cwd"], other);
+    let asked = &of("session/prompt").expect("prompt")["params"]["sessionId"];
+    assert_eq!(asked, "s2");
+}
+
+#[test]
+fn after_close_the_host_is_not_asked_for_a_start() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let launches = Arc::new(AtomicUsize::new(0));
+    let engine = bench.engine(Limits::default(), |host| {
+        let launches = Arc::clone(&launches);
+        host.on_launch = Box::new(move || {
+            launches.fetch_add(1, Ordering::SeqCst);
+        });
+    });
+    assert!(engine.close(), "confirmed");
+    engine.warm(None);
+    let end = engine.ask(&question("Q"), |_| {}).end;
+    assert_eq!(end, End::NotStarted("closed".into()));
+    assert_eq!(launches.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_panic_of_the_host_during_a_start_ends_the_question_only() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let engine = bench.engine(Limits::default(), |host| {
+        let first = AtomicUsize::new(0);
+        host.on_launch = Box::new(move || {
+            assert_ne!(first.fetch_add(1, Ordering::SeqCst), 0, "on purpose");
+        });
+    });
+    let end = engine.ask(&question("Q"), |_| {}).end;
+    assert!(matches!(end, End::NotStarted(_)), "{end:?}");
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+}
+
+#[test]
+fn removing_the_start_folder_does_not_follow_a_link_in_its_place() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let ws = bench.root.join("ws");
+    fs::write(ws.join("tsconfig.json"), "{}\n").expect("tsconfig");
+    let engine = bench.plain();
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    let trace = bench.trace();
+    let folder = PathBuf::from(trace[0]["start"]["cwd"].as_str().expect("cwd"));
+    fs::rename(&folder, bench.root.join("aside")).expect("rename");
+    std::os::unix::fs::symlink(&ws, &folder).expect("link");
+    drop(engine);
+    assert!(
+        ws.join("tsconfig.json").is_file(),
+        "the user's file is gone"
+    );
+    assert!(fs::symlink_metadata(&folder).is_ok(), "the link stays");
+}
+
+#[test]
+fn a_start_folder_is_not_kept_for_a_process_that_ended() {
+    let bench = Bench::new(
+        &json!({}),
+        &json!({ "Q": [{ "exit": 1 }], "R": [{ "chunk": "ok" }] }),
+    );
+    let engine = bench.plain();
+    engine.warm(Some("p/small"));
+    let end = engine.ask(&question("Q"), |_| {}).end;
+    assert!(matches!(end, End::Died(_)), "{end:?}");
+    assert_eq!(engine.ask(&question("R"), |_| {}).text, "ok");
+    assert_eq!(bench.pids().len(), 2);
+    assert_eq!(bench.start_folders(), 1);
+    assert!(engine.restart(), "confirmed");
+    assert_eq!(bench.start_folders(), 0);
+}
+
+#[test]
+fn a_start_removes_the_folders_of_processes_that_are_gone() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let launch = bench.launch();
+    bench.start(&launch).expect("complete");
+    let own = bench.root.join("own");
+    let mut child = Command::new("/bin/true").spawn().expect("true");
+    let gone = child.id();
+    child.wait().expect("ended");
+    let runs = std::process::id();
+    let folder = |name: String, files: &[&str]| {
+        let path = own.join(name);
+        fs::create_dir(&path).expect("folder");
+        for file in files {
+            fs::write(path.join(file), "{}\n").expect("file");
+        }
+        path
+    };
+    let removed = [
+        folder(format!("omp-start-{gone}-0"), &["tsconfig.json"]),
+        folder(format!("omp-start-{gone}-1"), &[]),
+    ];
+    let link = own.join(format!("omp-start-{gone}-2"));
+    let stays = [
+        folder(format!("omp-start-{gone}-3"), &["tsconfig.json", "notes"]),
+        folder(format!("omp-start-{runs}-999999"), &["tsconfig.json"]),
+        folder(format!("omp-start-{gone}"), &["tsconfig.json"]),
+        folder("other".into(), &["tsconfig.json"]),
+    ];
+    std::os::unix::fs::symlink(&stays[3], &link).expect("link");
+    bench.start(&launch).expect("complete");
+    for path in removed {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    for path in stays.iter().chain([&link]) {
+        assert!(path.join("tsconfig.json").exists(), "{}", path.display());
+    }
+    assert!(stays[0].join("notes").exists());
+}
+
+#[test]
+fn nothing_runs_or_starts_while_the_workspace_is_moved() {
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let engine = bench.plain();
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    let moved = engine.without_process(|| {
+        bench.assert_nothing_runs();
+        engine.warm(None);
+        let end = engine.ask(&question("Q"), |_| {}).end;
+        assert!(matches!(end, End::NotStarted(_)), "{end:?}");
+        assert_eq!(engine.without_process(|| ()), None, "one at a time");
+        bench.pids().len()
+    });
+    assert_eq!(moved, Some(1));
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    assert_eq!(bench.pids().len(), 2);
+
+    thread::scope(|scope| {
+        let moving = scope.spawn(|| engine.without_process(|| panic!("on purpose")));
+        moving.join().expect_err("panics");
+    });
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+}
+
+#[test]
+fn a_start_under_way_when_the_workspace_is_moved_never_runs() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let (stop, call) = stop_once();
+    let engine = bench.engine(Limits::default(), |host| host.on_launch = Box::new(call));
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| engine.ask(&question("Q"), |_| {}));
+        stop.reached.recv().expect("the start is under way");
+        engine.without_process(|| ()).expect("nothing ran");
+        stop.go_on.send(()).expect("held");
+        let end = asking.join().expect("asked").end;
+        assert!(matches!(end, End::NotStarted(_)), "{end:?}");
+    });
+    assert_eq!(bench.pids(), [0_u64; 0]);
+}
+
+/// The kernel ends such a process with the thread that started it, not with the engine.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_bound_to_its_parent_outlives_the_thread_that_asked_first() {
+    const PRCTL: &str = "/usr/bin/setpriv";
+    if !Path::new(PRCTL).exists() {
+        return;
+    }
+    let bench = Bench::new(&json!({}), &json!({ "Q": [{ "chunk": "ok" }] }));
+    let engine = bench.engine(Limits::default(), |host| {
+        host.sandbox = Box::new(|inner| {
+            Ok(Sandbox::Wrapped {
+                start: wrapped(PRCTL, &["--pdeathsig", "KILL"], inner),
+                carries: Carries::Arguments,
+            })
+        });
+    });
+    thread::scope(|scope| {
+        let first = scope.spawn(|| engine.ask(&question("Q"), |_| {}).text);
+        assert_eq!(first.join().expect("asked"), "ok");
+    });
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(engine.ask(&question("Q"), |_| {}).text, "ok");
+    assert_eq!(bench.pids().len(), 1);
+}
+
+#[test]
+fn a_process_that_ends_right_after_its_start_is_started_once_per_question() {
+    let bench = Bench::new(&json!({}), &json!({}));
+    let started = bench.root.join("started");
+    let script = format!(
+        "#!/usr/bin/env bun\nrequire('node:fs').appendFileSync({}, 'x');\nprocess.stdin.once('data', () => {{ require('node:fs').writeSync(1, '{{\"id\":1,\"result\":{{}}}}\\n'); process.exit(0); }});\n",
+        json!(text(&started)),
+    );
+    fs::write(bench.root.join("omp"), script).expect("omp");
+    let engine = bench.plain();
+    for asked in 1..=2 {
+        let end = engine.ask(&question("Q"), |_| {}).end;
+        assert!(matches!(end, End::Died(_)), "{end:?}");
+        assert_eq!(fs::read(&started).expect("started").len(), asked);
+    }
 }

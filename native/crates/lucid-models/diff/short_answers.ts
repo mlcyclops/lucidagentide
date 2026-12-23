@@ -76,7 +76,7 @@ async function runCase(c: Case, root: string): Promise<unknown> {
   const util = (backend as unknown as { utilAcp: { isDead: boolean; stop(): Promise<boolean> } | null }).utilAcp;
   const opened = trace().filter((l) => l.method === "session/new").length;
   const spare = (backend as unknown as { spare: unknown }).spare ? 1 : 0;
-  const lost = c.agent?.new ? opened : 0;
+  const lost = c.agent?.new && c.agent.new !== "as_id" ? opened : 0;
   const died = new Set(trace().map((l) => l.pid)).size - (util && !util.isDead ? 1 : 0);
   if (util && !util.isDead && !died) await until(() => count("session/close") === opened - spare - lost);
   if (util && !util.isDead && died) await until(() => trace().at(-1)?.method === "session/close");

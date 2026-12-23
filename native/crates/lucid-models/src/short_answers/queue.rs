@@ -5,12 +5,8 @@
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
 
-use super::locked;
-
-/// How often a waiting question looks whether it is still wanted.
-const POLL: Duration = Duration::from_millis(20);
+use super::{POLL, locked};
 
 #[derive(Default)]
 pub(super) struct Queue {

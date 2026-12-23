@@ -501,6 +501,7 @@ Deliberate differences:
 - `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over. `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
 - A detached client fails its waiting requests with "detached".
 - No `NODE_ENV=test` log redirect: `new` takes the log path, and no path means no log.
+- The thread that starts the child stays until the child ended: on Linux `PR_SET_PDEATHSIG` counts the starting thread as the parent, so a wrapped agent (`bwrap --die-with-parent`) would otherwise end with whichever thread happened to ask first.
 
 Kept as in the original: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; what goes into the log from stderr and into the exit message; on POSIX `stop()` ends the agent process only.
 
@@ -518,32 +519,40 @@ The cases are a table, `diff/short_answers_cases.json`, which both versions run 
 | `onPhase`, `onModel` | `Progress`, called on the asking thread |
 | `warmSpare(model)` | blocking `warm(model)` |
 | `restart()` for this process | `restart()`; `close()` for good, also when dropped |
+| `holdForFolderChange(work)` for this process | `without_process(work)` |
 | `completionModel(model)` | `ModelRule::choose` |
 | settings, lock, workspace, servers | the `Host` trait, asked each time |
+| `enforceOneActiveAccounts()` | the host's part, named at `Host::launch` |
 
 What the host has to state, without a default:
 
-- In which sandbox the process runs (`Host::sandbox`): a wrapped start, or the reason there is none. A wrapped start names its wrapper by absolute path and carries the program and its arguments unchanged, or names a request file that exists. No answer, a required sandbox that is missing, or a start that does not fit: nothing starts.
-- Which variables are hidden from tool results (`Redact`): names, or that there are none and how that is known.
-- Which models may answer. A `ModelRule` is only made from the managed configuration as it was loaded, the user's lock and the offered models, so it always carries the managed lists. A policy that cannot be understood makes no rule, and without a rule nothing is asked.
+- In which sandbox the process runs (`Host::sandbox`): a wrapped start, or the reason there is none. A wrapped start names its wrapper by absolute path and carries the program and its arguments unchanged. No answer, a required sandbox that is missing, or a start that does not fit: nothing starts.
+- Which variables are hidden from tool results (`Redact`): names, each one the redaction extension takes, or that there are none and how that is known.
+- Which models may answer. A `ModelRule` is only made from a `ManagedConfig` (or the statement that there is none), the user's lock and the offered models. `ManagedConfig::read` takes the policy object with its known keys, by their exact names; with anything else in it there is no rule, and without a rule nothing is asked. The keys are those of the `ManagedConfig` interface; a new one there has to be added here.
 
-Intended differences:
+The life of the process:
 
-- No fallback to the chat's process: the answer is none, with `End::NotStarted`.
-- omp starts in a new folder of LUCID's own that holds only an empty `tsconfig.json`, also for the `--version` question of `find_omp`. The session gets the workspace. A version whose help names `--cwd` is also told there. Bun is run by its own path with empty settings (`--config`), `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing.
+- A start runs on a thread of its own, one at a time, after the end of the process before is confirmed. A question waits for it within its own limits: a cancel or the total limit ends the question, and the start goes on for the next one.
+- Every restart begins a new round. A start of an earlier round never runs, and a question that waited for it ends.
+- While `without_process` moves the workspace nothing starts, and a question ends with `End::NotStarted`; the original waits for the move.
+- A process that does not answer `session/new` or `session/set_config_option` in time is ended, and the next question gets a new one.
+- A start thread that is still in the host when `ShortAnswers` is dropped finishes that call and starts nothing.
+
+What the start and the answer do:
+
+- omp starts in a new folder of LUCID's own (mode 0700) that holds only an empty `tsconfig.json`, also for the questions of `find_omp`. The session gets the workspace. A version whose help names `--cwd` is also told there.
+- Bun is run by its own path with empty settings (`--config`), `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing. The empty settings are `/dev/null`; on Windows Bun opens neither that nor `NUL`, so there they are an empty `bunfig.toml` in the start folder.
+- The start folder is removed with its process, by its identity and with the files made in it and no others. What an ended engine left is removed by the next start.
+- The folder it is made in belongs to the user, and nobody else may write to it. It is made when it is not there.
+- The gate, the other extensions and every settings file are on disk, or nothing starts. Only the preview extension may be absent.
+- Under a lock or managed lists the model is always named. Without one, a model omp refuses means the model omp has set. Only an error omp answers with is a refusal: a cancel, a time-out or the end of the process ends the question as what it is.
+- An answer takes the pieces of its own session. A request from omp is answered with an error.
+- An answer over 16 MiB ends the question.
+- There is no fallback to the chat's process: the answer is none, with `End::NotStarted`.
 - Thinking starts the stall clock again. The total limit ends an answer that only thinks; nothing moves it.
 - A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
 - A question canceled while it waits for its turn ends at once.
 - A prepared session of another workspace is replaced by the next `warm`.
+- Whatever came before the end is the answer, and a stalled turn is closed, not canceled, both as in the original.
 
-Stricter than the original:
-
-- The gate, the other extensions and every settings file must be on disk, or nothing starts. Only the preview extension may be absent.
-- Under a lock or managed lists the model is always named, and omp's own model is never used.
-- An answer takes only pieces of its own session. A request from omp is answered with an error.
-- An answer over 16 MiB ends the question.
-- No new process starts until the end of the one before is confirmed.
-
-Kept as in the original: whatever came before the end is the answer; a stalled turn is closed, not canceled; without a restriction, a model omp refuses means omp's own.
-
-Not ported: the sandbox plan (`harness/runs/sandbox_exec.ts`), writing the per-call-model and the skills file (the host brings all three), and the shared-connection path.
+The host brings the settings files, the per-call-model and the skills file among them, and the sandbox around the start. The shared-connection path has no port.

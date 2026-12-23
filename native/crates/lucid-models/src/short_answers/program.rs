@@ -3,12 +3,12 @@
 
 //! What to run for an omp: the program itself, or Bun with omp's script.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use super::LaunchError;
-use super::start_folder::StartFolder;
+use super::start_folder::{StartFolder, real};
 
 /// omp's script, seen from the folder its Windows shim is in: a project's `node_modules/.bin`, and
 /// the global `~/.bun/bin`.
@@ -18,8 +18,7 @@ const SCRIPTS: [&str; 2] = [
 ];
 
 /// The program and the arguments before omp's own. Bun is run by name of its file, never through a
-/// `#!` line or a shim, so that it gets
-/// `--config` with empty settings and `--no-env-file`.
+/// `#!` line or a shim, so that it gets `--config` with empty settings and `--no-env-file`.
 pub(super) fn command(
     omp: &str,
     bun: Option<&str>,
@@ -55,11 +54,9 @@ enum Kind {
 fn kind(omp: &Path) -> io::Result<Kind> {
     if omp.with_extension("bunx").is_file() {
         let beside = omp.parent().unwrap_or(omp);
-        let script = SCRIPTS.iter().find_map(|s| {
-            fs::canonicalize(beside.join(s))
-                .ok()
-                .filter(|p| p.is_file())
-        });
+        let script = SCRIPTS
+            .iter()
+            .find_map(|s| real(&beside.join(s)).ok().filter(|p| p.is_file()));
         return Ok(script.map_or(
             Kind::Unknown("a Bun shim without omp's script"),
             Kind::Script,
@@ -83,7 +80,7 @@ fn kind(omp: &Path) -> io::Result<Kind> {
         .split([' ', '\t', '/', '\r'])
         .any(|word| word == "bun");
     Ok(if runs_bun {
-        Kind::Script(fs::canonicalize(omp)?)
+        Kind::Script(real(omp)?)
     } else {
         Kind::Unknown("a script that something other than Bun runs")
     })

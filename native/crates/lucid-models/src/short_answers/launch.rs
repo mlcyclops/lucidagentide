@@ -62,7 +62,8 @@ pub struct FoundOmp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_enums, reason = "a new answer must be handled")]
 pub enum Redact {
-    /// These names, never values. An empty list starts nothing: say [`Redact::Nothing`].
+    /// These names, never values, each as a shell variable is named. An empty list or any other
+    /// text in it starts nothing: say [`Redact::Nothing`].
     Names(Vec<String>),
     /// The vault was read and hands no value to this process.
     Nothing {
@@ -84,8 +85,9 @@ pub struct Launch {
     /// The Bun that runs omp's script, by absolute path (`LUCID_BUN_BIN`). None is enough only for
     /// an omp that is a program itself.
     pub bun: Option<String>,
-    /// A folder of LUCID's own that exists. omp starts in a new folder in it that
-    /// holds nothing but an empty `tsconfig.json`.
+    /// A folder of LUCID's own, by absolute path. It is made when it is not there (its parent has to
+    /// be), and nobody but the user may write to it. omp starts in a new folder in it that holds
+    /// nothing but an empty `tsconfig.json`, on Windows also empty settings for Bun.
     pub own_folder: PathBuf,
     /// Where the extensions are ([`lucid_base::repo_root::resolved_repo`]).
     pub repo: RepoResolution,
@@ -123,7 +125,7 @@ pub enum LaunchError {
     Program(String),
     /// There is no folder to start in.
     StartFolder(String),
-    /// The names to hide were an empty list, or none for no reason.
+    /// The names to hide were none, or no names, or nothing to hide came without a reason.
     RedactNotStated,
     /// The question in which sandbox has no usable answer.
     NoSandbox(String),
@@ -156,27 +158,27 @@ impl fmt::Display for LaunchError {
 
 impl std::error::Error for LaunchError {}
 
-/// A checked start.
+/// A checked start, not yet in its sandbox.
 #[derive(Debug)]
-#[non_exhaustive]
-pub struct Start {
+pub(super) struct Start {
     /// The process.
-    pub spawn: AcpSpawn,
+    pub(super) spawn: AcpSpawn,
     /// Its folder, there as long as this is.
     pub(super) folder: StartFolder,
 }
 
 impl Launch {
-    /// The process to start, before the sandbox.
+    /// The process to start, for the sandbox to wrap.
     ///
-    /// # Errors
-    /// [`LaunchError`] when the gate, an extension or a settings file is not on disk, when the
-    /// variables to hide are not stated, or when omp or the folder to start in is not usable. Only the
-    /// preview extension, a tool this process never needs, may be absent.
-    pub fn spawn(&self) -> Result<Start, LaunchError> {
+    /// Fails when the gate, an extension or a settings file is not on disk, when the variables to
+    /// hide are not stated, or when omp or the folder to start in is not usable. Only the preview
+    /// extension, a tool this process never needs, may be absent.
+    pub(super) fn spawn(&self) -> Result<Start, LaunchError> {
         let own = self.args()?;
         let mut names = match &self.redact {
-            Redact::Names(names) if !names.is_empty() => names.clone(),
+            Redact::Names(names) if !names.is_empty() && names.iter().all(|n| is_name(n)) => {
+                names.clone()
+            }
             Redact::Nothing { reason } if !reason.trim().is_empty() => Vec::new(),
             Redact::Names(_) | Redact::Nothing { .. } => return Err(LaunchError::RedactNotStated),
         };
@@ -243,10 +245,17 @@ impl Launch {
     }
 }
 
-/// Which omp to start, proven by running `--version` (`ompBin`), and whether its
-/// `--help` names `--cwd`. `env_bin` is `LUCID_OMP_BIN`, `bun`
-/// and `own_folder` are those of [`Launch`]. Takes up to 30 seconds per candidate on a slow machine,
-/// so ask once and keep the answer.
+/// The names `vault_redact_extension.ts` takes: `/^[A-Za-z_][A-Za-z0-9_]*$/`.
+fn is_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Which omp to start, proven by running `--version` (`ompBin`), and whether its `--help` names
+/// `--cwd`. `env_bin` is `LUCID_OMP_BIN`, `bun` and `own_folder` are those of [`Launch`]. Takes up
+/// to 30 seconds per candidate on a slow machine, so ask once and keep the answer.
+///
+/// Asked before there is a [`Launch`]: in an empty folder, without a session.
 ///
 /// # Errors
 /// [`LaunchError::StartFolder`] when there is no folder to try them in.
