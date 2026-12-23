@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Bounded reads of policy and state files (not a TS module): one open, then the checks on that handle, so a file
-//! cannot be swapped between the check and the read. A FIFO or device never blocks the open, and nothing past
-//! [`MAX_FILE_BYTES`] is read.
+//! cannot be swapped between the check and the read. A FIFO or device never blocks the open, and nothing past the
+//! caller's cap is read.
 
 use std::io::Read;
 use std::path::Path;
 
-/// The largest policy or state file that is read; a bigger one is unusable.
-pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
+/// The largest state file that is read; a bigger one is unusable.
+const MAX_STATE_BYTES: u64 = 1 << 20;
+
+/// The largest policy file that is read. Far above the state cap: a long host list is an ordinary policy.
+const MAX_POLICY_BYTES: u64 = 64 << 20;
 
 /// `O_NONBLOCK`, spelled out to avoid a libc dependency for one constant.
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -21,8 +24,13 @@ const O_NONBLOCK: i32 = 0x4;
 pub(crate) enum FileRead {
     /// Nothing there (what `existsSync` calls absent).
     Absent,
-    /// Something is there that cannot be used: unreadable, not a regular file, or too big.
+    /// Something is there that cannot be used: unreadable or not a regular file.
     Unusable,
+    /// A regular file over the cap; its contents are unknown.
+    TooBig {
+        /// As on [`FileRead::Text`].
+        writable_by_others: bool,
+    },
     /// The file's text (invalid UTF-8 replaced, as node's `utf8` decoding does).
     Text {
         /// Contents.
@@ -32,8 +40,17 @@ pub(crate) enum FileRead {
     },
 }
 
-/// Reads `path` as described in the module docs.
+/// Reads a state file as described in the module docs.
 pub(crate) fn read_bounded(path: &Path) -> FileRead {
+    read_capped(path, MAX_STATE_BYTES)
+}
+
+/// Reads a policy file as described in the module docs.
+pub(crate) fn read_policy(path: &Path) -> FileRead {
+    read_capped(path, MAX_POLICY_BYTES)
+}
+
+fn read_capped(path: &Path, cap: u64) -> FileRead {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(any(
@@ -68,13 +85,11 @@ pub(crate) fn read_bounded(path: &Path) -> FileRead {
     #[cfg(not(unix))]
     let writable_by_others = false;
     let mut bytes = Vec::new();
-    if file
-        .take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || u64::try_from(bytes.len()).map_or(true, |n| n > MAX_FILE_BYTES)
-    {
+    if file.take(cap + 1).read_to_end(&mut bytes).is_err() {
         return FileRead::Unusable;
+    }
+    if u64::try_from(bytes.len()).map_or(true, |n| n > cap) {
+        return FileRead::TooBig { writable_by_others };
     }
     FileRead::Text {
         text: String::from_utf8_lossy(&bytes).into_owned(),
