@@ -974,7 +974,7 @@ mod tests {
             std::env::temp_dir().join(format!("lucid-app-real-share-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let l = isolated(&root);
-        let (run, client) = EngineRun::start(&l).expect("start");
+        let (run, client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let run = Mutex::new(run);
         let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
         assert_eq!(ready, Ok(()), "engine did not come up");
@@ -1038,7 +1038,7 @@ mod tests {
 
         drop(h);
         drop(guest);
-        assert!(run.end(), "the engine tree stop was verified");
+        assert!(run.end(QUIT_BUDGET), "the engine tree stop was verified");
         let _ = std::fs::remove_dir_all(&root);
     }
 
