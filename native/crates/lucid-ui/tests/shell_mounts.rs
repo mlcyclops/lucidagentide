@@ -148,7 +148,12 @@ fn send(h: &mut Harness<'static, Shell>, prompt: &str) {
 }
 
 fn go(h: &mut Harness<'static, Shell>, area: AreaId) {
-    let nav = h.state().nav().open(area);
+    // Going to the chat puts the Fleet panel away too.
+    let nav = if area == AreaId::Chat {
+        Nav::default()
+    } else {
+        h.state().nav().open(area)
+    };
     h.state_mut().set_nav(nav);
     h.run_steps(2);
 }
@@ -369,6 +374,7 @@ fn mounted_stills() {
             *lock(&engine.running) = true;
             let mut h = dropped_turn(&engine, theme, size);
             wait(&mut h, 3);
+            go(&mut h, AreaId::Chat);
             still(
                 &mut results,
                 &mut h,

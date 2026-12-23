@@ -1106,7 +1106,7 @@ fn switching_the_workspace_reseeds_the_chat() {
         "Workspace & profile",
         "Workspace",
         "site",
-        "Close",
+        "Close Settings",
     ] {
         let node = h.get_all_by_role_and_label(Role::Button, label).last();
         node.unwrap_or_else(|| panic!("no button {label}")).click();

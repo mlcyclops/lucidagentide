@@ -379,6 +379,7 @@ impl Area for SettingsArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        crate::shell::signals::set_settings_panel(ui.ctx(), self.layout == SettingsLayout::Panel);
         let pass = ui.ctx().cumulative_pass_nr();
         // Just opened: focus goes to the active nav item, as `openSettings` does.
         if self.last_pass.is_none_or(|last| pass > last + 1) {

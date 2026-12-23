@@ -16,6 +16,7 @@ mod places;
 mod rail;
 mod search;
 mod sidebar;
+pub(crate) mod signals;
 mod statusbar;
 mod titlebar;
 mod windows;
@@ -459,6 +460,9 @@ impl Shell {
         // An event raised off a reply must not wait for the next input.
         if self.requests.needs_frame() {
             ui.ctx().request_repaint();
+        }
+        if signals::take_collapse_sidebar(ui.ctx()) {
+            self.toggle_sidebar();
         }
         if let Some(id) = self.requests.take_open() {
             self.show_area(id);

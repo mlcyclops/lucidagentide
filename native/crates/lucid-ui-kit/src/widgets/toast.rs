@@ -275,7 +275,7 @@ impl ToastStack {
                 screen.top() + kit::TOP,
             )
         } else {
-            pos2(screen.right() - WIDTH - EDGE, screen.top() + EDGE)
+            pos2(screen.right() - WIDTH - EDGE, screen.top() + kit::TOP)
         };
         let open: Vec<usize> = (0..self.toasts.len())
             .rev()

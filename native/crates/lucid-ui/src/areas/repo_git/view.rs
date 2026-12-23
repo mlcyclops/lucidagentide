@@ -13,6 +13,7 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::Lanes;
+use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
 
@@ -22,6 +23,7 @@ use super::glyph::{self, Glyph};
 use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
 use crate::session_switch::{BadgeTone, LiveBadge};
+use crate::shell::signals;
 
 /// `renderSessionList`'s empty line.
 const EMPTY: &str = "No sessions yet - send a prompt to start one. They persist here across runs.";
@@ -225,10 +227,19 @@ pub(super) fn draw(
     groups: Groups<'_>,
 ) -> Option<Act> {
     let mut act = None;
+    // `.side-head`.
     ui.horizontal(|ui| {
-        ui.heading("Sessions");
+        let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
+        let head = RichText::new("SESSIONS").size(11.0).color(ink);
+        ui.add_space(4.0);
+        ui.label(head.extra_letter_spacing(1.4));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, "New session").clicked() {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let small = |icon, tip| IconButton::new(icon, tip).kind(IconButtonKind::Small);
+            if ui.add(small("expand", "Collapse panel")).clicked() {
+                signals::collapse_sidebar(ui.ctx());
+            }
+            if ui.add(small("plus", "New session")).clicked() {
                 act = Some(Act::New);
             }
         });

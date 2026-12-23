@@ -13,7 +13,7 @@ use lucid_ui_kit::theme::Palette;
 use super::paint::{self, color};
 use super::places::{self, Form, form};
 use super::titlebar::{self, Look, QUIET, icon_button};
-use super::{Shell, rail, slot, statusbar};
+use super::{Shell, rail, signals, slot, statusbar};
 use crate::areas::{AreaCtx, AreaId};
 
 /// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
@@ -127,8 +127,15 @@ impl Shell {
         let Some(top) = self.nav.overlay() else {
             return;
         };
-        let drawer = form(top) == Form::Drawer;
-        let rect = if drawer {
+        // `#settings[data-layout="panel"]`: `min(560px, 92vw)` at the right, under the title bar.
+        let panel = top == AreaId::Settings && signals::settings_panel(ui.ctx());
+        let drawer = form(top) == Form::Drawer || panel;
+        let rect = if panel {
+            let w = (window.width() * 0.92).min(560.0);
+            window
+                .with_min_y(window.top() + titlebar::HEIGHT)
+                .with_min_x((window.right() - w).round())
+        } else if drawer {
             let work = Rect::from_min_max(
                 window.min + vec2(rail::WIDTH, titlebar::HEIGHT),
                 window.max - vec2(0.0, statusbar::HEIGHT),

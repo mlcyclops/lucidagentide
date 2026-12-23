@@ -244,7 +244,6 @@ fn a_reopened_session_paints_its_cached_transcript() {
     let fake = Fake::default();
     let mut h = window(&fake);
     open(&mut h, "Port the sidebar");
-    click(&mut h, "Repository and sessions");
     lock(&fake.0).page_fails = true;
     open(&mut h, "Port the sidebar");
     assert!(has(&h, "Answer of c"));
@@ -497,11 +496,15 @@ fn stills(row: &str, fake: impl Fn() -> Fake, arrange: impl Fn(&mut Window)) {
         let mut h = window_at(&fake(), theme, size);
         arrange(&mut h);
         h.run_steps(60);
-        // The dialog floats over the list on purpose (the sheet is not modal), so the rows are
-        // audited among themselves, apart from it.
+        // The dialog floats over the list and the chat on purpose (the sheet is not modal), so what
+        // it covers is audited among themselves, apart from it.
         let mut boxes = collect_boxes(&h);
         if h.state().prompt().is_some() {
-            let listed = |name: &str| name.contains("\"Session: ") || name.contains("\"Archived (");
+            let listed = |name: &str| {
+                ["\"Session: ", "\"Archived (", "\"Timeline - "]
+                    .iter()
+                    .any(|n| name.contains(n))
+            };
             for b in boxes.iter_mut().filter(|b| listed(&b.name)) {
                 b.rect = b.rect.translate(egui::vec2(10_000.0, 0.0));
             }

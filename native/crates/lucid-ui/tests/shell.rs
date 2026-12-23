@@ -223,9 +223,9 @@ fn look() {
                 let mut hn = Harness::builder()
                     .with_size(egui::vec2(w, h) / scale)
                     .with_pixels_per_point(scale)
+                    // The bundled skills' "→" is in no font the app loads yet.
+                    .allow_missing_glyphs()
                     .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
-                hn.ctx
-                    .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
                 hn.run_steps(6);
                 let image = hn.render().expect("render");
                 let file = format!("{dir}/{name}-{theme}-{w}.png");
