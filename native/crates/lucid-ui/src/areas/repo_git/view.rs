@@ -358,7 +358,7 @@ fn ingest_group(
             );
             let at = ui.allocate_exact_size(Vec2::splat(ACTION), Sense::hover()).0;
             let id = ui.scope_id().with("clear-ingest");
-            if action_button(ui, palette, at, id, Glyph::Trash, "Clear ingest sessions", &tip) {
+            if action_button(ui, palette, at, id, RowIcon::Trash, "Clear ingest sessions", &tip) {
                 *act = Some(Act::ClearIngest);
             }
             if group_header(ui, palette, header) {
@@ -458,7 +458,7 @@ fn group_header(ui: &mut Ui, palette: &Palette, header: Header<'_>) -> bool {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Glyph {
+enum RowIcon {
     Archive,
     Restore,
     Trash,
@@ -470,7 +470,7 @@ fn action_button(
     palette: &Palette,
     rect: Rect,
     id: egui::Id,
-    glyph: Glyph,
+    glyph: RowIcon,
     name: &str,
     tip: &str,
 ) -> bool {
@@ -479,8 +479,8 @@ fn action_button(
     let hot = response.hovered() || response.has_focus();
     let token = match glyph {
         _ if !hot => "txt-3",
-        Glyph::Trash => "red",
-        Glyph::Archive | Glyph::Restore => "accent",
+        RowIcon::Trash => "red",
+        RowIcon::Archive | RowIcon::Restore => "accent",
     };
     let tint = color(palette, token, ui);
     let painter = ui.painter();
@@ -504,7 +504,7 @@ fn action_button(
         painter.add(egui::Shape::line(points, stroke));
     };
     match glyph {
-        Glyph::Archive => {
+        RowIcon::Archive => {
             line(&[
                 (-6.0, -5.0),
                 (6.0, -5.0),
@@ -515,12 +515,12 @@ fn action_button(
             line(&[(-5.0, -2.0), (-5.0, 5.5), (5.0, 5.5), (5.0, -2.0)]);
             line(&[(-2.0, 1.0), (2.0, 1.0)]);
         }
-        Glyph::Restore => {
+        RowIcon::Restore => {
             line(&[(-5.0, 1.0), (-5.0, 5.5), (5.0, 5.5), (5.0, 1.0)]);
             line(&[(0.0, 2.0), (0.0, -5.5)]);
             line(&[(-3.5, -2.0), (0.0, -5.5), (3.5, -2.0)]);
         }
-        Glyph::Trash => {
+        RowIcon::Trash => {
             line(&[(-6.0, -3.5), (6.0, -3.5)]);
             line(&[(-2.0, -3.5), (-2.0, -6.0), (2.0, -6.0), (2.0, -3.5)]);
             line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
@@ -820,14 +820,14 @@ fn row_body(
 }
 
 /// The row's buttons, right to left: Delete, then Archive or Restore.
-fn row_actions(row: &SessionRow) -> [Option<Glyph>; 2] {
+fn row_actions(row: &SessionRow) -> [Option<RowIcon>; 2] {
     // A live session cannot move.
     let shelve = match (row.badge(), row.archived) {
         (Some(_), _) => None,
-        (None, true) => Some(Glyph::Restore),
-        (None, false) => Some(Glyph::Archive),
+        (None, true) => Some(RowIcon::Restore),
+        (None, false) => Some(RowIcon::Archive),
     };
-    [Some(Glyph::Trash), shelve]
+    [Some(RowIcon::Trash), shelve]
 }
 
 fn session_row(
@@ -921,22 +921,22 @@ fn session_row(
         );
         right -= ACTION + ACTION_GAP;
         let (name, tip) = match glyph {
-            Glyph::Archive => (
+            RowIcon::Archive => (
                 "Archive session",
                 "Archive|Moves it to the Archived group. Nothing is deleted: search still finds it, and opening it brings it back.",
             ),
-            Glyph::Restore => (
+            RowIcon::Restore => (
                 "Restore session",
                 "Restore|Back to the sessions list. Opening it does the same.",
             ),
-            Glyph::Trash => ("Delete session", "Delete session"),
+            RowIcon::Trash => ("Delete session", "Delete session"),
         };
         if action_button(ui, palette, at, id, glyph, name, tip) {
             let id = row.id.clone();
             act = Some(match glyph {
-                Glyph::Archive => Act::Archive(id),
-                Glyph::Restore => Act::Restore(id),
-                Glyph::Trash => Act::Delete(id),
+                RowIcon::Archive => Act::Archive(id),
+                RowIcon::Restore => Act::Restore(id),
+                RowIcon::Trash => Act::Delete(id),
             });
         }
     }
