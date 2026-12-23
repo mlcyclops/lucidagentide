@@ -220,6 +220,7 @@ fn ts_remote_entitlement_checkout_returns_the_url_and_sends_token_and_pack() {
         Some(r#"{"data":{"packId":"remote-access"}}"#)
     );
     assert!(calls[0].timeout_ms.is_some());
+    assert_eq!(calls[0].max_body_bytes, Some(CHECKOUT_REPLY_MAX_BYTES));
 }
 
 #[test]
@@ -324,6 +325,41 @@ fn stricter_than_the_original_checkout_uses_https_only() {
         let body = format!(r#"{{"result":{{"url":"{url}"}}}}"#);
         assert_eq!(checkout(&Script::new(200, &body)), None, "{url}");
     }
+}
+
+#[test]
+fn stricter_than_the_original_checkout_sends_only_a_printable_ascii_token() {
+    for token in [
+        "a\r\nb", "a\nb", "a\0", "a\tb", "a\u{7f}", "\u{e9}", "\u{6f22}",
+    ] {
+        let f = Script::ok();
+        let got = create_remote_checkout(&f, BASE, Some(token), REMOTE_ACCESS_ID);
+        assert_eq!(got, None, "{token:?}");
+        assert!(f.calls.borrow().is_empty(), "{token:?}");
+    }
+}
+
+#[test]
+fn stricter_than_the_original_checkout_needs_a_host_after_the_scheme() {
+    for url in [
+        "https://#",
+        "https://?",
+        "https:///x",
+        "https://:443",
+        "https://@",
+    ] {
+        let body = format!(r#"{{"result":{{"url":"{url}"}}}}"#);
+        assert_eq!(checkout(&Script::new(200, &body)), None, "{url}");
+    }
+}
+
+#[test]
+fn checkout_reads_the_scheme_in_any_case() {
+    let url = "HTTPS://c.example/s";
+    let body = format!(r#"{{"result":{{"url":"{url}"}}}}"#);
+    let f = Script::new(200, &body);
+    let got = create_remote_checkout(&f, "Https://fns.example.com", Some("tok"), REMOTE_ACCESS_ID);
+    assert_eq!(got.as_deref(), Some(url));
 }
 
 #[test]

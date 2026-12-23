@@ -5,9 +5,9 @@
 
 use lucid_relay_client::lane_transcript::LaneToolCode;
 use lucid_relay_client::turn_journal::{
-    GateBlock, JournalEvent, MAX_BLOCKS_PER_TURN, MAX_TOOLS_PER_TURN, Role, THINKING_CLIP,
-    TOOL_CODE_CLIP, TOOL_INPUT_CLIP, TRANSCRIPT_CLIP, ToolRecord, ToolStart, TranscriptTurn,
-    TurnJournal, bound_transcript, clip,
+    DEFAULT_REPLAY_BUDGET_BYTES, GateBlock, JournalEvent, MAX_BLOCKS_PER_TURN, MAX_TOOLS_PER_TURN,
+    Role, THINKING_CLIP, TOOL_CODE_CLIP, TOOL_INPUT_CLIP, TRANSCRIPT_CLIP, ToolRecord, ToolStart,
+    TranscriptTurn, TurnJournal, bound_transcript, clip,
 };
 use serde_json::Value;
 
@@ -301,9 +301,11 @@ fn turn(i: u64, code: usize, think: usize) -> TranscriptTurn {
     t
 }
 
-/// `JSON.stringify(turns).length`.
+/// The UTF-8 size of the turns' JSON, which is what the budget counts.
 fn json_len(turns: &[TranscriptTurn]) -> usize {
-    units(&Value::Array(turns.iter().map(TranscriptTurn::to_json).collect()).to_string())
+    Value::Array(turns.iter().map(TranscriptTurn::to_json).collect())
+        .to_string()
+        .len()
 }
 
 fn code_of(turn: &TranscriptTurn) -> &LaneToolCode {
@@ -386,7 +388,7 @@ fn stricter_than_the_original_every_journal_field_is_bounded() {
     let long = "x".repeat(5_000);
     let mut j = TurnJournal::default();
     j.user("q", Some(&long));
-    let mut t = tool("t1", &long, &long);
+    let mut t = tool(&long, &long, &long);
     t.intent = Some(long.clone());
     t.code = Some(LaneToolCode {
         path: long.clone(),
@@ -403,6 +405,8 @@ fn stricter_than_the_original_every_journal_field_is_bounded() {
     let short = Some(1_025);
     assert_eq!(turns[0].from.as_deref().map(units), short);
     let rec = &tools_of(&turns[1])[0];
+    // An id is matched whole, so an over-long one is dropped, not clipped.
+    assert_eq!(rec.id, None);
     assert_eq!(Some(units(&rec.name)), short);
     assert_eq!(rec.intent.as_deref().map(units), short);
     assert_eq!(rec.code.as_ref().map(|c| units(&c.path)), short);
@@ -410,6 +414,49 @@ fn stricter_than_the_original_every_journal_field_is_bounded() {
     assert_eq!(blocks.len(), MAX_BLOCKS_PER_TURN);
     assert_eq!(Some(units(&blocks[0].reason)), short);
     assert_eq!(Some(units(&blocks[0].severity)), short);
+}
+
+#[test]
+fn stricter_than_the_original_a_tool_call_id_is_kept_up_to_the_field_clip() {
+    let mut j = TurnJournal::default();
+    let at = "i".repeat(1_024);
+    j.fold(JournalEvent::Tool(tool(&at, "bash", "")));
+    j.fold(JournalEvent::Tool(tool(&format!("{at}i"), "bash", "")));
+    let live = j.live().expect("live");
+    let ids: Vec<Option<&str>> = tools_of(&live).iter().map(|t| t.id.as_deref()).collect();
+    assert_eq!(ids, [Some(at.as_str()), None]);
+}
+
+#[test]
+fn stricter_than_the_original_the_replay_budget_counts_bytes() {
+    let wide = "\u{6f22}".repeat(TRANSCRIPT_CLIP);
+    let input: Vec<TranscriptTurn> = (1..=40)
+        .map(|i| {
+            let mut t = TranscriptTurn::new(Role::Assistant, wide.clone());
+            t.seq = Some(i);
+            t.thinking = Some(wide.clone());
+            t
+        })
+        .collect();
+    let r = bound_transcript(&input, DEFAULT_REPLAY_BUDGET_BYTES);
+    assert!(r.trimmed);
+    assert!(json_len(&r.turns) <= DEFAULT_REPLAY_BUDGET_BYTES);
+    assert_eq!(r.turns.last().and_then(|t| t.seq), Some(40));
+}
+
+#[test]
+fn a_tool_time_that_is_not_finite_is_ignored() {
+    let mut j = TurnJournal::default();
+    j.fold(JournalEvent::Tool(tool("t1", "bash", "")));
+    for ms in [5.0, f64::NAN, f64::INFINITY] {
+        j.fold(JournalEvent::ToolMeta {
+            id: "t1".into(),
+            ok: None,
+            elapsed_ms: Some(ms),
+        });
+        let live = j.live().expect("live");
+        assert_eq!(tools_of(&live)[0].elapsed_ms, Some(5.0), "{ms}");
+    }
 }
 
 #[test]
@@ -425,17 +472,23 @@ fn kept_as_in_the_original_a_delta_that_fills_the_clip_exactly_ends_the_answer_u
 fn debug_redacts_conversation_text() {
     let mut j = TurnJournal::default();
     j.user("SECRET-PROMPT", Some("SECRET-NAME"));
-    let mut t = tool("t1", "bash", "SECRET-DETAIL");
+    let mut t = tool("SECRET-ID", "SECRET-TOOL", "SECRET-DETAIL");
     t.input = Some("SECRET-INPUT".into());
     t.intent = Some("SECRET-INTENT".into());
     let event = JournalEvent::Tool(t);
     let block = JournalEvent::Block {
         reason: "SECRET-REASON".into(),
-        severity: "high".into(),
+        severity: "SECRET-SEVERITY".into(),
+    };
+    let meta = JournalEvent::ToolMeta {
+        id: "SECRET-ID".into(),
+        ok: None,
+        elapsed_ms: None,
     };
     let mut printed = vec![
         format!("{event:?}"),
         format!("{block:?}"),
+        format!("{meta:?}"),
         format!("{:?}", token("SECRET-TOKEN")),
         format!("{:?}", done(Some("SECRET-DONE"))),
     ];

@@ -53,7 +53,8 @@ export async function cases(): Promise<unknown[]> {
     const fetchImpl = (async (u: string, init: RequestInit) => {
       calls.push({ url: u, method: init.method, headers: init.headers, body: init.body });
       if (body === null) throw new Error("network down");
-      return new Response(body, { status });
+      // Bytes, as a network reply arrives: `json()` drops a byte order mark only then.
+      return new Response(new TextEncoder().encode(body), { status });
     }) as unknown as typeof fetch;
     const output = await createRemoteCheckout({ functionsBaseUrl: base, token, packId, fetchImpl });
     out.push({ fn: "checkout", base, token, packId: packId ?? null, status, body, calls, output });

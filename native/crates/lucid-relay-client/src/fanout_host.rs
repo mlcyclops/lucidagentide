@@ -6,10 +6,12 @@
 //!
 //! The fan-out never reads a frame, and `collab/frames.ts` is not ported, so the frame type is a parameter.
 //! Every method takes `&self` and holds no borrow while it calls out, so a handler may call back in (the
-//! host answers `hello` from inside its frame handler).
+//! host answers `hello` from inside its frame handler). A torn-down pipe delivers nothing.
+//! After a relay reconnect the coordinator calls
+//! [`reconcile`](FanoutHostTransport::reconcile).
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::signaling::SignalMessage;
 
@@ -60,11 +62,29 @@ struct Inbound<F> {
     on_frame: RefCell<Option<FrameSink<F>>>,
 }
 
-/// The fan-out. Guests are created on first sight and torn down on `PeerLeft`.
+struct Guest<L> {
+    peer: u32,
+    pipe: L,
+    /// Set on teardown; the pipe's frames are dropped from then on.
+    gone: Cell<bool>,
+}
+
+/// Silence every pipe before closing any: `close` may still deliver.
+fn tear_down<F, L: GuestLink<F>>(guests: &[Rc<Guest<L>>]) {
+    for guest in guests {
+        guest.gone.set(true);
+    }
+    for guest in guests {
+        guest.pipe.close();
+    }
+}
+
+/// The fan-out. Guests are created on first sight and torn down on `PeerLeft` or
+/// [`reconcile`](Self::reconcile).
 pub struct FanoutHostTransport<F, L> {
     make_guest: Box<dyn Fn(u32) -> L>,
     /// In join order, which is broadcast order.
-    guests: RefCell<Vec<(u32, Rc<L>)>>,
+    guests: RefCell<Vec<Rc<Guest<L>>>>,
     inbound: Rc<Inbound<F>>,
     on_control: RefCell<Option<ControlSink>>,
     on_close: RefCell<Option<CloseSink>>,
@@ -79,7 +99,7 @@ impl<F, L> std::fmt::Debug for FanoutHostTransport<F, L> {
     }
 }
 
-impl<F: 'static, L: GuestLink<F>> FanoutHostTransport<F, L> {
+impl<F: 'static, L: GuestLink<F> + 'static> FanoutHostTransport<F, L> {
     /// A fan-out that builds each guest's pipe with `make_guest`.
     pub fn new(make_guest: impl Fn(u32) -> L + 'static) -> Self {
         Self {
@@ -99,7 +119,7 @@ impl<F: 'static, L: GuestLink<F>> FanoutHostTransport<F, L> {
         *self.inbound.on_frame.borrow_mut() = Some(Rc::new(handler));
     }
 
-    /// Where `PeerLeft` goes after its pipe is torn down.
+    /// Where `PeerLeft` goes after its pipe is torn down, also for a pipe [`reconcile`](Self::reconcile) drops.
     pub fn set_on_control(&self, handler: impl Fn(RelayControlMessage) + 'static) {
         *self.on_control.borrow_mut() = Some(Rc::new(handler));
     }
@@ -121,20 +141,15 @@ impl<F: 'static, L: GuestLink<F>> FanoutHostTransport<F, L> {
             return;
         }
         if target_peer != 0 {
-            self.ensure(target_peer).send(frame);
+            self.ensure(target_peer).pipe.send(frame);
             return;
         }
-        let all: Vec<Rc<L>> = self
-            .guests
-            .borrow()
-            .iter()
-            .map(|(_, g)| Rc::clone(g))
-            .collect();
+        let all = self.guests.borrow().clone();
         for guest in all {
-            if self.inbound.closed.get() {
-                break;
+            // A handler may have torn pipes down since the broadcast started.
+            if !guest.gone.get() {
+                guest.pipe.send(frame);
             }
-            guest.send(frame);
         }
     }
 
@@ -143,9 +158,7 @@ impl<F: 'static, L: GuestLink<F>> FanoutHostTransport<F, L> {
         if self.inbound.closed.replace(true) {
             return;
         }
-        for (_, guest) in self.guests.take() {
-            guest.close();
-        }
+        tear_down(&self.guests.take());
         let handler = self.on_close.borrow().clone();
         if let Some(handler) = handler {
             handler("closed", false);
@@ -162,58 +175,102 @@ impl<F: 'static, L: GuestLink<F>> FanoutHostTransport<F, L> {
                 self.ensure(peer);
             }
             RelayControlMessage::PeerLeft { peer } => {
-                if let Some(guest) = self.find(peer) {
-                    guest.close();
-                    self.guests.borrow_mut().retain(|(p, _)| *p != peer);
+                let left = {
+                    let mut guests = self.guests.borrow_mut();
+                    let at = guests.iter().position(|g| g.peer == peer);
+                    at.map(|i| guests.remove(i))
+                };
+                if let Some(guest) = left {
+                    tear_down(&[guest]);
                 }
-                let handler = self.on_control.borrow().clone();
-                if let Some(handler) = handler {
-                    handler(msg);
-                }
+                self.pass_on(msg);
             }
             RelayControlMessage::RoomClosed => {}
+        }
+    }
+
+    /// "These are the live guests of this room", for the coordinator to call after a relay reconnect.
+    ///
+    /// `live` names the guests that were in the room before and still are: their pipes stay. Every other
+    /// pipe is torn down and passed on as `PeerLeft`, and a named peer without a pipe gets one. A room the
+    /// relay made anew holds none of the earlier guests: pass an empty slice, before feeding that room's
+    /// joins and frames.
+    pub fn reconcile(&self, live: &[u32]) {
+        if self.inbound.closed.get() {
+            return;
+        }
+        let (kept, dropped): (Vec<_>, Vec<_>) = self
+            .guests
+            .take()
+            .into_iter()
+            .partition(|g| live.contains(&g.peer));
+        self.guests.replace(kept);
+        tear_down(&dropped);
+        for &peer in live {
+            if !self.inbound.closed.get() {
+                self.ensure(peer);
+            }
+        }
+        // Last, so whatever the handler sends goes to the live pipes only.
+        for guest in dropped {
+            if !self.inbound.closed.get() {
+                self.pass_on(RelayControlMessage::PeerLeft { peer: guest.peer });
+            }
         }
     }
 
     /// A session frame that came over the relay from a guest.
     pub fn on_relay_session(&self, frame: F, from_peer: u32) {
         if !self.inbound.closed.get() && from_peer != 0 {
-            self.ensure(from_peer).deliver_relay(frame, from_peer);
+            self.ensure(from_peer).pipe.deliver_relay(frame, from_peer);
         }
     }
 
     /// A WebRTC signal that came over the relay from a guest.
     pub fn on_relay_signal(&self, msg: SignalMessage, from_peer: u32) {
         if !self.inbound.closed.get() && from_peer != 0 {
-            self.ensure(from_peer).deliver_signal(msg);
+            self.ensure(from_peer).pipe.deliver_signal(msg);
         }
     }
 
-    fn find(&self, peer: u32) -> Option<Rc<L>> {
-        self.guests
+    fn pass_on(&self, msg: RelayControlMessage) {
+        let handler = self.on_control.borrow().clone();
+        if let Some(handler) = handler {
+            handler(msg);
+        }
+    }
+
+    fn ensure(&self, peer: u32) -> Rc<Guest<L>> {
+        let found = self
+            .guests
             .borrow()
             .iter()
-            .find(|(p, _)| *p == peer)
-            .map(|(_, g)| Rc::clone(g))
-    }
-
-    fn ensure(&self, peer: u32) -> Rc<L> {
-        if let Some(guest) = self.find(peer) {
+            .find(|g| g.peer == peer)
+            .cloned();
+        if let Some(guest) = found {
             return guest;
         }
-        let guest = Rc::new((self.make_guest)(peer));
+        let guest = Rc::new(Guest {
+            peer,
+            pipe: (self.make_guest)(peer),
+            gone: Cell::new(false),
+        });
         let inbound = Rc::downgrade(&self.inbound);
-        guest.set_on_frame(Box::new(move |frame, from| {
-            let Some(inbound) = inbound.upgrade().filter(|i| !i.closed.get()) else {
+        let me = Rc::downgrade(&guest);
+        guest.pipe.set_on_frame(Box::new(move |frame, from| {
+            let Some(inbound) = inbound.upgrade() else {
                 return;
             };
+            if Weak::upgrade(&me).is_none_or(|g| g.gone.get()) {
+                return;
+            }
             let handler = inbound.on_frame.borrow().clone();
             if let Some(handler) = handler {
                 handler(frame, if from == 0 { peer } else { from });
             }
         }));
-        self.guests.borrow_mut().push((peer, Rc::clone(&guest)));
-        guest.connect();
+        self.guests.borrow_mut().push(Rc::clone(&guest));
+        guest.pipe.connect();
         guest
     }
 }

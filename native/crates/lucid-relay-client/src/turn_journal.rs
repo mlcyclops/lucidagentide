@@ -4,7 +4,8 @@
 //! Port of `desktop/collab/turn_journal.ts` (P-REMOTE.16, ADR-0431): the host's bounded, sequence-numbered
 //! journal of the master session's turns, and [`bound_transcript`], which fits a replay into a frame.
 //!
-//! Text lengths are UTF-16 code units, as in the TS. Every `Debug` prints lengths, never conversation text.
+//! Text lengths are UTF-16 code units, as in the TS; a replay budget is UTF-8 bytes. Every `Debug` prints
+//! lengths, never conversation text, tool ids or tool names.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -77,7 +78,7 @@ impl std::fmt::Debug for GateBlock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GateBlock")
             .field("reason", &Redacted(&self.reason))
-            .field("severity", &self.severity)
+            .field("severity", &Redacted(&self.severity))
             .finish()
     }
 }
@@ -111,8 +112,8 @@ pub struct ToolRecord {
 impl std::fmt::Debug for ToolRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolRecord")
-            .field("id", &self.id)
-            .field("name", &self.name)
+            .field("id", &self.id.as_deref().map(Redacted))
+            .field("name", &Redacted(&self.name))
             .field("detail", &Redacted(&self.detail))
             .field("code", &self.code)
             .field("input", &self.input.as_deref().map(Redacted))
@@ -277,8 +278,8 @@ pub struct ToolStart {
 impl std::fmt::Debug for ToolStart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolStart")
-            .field("id", &self.id)
-            .field("name", &self.name)
+            .field("id", &self.id.as_deref().map(Redacted))
+            .field("name", &Redacted(&self.name))
             .field("detail", &Redacted(&self.detail))
             .field("code", &self.code)
             .field("input", &self.input.as_deref().map(Redacted))
@@ -335,14 +336,14 @@ impl std::fmt::Debug for JournalEvent {
             Self::Tool(t) => f.debug_tuple("Tool").field(t).finish(),
             Self::ToolMeta { id, ok, elapsed_ms } => f
                 .debug_struct("ToolMeta")
-                .field("id", id)
+                .field("id", &Redacted(id))
                 .field("ok", ok)
                 .field("elapsed_ms", elapsed_ms)
                 .finish(),
             Self::Block { reason, severity } => f
                 .debug_struct("Block")
                 .field("reason", &Redacted(reason))
-                .field("severity", severity)
+                .field("severity", &Redacted(severity))
                 .finish(),
             Self::Done { text } => f
                 .debug_struct("Done")
@@ -364,8 +365,7 @@ pub struct Replay {
     pub complete: bool,
 }
 
-/// The TS appends a whole delta while `text` is under `cap` units. Stop at the first char past `cap`: [`clip`]
-/// cuts the same prefix, and no more is held.
+/// Append `delta`, stopping at the first char past `cap` units; [`clip`] cuts the same prefix.
 fn append_up_to(text: &mut String, units: &mut usize, delta: &str, cap: usize) {
     if *units >= cap {
         return;
@@ -604,7 +604,10 @@ fn tool_record(start: ToolStart) -> ToolRecord {
         .and_then(|c| chip_diffstat(&c.chip_code()));
     let cap = |text: Option<String>| text.map(|t| clip_owned(t, TOOL_CODE_CLIP));
     ToolRecord {
-        id: start.id.filter(|id| !id.is_empty()),
+        // Matched whole by `tool-meta`, so an over-long id is dropped rather than clipped.
+        id: start
+            .id
+            .filter(|id| !id.is_empty() && utf16_len(id) <= FIELD_CLIP),
         name: clip_owned(start.name, FIELD_CLIP),
         detail: clip_owned(start.detail, FIELD_CLIP),
         code: start.code.map(|c| LaneToolCode {
@@ -633,12 +636,12 @@ pub struct Bounded {
     pub trimmed: bool,
 }
 
-/// `JSON.stringify(value).length`.
+/// The UTF-8 size of `JSON.stringify(value)`.
 fn json_len(value: &Value) -> usize {
-    utf16_len(&value.to_string())
+    value.to_string().len()
 }
 
-/// Fit a replay under `budget` (JSON length as the byte proxy), shedding the least valuable detail first and
+/// Fit a replay's JSON under `budget` bytes, shedding the least valuable detail first and
 /// the oldest first within each tier: tool code bodies, then thinking, then whole turns. Only the last sets
 /// `trimmed`. The input is not changed.
 #[must_use]
@@ -712,5 +715,18 @@ pub fn bound_transcript(turns: &[TranscriptTurn], budget: usize) -> Bounded {
     Bounded {
         turns: out,
         trimmed: drop > 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_up_to;
+
+    #[test]
+    fn an_in_flight_answer_holds_no_more_than_its_clip_needs() {
+        let (mut text, mut units) = (String::new(), 0);
+        append_up_to(&mut text, &mut units, &"a".repeat(100), 10);
+        append_up_to(&mut text, &mut units, "b", 10);
+        assert_eq!((text.len(), units), (11, 11));
     }
 }

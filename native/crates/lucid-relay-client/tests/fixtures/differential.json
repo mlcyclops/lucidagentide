@@ -98830,7 +98830,7 @@
         },
         {
           "op": "bound",
-          "budget": 293,
+          "budget": 294,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"final\",\"seq\":1},{\"role\":\"assistant\",\"text\":\"\",\"seq\":2,\"tools\":[{\"name\":\"write\",\"detail\":\"hello\\nworld\",\"id\":\"t1\",\"code\":{\"path\":\"a.ts\",\"newText\":\"plan \"},\"add\":1,\"del\":0},{\"name\":\"edit\",\"detail\":\"a\",\"code\":{\"path\":\"src/é.rs\"}}]},{\"role\":\"user\",\"text\":\"a\",\"seq\":3}]",
             "trimmed": false
@@ -98838,7 +98838,7 @@
         },
         {
           "op": "bound",
-          "budget": 292,
+          "budget": 293,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"final\",\"seq\":1},{\"role\":\"assistant\",\"text\":\"\",\"seq\":2,\"tools\":[{\"name\":\"write\",\"detail\":\"hello\\nworld\",\"id\":\"t1\",\"code\":{\"path\":\"a.ts\"},\"add\":1,\"del\":0},{\"name\":\"edit\",\"detail\":\"a\",\"code\":{\"path\":\"src/é.rs\"}}]},{\"role\":\"user\",\"text\":\"a\",\"seq\":3}]",
             "trimmed": false
@@ -99113,7 +99113,7 @@
         },
         {
           "op": "bound",
-          "budget": 269,
+          "budget": 271,
           "output": {
             "turns": "[{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":8,\"from\":\"bob\"},{\"role\":\"assistant\",\"text\":\"\",\"seq\":9,\"tools\":[{\"name\":\"bash\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"id\":\"t1\",\"code\":{\"path\":\"\",\"newText\":\"\",\"patch\":\"[f#1]\\n+a\\n-b\\n+c\"},\"add\":2,\"del\":1}],\"live\":true}]",
             "trimmed": false
@@ -99121,7 +99121,7 @@
         },
         {
           "op": "bound",
-          "budget": 268,
+          "budget": 270,
           "output": {
             "turns": "[{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":8,\"from\":\"bob\"},{\"role\":\"assistant\",\"text\":\"\",\"seq\":9,\"tools\":[{\"name\":\"bash\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"id\":\"t1\",\"code\":{\"path\":\"\"},\"add\":2,\"del\":1}],\"live\":true}]",
             "trimmed": false
@@ -99303,7 +99303,7 @@
         },
         {
           "op": "bound",
-          "budget": 492,
+          "budget": 503,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"\",\"seq\":1,\"thinking\":\"a\"},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":2,\"from\":\"bob\"},{\"role\":\"assistant\",\"text\":\"\",\"seq\":3,\"tools\":[{\"name\":\"apply_patch\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"code\":{\"path\":\"src/é.rs\",\"content\":\"hello\\nworld\"},\"input\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"intent\":\"Fixing it\",\"add\":2,\"del\":0}],\"blocks\":[{\"reason\":\"\",\"severity\":\"\"}]},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":4},{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":5,\"from\":\"bob\"}]",
             "trimmed": false
@@ -99311,7 +99311,7 @@
         },
         {
           "op": "bound",
-          "budget": 491,
+          "budget": 502,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"\",\"seq\":1,\"thinking\":\"a\"},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":2,\"from\":\"bob\"},{\"role\":\"assistant\",\"text\":\"\",\"seq\":3,\"tools\":[{\"name\":\"apply_patch\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"code\":{\"path\":\"src/é.rs\"},\"input\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"intent\":\"Fixing it\",\"add\":2,\"del\":0}],\"blocks\":[{\"reason\":\"\",\"severity\":\"\"}]},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":4},{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":5,\"from\":\"bob\"}]",
             "trimmed": false
@@ -99337,7 +99337,7 @@
           "op": "bound",
           "budget": 98,
           "output": {
-            "turns": "[{\"role\":\"user\",\"text\":\"😀é\",\"seq\":4},{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":5,\"from\":\"bob\"}]",
+            "turns": "[{\"role\":\"user\",\"text\":\"hello\\nworld\",\"seq\":5,\"from\":\"bob\"}]",
             "trimmed": true
           }
         },
@@ -99527,7 +99527,7 @@
         },
         {
           "op": "bound",
-          "budget": 2637,
+          "budget": 2647,
           "output": {
             "turns": "sha256:34fd61cac06de28d66e2943d92c978a45e1f82a3286affb897273a835a67ad01",
             "trimmed": false
@@ -99535,7 +99535,7 @@
         },
         {
           "op": "bound",
-          "budget": 2636,
+          "budget": 2646,
           "output": {
             "turns": "sha256:e2b71796f6c0e0a2e27bb9e9b266984db86b7c4d08170a3751ca46183fbcb0e0",
             "trimmed": false
@@ -99715,7 +99715,7 @@
         },
         {
           "op": "bound",
-          "budget": 4514,
+          "budget": 8501,
           "output": {
             "turns": "sha256:2759ee027729ccb391fe32d4cc61d5aa896580f3f8cbd3a81181d387b3239374",
             "trimmed": false
@@ -99723,7 +99723,7 @@
         },
         {
           "op": "bound",
-          "budget": 4513,
+          "budget": 8500,
           "output": {
             "turns": "sha256:7fd2cd48c724c748ef421f88a021b2e183e02fa50396fe0731497c574593e845",
             "trimmed": false
@@ -100217,7 +100217,7 @@
         },
         {
           "op": "bound",
-          "budget": 8490,
+          "budget": 12497,
           "output": {
             "turns": "sha256:aa967acd322110798948e53d3fc7548d59a810951d78b0b702e7c734ca361a6e",
             "trimmed": false
@@ -100225,7 +100225,7 @@
         },
         {
           "op": "bound",
-          "budget": 8489,
+          "budget": 12496,
           "output": {
             "turns": "sha256:c2247056eeadc5990951b03ae39026a67d80967428f876090ddaad996b54b01b",
             "trimmed": true
@@ -100235,7 +100235,7 @@
           "op": "bound",
           "budget": 6792,
           "output": {
-            "turns": "sha256:9c556e98fab9fdbe27a244fd0a1d76062709263ea16a8f707af6e01822103f29",
+            "turns": "[{\"role\":\"user\",\"text\":\"\",\"seq\":5},{\"role\":\"assistant\",\"text\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\fa\",\"seq\":6,\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"}]},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":7,\"from\":\"bob\"},{\"role\":\"assistant\",\"text\":\"\",\"seq\":8,\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"}]}]",
             "trimmed": true
           }
         },
@@ -100360,7 +100360,7 @@
         },
         {
           "op": "bound",
-          "budget": 4384,
+          "budget": 4389,
           "output": {
             "turns": "sha256:df20dadfdca50fd7847fdbf3ddaa1b36c05e85273ba0193432888d316aa7c95a",
             "trimmed": false
@@ -100368,7 +100368,7 @@
         },
         {
           "op": "bound",
-          "budget": 4383,
+          "budget": 4388,
           "output": {
             "turns": "sha256:5b95b66106f423231b699c92a8692854edd89fb60a7d37fa50118671b5e3ec77",
             "trimmed": false
@@ -100863,7 +100863,7 @@
         },
         {
           "op": "bound",
-          "budget": 21113,
+          "budget": 21128,
           "output": {
             "turns": "sha256:1be79eab0f1ee99861c39883f2fb99a53d9191580b1823cd55d8d28c98a474e2",
             "trimmed": false
@@ -100871,7 +100871,7 @@
         },
         {
           "op": "bound",
-          "budget": 21112,
+          "budget": 21127,
           "output": {
             "turns": "sha256:5b2e969192e92f7d6f9afcb33643e1c679151fdc42cb1e97026fbe801799b1e1",
             "trimmed": false
@@ -101230,7 +101230,7 @@
         },
         {
           "op": "bound",
-          "budget": 31700,
+          "budget": 39718,
           "output": {
             "turns": "sha256:df5a457c1c4921bef78f2c7478b5ae9077ca1d2325845046edbca213c7a87641",
             "trimmed": false
@@ -101238,7 +101238,7 @@
         },
         {
           "op": "bound",
-          "budget": 31699,
+          "budget": 39717,
           "output": {
             "turns": "sha256:aa0e8ce1571e1bcb0d6fc7091e290eb313de5d1a4bb234041f578407bf43419b",
             "trimmed": false
@@ -101256,15 +101256,15 @@
           "op": "bound",
           "budget": 15850,
           "output": {
-            "turns": "sha256:aa0e8ce1571e1bcb0d6fc7091e290eb313de5d1a4bb234041f578407bf43419b",
-            "trimmed": false
+            "turns": "sha256:de440037232f35a4a0a7342c2ac0b3fba7450d93d7734292f995c7b096b8fc67",
+            "trimmed": true
           }
         },
         {
           "op": "bound",
           "budget": 6340,
           "output": {
-            "turns": "sha256:fa7e7e6cc81021b979a75a1e08956170458fc2108f50d62213ba67cb452cf232",
+            "turns": "[{\"role\":\"user\",\"text\":\"\",\"seq\":19}]",
             "trimmed": true
           }
         },
@@ -101477,7 +101477,7 @@
         },
         {
           "op": "bound",
-          "budget": 379,
+          "budget": 385,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"\",\"seq\":8,\"tools\":[{\"name\":\"\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"code\":{\"path\":\"src/é.rs\"}}]},{\"role\":\"assistant\",\"text\":\"😀é\",\"seq\":9,\"tools\":[{\"name\":\"write\",\"detail\":\"a\",\"id\":\"t1\",\"code\":{\"path\":\"a.ts\"},\"intent\":\"\"},{\"name\":\"\",\"detail\":\"\"}],\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"secret\",\"severity\":\"high\"}],\"live\":true}]",
             "trimmed": false
@@ -101485,7 +101485,7 @@
         },
         {
           "op": "bound",
-          "budget": 378,
+          "budget": 384,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"😀é\",\"seq\":9,\"tools\":[{\"name\":\"write\",\"detail\":\"a\",\"id\":\"t1\",\"code\":{\"path\":\"a.ts\"},\"intent\":\"\"},{\"name\":\"\",\"detail\":\"\"}],\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"secret\",\"severity\":\"high\"}],\"live\":true}]",
             "trimmed": true
@@ -101735,7 +101735,7 @@
         },
         {
           "op": "bound",
-          "budget": 34229,
+          "budget": 34242,
           "output": {
             "turns": "sha256:3596e61b2c8f396d193d3d3e8394753b3bc93430d5009b9fbb46bba4a6b8a685",
             "trimmed": false
@@ -101743,7 +101743,7 @@
         },
         {
           "op": "bound",
-          "budget": 34228,
+          "budget": 34241,
           "output": {
             "turns": "sha256:bf7df202600b51804afa36fa9d7f96ce17c2a6cdd088680dad16d7fd5474f720",
             "trimmed": false
@@ -102072,7 +102072,7 @@
         },
         {
           "op": "bound",
-          "budget": 226,
+          "budget": 233,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"\",\"seq\":12,\"thinking\":\"hello\\nworld\",\"tools\":[{\"name\":\"write\",\"detail\":\"😀é\",\"code\":{\"path\":\"src/é.rs\",\"content\":\"hello\\nworld\",\"oldText\":\"😀é\"},\"input\":\"a\",\"intent\":\"Fixing it\",\"add\":2,\"del\":0}]}]",
             "trimmed": false
@@ -102080,7 +102080,7 @@
         },
         {
           "op": "bound",
-          "budget": 225,
+          "budget": 232,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"\",\"seq\":12,\"thinking\":\"hello\\nworld\",\"tools\":[{\"name\":\"write\",\"detail\":\"😀é\",\"code\":{\"path\":\"src/é.rs\"},\"input\":\"a\",\"intent\":\"Fixing it\",\"add\":2,\"del\":0}]}]",
             "trimmed": false
@@ -102341,7 +102341,7 @@
         },
         {
           "op": "bound",
-          "budget": 4986,
+          "budget": 5009,
           "output": {
             "turns": "sha256:ec61ab66e4307e39af830b16f373ce137bc848c4359dee63a9a38517ec377cff",
             "trimmed": false
@@ -102349,7 +102349,7 @@
         },
         {
           "op": "bound",
-          "budget": 4985,
+          "budget": 5008,
           "output": {
             "turns": "sha256:956ecdd4cef3d54198ce6230eb80f42785371bac92cd099eeae96d17125983e5",
             "trimmed": false
@@ -102547,7 +102547,7 @@
         },
         {
           "op": "bound",
-          "budget": 4112,
+          "budget": 8112,
           "output": {
             "turns": "sha256:1c3c48d9e7cc556e1606a86410b75c0172fddebb51520913289cd636f6ba634c",
             "trimmed": false
@@ -102555,7 +102555,7 @@
         },
         {
           "op": "bound",
-          "budget": 4111,
+          "budget": 8111,
           "output": {
             "turns": "sha256:8df2ef190fd1d5ff14e47fbf8d31bc00b05b342c12c65cdc405af731e7af8884",
             "trimmed": false
@@ -102942,7 +102942,7 @@
         },
         {
           "op": "bound",
-          "budget": 21553,
+          "budget": 29577,
           "output": {
             "turns": "sha256:cb815e98bb5baf4990008374710c93433055d802196178afc04b6f92869b8968",
             "trimmed": false
@@ -102950,7 +102950,7 @@
         },
         {
           "op": "bound",
-          "budget": 21552,
+          "budget": 29576,
           "output": {
             "turns": "sha256:3e0fc40d894f356cb3c60b84e90669a99c4bc8837c6c339a90bca7d9bef27923",
             "trimmed": false
@@ -102960,7 +102960,7 @@
           "op": "bound",
           "budget": 17242,
           "output": {
-            "turns": "sha256:2cc331ea4e210c3aac721c91355ea588a96cbb3b48c336443f0f2c94f74ab92a",
+            "turns": "sha256:618173cd1fef70167434f06b327ea4a8e2a9d32c09b6b688e32c91c1de47e5cd",
             "trimmed": true
           }
         },
@@ -102968,7 +102968,7 @@
           "op": "bound",
           "budget": 10776,
           "output": {
-            "turns": "sha256:fba90513592c90c3f4236a93f821b17cd75f5525e02588cadc10e659d5de48bb",
+            "turns": "sha256:23d90dc05c0d48fe4a5ec64c2d7b3a0d746967beeb27f3a20ae6552d94a50e7a",
             "trimmed": true
           }
         },
@@ -103166,7 +103166,7 @@
         },
         {
           "op": "bound",
-          "budget": 91,
+          "budget": 94,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"a\",\"seq\":8},{\"role\":\"user\",\"text\":\"😀é\",\"seq\":9,\"from\":\"bob\"}]",
             "trimmed": false
@@ -103174,7 +103174,7 @@
         },
         {
           "op": "bound",
-          "budget": 90,
+          "budget": 93,
           "output": {
             "turns": "[{\"role\":\"user\",\"text\":\"😀é\",\"seq\":9,\"from\":\"bob\"}]",
             "trimmed": true
@@ -103647,7 +103647,7 @@
         },
         {
           "op": "bound",
-          "budget": 342,
+          "budget": 349,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"😀é\",\"seq\":1,\"tools\":[{\"name\":\"bash\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"code\":{\"path\":\"\",\"content\":\"a\",\"oldText\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\"},\"intent\":\"\",\"add\":1,\"del\":0}],\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"\",\"severity\":\"high\"}],\"live\":true}]",
             "trimmed": false
@@ -103655,7 +103655,7 @@
         },
         {
           "op": "bound",
-          "budget": 341,
+          "budget": 348,
           "output": {
             "turns": "[{\"role\":\"assistant\",\"text\":\"😀é\",\"seq\":1,\"tools\":[{\"name\":\"bash\",\"detail\":\"q\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\f\",\"code\":{\"path\":\"\"},\"intent\":\"\",\"add\":1,\"del\":0}],\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"\",\"severity\":\"high\"},{\"reason\":\"\",\"severity\":\"high\"}],\"live\":true}]",
             "trimmed": false
@@ -104010,7 +104010,7 @@
         },
         {
           "op": "bound",
-          "budget": 5825,
+          "budget": 5846,
           "output": {
             "turns": "sha256:ac618a7389099cc485ca72403f1fd23cd274f9a9c6c9d334ac54cc4e5498c93e",
             "trimmed": false
@@ -104018,7 +104018,7 @@
         },
         {
           "op": "bound",
-          "budget": 5824,
+          "budget": 5845,
           "output": {
             "turns": "sha256:a3f57f061a0fc6bcca99ce06ebbe1aa8ae946393966a1aa32d4c553d414e5071",
             "trimmed": false
@@ -104168,7 +104168,7 @@
         },
         {
           "op": "bound",
-          "budget": 12319,
+          "budget": 12323,
           "output": {
             "turns": "sha256:866872556ef7726e21b6d18a76922c8ffa3b10574764fc49be9df016ab0cec5a",
             "trimmed": false
@@ -104176,7 +104176,7 @@
         },
         {
           "op": "bound",
-          "budget": 12318,
+          "budget": 12322,
           "output": {
             "turns": "sha256:14b7d3afa5e92e33e98dcba2d724f6da85042c9005a7251af146fd31fd6661ed",
             "trimmed": false
@@ -104435,7 +104435,7 @@
         },
         {
           "op": "bound",
-          "budget": 4230,
+          "budget": 8232,
           "output": {
             "turns": "sha256:c51b509cc1e688dd4e2bb8c4b1ca5b5fbd9900b293323698ec6434d4c01573b7",
             "trimmed": false
@@ -104443,7 +104443,7 @@
         },
         {
           "op": "bound",
-          "budget": 4229,
+          "budget": 8231,
           "output": {
             "turns": "[{\"role\":\"user\",\"text\":\"a\",\"seq\":7},{\"role\":\"assistant\",\"text\":\"hello\\nworldq\\\"uote\\\\ \\u0001\\u001f \\t\\r\\n\\b\\fa\",\"seq\":8,\"tools\":[{\"name\":\"edit\",\"detail\":\"a\"}],\"blocks\":[{\"reason\":\"\",\"severity\":\"high\"}],\"live\":true}]",
             "trimmed": false
@@ -104908,7 +104908,7 @@
         },
         {
           "op": "bound",
-          "budget": 9437,
+          "budget": 9448,
           "output": {
             "turns": "sha256:330934ec730b9b63e4a6616e6cfc8d39a6a1d8dbea467ec9fb1bf1fb6a84662f",
             "trimmed": false
@@ -104916,7 +104916,7 @@
         },
         {
           "op": "bound",
-          "budget": 9436,
+          "budget": 9447,
           "output": {
             "turns": "sha256:ee8123cedd896965137d7b5bf7b9599dc34f7b971ed006ba0173825c00899a0d",
             "trimmed": false
@@ -105204,7 +105204,7 @@
         },
         {
           "op": "bound",
-          "budget": 4879,
+          "budget": 8895,
           "output": {
             "turns": "sha256:fdb6abb44bd99dc28a474d314d82a95b743718f76df6a7f6b8a0f4964278733f",
             "trimmed": false
@@ -105212,7 +105212,7 @@
         },
         {
           "op": "bound",
-          "budget": 4878,
+          "budget": 8894,
           "output": {
             "turns": "sha256:75bb558e8ea9610e6eeb935d3aceff16e6b7ad18ebe580c782c35d67ca3b1105",
             "trimmed": false
@@ -105392,7 +105392,7 @@
         },
         {
           "op": "bound",
-          "budget": 4383,
+          "budget": 4385,
           "output": {
             "turns": "sha256:ce39b84a6a66afd4d79df468271e725bb458c4ea53ad52c92c663730704f612d",
             "trimmed": false
@@ -105400,7 +105400,7 @@
         },
         {
           "op": "bound",
-          "budget": 4382,
+          "budget": 4384,
           "output": {
             "turns": "sha256:d5f54cfaca28a655578a8e4fcc3663a0e3091eb94a2322481b7b4c94028ba0f5",
             "trimmed": false
@@ -105795,7 +105795,7 @@
         },
         {
           "op": "bound",
-          "budget": 7178,
+          "budget": 11192,
           "output": {
             "turns": "sha256:a3f0652491a034589ba04266fe2854e13432ebf8d04c71b9c44eb119e73ea19e",
             "trimmed": false
@@ -105803,7 +105803,7 @@
         },
         {
           "op": "bound",
-          "budget": 7177,
+          "budget": 11191,
           "output": {
             "turns": "sha256:31cb92f5e6d8845fa5582af05dd00cf8c24f362c1393af0f14daed7416d28c6f",
             "trimmed": false
@@ -106739,7 +106739,7 @@
         },
         {
           "op": "bound",
-          "budget": 4503,
+          "budget": 4509,
           "output": {
             "turns": "sha256:e99831089b484c8f69cc71bd99c2768dae357b318e2f9332ca82a46a6a0e234b",
             "trimmed": false
@@ -106747,7 +106747,7 @@
         },
         {
           "op": "bound",
-          "budget": 4502,
+          "budget": 4508,
           "output": {
             "turns": "sha256:46ab486c5069c199b1a7d688cd4df9a1c48faa80a31a0e72c61be7ce69696c42",
             "trimmed": false
@@ -107045,7 +107045,7 @@
         },
         {
           "op": "bound",
-          "budget": 5053,
+          "budget": 5073,
           "output": {
             "turns": "sha256:197829316d6f4ba5f3391c9e6c96b882402e9ef5d96d7d6c32938ddca36ade93",
             "trimmed": false
@@ -107053,7 +107053,7 @@
         },
         {
           "op": "bound",
-          "budget": 5052,
+          "budget": 5072,
           "output": {
             "turns": "sha256:eda18dff3d0a2907c23210d74219919f3127e50f1371394dce265541978c7b57",
             "trimmed": false
@@ -107254,7 +107254,7 @@
         },
         {
           "op": "bound",
-          "budget": 8702,
+          "budget": 8710,
           "output": {
             "turns": "sha256:2e44b4b65190e113dcc04ca156846ce2eab6f6c470b3283ee7210f48c386e020",
             "trimmed": false
@@ -107262,7 +107262,7 @@
         },
         {
           "op": "bound",
-          "budget": 8701,
+          "budget": 8709,
           "output": {
             "turns": "sha256:99b3c434873f680deead81cccaa2c5e5161d003f66e7942686a5f989a968ab87",
             "trimmed": true
@@ -113032,12 +113032,6 @@
         {
           "op": "leave",
           "peer": 2
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f11",
-          "peer": 0
         }
       ],
       "output": [
@@ -113051,7 +113045,6 @@
         "close 3",
         "close 2",
         "closed closed false",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -113733,27 +113726,9 @@
           "peer": 3
         },
         {
-          "op": "emit",
-          "index": 2,
-          "frame": "f12",
-          "peer": 0
-        },
-        {
           "op": "send",
           "frame": "f13",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f14",
-          "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f15",
-          "peer": 3
         },
         {
           "op": "signal",
@@ -113785,9 +113760,6 @@
         "close 0",
         "close 1",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -113871,19 +113843,7 @@
           "peer": 1
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f20",
-          "peer": 0
-        },
-        {
           "op": "signal",
-          "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f22",
           "peer": 1
         },
         {
@@ -113925,12 +113885,8 @@
         "count 2",
         "control peer-left 1",
         "count 2",
-        "frame f20 1",
-        "count 2",
         "connect 1",
         "signal 1",
-        "count 3",
-        "frame f22 1",
         "count 3",
         "relay 2 f23 2",
         "count 3"
@@ -114023,12 +113979,6 @@
           "op": "close"
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f19",
-          "peer": 3
-        },
-        {
           "op": "leave",
           "peer": 2
         },
@@ -114082,7 +114032,6 @@
         "close 2",
         "close 1",
         "closed closed false",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -114248,12 +114197,6 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f29",
-          "peer": 3
-        },
-        {
           "op": "roomClosed"
         },
         {
@@ -114322,7 +114265,6 @@
         "count 0",
         "count 0",
         "count 0",
-        "count 0",
         "count 0"
       ]
     },
@@ -114375,12 +114317,6 @@
         {
           "op": "join",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f11",
-          "peer": 3
         },
         {
           "op": "join",
@@ -114479,12 +114415,6 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 2,
-          "frame": "f35",
-          "peer": 3
-        },
-        {
           "op": "send",
           "frame": "f36",
           "peer": 1
@@ -114540,8 +114470,6 @@
         "frame f9 0",
         "count 2",
         "count 2",
-        "frame f11 3",
-        "count 2",
         "connect 3",
         "count 3",
         "count 3",
@@ -114558,7 +114486,6 @@
         "close 1",
         "close 3",
         "closed closed false",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -114658,12 +114585,6 @@
           "op": "close"
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f16",
-          "peer": 2
-        },
-        {
           "op": "leave",
           "peer": 1
         },
@@ -114737,7 +114658,6 @@
         "close 1",
         "close 2",
         "closed closed false",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -114895,12 +114815,6 @@
           "peer": 0
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f30",
-          "peer": 2
-        },
-        {
           "op": "send",
           "frame": "f31",
           "peer": 3
@@ -114934,20 +114848,8 @@
           "peer": 1
         },
         {
-          "op": "emit",
-          "index": 3,
-          "frame": "f38",
-          "peer": 1
-        },
-        {
           "op": "join",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 3,
-          "frame": "f40",
-          "peer": 1
         },
         {
           "op": "close"
@@ -114978,9 +114880,6 @@
         "close 2",
         "close 1",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -115102,12 +115001,6 @@
           "op": "send",
           "frame": "f18",
           "peer": 2
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f19",
-          "peer": 1
         },
         {
           "op": "join",
@@ -115236,7 +115129,6 @@
         "count 0",
         "count 0",
         "count 0",
-        "count 0",
         "count 0"
       ]
     },
@@ -115269,12 +115161,6 @@
           "peer": 0
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f9",
-          "peer": 1
-        },
-        {
           "op": "close"
         },
         {
@@ -115287,32 +115173,14 @@
           "peer": 3
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f13",
-          "peer": 2
-        },
-        {
           "op": "session",
           "frame": "f14",
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f15",
-          "peer": 0
-        },
-        {
           "op": "session",
           "frame": "f16",
           "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f17",
-          "peer": 3
         },
         {
           "op": "send",
@@ -115335,12 +115203,6 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f22",
-          "peer": 0
-        },
-        {
           "op": "leave",
           "peer": 3
         },
@@ -115348,12 +115210,6 @@
           "op": "send",
           "frame": "f24",
           "peer": 3
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f25",
-          "peer": 0
         },
         {
           "op": "session",
@@ -115367,12 +115223,6 @@
         {
           "op": "join",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f29",
-          "peer": 3
         },
         {
           "op": "leave",
@@ -115394,12 +115244,6 @@
         {
           "op": "join",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f35",
-          "peer": 2
         },
         {
           "op": "signal",
@@ -115435,17 +115279,8 @@
         "count 1",
         "control peer-left 0",
         "count 1",
-        "frame f9 1",
-        "count 1",
         "close 3",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -115561,20 +115396,8 @@
           "peer": 0
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f19",
-          "peer": 0
-        },
-        {
           "op": "join",
           "peer": 3
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f21",
-          "peer": 2
         },
         {
           "op": "close"
@@ -115658,10 +115481,6 @@
         "send 0 f18",
         "send 2 f18",
         "count 4",
-        "frame f19 0",
-        "count 4",
-        "count 4",
-        "frame f21 2",
         "count 4",
         "close 3",
         "close 1",
@@ -115873,23 +115692,11 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f10",
-          "peer": 1
-        },
-        {
           "op": "roomClosed"
         },
         {
           "op": "leave",
           "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f13",
-          "peer": 0
         },
         {
           "op": "emit",
@@ -115971,12 +115778,8 @@
         "connect 2",
         "count 3",
         "count 3",
-        "frame f10 1",
-        "count 3",
         "count 3",
         "control peer-left 1",
-        "count 3",
-        "frame f13 1",
         "count 3",
         "frame f14 3",
         "count 3",
@@ -116148,21 +115951,9 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f30",
-          "peer": 2
-        },
-        {
           "op": "session",
           "frame": "f31",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f32",
-          "peer": 2
         },
         {
           "op": "leave",
@@ -116180,8 +115971,6 @@
         "close 3",
         "close 2",
         "closed closed false",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -116320,12 +116109,6 @@
           "peer": 0
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f22",
-          "peer": 0
-        },
-        {
           "op": "send",
           "frame": "f23",
           "peer": 0
@@ -116339,12 +116122,6 @@
           "op": "session",
           "frame": "f25",
           "peer": 0
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f26",
-          "peer": 1
         },
         {
           "op": "join",
@@ -116370,20 +116147,8 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f32",
-          "peer": 1
-        },
-        {
           "op": "leave",
           "peer": 2
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f34",
-          "peer": 1
         },
         {
           "op": "session",
@@ -116418,10 +116183,6 @@
         "close 3",
         "close 2",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -116493,12 +116254,6 @@
           "peer": 3
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f8",
-          "peer": 2
-        },
-        {
           "op": "send",
           "frame": "f9",
           "peer": 1
@@ -116533,8 +116288,6 @@
         "frame f6 2",
         "count 2",
         "relay 3 f7 3",
-        "count 2",
-        "frame f8 2",
         "count 2",
         "connect 1",
         "send 1 f9",
@@ -116589,12 +116342,6 @@
         {
           "op": "leave",
           "peer": 3
-        },
-        {
-          "op": "emit",
-          "index": 2,
-          "frame": "f9",
-          "peer": 2
         },
         {
           "op": "join",
@@ -116737,8 +116484,6 @@
         "count 3",
         "close 3",
         "control peer-left 3",
-        "count 2",
-        "frame f9 2",
         "count 2",
         "connect 3",
         "count 3",
@@ -117294,12 +117039,6 @@
         {
           "op": "leave",
           "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f12",
-          "peer": 1
         }
       ],
       "output": [
@@ -117325,8 +117064,6 @@
         "count 2",
         "close 1",
         "control peer-left 1",
-        "count 1",
-        "frame f12 1",
         "count 1"
       ]
     },
@@ -117364,12 +117101,6 @@
           "peer": 1
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f7",
-          "peer": 0
-        },
-        {
           "op": "send",
           "frame": "f8",
           "peer": 0
@@ -117405,8 +117136,6 @@
         "control peer-left 2",
         "count 1",
         "connect 1",
-        "count 2",
-        "frame f7 2",
         "count 2",
         "send 3 f8",
         "send 1 f8",
@@ -117446,24 +117175,12 @@
           "peer": 1
         },
         {
-          "op": "emit",
-          "index": 1,
-          "frame": "f7",
-          "peer": 0
-        },
-        {
           "op": "leave",
           "peer": 2
         },
         {
           "op": "send",
           "frame": "f9",
-          "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 1,
-          "frame": "f10",
           "peer": 1
         },
         {
@@ -117538,12 +117255,6 @@
           "peer": 2
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f27",
-          "peer": 2
-        },
-        {
           "op": "roomClosed"
         },
         {
@@ -117601,18 +117312,6 @@
           "peer": 3
         },
         {
-          "op": "emit",
-          "index": 0,
-          "frame": "f41",
-          "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 0,
-          "frame": "f42",
-          "peer": 3
-        },
-        {
           "op": "send",
           "frame": "f43",
           "peer": 0
@@ -117630,11 +117329,6 @@
         "count 1",
         "close 1",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",
@@ -117765,12 +117459,6 @@
           "peer": 3
         },
         {
-          "op": "emit",
-          "index": 2,
-          "frame": "f21",
-          "peer": 3
-        },
-        {
           "op": "join",
           "peer": 3
         },
@@ -117785,12 +117473,6 @@
           "peer": 1
         },
         {
-          "op": "emit",
-          "index": 2,
-          "frame": "f26",
-          "peer": 1
-        },
-        {
           "op": "join",
           "peer": 1
         },
@@ -117799,12 +117481,6 @@
           "index": 1,
           "frame": "f28",
           "peer": 3
-        },
-        {
-          "op": "emit",
-          "index": 2,
-          "frame": "f29",
-          "peer": 1
         },
         {
           "op": "close"
@@ -117828,18 +117504,6 @@
         {
           "op": "send",
           "frame": "f34",
-          "peer": 1
-        },
-        {
-          "op": "emit",
-          "index": 2,
-          "frame": "f35",
-          "peer": 2
-        },
-        {
-          "op": "emit",
-          "index": 2,
-          "frame": "f36",
           "peer": 1
         },
         {
@@ -117880,11 +117544,6 @@
         "close 3",
         "close 2",
         "closed closed false",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
-        "count 0",
         "count 0",
         "count 0",
         "count 0",

@@ -24,7 +24,8 @@ pub type Clock = std::sync::Arc<dyn Fn() -> i64 + Send + Sync>;           // epo
 pub fn system_clock() -> Clock;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpRequest { pub method: String /* "GET" default via ::get */, pub url: String,
-    pub headers: Vec<(String, String)> /* names lowercase */, pub body: Option<String>, pub timeout_ms: Option<u64> }
+    pub headers: Vec<(String, String)> /* names lowercase */, pub body: Option<String>, pub timeout_ms: Option<u64>,
+    pub max_body_bytes: Option<usize> /* the implementation stops reading there and fails */ }
 impl HttpRequest { pub fn get(url: &str) -> Self; }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpResponse { pub status: u16, pub headers: Vec<(String, String)> /* names lowercase */, pub body: String }

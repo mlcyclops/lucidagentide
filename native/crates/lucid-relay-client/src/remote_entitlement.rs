@@ -134,16 +134,18 @@ pub fn remote_gate(account: Account, admission: Admission) -> RemoteGate {
     }
 }
 
-/// An `https://` URL without whitespace or control characters.
+/// An `https://` URL (scheme in any case) with a host, without whitespace or control characters.
 fn is_https(url: &str) -> bool {
-    url.strip_prefix("https://")
-        .is_some_and(|rest| !rest.is_empty())
+    url.split_at_checked("https://".len())
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("https://"))
+        .and_then(|(_, rest)| rest.chars().next())
+        .is_some_and(|first| !matches!(first, '/' | '\\' | '?' | '#' | ':' | '@'))
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// Ask the entitlement backend for a hosted checkout URL (a Firebase callable). `None` without a token or an
-/// `https://` base URL (no request is made), on a transport failure, a non-2xx status, a reply over
-/// [`CHECKOUT_REPLY_MAX_BYTES`] or with an `error` member, or without an `https://` url.
+/// Ask the entitlement backend for a hosted checkout URL (a Firebase callable). `None` without a token of
+/// printable ASCII or an `https://` base URL (no request is made), on a transport failure, a non-2xx status,
+/// a reply over [`CHECKOUT_REPLY_MAX_BYTES`] or with an `error` member, or without an `https://` url.
 #[must_use]
 pub fn create_remote_checkout(
     fetch: &dyn Fetch,
@@ -151,7 +153,7 @@ pub fn create_remote_checkout(
     token: Option<&str>,
     pack_id: &str,
 ) -> Option<String> {
-    let token = token.filter(|t| !t.is_empty())?;
+    let token = token.filter(|t| !t.is_empty() && t.bytes().all(|b| matches!(b, b' '..=b'~')))?;
     if !is_https(functions_base_url) {
         return None;
     }
@@ -168,6 +170,7 @@ pub fn create_remote_checkout(
             ],
             body: Some(json!({ "data": { "packId": pack_id } }).to_string()),
             timeout_ms: Some(CHECKOUT_TIMEOUT_MS),
+            max_body_bytes: Some(CHECKOUT_REPLY_MAX_BYTES),
         })
         .ok()?;
     if !res.ok() || res.body.len() > CHECKOUT_REPLY_MAX_BYTES {

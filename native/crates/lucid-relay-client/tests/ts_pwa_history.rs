@@ -179,6 +179,24 @@ fn stricter_than_the_original_an_oversized_envelope_is_not_parsed() {
 }
 
 #[test]
+#[ignore = "waits for the key index in lucid_policy::json (PR #1109)"]
+fn an_envelope_of_many_keys_parses_in_time() {
+    let mut raw = String::from(r#"{"v":1,"roomId":"room-abc","since":1,"items":[]"#);
+    for i in 0.. {
+        let member = format!(r#","{i}":0"#);
+        if raw.len() + member.len() >= HISTORY_MAX_BYTES {
+            break;
+        }
+        raw.push_str(&member);
+    }
+    raw.push('}');
+    let start = std::time::Instant::now();
+    assert!(parse_history(Some(&raw), ROOM).is_some());
+    let took = start.elapsed();
+    assert!(took.as_secs() < 5, "{took:?}");
+}
+
+#[test]
 fn debug_prints_counts_not_the_transcript() {
     let raw = save(&items(), 3.0, Some(&open())).expect("stored");
     let printed = format!("{:?}", back(&raw));

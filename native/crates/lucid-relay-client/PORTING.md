@@ -644,18 +644,20 @@ and `Debug` redaction).
   `ToolRecord` here; `to_json` writes the TS key order. The code object is `lane_transcript::LaneToolCode`.
   `copyTool` and `copyTurn` are `Clone`.
 - `since` takes `Option<u64>`: `host.ts` already passes only a non-negative integer or `undefined`.
-- A clip inside a surrogate pair shows U+FFFD, so `bound_transcript` counts 1 unit where JS counts the 6 of an
+- A clip inside a surrogate pair shows U+FFFD, so `bound_transcript` counts its 3 bytes where JS keeps an
   escaped lone surrogate.
 - `bound_transcript` measures a shed code body by its own JSON instead of re-serializing the turn; same sizes.
 
 Kept as in the original: `no-response` settles an empty answer even after streamed text.
 
 Stricter than the original: at most `MAX_BLOCKS_PER_TURN` gate blocks per turn; block texts, tool names,
-intents, paths and author names are clipped to 1024 units; an in-flight answer holds no more than its clip
-needs. Tests `stricter_than_the_original_*` in tests/ts_turn_journal.rs.
+intents, paths and author names are clipped to 1024 units and a longer tool call id is dropped; an in-flight
+answer holds no more than its clip needs; `bound_transcript` counts its budget in UTF-8 bytes. Tests
+`stricter_than_the_original_*` in tests/ts_turn_journal.rs, the in-flight one in `turn_journal.rs`.
 
 Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
-exact size). Long strings are written as repeats and long outputs compared by SHA-256.
+exact size; the original counts bytes there). Long strings are written as repeats and long outputs compared by
+SHA-256.
 
 # pwa_history mapping
 
@@ -671,6 +673,8 @@ Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (
   lone surrogate becomes U+FFFD and a non-finite number inside a kept item becomes `null`.
 - A `null` in the list given to `serialize_history` is skipped; the TS throws.
 - Stricter than the original: `parse_history` does not parse an envelope over `HISTORY_MAX_BYTES`.
+- An envelope with very many keys is slow to parse until PR #1109 indexes them in `lucid_policy::json`; the
+  ignored test `an_envelope_of_many_keys_parses_in_time` is for then.
 
 Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
 shedding and dropping), parse 28.
@@ -683,9 +687,12 @@ Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_e
 - `RELAY_NOT_ENTITLED_REASON` is defined here until `relay_client.ts` is ported; the differential pins it to the
   TS export.
 - `remoteGate(bool, bool)` takes `Account` and `Admission`.
-- Stricter than the original: checkout needs an `https://` base URL and returns only an `https://` URL; any `error`
-  member refuses; a reply over 64 KiB is not read; the request has a 30 s timeout. Tests
-  `stricter_than_the_original_*` in tests/ts_remote_entitlement.rs.
+- Stricter than the original: checkout sends only a token of printable ASCII; it needs an `https://` base URL
+  and returns only an `https://` URL, each with a host; any `error` member refuses; a reply over 64 KiB is
+  refused; the request has a 30 s timeout. Tests `stricter_than_the_original_*` in
+  tests/ts_remote_entitlement.rs.
+- The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at. No
+  implementation exists yet, and the other callers of the seam set no limit.
 - A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
 
 Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
@@ -694,13 +701,18 @@ checkout 40 with every recorded request.
 # fanout_host mapping
 
 Source: desktop/collab/fanout_host.test.ts (5 `it`) -> tests/ts_fanout_host.rs (5 tests plus a re-entrant
-handler).
+handler, a broadcast cut short, `reconcile` and a torn-down pipe).
 
 - The frame type is a parameter: the fan-out never reads a frame.
 - `GuestLink` is one trait (transport and the two relay feeds); the callbacks are `set_on_*`. `onOpen`, which the
   TS never calls here, is left out.
 - Methods take `&self` and release every borrow before calling out, so a handler may send or close.
-  A broadcast goes to the pipes that existed when it started.
+  A broadcast goes to the pipes that existed when it started and are still up.
 - `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
+
+- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)`, which the TS does not
+  have, sets the pipes to the live guests after a relay reconnect. The coordinator port must call it: with the
+  guests that were there before and still are, or with none for a room the relay made anew.
+- Kept as in the original: a unicast to a peer without a pipe builds one.
 
 Differential (diff/fanout_host.ts): 30 op scripts; the log of pipe calls and callbacks is compared.

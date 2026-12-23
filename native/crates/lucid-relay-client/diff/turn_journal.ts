@@ -93,12 +93,20 @@ export async function cases(): Promise<unknown[]> {
     }
     const turns = journal.since().turns;
     const full = wire(turns).length;
-    // Budgets from "all fits" down to "nothing fits", including the exact edges.
+    // Budgets from "all fits" down to "nothing fits", including the exact edges. The port counts UTF-8
+    // bytes, so the original runs with a `stringify` whose length is the byte length.
     const wellFormed = JSON.parse(wire(turns));
-    const size = JSON.stringify(wellFormed).length;
+    const size = Buffer.byteLength(JSON.stringify(wellFormed));
     for (const budget of [size, size - 1, Math.floor(full * 0.8), Math.floor(full / 2), Math.floor(full / 5), 200, 2, 0]) {
       if (budget < 0) continue;
-      const b = boundTranscript(wellFormed, budget);
+      const stringify = JSON.stringify;
+      JSON.stringify = ((v: unknown) => ({ length: Buffer.byteLength(stringify(v)) })) as unknown as typeof JSON.stringify;
+      let b: ReturnType<typeof boundTranscript>;
+      try {
+        b = boundTranscript(wellFormed, budget);
+      } finally {
+        JSON.stringify = stringify;
+      }
       ops.push({ op: "bound", budget, output: { turns: seal(b.turns), trimmed: b.trimmed } });
     }
     out.push({ fn: "script", maxTurns: maxTurns ?? null, ops });
