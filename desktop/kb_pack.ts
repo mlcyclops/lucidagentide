@@ -101,7 +101,6 @@ export async function exportKgPack(kgId: string, destDir: string, meta: {
   const manifestJson = JSON.stringify(manifest, null, 2);
   const zipPath = join(destDir, `${slug}.lkgpack.zip`);
   try {
-    mustOwn("knowledge");
     // The directory (for local inspection) AND a single-file .lkgpack.zip (the uploadable/downloadable object
     // the entitlement backend signs). Both hold the same manifest + db; the zip's entries are flat (no prefix).
     mkdirSync(packDir, { recursive: true });
@@ -267,7 +266,6 @@ export async function importKgPack(packDir: string, opts: {
     }
   } finally { tmp.close(); }
 
-  mustOwn("knowledge");
   // (4) install: a NEW read-only KG + the clean db copied in. Never auto-trusted (keystone #2).
   const provenance = `pack·${manifest.author}·v${manifest.version}·${v.signed ? `signed·${v.keyId ?? "trusted"}` : "unsigned"}`;
   const entry = createKg({ name: manifest.kg.name, sourceKind: "pack", readOnly: true, provenance });

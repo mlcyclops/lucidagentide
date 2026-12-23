@@ -34,11 +34,25 @@ pub struct Group {
     _step: u8,
     owner: Owner,
     routes: Vec<Route>,
+    /// `METHOD /path` of requests this program may still ask the TypeScript engine for when it owns the group itself.
+    #[serde(default)]
+    lent: Vec<String>,
     #[serde(rename = "files")]
     _files: Vec<StateFile>,
 }
 
 impl Group {
+    /// A `GET` or `POST` of a path without stars that is one of its own routes.
+    fn may_lend(&self, lent: &str) -> bool {
+        Route::parse(lent).is_some_and(|l| {
+            !l.path.contains('*')
+                && l.method
+                    .as_deref()
+                    .filter(|m| ["GET", "POST"].contains(m))
+                    .is_some_and(|m| self.routes.iter().any(|r| r.rank(m, &l.path).is_some()))
+        })
+    }
+
     /// Its name in the table.
     pub fn name(&self) -> &str {
         &self.name
@@ -184,6 +198,14 @@ impl OwnerTable {
                 )));
             }
         }
+        for group in &file.groups {
+            if let Some(lent) = group.lent.iter().find(|l| !group.may_lend(l)) {
+                return Err(serde_json::Error::custom(format!(
+                    "{lent:?} is not a request that the group {:?} can lend",
+                    group.name
+                )));
+            }
+        }
         Ok(Self {
             groups: file.groups,
         })
@@ -215,6 +237,16 @@ impl OwnerTable {
             )));
         }
         Ok(table)
+    }
+
+    /// Whether this program may ask the TypeScript engine for this request although it owns the group itself. The
+    /// request then carries the mark of [`crate::internal::InternalCalls::mark`].
+    pub fn is_lent(&self, method: &str, path: &str) -> bool {
+        let lent = |g: &Group| {
+            let mut lent = g.lent.iter().filter_map(|l| l.split_once(' '));
+            lent.any(|l| l == (method, path))
+        };
+        self.group_of(method, path).is_some_and(lent)
     }
 
     /// Whether every group has the same owner in both.
@@ -323,6 +355,21 @@ mod tests {
             r#"{ "center": "rust" }"#,
         ] {
             assert!(t.with_owners(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_the_listed_requests_are_lent() {
+        let t = OwnerTable::embedded();
+        assert!(t.is_lent("GET", "/api/memory"));
+        assert!(t.is_lent("POST", "/api/usage/limits/report"));
+        for (method, path) in [
+            ("POST", "/api/memory"),
+            ("GET", "/api/memory/"),
+            ("GET", "/api/usage"),
+            ("GET", "/api/nobody"),
+        ] {
+            assert!(!t.is_lent(method, path), "{method} {path}");
         }
     }
 

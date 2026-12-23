@@ -405,6 +405,13 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     let refused = CallError::Refused("no such repository".to_owned());
     assert_eq!(calls.clone_repository("bad").await, Err(refused));
     assert!(!format!("{calls:?}").contains(TOKEN));
+    // Whatever the client had there is replaced.
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert("x-lucid-internal", hyper::header::HeaderValue::from_static("x"));
+    calls.mark(&mut headers).expect("a header");
+    let marks: Vec<_> = headers.get_all("x-lucid-internal").iter().collect();
+    assert_eq!(marks, [TOKEN]);
+    assert!(!format!("{headers:?}").contains(TOKEN));
 
     // An engine that ends while it works, and one that is not there.
     let cut = calls.clone_repository("die").await;

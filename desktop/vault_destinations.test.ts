@@ -14,8 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { addonDir, runConnectorReply, type ConnectorReply } from "./addon_seam.ts";
 import { _setVaultBackendForTest, type OsKeyStore, type VaultEntryMeta } from "./engine_vault.ts";
+import { _resetOwnersForTest, parseTable, readOwnerTable, takeOwners } from "./engine_owners.ts";
 import {
-  _resetAutoBackupForTest, _setDestinationRunnerForTest, azureSecretName, flushAutoBackup, listVaultDestinations, lucidSecretTags,
+  _resetAutoBackupForTest, _setDestinationRunnerForTest, azureSecretName, destinationsView, flushAutoBackup, listVaultDestinations, lucidSecretTags,
   _setRequestDirOptionsForTest, PUSH_BATCH_SIZE, pullFromDestination, pushToDestination, REQUEST_DIR_PREFIX, scrubValues, upsertVaultDestination,
   type DestinationCheckResult, type DestinationListResult, type DestinationPullResult, type DestinationPushResult, type DestinationsView,
   type DestinationVerb,
@@ -366,6 +367,22 @@ describe("without the add-on", () => {
 });
 
 describe("auto-backup", () => {
+  test("an engine that does not own the settings leaves backups to the one that does", async () => {
+    const root = scratch(); useFakeStore(); fakeAddon(root);
+    const dest = upsertVaultDestination({ name: "Backup", kind: "azure-kv", config: AZ_CONFIG, autoBackup: true });
+    const calls = fakeRunner((_v, req) => pushedAll(req));
+    const table = readOwnerTable(resolve(import.meta.dir, ".."));
+    takeOwners(Object.fromEntries(parseTable(table).table!.groups.map((g) => [g.name, g.name === "settings" ? "rust" : "typescript"])), table);
+    try {
+      put("key:LUCID_DEST_T_ONE", "sk-dest-ONE-000000000001"); // the vault itself is written by every engine
+      await flushAutoBackup();
+      const view = destinationsView().destinations[0]!;
+      expect(view.lastAutoBackup).toBeUndefined();
+      await expect(pushToDestination(dest.id)).rejects.toThrow('does not own the group "settings"');
+    } finally { _resetOwnersForTest(); }
+    expect(calls).toHaveLength(0);
+  });
+
   test("vaultPut and vaultRotate push the written ref to auto-backup destinations only, a burst coalesced into one put", async () => {
     const root = scratch(); useFakeStore(); fakeAddon(root);
     upsertVaultDestination({ name: "Backup", kind: "azure-kv", config: AZ_CONFIG, autoBackup: true });

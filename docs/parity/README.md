@@ -119,7 +119,7 @@ Rust engine run side by side. `bun tools/engine_owners.ts` checks it against the
 touches `desktop/`, `harness/` or the table: add a route or a file to a group in the same change, or the check fails.
 `bun tools/engine_owners.ts --list` prints what it reads from the source.
 
-The file is `{ "version": 1, "groups": [...] }`. A group has exactly these keys, and a reader refuses any other:
+The file is `{ "version": 1, "groups": [...] }`. A group has these keys, and a reader refuses any other:
 
 | Key | Value |
 | --- | --- |
@@ -127,6 +127,7 @@ The file is `{ "version": 1, "groups": [...] }`. A group has exactly these keys,
 | `step` | 0 to 5, the step of the engine port in which the group moves. A group moves as a whole |
 | `owner` | `typescript` or `rust` |
 | `routes` | `"METHOD /path"` strings. METHOD is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, or `ANY` for a handler that takes every method (it may still answer 405) |
+| `lent` | optional: `"GET /path"` or `"POST /path"` strings without `*`, each one of `routes`. What the TypeScript engine still answers when the Rust engine owns the group, see below |
 | `files` | `{ "file": "root:path", "by": [modules] }`. `by` names the TypeScript modules that write or delete it; only the check reads it |
 
 In a path `*` stands for any run of characters without `/`, and a last `/**` for that folder and everything under it.
@@ -153,6 +154,12 @@ field; an engine started by the Electron app owns everything and does nothing of
 `bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
 ([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `center` cannot be
 given up yet; an engine that is told to do so does not start.
+
+**Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
+TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
+([internal-calls.md](internal-calls.md)) in `x-lucid-internal`; for everybody else it is refused like the rest of the group.
+All other checks stay, so the request also carries the token of the one who sent it. A lent route only reads, or only
+checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
 
 **Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
 counts before the table, at the start and again for each line `owners` on standard input. It then refuses new requests,

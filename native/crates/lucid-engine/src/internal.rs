@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::Bytes;
+use hyper::header::{HeaderMap, HeaderValue, InvalidHeaderValue};
 use hyper::{Request, client, header};
 use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
@@ -173,6 +174,19 @@ impl InternalCalls {
                 error.unwrap_or_else(|| "no reason given".to_owned()),
             )),
         }
+    }
+
+    /// Marks a request that is passed on to the engine as one of this program, whatever it carried before. The engine
+    /// answers it for a group it does not own when the table lends the route ([`crate::owners::OwnerTable::is_lent`]).
+    /// Everything else it checks as for any request, the sender's own token included.
+    ///
+    /// # Errors
+    /// The token cannot stand in a header.
+    pub fn mark(&self, headers: &mut HeaderMap) -> Result<(), InvalidHeaderValue> {
+        let mut token = HeaderValue::from_str(&self.token)?;
+        token.set_sensitive(true);
+        headers.insert(HEADER, token);
+        Ok(())
     }
 
     async fn done(&self, path: &str) -> Result<(), CallError> {

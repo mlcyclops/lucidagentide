@@ -7,7 +7,7 @@
 // machine.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import { groupLock } from "./common_lock.ts";
 import { readDiscovery } from "./engine_discovery.ts";
 import { type EngineHandoff, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
 import { _resetOwnersForTest, lockGroups, mustOwn, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { AGENT_RESTART, BLOCK_RECORD, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
@@ -100,6 +101,8 @@ function snapshot(...dirs: string[]): Map<string, string> {
   }
   return out;
 }
+/** Not the whole home: programs such as uv keep caches there. */
+const places = (h: Home): string[] => [h.data, join(h.home, ".omp"), h.ws, join(h.root, "project")];
 const changed = (a: Map<string, string>, b: Map<string, string>): string[] => [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).sort();
 /** What an engine may write whatever it owns. */
 const ALWAYS = /\/(lucid-(events\.ndjson|audit\.jsonl|blocks\.jsonl)|incidents\/[^/]+|locks\/[a-z-]+\.lock)$/;
@@ -131,18 +134,24 @@ function writers(h: Home, lost: string[], more: Record<string, string> = {}): Re
   if (p.exitCode !== 0) throw new Error(p.stderr.toString());
   return JSON.parse(p.stdout.toString().trim().split("\n").at(-1)!) as Record<string, string>;
 }
+const at = (p: string, text: string): void => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
 /** Something for every writer to change. */
-function seed(h: Home): Record<string, string> {
+function seed(h: Home): void {
   const omp = join(h.home, ".omp");
-  const at = (p: string, text: string): void => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
   at(join(omp, "lucid-briefs", "seed-evals.md"), "# seed");
   at(join(omp, "lucid-briefs", "archived", "old-evals.md"), "# old");
   at(join(omp, "lucid-briefs", "archived", "gone-evals.md"), "# gone");
   at(join(h.ws, ".omp", "commands", "seeded.json"), "{}");
   at(join(omp, "agent", "sessions", "p", "s.jsonl"), `${JSON.stringify({ type: "message", message: { role: "assistant", model: "m", usage: { input: 1, output: 1 } } })}\n`);
   at(join(omp, "lucid-cui.kg.enc"), "not opened here");
-  at(join(h.data, "vault-env-materialized.json"), "[ ]");
-  return {};
+  at(join(h.ws, ".omp", "skills", "seeded-skill", "SKILL.md"), "---\nname: seeded-skill\ndescription: d\n---\ntext");
+  at(join(h.ws, ".env"), "SEEDED_NAME=seeded-value\n");
+  // A value that LUCID wrote into a project's .env, which the owner of the settings takes out again.
+  const env = join(h.root, "project", ".env");
+  at(env, "WRITTEN=by-lucid\n");
+  const salt = Buffer.alloc(16, 7);
+  const digest = `${salt.toString("hex")}:${createHmac("sha256", salt).update("WRITTEN=by-lucid").digest("hex")}`;
+  at(join(h.data, "vault-env-materialized.json"), JSON.stringify([{ path: env, names: ["WRITTEN"], until: 1, digests: [digest] }]));
 }
 
 test("a writer of a group that went away changes nothing, also where its caller hides the error", () => {
@@ -157,21 +166,38 @@ test("a writer of a group that went away changes nothing, also where its caller 
   const incident = readdirSync(join(h.data, "incidents")).find((f) => f.endsWith(".json"))!.replace(".json", "");
   rmSync(join(h.home, ".omp", "lucid-personal.kg.protectors.json")); // so that opening the store would write it again
   const more = { TEST_ASSET: asset, TEST_INCIDENT: incident };
+  // As many as are kept: one more, and the owner deletes the oldest.
+  for (let i = 0; i < INCIDENT_KEEP; i++) recordIncident({ kind: "unclean-shutdown", outcome: "recovered", product: "LUCID", version: "0", platform: "test", arch: "test", summary: "test", events: [] }, join(h.data, "incidents"), Date.now() + 1_000 * i);
+  const kept = readdirSync(join(h.data, "incidents"));
+  expect(kept.length).toBe(2 * INCIDENT_KEEP);
+  at(join(h.data, "vault-env-materialized.json"), readFileSync(join(control.data, "vault-env-materialized.json"), "utf8").replaceAll(JSON.stringify(control.root).slice(1, -1), JSON.stringify(h.root).slice(1, -1)));
+  at(join(h.root, "project", ".env"), "WRITTEN=by-lucid\n");
 
-  const before = snapshot(h.data, h.home, h.ws);
+  const before = snapshot(...places(h));
   const lost = writers(h, GIVEABLE, more);
-  const after = snapshot(h.data, h.home, h.ws);
+  const after = snapshot(...places(h));
   expect(changed(before, after).filter((f) => !ALWAYS.test(f))).toEqual([]);
+  expect(readdirSync(join(h.data, "incidents"))).toEqual(expect.arrayContaining(kept));
   expect(after.get(join(h.data, "incidents", `${incident}.json`).replaceAll("\\", "/"))).toBe(before.get(join(h.data, "incidents", `${incident}.json`).replaceAll("\\", "/"))!);
-  expect(readdirSync(join(h.data, "incidents")).length).toBeGreaterThan(before.size ? 2 : 0); // the new one is there
+  expect(readdirSync(join(h.data, "incidents")).length).toBe(kept.length + 2); // the new one is there
   for (const f of ["lucid-events.ndjson", "lucid-audit.jsonl", "lucid-blocks.jsonl"]) expect(changed(before, after).some((c) => c.endsWith(`/${f}`))).toBe(true);
-  expect(JSON.stringify(lost)).not.toContain("asked the network");
+  // All others say whose the group is. These had nothing to do, or keep their word never to fail.
+  const quiet = ["skills: switched off", "skills: remove", "skills: scan", "usage: ledger", "usage: activity", "reports: brief", "reports: archive", "reports: restore", "reports: delete",
+    "knowledge: registry", "knowledge: pack log", "personal: store", "personal: second store", "settings: journal", "settings: all env blanked", "always: block", "always: event", "always: incident"];
+  expect(Object.keys(lost).filter((k) => !lost[k]!.includes("does not own"))).toEqual(quiet);
+
+  // On files that nothing has touched yet, where the first of each would be made.
+  const fresh = newHome({ personalizationEnabled: true });
+  seed(fresh);
+  const untouched = snapshot(...places(fresh));
+  writers(fresh, GIVEABLE);
+  expect(changed(untouched, snapshot(...places(fresh))).filter((f) => !ALWAYS.test(f))).toEqual([]);
 
   // The same calls on the same files while this engine owns them: every group has something to show.
-  const start = snapshot(control.data, control.home, control.ws);
+  const start = snapshot(...places(control));
   writers(control, []);
-  const names = changed(start, snapshot(control.data, control.home, control.ws)).join("\n");
-  for (const f of ["mine.json", "seeded.json", "lucid-skill-enabled.json", "lucid-skill-scans.jsonl", "artifact.json", "lucid-usage-ledger.json", "lucid-code-activity.json", "b1-executive.md", "seed-evals.md", "archived/old-evals.md", "archived/gone-evals.md",
+  const names = changed(start, snapshot(...places(control))).join("\n");
+  for (const f of ["skills/installed/SKILL.md", "skills/seeded-skill/SKILL.md", "ws/.env", "project/.env", "trainer-active.json", "mine.json", "seeded.json", "lucid-skill-enabled.json", "lucid-skill-scans.jsonl", "artifact.json", "lucid-usage-ledger.json", "lucid-code-activity.json", "b1-executive.md", "seed-evals.md", "archived/old-evals.md", "archived/gone-evals.md",
     "kg_registry.json", "kb_graph.duckdb", "kb_graph_vec.duckdb", "assets.json", "kgw/imports/", "lucid-kbpack.jsonl", "lucid-personal.kg.enc", "lucid-personal-2.kg.enc", "p.protectors.json", "lucid-cui.kg.enc", "trainer.duckdb",
     "lucid-chatbg.json", "lucid-agents.json", ".gitignore", "vault-env-materialized.json"]) expect(names).toContain(f);
 }, 120_000);
@@ -254,7 +280,7 @@ describe("the real engine", () => {
     fakes(h);
     // Another program writes the settings, and is away.
     Object.assign(h.env, { LUCID_SETTINGS_ROLE: "sender", LUCID_SETTINGS_OWNER_URL: "http://127.0.0.1:9/internal/settings/change" });
-    const before = snapshot(h.data, h.home, h.ws);
+    const before = snapshot(...places(h));
     const e = await boot(h, { owners: without(...GIVEABLE), settingsToken: token() });
 
     const requests: [string, string][] = TABLE.groups.filter((g) => g.name !== "center").flatMap((g) => g.routes.filter((r) => !r.includes(" /internal/")).flatMap((r): [string, string][] => {
@@ -279,7 +305,7 @@ describe("the real engine", () => {
     expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"');
 
     const groupFiles = /lucid-(usage-ledger|code-activity|briefs|skill|personal|cui|kbpack|chatbg|agents)|\/(kg_|kb_|kgw\/|whisper|whistle|trainer|creator|skill-registry\/|gui\.json|commands\/|\.gitignore|vault-env|incidents\/)/;
-    expect(changed(before, snapshot(h.data, h.home, h.ws)).filter((f) => groupFiles.test(f))).toEqual([]);
+    expect(changed(before, snapshot(...places(h))).filter((f) => groupFiles.test(f))).toEqual([]);
 
     // The same start with every group shows what did not happen above.
     const own = newHome(settings);
@@ -293,6 +319,28 @@ describe("the real engine", () => {
     expect(e.out()).not.toContain("[creator] mailbox");
     expect(started(h)).toEqual([]);
   }, 240_000);
+
+  test("answers a lent route of a group it gave up only to the Rust engine, checks the sender all the same and writes nothing", async () => {
+    const h = newHome();
+    seed(h);
+    const e = await boot(h, { owners: without("usage", "skills") });
+    const before = snapshot(...places(h));
+    const mark = { [INTERNAL_HEADER]: e.internal };
+    const page = { "x-lucid-token": e.ui };
+    for (const headers of [page, { ...page, [INTERNAL_HEADER]: token() }, { ...page, [INTERNAL_HEADER]: e.ui }]) {
+      expect((await ask(e, "GET", "/api/memory", headers)).json?.code).toBe("not_owner");
+      expect((await ask(e, "POST", "/api/usage/limits/report", headers)).json?.code).toBe("not_owner");
+    }
+    // The mark alone says nothing about who sent it.
+    expect((await ask(e, "GET", "/api/memory", mark)).status).toBe(403);
+    expect((await ask(e, "POST", "/api/usage/limits/report", { ...mark, "x-lucid-token": token() })).status).toBe(403);
+    expect((await ask(e, "GET", "/api/memory", { ...mark, ...page })).json).toMatchObject({ ok: true });
+    expect((await ask(e, "POST", "/api/usage/limits/report", { ...mark, ...page })).json).toMatchObject({ ok: true, data: { recorded: false } });
+    // Nothing else of these groups, not even another method of the same path.
+    for (const [m, p] of [["POST", "/api/memory"], ["GET", "/api/usage"], ["GET", "/api/usage/limits"], ["POST", "/api/skills/remove"]] as const) expect(`${m} ${p} ${(await ask(e, m, p, { ...mark, ...page })).json?.code}`).toBe(`${m} ${p} not_owner`);
+    expect((await ui(e, "GET", "/api/ratelimits")).status).toBe(200); // it reads and writes a setting
+    expect(changed(before, snapshot(...places(h))).filter((f) => /lucid-(usage-ledger|code-activity|skill)|skills\//.test(f))).toEqual([]);
+  }, 120_000);
 
   test("does not start with a part it cannot take", async () => {
     const h = newHome();

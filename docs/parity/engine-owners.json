@@ -20,11 +20,11 @@
         "ANY /api/budget",
         "ANY /api/code-activity",
         "ANY /api/memory",
-        "ANY /api/ratelimits",
         "ANY /api/usage",
         "ANY /api/usage/limits",
         "POST /api/usage/limits/report"
       ],
+      "lent": ["GET /api/memory", "POST /api/usage/limits/report"],
       "files": [
         { "file": "agent:lucid-usage-ledger.json", "by": ["tools/memory_data.ts"] },
         { "file": "agent:lucid-code-activity.json", "by": ["tools/memory_data.ts"] }
@@ -332,6 +332,7 @@
         "ANY /api/model-endpoints",
         "POST /api/model-endpoints/add",
         "ANY /api/per-call-model",
+        "ANY /api/ratelimits",
         "ANY /api/result-window",
         "ANY /api/settings",
         "ANY /internal/settings/change",

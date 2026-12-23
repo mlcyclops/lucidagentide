@@ -641,7 +641,7 @@ import { probeEmbeddings } from "../harness/knowledge/api_embedder.ts" // ADR-02
 import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
 import { lockGroups, mustOwn, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
-import { handleInternal, type InternalCalls } from "./internal_routes.ts";
+import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, restoreGoalReport } from "./goal_memory.ts";
@@ -3198,7 +3198,7 @@ return Bun.serve({
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
-    const refused = refusedRequest(req.method, p); if (refused) return notOwnerReply(refused);
+    const refused = refusedRequest(req.method, p, INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token)); if (refused) return notOwnerReply(refused);
     try {
       if (p.startsWith("/api/controller/")) return await handleController(req, p, ctrlPairing, controllerDeps);
       if (p === "/api/remote-spokes" || p.startsWith("/api/remote-spokes/")) {

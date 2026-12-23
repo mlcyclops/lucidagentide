@@ -80,7 +80,6 @@ export function enablePersonal(enabled: boolean): PersonalStatus {
 
 /** First-run: create the main (work+personal) encrypted store under a new passphrase. */
 export function setupPersonal(passphrase: string): { ok: boolean; error?: string } {
-  mustOwn("personal");
   if (!passphrase || passphrase.length < 8) return { ok: false, error: "Passphrase must be at least 8 characters." };
   if (PersonalStore.exists(personalStorePath())) return { ok: false, error: "A store already exists - unlock it instead." };
   try {
@@ -214,7 +213,6 @@ export function lockPersonal(): PersonalStatus {
 // ── CUI store: separate file, separate passphrase, separate DEK (P9.5a) ─────────────
 /** First-run for the isolated CUI store. A DISTINCT passphrase is recommended (not forced). */
 export function setupCui(passphrase: string): { ok: boolean; error?: string } {
-  mustOwn("personal");
   if (!load().personalizationEnabled) return { ok: false, error: "Enable personalization first." };
   if (!passphrase || passphrase.length < 8) return { ok: false, error: "Passphrase must be at least 8 characters." };
   if (PersonalStore.exists(personalCuiStorePath())) return { ok: false, error: "A CUI store already exists - unlock it instead." };
@@ -357,7 +355,6 @@ function confineToHome(p: string): string | null {
 
 /** Write the export's files under destDir, refusing any path that escapes it. Returns bytes. */
 function writeFiles(destDir: string, files: VaultFile[]): number {
-  mustOwn("personal");
   const root = normalize(destDir);
   let bytes = 0;
   for (const f of files) {
@@ -372,7 +369,7 @@ function writeFiles(destDir: string, files: VaultFile[]): number {
 
 /** Emit a metadata-only audit event (counts + hashes; never content, never dest). */
 function auditExport(event: "personal_vault_exported" | "personal_cui_archived" | "personal_cui_migrated" | "personal_cui_destroyed", fields: Record<string, unknown>): void {
-  try { mustOwn("personal"); new Telemetry({ runId: Snowflake.next(), sessionId: "personal", sink: personalAuditPath() }).emit(event, fields); }
+  try { new Telemetry({ runId: Snowflake.next(), sessionId: "personal", sink: personalAuditPath() }).emit(event, fields); }
   catch { /* audit is best-effort; the encrypted in-store trail is the source of truth */ }
 }
 

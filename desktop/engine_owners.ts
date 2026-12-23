@@ -19,19 +19,25 @@ import type { FileLock } from "./common_lock.ts";
 
 export const TABLE = "docs/parity/engine-owners.json";
 
-export interface Group { name: string; step: number; owner: "typescript" | "rust"; routes: string[]; files: { file: string; by: string[] }[] }
+export interface Group { name: string; step: number; owner: "typescript" | "rust"; routes: string[]; lent?: string[]; files: { file: string; by: string[] }[] }
 export interface Table { version: 1; groups: Group[] }
 
 const ROOTS = ["data", "settings", "personal", "omp", "agent", "home", "workspace", "temp", "os", "user"];
 const ROUTE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|ANY) (\/[\w.\-/*]*)$/;
+
+const LENT = /^(GET|POST) \/[\w.\-/]*$/;
+const lends = (route: string, lent: string): boolean => {
+  const [m, p] = route.split(" ") as [string, string], [lm, lp] = lent.split(" ") as [string, string];
+  return (m === lm || m === "ANY") && covers(p ?? "", lp);
+};
 
 /** Parse the table strictly: an unknown key, a wrong type or a malformed entry is a problem. */
 export function parseTable(text: string): { table: Table | null; problems: string[] } {
   const problems: string[] = [];
   let json: unknown;
   try { json = JSON.parse(text); } catch (e) { return { table: null, problems: [`${TABLE}: not JSON: ${e instanceof Error ? e.message : String(e)}`] }; }
-  const keys = (o: unknown, want: string[], at: string): o is Record<string, unknown> => {
-    const ok = typeof o === "object" && o !== null && !Array.isArray(o) && Object.keys(o).sort().join() === [...want].sort().join();
+  const keys = (o: unknown, want: string[], at: string, may = ""): o is Record<string, unknown> => {
+    const ok = typeof o === "object" && o !== null && !Array.isArray(o) && Object.keys(o).filter((k) => k !== may).sort().join() === [...want].sort().join();
     if (!ok) problems.push(`${at}: needs exactly the keys ${want.join(", ")}`);
     return ok;
   };
@@ -40,7 +46,7 @@ export function parseTable(text: string): { table: Table | null; problems: strin
   if (json.version !== 1 || !Array.isArray(json.groups)) return { table: null, problems: [`${TABLE}: version must be 1 and groups a list`] };
   const names = new Set<string>();
   json.groups.forEach((g: unknown, n: number) => {
-    if (!keys(g, ["name", "step", "owner", "routes", "files"], `group ${n}`)) return;
+    if (!keys(g, ["name", "step", "owner", "routes", "files"], `group ${n}`, "lent")) return;
     const at = `group ${String(g.name)}`;
     if (typeof g.name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(g.name) || names.has(g.name)) problems.push(`${at}: name must be unique, lower case, at most 32 characters`);
     else names.add(g.name);
@@ -51,6 +57,8 @@ export function parseTable(text: string): { table: Table | null; problems: strin
       const path = ROUTE.exec(r)?.[2];
       if (!path || path.includes("//") || path.replace(/\/\*\*$/, "/").includes("**")) problems.push(`${at}: "${r}" is not "METHOD /path" with * or a last /**`);
     }
+    // A lent route is one request of the group's own, spelled out.
+    if ("lent" in g && !(strings(g.lent) && strings(g.routes) && g.lent.every((l) => LENT.test(l) && !l.includes("//") && (g.routes as string[]).some((r) => lends(r, l))))) problems.push(`${at}: lent must be a list of "GET /path" or "POST /path" without *, each a route of the group`);
     if (!Array.isArray(g.files)) return void problems.push(`${at}: files must be a list`);
     for (const f of g.files as unknown[]) {
       if (!keys(f, ["file", "by"], at)) continue;
@@ -144,11 +152,13 @@ export function mustOwn(group: string): void {
   if (!owns(group)) throw new NotOwner(group, part!.lost.get(group) ?? "rust");
 }
 
-/** The refusal of a request that belongs to a group another engine owns, or null. */
-export function refusedRequest(method: string, path: string): NotOwner | null {
+/** The refusal of a request that belongs to a group another engine owns, or null. `byOwner`: the request came with the
+ *  token of the Rust engine, which may still ask for the routes the table lends it. */
+export function refusedRequest(method: string, path: string, byOwner = false): NotOwner | null {
   if (!part?.lost.size) return null;
   const group = ownerOf(part.table, method, path);
   const owner = group && part.lost.get(group.name);
+  if (owner && byOwner && group.lent?.includes(`${method} ${path}`)) return null;
   return owner ? new NotOwner(group.name, owner) : null;
 }
 

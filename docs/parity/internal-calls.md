@@ -2,7 +2,7 @@
 
 While both engines run side by side, a group in Rust sometimes needs something from a group that is still TypeScript. These calls replace a function call in one process. TypeScript: `desktop/internal_routes.ts`. Rust: `InternalCalls` in `native/crates/lucid-engine/src/internal.rs`.
 
-**Who may call.** The calls exist only on the engine's socket file, and only in an engine that got an `internalToken` in its start line ([engine-start-line.md](engine-start-line.md)). The token is new for each start of `lucid-engine-rs` and goes into the header `x-lucid-internal`. The tokens of the page, of the agents and of the settings path are refused, and this one opens nothing else. `lucid-engine-rs` answers 403 to every `/internal/` path on the port the app knows. It makes a call only to the process that it started itself.
+**Who may call.** The calls exist only on the engine's socket file, and only in an engine that got an `internalToken` in its start line ([engine-start-line.md](engine-start-line.md)). The token is new for each start of `lucid-engine-rs` and goes into the header `x-lucid-internal`. The tokens of the page, of the agents and of the settings path are refused, and this one alone opens nothing else. Added to a request that is allowed anyway, it also opens the routes that a group lends ([README.md](README.md), "Lent routes"). `lucid-engine-rs` answers 403 to every `/internal/` path on the port the app knows. It makes a call only to the process that it started itself.
 
 **Form.** `POST` with a JSON object as body, at most 64 KiB.
 

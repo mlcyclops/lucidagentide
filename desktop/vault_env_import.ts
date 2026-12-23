@@ -449,7 +449,6 @@ function readJournal(): JournalEntry[] {
     && Array.isArray(e.digests) && e.digests.every((d: unknown) => typeof d === "string" && DIGEST_RE.test(d)));
 }
 function writeJournal(entries: JournalEntry[]): void {
-  mustOwn("settings");
   const f = journalFile();
   mkdirSync(dirname(f), { recursive: true });
   writeAtomic(f, JSON.stringify(entries.map(({ path, names, until, digests }) => ({ path, names, until, digests }))));
