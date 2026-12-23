@@ -56,7 +56,13 @@ fn every_provider_is_listed_under_its_group() {
     assert!(comfy > h.get_by_label("Image and video").rect().top());
     assert!(comfy < h.get_by_label("3D and scenes").rect().top());
     assert!(has(&h, "A label is a promise about DOCUMENTED surfaces"));
-    assert_eq!(engine.calls(), [(REGISTRY.to_owned(), None)]);
+    assert_eq!(
+        engine.calls(),
+        [
+            (REGISTRY.to_owned(), None),
+            ("GET /api/creator/jobs".to_owned(), None)
+        ]
+    );
 }
 
 /// CREATOR-214, 352: the state badge of each of the five states, and the declaration count.

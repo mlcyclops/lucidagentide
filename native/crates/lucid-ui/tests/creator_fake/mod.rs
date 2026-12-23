@@ -57,10 +57,14 @@ impl std::fmt::Debug for Fake {
 }
 
 impl Fake {
-    /// An engine that answers the registry read with `registry`.
+    /// An engine that answers the registry read with `registry` and has run no job.
     pub(crate) fn with_registry(registry: &str) -> Self {
         let fake = Self::default();
         fake.on(REGISTRY, registry);
+        fake.on(
+            "GET /api/creator/jobs",
+            r#"{"ok":true,"data":{"jobs":[],"stats":{"total":0,"active":0,"done":0,"failed":0,"refused":0}}}"#,
+        );
         fake
     }
 

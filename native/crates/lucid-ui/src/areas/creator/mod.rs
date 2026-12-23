@@ -10,6 +10,8 @@
 mod endpoint;
 mod gate;
 mod integrations;
+mod jobs;
+mod library;
 mod probe;
 mod prompt;
 
@@ -18,12 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Frame, Label, RichText, ScrollArea, Stroke, Ui};
-use lucid_api::creator::CreatorStudioView;
+use lucid_api::creator::{CreatorLibraryOp, CreatorLibraryOpKind, CreatorStudioView};
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
 pub use gate::BuildGate;
-use integrations::{Action, Lockdown};
+use integrations::Lockdown;
 use prompt::{Outcome, Prompt};
 
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
@@ -47,6 +49,29 @@ pub fn area() -> Box<dyn Area> {
     Box::new(CreatorArea::default())
 }
 
+/// What a press in the studio asks for.
+#[derive(Debug)]
+enum Action {
+    /// Probe one provider, or every declared one (`None`).
+    Probe(Option<String>),
+    /// Declare an endpoint of this provider.
+    Endpoint(String),
+    /// Ask for this job to stop.
+    CancelJob(String),
+    Library(library::Press),
+}
+
+/// What the open dialog is for.
+#[derive(Debug)]
+enum Purpose {
+    /// Declare an endpoint of this provider.
+    Endpoint(String),
+    /// Add a track, or a version of the parent named.
+    Add(Option<(String, CreatorLibraryOpKind)>),
+    /// Review this track.
+    Review(String),
+}
+
 /// The Creator Studio overlay.
 #[derive(Default)]
 pub struct CreatorArea {
@@ -63,8 +88,10 @@ pub struct CreatorArea {
     busy: Option<String>,
     /// Number of the newest probe: only its answer ends the busy line.
     probe_run: u64,
-    /// The open endpoint declaration and its provider.
-    dialog: Option<(String, Prompt)>,
+    /// The open dialog and what its Save does.
+    dialog: Option<(Purpose, Prompt)>,
+    /// The job ledger of the newest read; `None` before its first answer.
+    ledger: Option<Result<jobs::Ledger, String>>,
     /// Number of dialogs opened.
     dialogs: u64,
     /// Pinned `now` (epoch ms) for tests; `None` reads the wall clock.
@@ -91,6 +118,12 @@ enum Landed {
     Probed(u64, Result<usize, String>),
     /// `POST /api/creator/endpoint`.
     Declared(Result<(), String>),
+    /// `GET /api/creator/jobs` of read number `run`.
+    Jobs(u64, Result<jobs::Ledger, String>),
+    /// `POST /api/creator/jobs` with a cancel.
+    Stopped(Result<(), String>),
+    /// `POST /api/creator/library`.
+    Changed(Result<(), String>),
 }
 
 /// The `data` of an `{ok: true, data}` envelope; else the engine's words, `refused` when it sent
@@ -157,7 +190,8 @@ impl CreatorArea {
         );
     }
 
-    /// Reads the registry again (`renderCreatorStudio`). The old rows stay until it answers.
+    /// Reads the registry and the job ledger again (`renderCreatorStudio`). The old rows stay until
+    /// they answer.
     fn load(&mut self, ctx: &AreaCtx<'_>) {
         self.run += 1;
         let run = self.run;
@@ -171,6 +205,41 @@ impl CreatorArea {
                     .map(Box::new);
                 Landed::Registry(run, view)
             },
+        );
+        self.call(ctx, EngineCall::get("/api/creator/jobs"), move |reply| {
+            const UNREAD: &str = "Creator jobs could not be read.";
+            let ledger = answer(reply, UNREAD, UNREAD)
+                .and_then(|d| serde_json::from_value(d).map_err(|_| UNREAD.to_owned()));
+            Landed::Jobs(run, ledger)
+        });
+    }
+
+    /// Posts `body` to `path` and lands the engine's yes or no.
+    fn post(
+        &self,
+        ctx: &AreaCtx<'_>,
+        path: &str,
+        body: String,
+        unreachable: &'static str,
+        refused: &'static str,
+        landed: fn(Result<(), String>) -> Landed,
+    ) {
+        self.call(ctx, EngineCall::post(path, body), move |reply| {
+            landed(answer(reply, unreachable, refused).map(drop))
+        });
+    }
+
+    /// `creatorLibraryOp`: one change to the library, then a fresh read.
+    fn change_library(&self, ctx: &AreaCtx<'_>, op: &CreatorLibraryOp) {
+        // Plain strings and numbers: serializing cannot fail.
+        let body = serde_json::to_string(op).unwrap_or_default();
+        self.post(
+            ctx,
+            "/api/creator/library",
+            body,
+            "The Creator library did not answer.",
+            "That did not work.",
+            Landed::Changed,
         );
     }
 
@@ -203,24 +272,6 @@ impl CreatorArea {
         );
     }
 
-    /// Sends a declaration; the engine validates it and says why when it refuses.
-    fn declare(&self, ctx: &AreaCtx<'_>, body: &Value) {
-        self.call(
-            ctx,
-            EngineCall::post("/api/creator/endpoint", body.to_string()),
-            |reply| {
-                Landed::Declared(
-                    answer(
-                        reply,
-                        "The Creator registry did not answer.",
-                        "That declaration was not accepted.",
-                    )
-                    .map(drop),
-                )
-            },
-        );
-    }
-
     fn drain(&mut self, ctx: &AreaCtx<'_>) {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
@@ -230,7 +281,6 @@ impl CreatorArea {
                     self.unreadable = view.is_none();
                     self.view = view.map(|v| *v);
                 }
-                Landed::Registry(..) => {}
                 Landed::Probed(run, proven) => {
                     if run == self.probe_run {
                         self.busy = None;
@@ -263,6 +313,26 @@ impl CreatorArea {
                 Landed::Declared(Err(why)) => {
                     refusal(ctx, ToastTone::Danger, "Refused", why, 5600.0);
                 }
+                Landed::Jobs(run, ledger) if run == self.run => self.ledger = Some(ledger),
+                // A read that a newer one has replaced.
+                Landed::Registry(..) | Landed::Jobs(..) => {}
+                Landed::Stopped(Ok(())) => {
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Stop requested",
+                            "The job settles once the runner confirms it stopped.",
+                        )
+                        .timeout(3600.0),
+                    );
+                    self.load(ctx);
+                }
+                Landed::Stopped(Err(why)) => {
+                    refusal(ctx, ToastTone::Warn, "Stop", why, 4200.0);
+                }
+                Landed::Changed(Ok(())) => self.load(ctx),
+                Landed::Changed(Err(why)) => {
+                    refusal(ctx, ToastTone::Danger, "Library", why, 4200.0);
+                }
             }
         }
     }
@@ -283,28 +353,94 @@ impl CreatorArea {
             );
             return;
         };
-        match integrations::show(ui, ctx, view, self.now_ms()) {
-            Some(Action::Probe(provider)) => self.probe(ctx, provider.as_deref()),
-            Some(Action::Endpoint(provider)) => {
-                self.dialogs += 1;
-                let prompt = endpoint::dialog(&provider).keyed(self.dialogs);
-                self.dialog = Some((provider, prompt));
-            }
-            None => {}
+        let now = self.now_ms();
+        let mut action = integrations::show(ui, ctx, view, now);
+        action = jobs::show(ui, ctx, self.ledger.as_ref(), now).or(action);
+        action = library::show(ui, ctx, view).or(action);
+        if let Some(action) = action {
+            self.act(ctx, action);
         }
     }
 
+    fn act(&mut self, ctx: &AreaCtx<'_>, action: Action) {
+        let track = |id: &str| {
+            let tracks = self.view.as_ref().map(|v| v.tracks.as_slice());
+            tracks.unwrap_or_default().iter().find(|t| t.id == id)
+        };
+        let (purpose, prompt) = match action {
+            Action::Probe(provider) => return self.probe(ctx, provider.as_deref()),
+            Action::CancelJob(id) => {
+                return self.post(
+                    ctx,
+                    "/api/creator/jobs",
+                    json!({ "cancel": id }).to_string(),
+                    "The job service did not answer.",
+                    "That job could not be stopped.",
+                    Landed::Stopped,
+                );
+            }
+            Action::Library(library::Press::Rate(id, stars)) => {
+                let mut op = CreatorLibraryOp::new(CreatorLibraryOpKind::Update);
+                op.id = Some(id);
+                op.rating = Some(Some(f64::from(stars)));
+                return self.change_library(ctx, &op);
+            }
+            Action::Library(library::Press::Remove(id)) => {
+                let mut op = CreatorLibraryOp::new(CreatorLibraryOpKind::Remove);
+                op.id = Some(id);
+                return self.change_library(ctx, &op);
+            }
+            Action::Endpoint(provider) => {
+                let prompt = endpoint::dialog(&provider);
+                (Purpose::Endpoint(provider), prompt)
+            }
+            Action::Library(library::Press::Add) => (Purpose::Add(None), library::add_dialog(None)),
+            Action::Library(library::Press::Link(id, kind)) => {
+                let prompt = library::add_dialog(Some((track(&id), kind)));
+                (Purpose::Add(Some((id, kind))), prompt)
+            }
+            Action::Library(library::Press::Review(id)) => {
+                let prompt = library::review_dialog(track(&id));
+                (Purpose::Review(id), prompt)
+            }
+        };
+        self.dialogs += 1;
+        self.dialog = Some((purpose, prompt.keyed(self.dialogs)));
+    }
+
     fn show_dialog(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let Some((provider, prompt)) = &mut self.dialog else {
+        let Some((_, prompt)) = &mut self.dialog else {
             return;
         };
-        match prompt.show(ui) {
-            Outcome::Open => {}
-            Outcome::Cancelled => self.dialog = None,
-            Outcome::Saved => {
-                let body = endpoint::declaration(provider, prompt);
-                self.dialog = None;
-                self.declare(ctx, &body);
+        let saved = match prompt.show(ui) {
+            Outcome::Open => return,
+            Outcome::Cancelled => false,
+            Outcome::Saved => true,
+        };
+        // Both ways out close the dialog; only Save acts on what was typed.
+        let Some((purpose, prompt)) = self.dialog.take() else {
+            return;
+        };
+        if !saved {
+            return;
+        }
+        match purpose {
+            Purpose::Endpoint(provider) => self.post(
+                ctx,
+                "/api/creator/endpoint",
+                endpoint::declaration(&provider, &prompt).to_string(),
+                "The Creator registry did not answer.",
+                "That declaration was not accepted.",
+                Landed::Declared,
+            ),
+            Purpose::Add(link) => {
+                let link = link.as_ref().map(|(id, kind)| (id.as_str(), *kind));
+                if let Some(op) = library::add_op(link, &prompt) {
+                    self.change_library(ctx, &op);
+                }
+            }
+            Purpose::Review(id) => {
+                self.change_library(ctx, &library::review_op(&id, &prompt));
             }
         }
     }

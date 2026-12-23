@@ -9,6 +9,7 @@ engine modules the rows cite. Slice plan: `docs/parity/creator-design.md`, "Crea
 | --- | --- | --- |
 | CR-1 | 207 (partial), 208..212, 214, 216, 315, 333..354 | `mod.rs`, `integrations.rs`, `gate.rs` |
 | CR-2 | 213, 215, 217..219, 314, 355..357, 361..372 | `probe.rs`, `endpoint.rs`, `prompt.rs` |
+| CR-3 | 220..226, 228..233, 316, 379..384, 386 | `jobs.rs`, `library.rs` |
 
 Fixtures in `fixtures/` are the replies of `creatorRegistryStatus` and `probeProvider`, run once
 with fake deps.
@@ -43,3 +44,12 @@ Electron's single boot read does.
 - Rows 363..372: every probe sentence is the engine's, shown as sent. The UI adds only the state's
   name, the age and the latency.
 - A probe or a save that answers after the studio closed still shows its toast.
+- Recent jobs come from `GET /api/creator/jobs`. Electron draws the section from the registry reply,
+  which carries no jobs (`creatorRegistryData`, `desktop/dev.ts`), so its list always reads "No
+  Creator jobs yet". That is an Electron defect; the engine route was there.
+- Neither app polls: a running job's state and duration change on the next read (tab, reopening,
+  probe, Stop or a library change).
+- No Listen button (rows 227 and 385): playback is CR-16.
+- The rating stars are painted shapes, each named "Rate n of 5: <title>". The bundled fonts have no
+  outline star.
+- Row 383: neither app edits a track's title or lyrics; the engine route accepts both.

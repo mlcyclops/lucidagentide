@@ -13,17 +13,8 @@ use lucid_api::creator::{
 };
 use lucid_ui_kit::widgets::{button, tooltip};
 
-use super::probe;
+use super::{Action, probe};
 use crate::areas::AreaCtx;
-
-/// What a press in the list asks the area to do.
-#[derive(Debug)]
-pub(super) enum Action {
-    /// Probe one provider, or every declared one (`None`).
-    Probe(Option<String>),
-    /// Declare an endpoint of this provider.
-    Endpoint(String),
-}
 
 /// The groups in the order they are drawn, with their headings (`GROUP_LABEL`).
 const GROUPS: [(&str, &str); 6] = [
@@ -63,7 +54,7 @@ impl Lockdown {
 
 /// Whether a chip is tinted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fill {
+pub(super) enum Fill {
     Outline,
     Tinted,
 }
@@ -151,14 +142,14 @@ fn posture(cui: Option<&CuiVerdictView>, lockdown: Lockdown) -> Posture {
 }
 
 /// The palette color `token`, or the theme's weak text color.
-fn color(ui: &Ui, ctx: &AreaCtx<'_>, token: &str) -> Color32 {
+pub(super) fn color(ui: &Ui, ctx: &AreaCtx<'_>, token: &str) -> Color32 {
     ctx.palette()
         .color(token)
         .unwrap_or_else(|| ui.visuals().weak_text_color())
 }
 
 /// A small pill that never wraps and, unlike a framed label, moves to the next row whole.
-fn chip(ui: &mut Ui, text: &str, color: Color32, fill: Fill) -> Response {
+pub(super) fn chip(ui: &mut Ui, text: &str, color: Color32, fill: Fill) -> Response {
     let pad = vec2(7.0, 2.0);
     let galley = WidgetText::from(RichText::new(text).small()).into_galley(
         ui,

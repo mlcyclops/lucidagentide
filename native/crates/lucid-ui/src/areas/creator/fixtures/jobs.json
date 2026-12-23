@@ -1,0 +1,111 @@
+{
+ "ok": true,
+ "data": {
+  "jobs": [
+   {
+    "id": "id5",
+    "kind": "gif",
+    "state": "running",
+    "label": "loop preview",
+    "provider": "local",
+    "createdAt": 1791468006000,
+    "startedAt": 1791468006500,
+    "endedAt": null,
+    "cancelRequested": true,
+    "error": "",
+    "artifacts": [],
+    "admission": null
+   },
+   {
+    "id": "id4",
+    "kind": "sheet",
+    "state": "running",
+    "label": "walk cycle sheet",
+    "provider": "local",
+    "createdAt": 1791468005000,
+    "startedAt": 1791468005500,
+    "endedAt": null,
+    "cancelRequested": false,
+    "error": "",
+    "artifacts": [],
+    "admission": {
+     "ok": true,
+     "cpuPct": 33,
+     "memPct": 41,
+     "gpuPct": null,
+     "vramPct": null,
+     "gpuEvidenceMissing": true,
+     "reason": ""
+    }
+   },
+   {
+    "id": "id3",
+    "kind": "render",
+    "state": "refused",
+    "label": "avatar intro",
+    "provider": "local",
+    "createdAt": 1791468004500,
+    "startedAt": null,
+    "endedAt": 1791468004500,
+    "cancelRequested": false,
+    "error": "The GPU is at 99% (limit 85%).",
+    "artifacts": [],
+    "admission": {
+     "ok": false,
+     "cpuPct": 97,
+     "memPct": 90,
+     "gpuPct": 99,
+     "vramPct": 99,
+     "gpuEvidenceMissing": false,
+     "reason": "The GPU is at 99% (limit 85%)."
+    }
+   },
+   {
+    "id": "id2",
+    "kind": "probe",
+    "state": "failed",
+    "label": "probe comfyui",
+    "provider": "local",
+    "createdAt": 1791468003000,
+    "startedAt": 1791468003500,
+    "endedAt": 1791468004000,
+    "cancelRequested": false,
+    "error": "unauthorized: http://127.0.0.1:8188 refused the credential.",
+    "artifacts": [],
+    "admission": null
+   },
+   {
+    "id": "id1",
+    "kind": "image",
+    "state": "done",
+    "label": "sdxl_base.safetensors - neon alley",
+    "provider": "local",
+    "createdAt": 1791468000500,
+    "startedAt": 1791468001000,
+    "endedAt": 1791468002500,
+    "cancelRequested": false,
+    "error": "",
+    "artifacts": [
+     "art-1",
+     "art-2"
+    ],
+    "admission": {
+     "ok": true,
+     "cpuPct": 12,
+     "memPct": 41,
+     "gpuPct": null,
+     "vramPct": null,
+     "gpuEvidenceMissing": true,
+     "reason": ""
+    }
+   }
+  ],
+  "stats": {
+   "total": 5,
+   "active": 2,
+   "done": 1,
+   "failed": 1,
+   "refused": 1
+  }
+ }
+}
