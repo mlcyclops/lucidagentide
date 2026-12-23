@@ -12,7 +12,8 @@
 
 use egui::{RichText, Ui};
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, icon_button, one_line_label, secret_field, text_field, tooltip,
+    ToastOpts, ToastTone, button, icon_button, one_line_label, secret_field_hint, text_field_hint,
+    tooltip,
 };
 use serde_json::{Value, json};
 
@@ -356,7 +357,7 @@ impl Card for Workspace {
                 ui,
                 "Folder path",
                 w,
-                |ui| text_field(ui, path, "Folder path"),
+                |ui| text_field_hint(ui, path, "Folder path", "e.g. ~/projects/my-app"),
                 |ui| {
                     if button(ui, "Browse").clicked() {
                         todo = Some(Todo::Browse);
@@ -370,7 +371,10 @@ impl Card for Workspace {
                 ui,
                 "Clone a git repo",
                 w,
-                |ui| text_field(ui, clone_url, "Clone a git repo"),
+                |ui| {
+                    let ghost = "e.g. https://github.com/… or gitlab.com/…";
+                    text_field_hint(ui, clone_url, "Clone a git repo", ghost)
+                },
                 |ui| {
                     if button(ui, "Clone").clicked() {
                         todo = Some(Todo::Clone);
@@ -381,7 +385,7 @@ impl Card for Workspace {
                 ui,
                 "Git access token",
                 w,
-                |ui| secret_field(ui, pat, "Git access token"),
+                |ui| secret_field_hint(ui, pat, "Git access token", "For private repo clones"),
                 |ui| {
                     if button(ui, "Save").clicked() {
                         todo = Some(Todo::SavePat);
