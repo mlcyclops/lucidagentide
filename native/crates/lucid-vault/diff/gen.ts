@@ -24,6 +24,7 @@ import oauthReloginCases from "./cases_oauth_relogin.ts";
 import envFileCases from "./cases_env_file.ts";
 import envNamePolicyCases from "./cases_env_name_policy.ts";
 import fipsCryptoCases from "./cases_fips_crypto.ts";
+import vaultStoreCases from "./cases_vault_store.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};
@@ -267,6 +268,9 @@ marketAuthStoreCases(add);
 
 // ---- fips_crypto ----
 fipsCryptoCases(add);
+
+// ---- engine_vault, vault_store, vault_backup ----
+vaultStoreCases(add);
 
 for (const p of pending) await p();
 const dest = new URL("../tests/fixtures/differential.json", import.meta.url);

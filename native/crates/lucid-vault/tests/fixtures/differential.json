@@ -77945,5 +77945,1647 @@
    },
    "expected": false
   }
+ ],
+ "is_vault_ref": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": false
+  },
+  {
+   "name": "1",
+   "input": "a",
+   "expected": true
+  },
+  {
+   "name": "2",
+   "input": "_a",
+   "expected": false
+  },
+  {
+   "name": "3",
+   "input": "-a",
+   "expected": false
+  },
+  {
+   "name": "4",
+   "input": ".a",
+   "expected": false
+  },
+  {
+   "name": "5",
+   "input": ":a",
+   "expected": false
+  },
+  {
+   "name": "6",
+   "input": "a b",
+   "expected": false
+  },
+  {
+   "name": "7",
+   "input": "a/b",
+   "expected": false
+  },
+  {
+   "name": "8",
+   "input": "a\\b",
+   "expected": false
+  },
+  {
+   "name": "9",
+   "input": "a\n",
+   "expected": false
+  },
+  {
+   "name": "10",
+   "input": "é",
+   "expected": false
+  },
+  {
+   "name": "11",
+   "input": "aé",
+   "expected": false
+  },
+  {
+   "name": "12",
+   "input": "key:A_KEY",
+   "expected": true
+  },
+  {
+   "name": "13",
+   "input": "key:",
+   "expected": true
+  },
+  {
+   "name": "14",
+   "input": "key:1A",
+   "expected": true
+  },
+  {
+   "name": "15",
+   "input": "key:A-B",
+   "expected": true
+  },
+  {
+   "name": "16",
+   "input": "key:A\n",
+   "expected": false
+  },
+  {
+   "name": "17",
+   "input": "KEY:A",
+   "expected": true
+  },
+  {
+   "name": "18",
+   "input": "account:x",
+   "expected": true
+  },
+  {
+   "name": "19",
+   "input": "accounts",
+   "expected": true
+  },
+  {
+   "name": "20",
+   "input": "mcp:docs",
+   "expected": true
+  },
+  {
+   "name": "21",
+   "input": "mcp:",
+   "expected": true
+  },
+  {
+   "name": "22",
+   "input": "turn:credential",
+   "expected": true
+  },
+  {
+   "name": "23",
+   "input": "turn:credentials",
+   "expected": true
+  },
+  {
+   "name": "24",
+   "input": "oauth:a:b",
+   "expected": true
+  },
+  {
+   "name": "25",
+   "input": "ws:0123456789abcdef:API_KEY",
+   "expected": true
+  },
+  {
+   "name": "26",
+   "input": "ws:0123456789ABCDEF:API_KEY",
+   "expected": true
+  },
+  {
+   "name": "27",
+   "input": "ws:0123456789abcde:API_KEY",
+   "expected": true
+  },
+  {
+   "name": "28",
+   "input": "ws:0123456789abcdef0:API_KEY",
+   "expected": true
+  },
+  {
+   "name": "29",
+   "input": "ws:0123456789abcdef:",
+   "expected": true
+  },
+  {
+   "name": "30",
+   "input": "ws:0123456789abcdef:1A",
+   "expected": true
+  },
+  {
+   "name": "31",
+   "input": "ws:0123456789abcdef:A:B",
+   "expected": true
+  },
+  {
+   "name": "32",
+   "input": "ws:0123456789abcdef:A\n",
+   "expected": false
+  },
+  {
+   "name": "33",
+   "input": "figma_pat",
+   "expected": true
+  },
+  {
+   "name": "34",
+   "input": "git_pat_x.y",
+   "expected": true
+  },
+  {
+   "name": "35",
+   "input": "cred_a_b",
+   "expected": true
+  },
+  {
+   "name": "36",
+   "input": "a@b+c-d.e",
+   "expected": true
+  },
+  {
+   "name": "37",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": true
+  },
+  {
+   "name": "38",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": false
+  },
+  {
+   "name": "39",
+   "input": "constructor",
+   "expected": true
+  },
+  {
+   "name": "40",
+   "input": "7",
+   "expected": true
+  }
+ ],
+ "infer_meta": [
+  {
+   "name": "0",
+   "input": "",
+   "expected": {
+    "kind": "other",
+    "label": "",
+    "envName": null
+   }
+  },
+  {
+   "name": "1",
+   "input": "a",
+   "expected": {
+    "kind": "other",
+    "label": "a",
+    "envName": null
+   }
+  },
+  {
+   "name": "2",
+   "input": "_a",
+   "expected": {
+    "kind": "other",
+    "label": "_a",
+    "envName": null
+   }
+  },
+  {
+   "name": "3",
+   "input": "-a",
+   "expected": {
+    "kind": "other",
+    "label": "-a",
+    "envName": null
+   }
+  },
+  {
+   "name": "4",
+   "input": ".a",
+   "expected": {
+    "kind": "other",
+    "label": ".a",
+    "envName": null
+   }
+  },
+  {
+   "name": "5",
+   "input": ":a",
+   "expected": {
+    "kind": "other",
+    "label": ":a",
+    "envName": null
+   }
+  },
+  {
+   "name": "6",
+   "input": "a b",
+   "expected": {
+    "kind": "other",
+    "label": "a b",
+    "envName": null
+   }
+  },
+  {
+   "name": "7",
+   "input": "a/b",
+   "expected": {
+    "kind": "other",
+    "label": "a/b",
+    "envName": null
+   }
+  },
+  {
+   "name": "8",
+   "input": "a\\b",
+   "expected": {
+    "kind": "other",
+    "label": "a\\b",
+    "envName": null
+   }
+  },
+  {
+   "name": "9",
+   "input": "a\n",
+   "expected": {
+    "kind": "other",
+    "label": "a\n",
+    "envName": null
+   }
+  },
+  {
+   "name": "10",
+   "input": "é",
+   "expected": {
+    "kind": "other",
+    "label": "é",
+    "envName": null
+   }
+  },
+  {
+   "name": "11",
+   "input": "aé",
+   "expected": {
+    "kind": "other",
+    "label": "aé",
+    "envName": null
+   }
+  },
+  {
+   "name": "12",
+   "input": "key:A_KEY",
+   "expected": {
+    "kind": "apikey",
+    "label": "A_KEY",
+    "envName": "A_KEY"
+   }
+  },
+  {
+   "name": "13",
+   "input": "key:",
+   "expected": {
+    "kind": "apikey",
+    "label": "",
+    "envName": null
+   }
+  },
+  {
+   "name": "14",
+   "input": "key:1A",
+   "expected": {
+    "kind": "apikey",
+    "label": "1A",
+    "envName": null
+   }
+  },
+  {
+   "name": "15",
+   "input": "key:A-B",
+   "expected": {
+    "kind": "apikey",
+    "label": "A-B",
+    "envName": null
+   }
+  },
+  {
+   "name": "16",
+   "input": "key:A\n",
+   "expected": {
+    "kind": "apikey",
+    "label": "A\n",
+    "envName": null
+   }
+  },
+  {
+   "name": "17",
+   "input": "KEY:A",
+   "expected": {
+    "kind": "other",
+    "label": "KEY:A",
+    "envName": null
+   }
+  },
+  {
+   "name": "18",
+   "input": "account:x",
+   "expected": {
+    "kind": "apikey",
+    "label": "account:x",
+    "envName": null
+   }
+  },
+  {
+   "name": "19",
+   "input": "accounts",
+   "expected": {
+    "kind": "other",
+    "label": "accounts",
+    "envName": null
+   }
+  },
+  {
+   "name": "20",
+   "input": "mcp:docs",
+   "expected": {
+    "kind": "bearer",
+    "label": "mcp:docs",
+    "envName": null
+   }
+  },
+  {
+   "name": "21",
+   "input": "mcp:",
+   "expected": {
+    "kind": "bearer",
+    "label": "mcp:",
+    "envName": null
+   }
+  },
+  {
+   "name": "22",
+   "input": "turn:credential",
+   "expected": {
+    "kind": "password",
+    "label": "TURN credential",
+    "envName": null
+   }
+  },
+  {
+   "name": "23",
+   "input": "turn:credentials",
+   "expected": {
+    "kind": "other",
+    "label": "turn:credentials",
+    "envName": null
+   }
+  },
+  {
+   "name": "24",
+   "input": "oauth:a:b",
+   "expected": {
+    "kind": "oauth",
+    "label": "oauth:a:b",
+    "envName": null
+   }
+  },
+  {
+   "name": "25",
+   "input": "ws:0123456789abcdef:API_KEY",
+   "expected": {
+    "kind": "apikey",
+    "label": "API_KEY",
+    "envName": "API_KEY"
+   }
+  },
+  {
+   "name": "26",
+   "input": "ws:0123456789ABCDEF:API_KEY",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789ABCDEF:API_KEY",
+    "envName": null
+   }
+  },
+  {
+   "name": "27",
+   "input": "ws:0123456789abcde:API_KEY",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcde:API_KEY",
+    "envName": null
+   }
+  },
+  {
+   "name": "28",
+   "input": "ws:0123456789abcdef0:API_KEY",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcdef0:API_KEY",
+    "envName": null
+   }
+  },
+  {
+   "name": "29",
+   "input": "ws:0123456789abcdef:",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcdef:",
+    "envName": null
+   }
+  },
+  {
+   "name": "30",
+   "input": "ws:0123456789abcdef:1A",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcdef:1A",
+    "envName": null
+   }
+  },
+  {
+   "name": "31",
+   "input": "ws:0123456789abcdef:A:B",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcdef:A:B",
+    "envName": null
+   }
+  },
+  {
+   "name": "32",
+   "input": "ws:0123456789abcdef:A\n",
+   "expected": {
+    "kind": "other",
+    "label": "ws:0123456789abcdef:A\n",
+    "envName": null
+   }
+  },
+  {
+   "name": "33",
+   "input": "figma_pat",
+   "expected": {
+    "kind": "other",
+    "label": "figma_pat",
+    "envName": null
+   }
+  },
+  {
+   "name": "34",
+   "input": "git_pat_x.y",
+   "expected": {
+    "kind": "other",
+    "label": "git_pat_x.y",
+    "envName": null
+   }
+  },
+  {
+   "name": "35",
+   "input": "cred_a_b",
+   "expected": {
+    "kind": "other",
+    "label": "cred_a_b",
+    "envName": null
+   }
+  },
+  {
+   "name": "36",
+   "input": "a@b+c-d.e",
+   "expected": {
+    "kind": "other",
+    "label": "a@b+c-d.e",
+    "envName": null
+   }
+  },
+  {
+   "name": "37",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": {
+    "kind": "other",
+    "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "envName": null
+   }
+  },
+  {
+   "name": "38",
+   "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": {
+    "kind": "other",
+    "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "envName": null
+   }
+  },
+  {
+   "name": "39",
+   "input": "constructor",
+   "expected": {
+    "kind": "other",
+    "label": "constructor",
+    "envName": null
+   }
+  },
+  {
+   "name": "40",
+   "input": "7",
+   "expected": {
+    "kind": "other",
+    "label": "7",
+    "envName": null
+   }
+  }
+ ],
+ "compare_refs": [
+  {
+   "name": "0",
+   "input": [
+    "a",
+    "key:A_KEY",
+    "key:",
+    "key:1A",
+    "key:A-B",
+    "KEY:A",
+    "account:x",
+    "accounts",
+    "mcp:docs",
+    "mcp:",
+    "turn:credential",
+    "turn:credentials",
+    "oauth:a:b",
+    "ws:0123456789abcdef:API_KEY",
+    "ws:0123456789ABCDEF:API_KEY",
+    "ws:0123456789abcde:API_KEY",
+    "ws:0123456789abcdef0:API_KEY",
+    "ws:0123456789abcdef:",
+    "ws:0123456789abcdef:1A",
+    "ws:0123456789abcdef:A:B",
+    "figma_pat",
+    "git_pat_x.y",
+    "cred_a_b",
+    "a@b+c-d.e",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "constructor",
+    "7"
+   ],
+   "expected": [
+    "7",
+    "a",
+    "a@b+c-d.e",
+    "account:x",
+    "accounts",
+    "constructor",
+    "cred_a_b",
+    "figma_pat",
+    "git_pat_x.y",
+    "key:",
+    "key:1A",
+    "KEY:A",
+    "key:A_KEY",
+    "key:A-B",
+    "mcp:",
+    "mcp:docs",
+    "oauth:a:b",
+    "turn:credential",
+    "turn:credentials",
+    "ws:0123456789abcde:API_KEY",
+    "ws:0123456789abcdef:",
+    "ws:0123456789abcdef:1A",
+    "ws:0123456789abcdef:A:B",
+    "ws:0123456789abcdef:API_KEY",
+    "ws:0123456789ABCDEF:API_KEY",
+    "ws:0123456789abcdef0:API_KEY",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  },
+  {
+   "name": "1",
+   "input": [
+    "a_b",
+    "a-b",
+    "a.b",
+    "a:b",
+    "a@b",
+    "a+b",
+    "ab",
+    "aB",
+    "Ab",
+    "AB",
+    "a1",
+    "a10",
+    "a2",
+    "0",
+    "9",
+    "10",
+    "key:A",
+    "key:a",
+    "key_A",
+    "KEY:A",
+    "z",
+    "Z",
+    "a__b",
+    "a_-b"
+   ],
+   "expected": [
+    "0",
+    "10",
+    "9",
+    "a__b",
+    "a_-b",
+    "a_b",
+    "a-b",
+    "a:b",
+    "a.b",
+    "a@b",
+    "a+b",
+    "a1",
+    "a10",
+    "a2",
+    "ab",
+    "aB",
+    "Ab",
+    "AB",
+    "key_A",
+    "key:a",
+    "key:A",
+    "KEY:A",
+    "z",
+    "Z"
+   ]
+  },
+  {
+   "name": "2",
+   "input": [
+    "b",
+    "a",
+    "B",
+    "A"
+   ],
+   "expected": [
+    "a",
+    "A",
+    "b",
+    "B"
+   ]
+  },
+  {
+   "name": "3",
+   "input": [
+    "ab",
+    "a-b",
+    "a-c",
+    "ac",
+    "aB-",
+    "ab_"
+   ],
+   "expected": [
+    "a-b",
+    "a-c",
+    "ab",
+    "ab_",
+    "aB-",
+    "ac"
+   ]
+  },
+  {
+   "name": "4",
+   "input": [
+    "aBc",
+    "abC",
+    "ABc",
+    "abc",
+    "Abd"
+   ],
+   "expected": [
+    "abc",
+    "abC",
+    "aBc",
+    "ABc",
+    "Abd"
+   ]
+  },
+  {
+   "name": "5",
+   "input": [
+    "x1",
+    "x",
+    "x_",
+    "x-1"
+   ],
+   "expected": [
+    "x",
+    "x_",
+    "x-1",
+    "x1"
+   ]
+  },
+  {
+   "name": "6",
+   "input": [
+    "key:B",
+    "account:B",
+    "mcp:a",
+    "ws:1:A"
+   ],
+   "expected": [
+    "account:B",
+    "key:B",
+    "mcp:a",
+    "ws:1:A"
+   ]
+  },
+  {
+   "name": "7",
+   "input": [
+    "a9",
+    "aa",
+    "a_"
+   ],
+   "expected": [
+    "a_",
+    "a9",
+    "aa"
+   ]
+  },
+  {
+   "name": "8",
+   "input": [
+    "1a",
+    "1A",
+    "1-a",
+    "1"
+   ],
+   "expected": [
+    "1",
+    "1-a",
+    "1a",
+    "1A"
+   ]
+  },
+  {
+   "name": "9",
+   "input": [
+    "secret:prod_jwt_2",
+    "secret:prod_jwt",
+    "secret:prod-jwt"
+   ],
+   "expected": [
+    "secret:prod_jwt",
+    "secret:prod_jwt_2",
+    "secret:prod-jwt"
+   ]
+  }
+ ],
+ "vault_last4": [
+  {
+   "name": "0",
+   "input": {
+    "value": "",
+    "kind": "token"
+   },
+   "expected": null
+  },
+  {
+   "name": "1",
+   "input": {
+    "value": "12345678901",
+    "kind": "token"
+   },
+   "expected": null
+  },
+  {
+   "name": "2",
+   "input": {
+    "value": "123456789012",
+    "kind": "token"
+   },
+   "expected": "9012"
+  },
+  {
+   "name": "3",
+   "input": {
+    "value": "12345678901 \n",
+    "kind": "token"
+   },
+   "expected": "8901"
+  },
+  {
+   "name": "4",
+   "input": {
+    "value": "            ",
+    "kind": "token"
+   },
+   "expected": ""
+  },
+  {
+   "name": "5",
+   "input": {
+    "value": "中中中中中中中中中中中中",
+    "kind": "token"
+   },
+   "expected": "中中中中"
+  },
+  {
+   "name": "6",
+   "input": {
+    "value": "abcdefgh😀😀",
+    "kind": "token"
+   },
+   "expected": "😀😀"
+  },
+  {
+   "name": "7",
+   "input": {
+    "value": "abcdefgh1😀x",
+    "kind": "token"
+   },
+   "expected": "1😀x"
+  },
+  {
+   "name": "8",
+   "input": {
+    "value": "-----BEGIN KEY-----\nABCDEFGH\n-----END KEY-----\n",
+    "kind": "pem"
+   },
+   "expected": "EFGH"
+  },
+  {
+   "name": "9",
+   "input": {
+    "value": "-----BEGIN KEY-----\nABCDEFGH\n-----END KEY-----\n",
+    "kind": "token"
+   },
+   "expected": "----"
+  },
+  {
+   "name": "10",
+   "input": {
+    "value": "-----BEGIN KEY-----",
+    "kind": "pem"
+   },
+   "expected": "----"
+  },
+  {
+   "name": "11",
+   "input": {
+    "value": "a b c d e f g h",
+    "kind": "pem"
+   },
+   "expected": "efgh"
+  }
+ ],
+ "workspace_ref": [
+  {
+   "name": "0",
+   "input": {
+    "path": "",
+    "env": "API_KEY"
+   },
+   "expected": "ws:e3b0c44298fc1c14:API_KEY"
+  },
+  {
+   "name": "1",
+   "input": {
+    "path": "/",
+    "env": "API_KEY"
+   },
+   "expected": "ws:8a5edab282632443:API_KEY"
+  },
+  {
+   "name": "2",
+   "input": {
+    "path": "/home/x/App",
+    "env": "API_KEY"
+   },
+   "expected": "ws:de4c5259ee739b17:API_KEY"
+  },
+  {
+   "name": "3",
+   "input": {
+    "path": "/home/x/app",
+    "env": "API_KEY"
+   },
+   "expected": "ws:5637b67d77de8ae7:API_KEY"
+  },
+  {
+   "name": "4",
+   "input": {
+    "path": "/w/é中",
+    "env": "API_KEY"
+   },
+   "expected": "ws:6d558d33fe584d92:API_KEY"
+  },
+  {
+   "name": "5",
+   "input": {
+    "path": "/a b",
+    "env": "API_KEY"
+   },
+   "expected": "ws:73c9c45d21e1dbba:API_KEY"
+  },
+  {
+   "name": "6",
+   "input": {
+    "path": "relative",
+    "env": "API_KEY"
+   },
+   "expected": "ws:d2d9e1f13413d3e0:API_KEY"
+  },
+  {
+   "name": "7",
+   "input": {
+    "path": "C:/x",
+    "env": "API_KEY"
+   },
+   "expected": "ws:35a70e2c9b7d9f56:API_KEY"
+  },
+  {
+   "name": "8",
+   "input": {
+    "path": "/x/",
+    "env": "API_KEY"
+   },
+   "expected": "ws:85c374be8bcb11f7:API_KEY"
+  },
+  {
+   "name": "9",
+   "input": {
+    "path": "/home/x/App/sub",
+    "env": "API_KEY"
+   },
+   "expected": "ws:e716e2ddf571a3b8:API_KEY"
+  }
+ ],
+ "mint_cred_ref": [
+  {
+   "name": "0",
+   "input": {
+    "kind": "pat",
+    "at": 1700000000000
+   },
+   "expected": "cred_pat_loyw3v28_"
+  },
+  {
+   "name": "1",
+   "input": {
+    "kind": "",
+    "at": 1700000000001
+   },
+   "expected": "cred_other_loyw3v29_"
+  },
+  {
+   "name": "2",
+   "input": {
+    "kind": "a-b_c",
+    "at": 1700000000002
+   },
+   "expected": "cred_abc_loyw3v2a_"
+  },
+  {
+   "name": "3",
+   "input": {
+    "kind": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "at": 1700000000003
+   },
+   "expected": "cred_xxxxxxxxxxxxxxxx_loyw3v2b_"
+  },
+  {
+   "name": "4",
+   "input": {
+    "kind": "é",
+    "at": 1700000000004
+   },
+   "expected": "cred_other_loyw3v2c_"
+  },
+  {
+   "name": "5",
+   "input": {
+    "kind": "Json",
+    "at": 1700000000005
+   },
+   "expected": "cred_Json_loyw3v2d_"
+  },
+  {
+   "name": "6",
+   "input": {
+    "kind": "bearer",
+    "at": 1700000000006
+   },
+   "expected": "cred_bearer_loyw3v2e_"
+  },
+  {
+   "name": "7",
+   "input": {
+    "kind": "a b",
+    "at": 1700000000007
+   },
+   "expected": "cred_ab_loyw3v2f_"
+  },
+  {
+   "name": "8",
+   "input": {
+    "kind": "1",
+    "at": 1700000000008
+   },
+   "expected": "cred_1_loyw3v2g_"
+  },
+  {
+   "name": "9",
+   "input": {
+    "kind": "!!",
+    "at": 1700000000009
+   },
+   "expected": "cred_other_loyw3v2h_"
+  }
+ ],
+ "cred_view": [
+  {
+   "name": "0",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5
+   }
+  },
+  {
+   "name": "1",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "rotatedAt": 7
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 7
+   }
+  },
+  {
+   "name": "2",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "rotatedAt": 0
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 0
+   }
+  },
+  {
+   "name": "3",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "last4": "abcd"
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5,
+    "last4": "abcd"
+   }
+  },
+  {
+   "name": "4",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "expiresAt": 0
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5,
+    "expiresAt": 0
+   }
+  },
+  {
+   "name": "5",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "expiresAt": 1.5
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5,
+    "expiresAt": 1.5
+   }
+  },
+  {
+   "name": "6",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "rotationIntervalDays": 90
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5,
+    "rotationIntervalDays": 90
+   }
+  },
+  {
+   "name": "7",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9,
+    "envName": "E",
+    "scope": {
+     "workspace": "w"
+    }
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5
+   }
+  },
+  {
+   "name": "8",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "pat",
+    "source": "restore",
+    "addedAt": 5,
+    "updatedAt": 9
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "pat",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5
+   }
+  },
+  {
+   "name": "9",
+   "input": {
+    "ref": "r",
+    "label": "l",
+    "kind": "saml",
+    "source": "typed",
+    "addedAt": 5,
+    "updatedAt": 9
+   },
+   "expected": {
+    "ref": "r",
+    "kind": "saml",
+    "label": "l",
+    "createdAt": 5,
+    "rotatedAt": 5
+   }
+  }
+ ],
+ "parse_backup": [
+  {
+   "name": "0",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 600000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  },
+  {
+   "name": "1",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\",\"extra\":1}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 600000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  },
+  {
+   "name": "2",
+   "input": "{\"v\":2,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "3",
+   "input": "{\"v\":\"1\",\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "4",
+   "input": "{\"v\":true,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "5",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A128GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "6",
+   "input": "{\"v\":1,\"kdf\":null,\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "7",
+   "input": "{\"v\":1,\"kdf\":[],\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "8",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"x\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "9",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":99999,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "10",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":100000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 100000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  },
+  {
+   "name": "11",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":10000000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 10000000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  },
+  {
+   "name": "12",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":10000001,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "13",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000.5,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "14",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":\"600000\",\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "15",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":null,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "16",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":-600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "17",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":4295567296,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "the backup's key-derivation settings are outside the accepted range"
+   }
+  },
+  {
+   "name": "18",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "19",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "20",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":5},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "21",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"not base64!\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "22",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7+w==\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "23",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "24",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "25",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":null}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "26",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"AA=A\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "27",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"-_v7-_v7-_v7-_v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "28",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\\n\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "29",
+   "input": "null",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "30",
+   "input": "[]",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "31",
+   "input": "\"x\"",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "32",
+   "input": "5",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "33",
+   "input": "{}",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup (or it was made by a newer LUCID)"
+   }
+  },
+  {
+   "name": "cut",
+   "input": "{\"v\":1",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "empty",
+   "input": "",
+   "expected": {
+    "code": "not-a-backup",
+    "message": "this is not a LUCID vault backup"
+   }
+  },
+  {
+   "name": "exponent",
+   "input": "{\"v\":1,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":6e5,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 600000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  },
+  {
+   "name": "float",
+   "input": "{\"v\":1.0,\"kdf\":{\"algo\":\"PBKDF2-HMAC-SHA256\",\"iter\":600000,\"salt\":\"+/v7+/v7+/v7+/v7+/v7+w==\"},\"alg\":\"A256GCM\",\"iv\":\"+/v7+/v7+/v7+/v7\",\"tag\":\"+/v7+/v7+/v7+/v7+/v7+w==\",\"ct\":\"+/v7+/s=\"}",
+   "expected": {
+    "ok": {
+     "v": 1,
+     "kdf": {
+      "algo": "PBKDF2-HMAC-SHA256",
+      "iter": 600000,
+      "salt": "+/v7+/v7+/v7+/v7+/v7+w=="
+     },
+     "alg": "A256GCM",
+     "iv": "+/v7+/v7+/v7+/v7",
+     "tag": "+/v7+/v7+/v7+/v7+/v7+w==",
+     "ct": "+/v7+/s="
+    }
+   }
+  }
  ]
 }

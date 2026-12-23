@@ -16,8 +16,11 @@ use lucid_vault::auth_vault;
 use lucid_vault::auth_vault::sqlite::SqliteAuthStore;
 use lucid_vault::cred_env::{self, CredSource, CredSourceError};
 use lucid_vault::cred_vault::{self, AuthKind, VaultIo};
+use lucid_vault::engine_vault::{VaultEntryMeta, VaultKind, VaultSource, infer_meta, vault_last4};
 use lucid_vault::fips_crypto::{self, FipsCrypto, FipsPolicy};
 use lucid_vault::secret_fallback::HostEnv;
+use lucid_vault::vault_backup::VaultBackupEnvelope;
+use lucid_vault::vault_store::{self, CredView};
 use lucid_vault::{
     device_code, env_file, env_name_policy, market_auth_store, market_token, meetings_hub,
     oauth_failure, oauth_relogin, oscrypt_seed, secret_intake_view, vault_hint,
@@ -1343,4 +1346,104 @@ fn diff_corecrypto_claim() {
 #[test]
 fn diff_requires_fips() {
     check("requires_fips", |i| json!(fips_crypto::requires_fips(i)));
+}
+
+// ---- engine_vault, vault_store, vault_backup ----
+
+#[test]
+fn diff_is_vault_ref() {
+    check("is_vault_ref", |i| json!(vault_store::is_vault_ref(s(i))));
+}
+
+#[test]
+fn diff_infer_meta() {
+    check("infer_meta", |i| {
+        let m = infer_meta(s(i));
+        json!({"kind": m.kind.as_str(), "label": m.label, "envName": m.env_name})
+    });
+}
+
+#[test]
+fn diff_compare_refs() {
+    check("compare_refs", |i| {
+        let mut refs: Vec<&str> = i.as_array().expect("refs").iter().map(s).collect();
+        refs.sort_by(|a, b| vault_store::compare_refs(a, b));
+        json!(refs)
+    });
+}
+
+#[test]
+fn diff_vault_last4() {
+    check("vault_last4", |i| {
+        let kind = VaultKind::from_name(s(&i["kind"])).expect("kind");
+        json!(vault_last4(s(&i["value"]), kind))
+    });
+}
+
+/// The fixtures were made on a system whose paths are case-sensitive.
+#[cfg(not(windows))]
+#[test]
+fn diff_workspace_ref() {
+    check("workspace_ref", |i| {
+        let r = vault_store::workspace_ref(crypto_once(), s(&i["path"]), s(&i["env"]));
+        json!(r.expect("a ref"))
+    });
+}
+
+#[test]
+fn diff_mint_cred_ref() {
+    check("mint_cred_ref", |i| {
+        let at = i["at"].as_f64().expect("time");
+        let minted = vault_store::mint_cred_ref(s(&i["kind"]), at).expect("random");
+        assert!(vault_store::is_valid_ref(&minted));
+        let (stem, random) = minted.rsplit_once('_').expect("three parts");
+        assert_ne!(random, "");
+        json!(format!("{stem}_"))
+    });
+}
+
+#[test]
+fn diff_cred_view() {
+    check("cred_view", |i| {
+        let text = |k: &str| i[k].as_str().map(str::to_owned);
+        let view = CredView::from(&VaultEntryMeta {
+            reference: text("ref").expect("ref"),
+            label: text("label").expect("label"),
+            kind: VaultKind::from_name(s(&i["kind"])).expect("kind"),
+            source: VaultSource::from_name(s(&i["source"])).expect("source"),
+            workspace: None,
+            env_name: text("envName"),
+            added_at: i["addedAt"].as_f64().expect("addedAt"),
+            updated_at: i["updatedAt"].as_f64().expect("updatedAt"),
+            rotated_at: i["rotatedAt"].as_f64(),
+            expires_at: i["expiresAt"].as_f64(),
+            rotation_interval_days: i["rotationIntervalDays"].as_f64(),
+            last4: text("last4"),
+        });
+        let number = |n: f64| -> Value { serde_json::from_str(&n.to_string()).expect("number") };
+        let mut out = json!({"ref": view.reference, "kind": view.kind.as_str(), "label": view.label,
+            "createdAt": number(view.created_at), "rotatedAt": number(view.rotated_at)});
+        let optional = [
+            ("last4", view.last4.map(Value::from)),
+            ("expiresAt", view.expires_at.map(number)),
+            (
+                "rotationIntervalDays",
+                view.rotation_interval_days.map(number),
+            ),
+        ];
+        for (k, v) in optional {
+            if let Some(v) = v {
+                out[k] = v;
+            }
+        }
+        out
+    });
+}
+
+#[test]
+fn diff_parse_backup() {
+    check("parse_backup", |i| match VaultBackupEnvelope::parse(s(i)) {
+        Ok(envelope) => json!({"ok": envelope.to_json()}),
+        Err(e) => json!({"code": e.code(), "message": e.to_string()}),
+    });
 }

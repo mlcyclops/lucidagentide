@@ -380,7 +380,7 @@ pub fn vault_last4(value: &str, kind: VaultKind) -> Option<String> {
         return None;
     }
     let pem = (kind == VaultKind::Pem).then_some(AuthKind::Pem);
-    Some(derive_last4(value, pem)).filter(|l| !l.is_empty())
+    Some(derive_last4(value, pem))
 }
 
 /// What a ref says about its entry when nothing else does.
@@ -461,7 +461,7 @@ fn canonical(
             rotated_at: finite(m.rotated_at),
             expires_at: finite(m.expires_at),
             rotation_interval_days: finite(m.rotation_interval_days).filter(|d| *d > 0.0),
-            last4: vault_last4(value.expose(), kind),
+            last4: vault_last4(value.expose(), kind).filter(|l| !l.is_empty()),
         },
         value: value.clone(),
     }
@@ -594,16 +594,26 @@ pub struct OpenedVault {
     pub entries: VaultEntries,
 }
 
+/// Whether a text held unpaired surrogate escapes, which JavaScript can hold and Rust cannot. They read as
+/// U+FFFD. That is fine for a label, but it would change a secret.
+#[derive(Clone, Copy)]
+pub(crate) struct Repaired(bool);
+
+impl Repaired {
+    /// A secret of that text; `None` when it may not be the one that was stored.
+    pub(crate) fn secret(self, text: String) -> Option<Secret> {
+        let secret = Secret::from(text);
+        (!self.0 || !secret.expose().contains('\u{fffd}')).then_some(secret)
+    }
+}
+
 /// The JSON of an authenticated plaintext.
-///
-/// A text with an unpaired surrogate escape, which JavaScript can hold and Rust cannot, reads with U+FFFD
-/// in its place. That is fine for a label, but it would change a secret, so a value may not hold one then.
-fn content(plain: &[u8]) -> Result<(Value, bool), VaultError> {
+pub(crate) fn content(plain: &[u8]) -> Result<(Value, Repaired), VaultError> {
     let text = std::str::from_utf8(plain).map_err(|_| VaultError::NotUnderstood("not UTF-8"))?;
     match serde_json::from_str(text) {
-        Ok(v) => Ok((v, false)),
+        Ok(v) => Ok((v, Repaired(false))),
         Err(_) => js::parse_json(text)
-            .map(|v| (v, true))
+            .map(|v| (v, Repaired(true)))
             .ok_or(VaultError::NotUnderstood("not JSON")),
     }
 }
@@ -690,10 +700,9 @@ pub fn open_vault(
             },
             _ => return Err(VaultError::NotUnderstood("an entry has no string value")),
         };
-        let value = Secret::from(value);
-        if repaired && value.expose().contains('\u{fffd}') {
-            return Err(VaultError::NotUnderstood("a value is not valid Unicode"));
-        }
+        let value = repaired
+            .secret(value)
+            .ok_or(VaultError::NotUnderstood("a value is not valid Unicode"))?;
         let entry = canonical(
             &reference,
             &value,
@@ -804,6 +813,13 @@ pub struct VaultWritten {
     pub entries: Arc<VaultEntries>,
     /// A file that did not open was kept under this name and the vault started empty: tell the user.
     pub set_aside: Option<PathBuf>,
+}
+
+/// What a write does with a file this account's key does not open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unopenable {
+    SetAside,
+    Refuse,
 }
 
 /// Identifies the bytes of a file without reading them: it is only ever replaced whole.
@@ -1037,12 +1053,32 @@ impl EngineVault {
         &self,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
     ) -> Result<VaultWritten, VaultError> {
+        self.locked(Unopenable::SetAside, plan)
+    }
+
+    /// [`EngineVault::mutate`] for a change that only makes sense in the vault as it is: a file that does
+    /// not open refuses instead of being set aside.
+    ///
+    /// # Errors
+    /// [`VaultError`]; the vault then holds what it held before.
+    pub fn mutate_readable(
+        &self,
+        plan: impl FnOnce(&VaultEntries) -> VaultDelta,
+    ) -> Result<VaultWritten, VaultError> {
+        self.locked(Unopenable::Refuse, plan)
+    }
+
+    fn locked(
+        &self,
+        unopenable: Unopenable,
+        plan: impl FnOnce(&VaultEntries) -> VaultDelta,
+    ) -> Result<VaultWritten, VaultError> {
         let store = self.store()?.ok_or(VaultError::NoBackend)?;
         self.make_dir()?;
         with_file_lock(
             &self.dir.join("secrets.lock"),
             LockOptions::default(),
-            || self.mutate_locked(store, plan),
+            || self.mutate_locked(store, unopenable, plan),
         )
     }
 
@@ -1083,6 +1119,7 @@ impl EngineVault {
     fn mutate_locked(
         &self,
         store: &dyn OsKeyStore,
+        unopenable: Unopenable,
         plan: impl FnOnce(&VaultEntries) -> VaultDelta,
     ) -> Result<VaultWritten, VaultError> {
         let key = self.master_for_write(store)?;
@@ -1098,7 +1135,9 @@ impl EngineVault {
         if let Some(bytes) = &prior {
             match open_vault(&self.crypto, &key, &parse_record(bytes), now) {
                 Ok(opened) => current = opened.entries,
-                Err(e) if e.may_set_aside() => set_aside = Some(set_file_aside(&file)?),
+                Err(e) if e.may_set_aside() && unopenable == Unopenable::SetAside => {
+                    set_aside = Some(set_file_aside(&file)?);
+                }
                 Err(e) => return Err(e),
             }
         }

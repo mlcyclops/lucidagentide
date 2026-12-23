@@ -23,7 +23,9 @@ pub mod oauth_relogin;
 pub mod oscrypt_seed;
 pub mod secret_fallback;
 pub mod secret_intake_view;
+pub mod vault_backup;
 pub mod vault_hint;
+pub mod vault_store;
 pub mod vault_types;
 
 /// JS `String.prototype.trim` whitespace set (differs from `char::is_whitespace`: includes U+FEFF, excludes U+0085).

@@ -1,6 +1,6 @@
 # Porting notes: lucid-vault
 
-Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `engine_vault`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_hint`. The TS originals are untouched.
+Rust port of `harness/crypto/fips_crypto.ts` and of the `desktop/*.ts` modules `auth_vault`, `cred_env`, `cred_vault`, `device_code`, `engine_vault`, `env_file`, `env_name_policy`, `market_auth_store`, `market_token`, `meetings_hub`, `oauth_failure`, `oauth_relogin`, `oscrypt_seed`, `secret_fallback`, `secret_intake_view`, `vault_backup`, `vault_hint`, `vault_store`. The TS originals are untouched.
 
 ## Dependencies
 
@@ -75,8 +75,10 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 27 `char_engine_vault_*`, 4 unit tests in `src/engine_vault*`. No recorded cases: 6 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). |
+| vault_v2.test.ts | 7 of 10 | tests/ts_vault_store.rs | 7 `ts_vault_v2_*`, 9 `char_vault_store_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` that makes the same 29 calls to the TS under Bun. The other 3 (HTTP routes, `dev.ts` wiring) belong to the port of `vault_routes.ts`, and so do the reply checks of the "no backend" and "unreadable" tests; the `settings_store` load in two tests belongs to that module. |
+| vault_backup.test.ts | 5 of 9 | tests/ts_vault_backup.rs | 5 `ts_vault_backup_*`, 3 `char_vault_backup_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` (each side opens the other's file). The other 4 belong to the port of `vault_backup_routes.ts`. |
 | harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
-| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 68 `diff_*`, one per public function, >= 10 cases each |
+| gen.ts fixtures (+ diff/cases_*.ts) | n/a | tests/differential.rs | 76 `diff_*`, one per public function, >= 10 cases each |
 
 Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
@@ -207,7 +209,7 @@ Differences from TS:
 
 ## market_auth_store
 
-- The vault is the `MarketVault` trait (`get`, `put`, `delete`). **No implementation exists:** `vault_store.ts` is not ported.
+- The vault is the `MarketVault` trait (`get`, `put`, `delete`). `Arc<VaultStore>` implements it.
 - Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
 - The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
 - `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
@@ -261,6 +263,26 @@ Kept as in the original:
 - A `.tmp` file left by a crash (ciphertext) is not cleaned up.
 
 Every method blocks, up to 45 s for a lock and for as long as a key store asks the user (15 s per command): a caller runs it off the UI thread. Nothing calls it yet; `settings_store.ts`, which owns the settings keys in this vault, is not ported.
+
+## vault_store
+
+- The TS functions are methods of `VaultStore`, made over one `EngineVault`. Which directory that is, the caller says (`engine_vault_dir`): the TS asks `settings_store.ts` on each call.
+- `put`, `put_many` and `import_entries` return `Stored`, whose `set_aside` names a file that did not open and was kept. The TS only logs it.
+- `onVaultWrite` is `on_write` and `remove_listener`. A listener runs on the writing thread, after the lock is released; a panic in it is contained.
+- `localeCompare` is `compare_refs`: ICU's root order for ASCII. Refs with other characters (none pass `is_vault_ref`) sort last, by code point.
+- `importLegacyCredential` takes the metadata file as a JSON object. `CredView` is its own type: `cred_engine_client.ts` is not ported.
+- Stricter than the original: `rotate`, `delete` and `import_legacy_credential` never set a file aside, also when it becomes unreadable between their check and the lock (`EngineVault::mutate_readable`).
+- `VaultStore` implements `MarketVault`. It does not implement `CredSource` yet: which refs that lists is decided in `vault_env.ts`.
+- Nothing calls it yet.
+
+## vault_backup
+
+- The envelope is a type that only holds accepted headers; `parseVaultBackup` is `VaultBackupEnvelope::parse` and `from_json`.
+- An entry whose value has a lone surrogate escape makes the backup `malformed`.
+- A cryptography failure that is not a wrong tag is `VaultBackupError::Crypto`, never `auth`.
+- `backup_file_name` takes the local time from the caller; the crate has no time zone data.
+- A backup takes 600,000 rounds of PBKDF2, about 4 s in an unoptimized build. The tests of changed files use the 100,000 a file may have at least.
+- Nothing calls it yet.
 
 ## Gitignore trap
 

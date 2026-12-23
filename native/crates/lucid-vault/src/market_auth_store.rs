@@ -5,7 +5,7 @@
 //! P-MARKET.AUTH2). Both live in the engine vault, so a port roll, a restart and an app update find them.
 //! The refresh token goes in and never comes back out: readers get [`view_of`], and renewal runs here.
 //!
-//! The vault is the [`MarketVault`] trait: `vault_store.ts` and `engine_vault.ts` are not ported.
+//! The vault is the [`MarketVault`] trait; [`crate::vault_store::VaultStore`] implements it.
 
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
