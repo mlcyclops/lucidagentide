@@ -1,0 +1,280 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Test programs side by side. Cargo starts them one after the other, so in the pull request gate
+//! `xtask test-runner` only notes down each program (arguments, folder, environment), and
+//! `cargo xtask test-queue <folder> <jobs>` then runs them, `jobs` at a time. Every one runs, also
+//! after a failure, and the failed ones are named at the end.
+//!
+//! Doc tests are not noted down: rustdoc deletes their program as soon as the runner returns.
+
+use std::ffi::{OsStr, OsString};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+
+/// A test program as cargo would have started it.
+#[derive(Debug)]
+pub(crate) struct Job {
+    package: String,
+    program: String,
+    args: Vec<String>,
+    dir: String,
+    env: Vec<(String, String)>,
+}
+
+/// Cargo names its test programs `<target>-<16 hex digits>`. Anything else, a doc test's `rust_out`
+/// for one, has to run at once. The folder is no guide: it differs between cargo versions.
+pub(crate) fn is_test_program(program: &OsStr) -> bool {
+    Path::new(program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .and_then(|name| name.rsplit_once('-'))
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn utf8(s: OsString) -> Result<String, String> {
+    s.into_string()
+        .map_err(|s| format!("{}: not UTF-8", s.display()))
+}
+
+/// Notes down `program`, to be run later with the folder and the environment of this process.
+pub(crate) fn add(
+    queue: &Path,
+    program: OsString,
+    args: impl Iterator<Item = OsString>,
+) -> Result<(), String> {
+    let program = utf8(program)?;
+    let file = Path::new(&program)
+        .file_name()
+        .ok_or_else(|| format!("{program}: no file name"))?;
+    let path = queue.join(file).with_extension("json");
+    let args = args.map(utf8).collect::<Result<Vec<_>, _>>()?;
+    let env = std::env::vars_os()
+        // Windows keeps its per-drive folders in names that start with `=`; they cannot be set.
+        .filter(|(k, _)| !k.as_encoded_bytes().starts_with(b"="))
+        .map(|(k, v)| Ok((utf8(k)?, utf8(v)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    let job = json!({
+        "package": std::env::var("CARGO_PKG_NAME").unwrap_or_default(),
+        "program": program,
+        "args": args,
+        "dir": utf8(dir.into_os_string())?,
+        "env": env,
+    });
+    std::fs::write(&path, job.to_string()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn read(path: &Path) -> Result<Job, String> {
+    let fail = |what: &str| format!("{}: {what}", path.display());
+    let text = std::fs::read_to_string(path).map_err(|e| fail(&e.to_string()))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| fail(&e.to_string()))?;
+    let text = |key: &str| {
+        v[key]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| fail(&format!("no {key}")))
+    };
+    Ok(Job {
+        package: text("package")?,
+        program: text("program")?,
+        args: serde_json::from_value(v["args"].clone()).map_err(|e| fail(&e.to_string()))?,
+        dir: text("dir")?,
+        env: serde_json::from_value(v["env"].clone()).map_err(|e| fail(&e.to_string()))?,
+    })
+}
+
+/// Every job noted down in `queue`, in a fixed order.
+fn jobs_in(queue: &Path) -> Result<Vec<Job>, String> {
+    let mut paths = std::fs::read_dir(queue)
+        .and_then(|d| {
+            d.map(|e| e.map(|e| e.path()))
+                .collect::<Result<Vec<PathBuf>, _>>()
+        })
+        .map_err(|e| format!("{}: {e}", queue.display()))?;
+    paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
+    paths.sort();
+    paths.iter().map(|p| read(p)).collect()
+}
+
+/// Runs one job with standard output and error in one file, so that they stay in order.
+fn run_one(job: &Job, log: &Path) -> (bool, String, Vec<u8>) {
+    let status = std::fs::File::create(log).and_then(|out| {
+        let err = out.try_clone()?;
+        Command::new(&job.program)
+            .args(&job.args)
+            .current_dir(&job.dir)
+            .env_clear()
+            .envs(job.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .status()
+    });
+    let text = std::fs::read(log).unwrap_or_default();
+    match status {
+        Ok(s) => (s.success(), s.to_string(), text),
+        Err(e) => (false, format!("did not start: {e}"), text),
+    }
+}
+
+/// Runs `jobs`, `width` at a time, writes what each said to `out` as it ends, and gives the failed
+/// ones, each with how it ended.
+fn run(
+    jobs: &[Job],
+    width: usize,
+    logs: &Path,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<Vec<String>> {
+    let next = AtomicUsize::new(0);
+    let (send, receive) = mpsc::channel();
+    let mut failed = Vec::new();
+    std::thread::scope(|scope| {
+        for _ in 0..width.clamp(1, jobs.len().max(1)) {
+            let send = send.clone();
+            let next = &next;
+            scope.spawn(move || {
+                while let Some((i, job)) = {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    jobs.get(i).map(|job| (i, job))
+                } {
+                    // A program that hangs is the one with a start line and no end line.
+                    if send.send((job, None)).is_err() {
+                        return;
+                    }
+                    let start = Instant::now();
+                    let ran = run_one(job, &logs.join(format!("{i}.log")));
+                    if send.send((job, Some((ran, start.elapsed())))).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(send);
+        for (job, done) in receive {
+            let name = format!(
+                "{} {}",
+                job.package,
+                Path::new(&job.program)
+                    .file_name()
+                    .unwrap_or_default()
+                    .display()
+            );
+            let Some(((ok, ended, text), took)) = done else {
+                writeln!(out, "start: {name}")?;
+                continue;
+            };
+            writeln!(out, "\n==== {name}: {ended}, {:.0} s", took.as_secs_f32())?;
+            out.write_all(&text)?;
+            if !ok {
+                failed.push(format!("{name}: {ended}"));
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    })?;
+    failed.sort();
+    Ok(failed)
+}
+
+fn run_queue(queue: &Path, width: usize) -> Result<(), String> {
+    let jobs = jobs_in(queue)?;
+    if jobs.is_empty() {
+        return Err(format!("{}: no test program noted down", queue.display()));
+    }
+    let start = Instant::now();
+    let mut out = std::io::stdout().lock();
+    let failed = run(&jobs, width, queue, &mut out).map_err(|e| e.to_string())?;
+    writeln!(
+        out,
+        "\n{} test program(s), {width} at a time, {:.0} s, {} failed",
+        jobs.len(),
+        start.elapsed().as_secs_f32(),
+        failed.len()
+    )
+    .map_err(|e| e.to_string())?;
+    for line in &failed {
+        writeln!(out, "FAILED: {line}").map_err(|e| e.to_string())?;
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err("test programs failed".to_owned())
+    }
+}
+
+/// `cargo xtask test-queue <folder> <jobs>`.
+#[expect(clippy::print_stderr, reason = "a CLI reports on the terminal")]
+pub(crate) fn test_queue(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    let queue = args.next();
+    let width = args.next().and_then(|w| w.to_str()?.parse().ok());
+    let (Some(queue), Some(width)) = (queue, width) else {
+        eprintln!("usage: cargo xtask test-queue <folder> <programs at a time>");
+        return ExitCode::from(2);
+    };
+    match run_queue(Path::new(&queue), width) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This test program stands in for the others: a filter that matches nothing passes, an
+    /// unknown option fails.
+    fn job(package: &str, arg: &str) -> Job {
+        let here = std::env::current_dir().expect("a folder");
+        Job {
+            package: package.to_owned(),
+            program: utf8(
+                std::env::current_exe()
+                    .expect("this program")
+                    .into_os_string(),
+            )
+            .expect("UTF-8"),
+            args: vec![arg.to_owned()],
+            dir: utf8(here.into_os_string()).expect("UTF-8"),
+            env: std::env::vars().collect(),
+        }
+    }
+
+    #[test]
+    fn a_failure_runs_the_rest_and_every_failed_program_is_named() {
+        let logs = std::env::temp_dir().join(format!("lucid-queue-test-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).expect("a folder");
+        for width in [1, 3] {
+            let jobs = [
+                job("first", "--no-such-option"),
+                job("second", "no-test-has-this-name"),
+                job("third", "--no-such-option"),
+            ];
+            let mut out = Vec::new();
+            let failed = run(&jobs, width, &logs, &mut out).expect("writes");
+            let names: Vec<&str> = failed.iter().filter_map(|f| f.split(' ').next()).collect();
+            assert_eq!(names, ["first", "third"], "{width}: {failed:?}");
+            let out = String::from_utf8_lossy(&out);
+            assert!(out.contains("==== second "), "{out}");
+            assert!(out.contains("test result: ok"), "{out}");
+        }
+        std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    #[test]
+    fn only_cargo_test_programs_wait() {
+        let program = |p: &str| is_test_program(OsStr::new(p));
+        assert!(program("/w/target/debug/deps/shell-7a73f132539884a1"));
+        assert!(program("/w/target/debug/build/x/1f/out/lucid-ui-7a73f132539884a1.exe"));
+        assert!(!program("/tmp/rustdoctestAbC/rust_out"));
+        assert!(!program("/w/target/debug/lucid-app"));
+    }
+}
