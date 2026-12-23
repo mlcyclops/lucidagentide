@@ -1,4 +1,1589 @@
 {
+ "creator_blender": {
+  "blenderRenderArgv": [
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####"
+    },
+    "out": {
+     "ok": false,
+     "error": "either frame or range must be supplied: with no -f and no -a Blender opens the blend file and renders nothing."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 0
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-f",
+      "0"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 0
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-f",
+      "0"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 3.5
+    },
+    "out": {
+     "ok": false,
+     "error": "frame must be a finite non-negative integer, got 3.5"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": -2
+    },
+    "out": {
+     "ok": false,
+     "error": "frame must be a finite non-negative integer, got -2"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 100000000000000000000
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-f",
+      "100000000000000000000"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "range": {
+      "start": 1,
+      "end": 2
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "frame and range cannot both be supplied: a run renders one still or one animation, not both."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "range": {
+      "start": 1,
+      "end": 3600
+     }
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-s",
+      "1",
+      "-e",
+      "3600",
+      "-a"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "range": {
+      "start": 0,
+      "end": 3600
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "range 0..3600 covers 3601 frames, over the MAX_BLENDER_FRAMES limit of 3600."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "range": {
+      "start": 9,
+      "end": 2
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "range end 2 precedes range start 9."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "range": {
+      "start": 1.5,
+      "end": 2
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "range.start must be a finite non-negative integer, got 1.5"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "range": {
+      "start": 1,
+      "end": -1
+     }
+    },
+    "out": {
+     "ok": false,
+     "error": "range.end must be a finite non-negative integer, got -1"
+    }
+   },
+   {
+    "in": {
+     "exe": "﻿ ",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": false,
+     "error": "exe is required: name the Blender executable to run."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": false,
+     "error": "blend must be a .blend file: "
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": " \t",
+     "frame": 1
+    },
+    "out": {
+     "ok": false,
+     "error": "outPattern is required: Blender needs an -o path to write frames to."
+    }
+   },
+   {
+    "in": {
+     "exe": "a\u0001b",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": false,
+     "error": "exe contains a control character (code 1), which is refused rather than escaped: a b"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "scene": "x"
+    },
+    "out": {
+     "ok": false,
+     "error": "scene contains a control character (code 127), which is refused rather than escaped: x "
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "scene": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n"
+    },
+    "out": {
+     "ok": false,
+     "error": "scene contains a newline, which is refused rather than escaped: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "scene": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀\n"
+    },
+    "out": {
+     "ok": false,
+     "error": "scene contains a newline, which is refused rather than escaped: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀..."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "scene": "../.."
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-S",
+      "../..",
+      "-f",
+      "1"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/..\\s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": false,
+     "error": "blend contains a \"..\" segment, which is refused so a path cannot climb out of its directory: /p/..\\s.blend"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "..blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "..blend",
+      "-o",
+      "/o/f_####",
+      "-f",
+      "1"
+     ],
+     "userScript": false,
+     "note": "Plain background render of ..blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.Blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.Blend",
+      "-o",
+      "/o/f_####",
+      "-f",
+      "1"
+     ],
+     "userScript": false,
+     "note": "Plain background render of /p/s.Blend, no Python involved."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "pythonScript": "x.PY"
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "--python",
+      "x.PY",
+      "-f",
+      "1"
+     ],
+     "userScript": true,
+     "note": "x.PY is the user's own file and runs through exec approval; LUCID never writes or edits Blender script content."
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "pythonScript": ""
+    },
+    "out": {
+     "ok": false,
+     "error": "pythonScript must be a .py file the user already has: "
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "format": "png"
+    },
+    "out": {
+     "ok": false,
+     "error": "format must be one of PNG, JPEG, OPEN_EXR, WEBP, got png"
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "engine": ""
+    },
+    "out": {
+     "ok": false,
+     "error": "engine must be one of CYCLES, BLENDER_EEVEE_NEXT, BLENDER_WORKBENCH, got "
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 7,
+     "format": "WEBP",
+     "scene": "S",
+     "engine": "BLENDER_EEVEE_NEXT",
+     "pythonScript": "/p/a.py"
+    },
+    "out": {
+     "ok": true,
+     "argv": [
+      "/opt/blender",
+      "-b",
+      "/p/s.blend",
+      "-o",
+      "/o/f_####",
+      "-F",
+      "WEBP",
+      "-S",
+      "S",
+      "-E",
+      "BLENDER_EEVEE_NEXT",
+      "--python",
+      "/p/a.py",
+      "-f",
+      "7"
+     ],
+     "userScript": true,
+     "note": "/p/a.py is the user's own file and runs through exec approval; LUCID never writes or edits Blender script content."
+    }
+   }
+  ],
+  "classifyBlenderOutput": [
+   {
+    "in": {
+     "code": 0,
+     "stdout": "",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 0 but saved no files: it ran and rendered nothing, so there is no output to show.",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": null,
+     "stdout": "",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender was killed before it reported an exit code, so this run proves nothing (0 frame(s) had been saved).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 1,
+     "stdout": "",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 1 after saving 0 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": -1073741819,
+     "stdout": "Saved: 'a'",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [
+      "a"
+     ],
+     "frames": 1,
+     "reason": "Blender exited -1073741819 after saving 1 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 3221225477,
+     "stdout": "",
+     "stderr": "x"
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 3221225477 after saving 0 frame(s).",
+     "failingLine": "x"
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "Saved: 'a'\r\nSaved: b\r\nSaved:c \nSaved:﻿ d﻿\n",
+     "stderr": ""
+    },
+    "out": {
+     "ok": true,
+     "savedFiles": [
+      "a",
+      "c",
+      "d"
+     ],
+     "frames": 3,
+     "reason": "Blender exited 0 and saved 3 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "Saved: ''\nSaved:\nSaved:   \n",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 0 but saved no files: it ran and rendered nothing, so there is no output to show.",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "x Saved: nope Saved: 'yes' Saved: 'two'",
+     "stderr": ""
+    },
+    "out": {
+     "ok": true,
+     "savedFiles": [
+      "yes"
+     ],
+     "frames": 1,
+     "reason": "Blender exited 0 and saved 1 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "",
+     "stderr": "Saved: /from/stderr tail"
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 0 but saved no files: it ran and rendered nothing, so there is no output to show.",
+     "failingLine": "Saved: /from/stderr tail"
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "Saved: it's\nSaved: 'unterminated",
+     "stderr": ""
+    },
+    "out": {
+     "ok": true,
+     "savedFiles": [
+      "it's",
+      "'unterminated"
+     ],
+     "frames": 2,
+     "reason": "Blender exited 0 and saved 2 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 2,
+     "stdout": "ok\nError: first\u001b[0m",
+     "stderr": "Error: second\nlast\n ﻿\n"
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 2 after saving 0 frame(s).",
+     "failingLine": "Error: first [0m"
+    }
+   },
+   {
+    "in": {
+     "code": 3,
+     "stdout": "out",
+     "stderr": "one\ntwo\r\n\n"
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 3 after saving 0 frame(s).",
+     "failingLine": "two "
+    }
+   },
+   {
+    "in": {
+     "code": 3,
+     "stdout": "",
+     "stderr": "﻿\n  \n"
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 3 after saving 0 frame(s).",
+     "failingLine": ""
+    }
+   },
+   {
+    "in": {
+     "code": 1,
+     "stdout": "Error: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+     "stderr": ""
+    },
+    "out": {
+     "ok": false,
+     "savedFiles": [],
+     "frames": 0,
+     "reason": "Blender exited 1 after saving 0 frame(s).",
+     "failingLine": "Error: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀..."
+    }
+   },
+   {
+    "in": {
+     "code": 0,
+     "stdout": "Saved: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb😀😀'",
+     "stderr": ""
+    },
+    "out": {
+     "ok": true,
+     "savedFiles": [
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb😀..."
+     ],
+     "frames": 1,
+     "reason": "Blender exited 0 and saved 1 frame(s).",
+     "failingLine": ""
+    }
+   }
+  ],
+  "blenderJobNeed": [
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "label": "Blender render of /p/s.blend",
+     "gpu": true
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "engine": "BLENDER_WORKBENCH",
+     "vramMB": 10
+    },
+    "out": {
+     "label": "Blender render of /p/s.blend",
+     "gpu": false,
+     "vramMB": 10
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "vramMB": -1
+    },
+    "out": {
+     "label": "Blender render of /p/s.blend",
+     "gpu": true
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "/p/s.blend",
+     "outPattern": "/o/f_####",
+     "frame": 1,
+     "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "vramMB": 0.5
+    },
+    "out": {
+     "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "gpu": true,
+     "vramMB": 0.5
+    }
+   },
+   {
+    "in": {
+     "exe": "/opt/blender",
+     "blend": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "outPattern": "/o/f_####",
+     "frame": 1
+    },
+    "out": {
+     "label": "Blender render of bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "gpu": true
+    }
+   }
+  ],
+  "runBlenderRender": [
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      }
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "error": "",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": {
+       "ok": true,
+       "savedFiles": [
+        "a.png"
+       ],
+       "frames": 1,
+       "reason": "Blender exited 0 and saved 1 frame(s).",
+       "failingLine": ""
+      },
+      "stage": "done",
+      "note": "Plain background render of /p/s.blend, no Python involved. Blender exited 0 and saved 1 frame(s). The run took 250ms, and the saved paths are Blender's own report."
+     },
+     "spawns": [
+      {
+       "timeoutMs": 1800000
+      }
+     ],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "queued",
+        "label": "Blender render of /p/s.blend",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": null,
+        "cancelRequested": false,
+        "error": "",
+        "artifacts": [],
+        "admission": {
+         "ok": true,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": ""
+        }
+       }
+      },
+      {
+       "op": "start",
+       "at": 5,
+       "id": "job1",
+       "admission": {
+        "ok": true,
+        "cpuPct": 1.5,
+        "memPct": null,
+        "gpuPct": 3,
+        "vramPct": 4,
+        "gpuEvidenceMissing": true,
+        "reason": ""
+       }
+      },
+      {
+       "op": "finish",
+       "at": 5,
+       "id": "job1",
+       "state": "done",
+       "error": ""
+      }
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      },
+      "timeoutMs": 0.5,
+      "cwd": ""
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "error": "",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": {
+       "ok": true,
+       "savedFiles": [
+        "a.png"
+       ],
+       "frames": 1,
+       "reason": "Blender exited 0 and saved 1 frame(s).",
+       "failingLine": ""
+      },
+      "stage": "done",
+      "note": "Plain background render of /p/s.blend, no Python involved. Blender exited 0 and saved 1 frame(s). The run took 250ms, and the saved paths are Blender's own report."
+     },
+     "spawns": [
+      {
+       "cwd": "",
+       "timeoutMs": 0
+      }
+     ],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "queued",
+        "label": "Blender render of /p/s.blend",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": null,
+        "cancelRequested": false,
+        "error": "",
+        "artifacts": [],
+        "admission": {
+         "ok": true,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": ""
+        }
+       }
+      },
+      {
+       "op": "start",
+       "at": 5,
+       "id": "job1",
+       "admission": {
+        "ok": true,
+        "cpuPct": 1.5,
+        "memPct": null,
+        "gpuPct": 3,
+        "vramPct": 4,
+        "gpuEvidenceMissing": true,
+        "reason": ""
+       }
+      },
+      {
+       "op": "finish",
+       "at": 5,
+       "id": "job1",
+       "state": "done",
+       "error": ""
+      }
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      },
+      "timeoutMs": 1000000000000,
+      "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": true,
+      "error": "",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": {
+       "ok": true,
+       "savedFiles": [
+        "a.png"
+       ],
+       "frames": 1,
+       "reason": "Blender exited 0 and saved 1 frame(s).",
+       "failingLine": ""
+      },
+      "stage": "done",
+      "note": "Plain background render of /p/s.blend, no Python involved. Blender exited 0 and saved 1 frame(s). The run took 250ms, and the saved paths are Blender's own report."
+     },
+     "spawns": [
+      {
+       "timeoutMs": 86400000
+      }
+     ],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "queued",
+        "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": null,
+        "cancelRequested": false,
+        "error": "",
+        "artifacts": [],
+        "admission": {
+         "ok": true,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": ""
+        }
+       }
+      },
+      {
+       "op": "start",
+       "at": 5,
+       "id": "job1",
+       "admission": {
+        "ok": true,
+        "cpuPct": 1.5,
+        "memPct": null,
+        "gpuPct": 3,
+        "vramPct": 4,
+        "gpuEvidenceMissing": true,
+        "reason": ""
+       }
+      },
+      {
+       "op": "finish",
+       "at": 5,
+       "id": "job1",
+       "state": "done",
+       "error": ""
+      }
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      },
+      "label": ""
+     },
+     "spawn": {
+      "code": 4,
+      "stdout": "",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "Blender exited 4 after saving 0 frame(s).",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": {
+       "ok": false,
+       "savedFiles": [],
+       "frames": 0,
+       "reason": "Blender exited 4 after saving 0 frame(s).",
+       "failingLine": ""
+      },
+      "stage": "classify",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [
+      {
+       "timeoutMs": 1800000
+      }
+     ],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "queued",
+        "label": "",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": null,
+        "cancelRequested": false,
+        "error": "",
+        "artifacts": [],
+        "admission": {
+         "ok": true,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": ""
+        }
+       }
+      },
+      {
+       "op": "start",
+       "at": 5,
+       "id": "job1",
+       "admission": {
+        "ok": true,
+        "cpuPct": 1.5,
+        "memPct": null,
+        "gpuPct": 3,
+        "vramPct": 4,
+        "gpuEvidenceMissing": true,
+        "reason": ""
+       }
+      },
+      {
+       "op": "finish",
+       "at": 5,
+       "id": "job1",
+       "state": "failed",
+       "error": "Blender exited 4 after saving 0 frame(s)."
+      }
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": false,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": "busy"
+      }
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "busy",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "admission",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "refused",
+        "label": "Blender render of /p/s.blend",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": 5,
+        "cancelRequested": false,
+        "error": "busy",
+        "artifacts": [],
+        "admission": {
+         "ok": false,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": "busy"
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": null
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "That render did not consult the resource governor, so it was not started.",
+      "jobId": "",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "admission",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [],
+     "ledger": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      },
+      "pythonScript": "/p/a.py"
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "/p/a.py is the user's own code and Blender would execute it. That needs exec approval first: LUCID adds no Blender script of its own and never runs the user's silently.",
+      "jobId": "",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "--python",
+       "/p/a.py",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "approval",
+      "note": "/p/a.py is the user's own file and runs through exec approval; LUCID never writes or edits Blender script content."
+     },
+     "spawns": [],
+     "ledger": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      }
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     },
+     "missing": [
+      "/opt/blender"
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "The Blender executable is not there: /opt/blender. Point Creator at an installed Blender, then try again.",
+      "jobId": "",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "missing-exe",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [],
+     "ledger": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      }
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     },
+     "missing": [
+      "/p/s.blend"
+     ]
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "That .blend file is not there: /p/s.blend. Nothing was started.",
+      "jobId": "",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "missing-blend",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [],
+     "ledger": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      }
+     },
+     "spawn": {
+      "code": 0,
+      "stdout": "Saved: 'a.png'\n",
+      "stderr": ""
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "either frame or range must be supplied: with no -f and no -a Blender opens the blend file and renders nothing.",
+      "jobId": "",
+      "argv": [],
+      "outcome": null,
+      "stage": "argv",
+      "note": ""
+     },
+     "spawns": [],
+     "ledger": []
+    }
+   },
+   {
+    "in": {
+     "input": {
+      "exe": "/opt/blender",
+      "blend": "/p/s.blend",
+      "outPattern": "/o/f_####",
+      "frame": 1,
+      "admission": {
+       "ok": true,
+       "cpuPct": 1.5,
+       "memPct": null,
+       "gpuPct": 3,
+       "vramPct": 4,
+       "gpuEvidenceMissing": true,
+       "reason": ""
+      }
+     },
+     "spawn": {
+      "throws": "boom"
+     }
+    },
+    "out": {
+     "result": {
+      "ok": false,
+      "error": "Blender did not run: boom",
+      "jobId": "job1",
+      "argv": [
+       "/opt/blender",
+       "-b",
+       "/p/s.blend",
+       "-o",
+       "/o/f_####",
+       "-f",
+       "1"
+      ],
+      "outcome": null,
+      "stage": "spawn",
+      "note": "Plain background render of /p/s.blend, no Python involved."
+     },
+     "spawns": [
+      {
+       "timeoutMs": 1800000
+      }
+     ],
+     "ledger": [
+      {
+       "op": "create",
+       "at": 5,
+       "id": "job1",
+       "job": {
+        "id": "job1",
+        "kind": "render",
+        "state": "queued",
+        "label": "Blender render of /p/s.blend",
+        "provider": "blender",
+        "createdAt": 5,
+        "startedAt": null,
+        "endedAt": null,
+        "cancelRequested": false,
+        "error": "",
+        "artifacts": [],
+        "admission": {
+         "ok": true,
+         "cpuPct": 1.5,
+         "memPct": null,
+         "gpuPct": 3,
+         "vramPct": 4,
+         "gpuEvidenceMissing": true,
+         "reason": ""
+        }
+       }
+      },
+      {
+       "op": "start",
+       "at": 5,
+       "id": "job1",
+       "admission": {
+        "ok": true,
+        "cpuPct": 1.5,
+        "memPct": null,
+        "gpuPct": 3,
+        "vramPct": 4,
+        "gpuEvidenceMissing": true,
+        "reason": ""
+       }
+      },
+      {
+       "op": "finish",
+       "at": 5,
+       "id": "job1",
+       "state": "failed",
+       "error": "Blender did not run: boom"
+      }
+     ]
+    }
+   }
+  ]
+ },
  "creator_editor": {
   "seeds": [
    {

@@ -3,6 +3,8 @@
 
 //! Differential harness: loads tests/fixtures/differential.json (written by diff/gen.ts from the TS originals)
 //! and runs each module checker in tests/differential/<module>.rs.
+#[path = "differential/creator_blender.rs"]
+mod creator_blender;
 #[path = "differential/creator_editor.rs"]
 mod creator_editor;
 #[path = "differential/creator_jobs.rs"]
@@ -121,4 +123,8 @@ fn differential_mix() {
 #[test]
 fn differential_creator_monitor() {
     creator_monitor::run(&load());
+}
+#[test]
+fn differential_creator_blender() {
+    creator_blender::run(&load());
 }

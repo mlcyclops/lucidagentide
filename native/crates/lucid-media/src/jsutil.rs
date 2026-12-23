@@ -20,14 +20,19 @@ pub(crate) fn join(parts: &[&str]) -> String {
 
 /// JS `s.slice(0, max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
 pub(crate) fn slice_utf16(s: &str, max: usize) -> String {
+    prefix_utf16(s, max).to_string()
+}
+
+/// [`slice_utf16`] without the copy.
+pub(crate) fn prefix_utf16(s: &str, max: usize) -> &str {
     let mut n = 0;
     for (i, c) in s.char_indices() {
         n += c.len_utf16();
         if n > max {
-            return s[..i].to_string();
+            return &s[..i];
         }
     }
-    s.to_string()
+    s
 }
 
 /// JS `Math.round`: ties go towards positive infinity.

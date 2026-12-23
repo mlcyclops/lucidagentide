@@ -738,6 +738,32 @@ Differences:
 - DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
 - The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.
 
+## blender_cli
+
+TS: `harness/creator/blender_cli.ts`, sha `d4807a3ddb578a4b9856e505578b156e6d58404a`.
+
+`blenderRenderArgv` is `blender_render_argv(&BlenderRenderInput) -> Result<BlenderArgv, String>` and `classifyBlenderOutput` is `classify_blender_output(Option<i64>, &str, &str) -> BlenderOutcome`; `MAX_BLENDER_FRAMES` and `ARGV_UNSAFE_CHARS` keep their names. `format` and `engine` stay strings so the refusal of an unknown one is the TS message.
+
+TS tests: all 45 are `ts_blender_cli_*`. Differential (in `creator_blender.ts`): argv 28, classify 15.
+
+Differences:
+- An exit code is an integer, so the TS refusal of a non-integer one has no Rust form.
+- Numbers of 1e21 and up print in full in refusals.
+
+## creator_blender
+
+TS: `desktop/creator_blender.ts`, sha `458bb604156ddf2fa24f8034c6b40334724f2f67`.
+
+`SpawnLike` is `trait BlenderSpawn`, `runBlenderRender(deps, base, input)` is `run_blender_render(&mut BlenderDeps, base, &BlenderRunInput)`, synchronous like the crate's other injected deps; `blenderJobNeed` returns `creator_monitor::CreatorJobNeed`.
+
+TS tests: all 23 are `ts_creator_blender_*`; 1 `char_` test (redacted `Debug`). Differential: blenderJobNeed 5, runBlenderRender 11 (result, spawn options, ledger lines).
+
+Differences:
+- A runner cannot "return nothing"; an empty error string gives that message.
+- A failed run's error text is the runner's string; TS writes `String(err)`, which puts `Error: ` before an `Error`'s message.
+- `SpawnResult`'s `Debug` shows only the output lengths.
+- The process, its kill on timeout and the output capture stay with the caller, as in TS (`dev.ts` `blenderSpawn`, not ported).
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

@@ -4,6 +4,8 @@
 //! `lucid-media`: media files, a port of engine modules under `desktop/` that do not touch omp, plus the pure
 //! `harness/` files they import; `docs/parity/modules.md` lists which TS files it replaces (ADR-R001).
 
+pub mod blender_cli;
+pub mod creator_blender;
 pub mod creator_editor;
 pub mod creator_jobs;
 pub mod creator_library;
