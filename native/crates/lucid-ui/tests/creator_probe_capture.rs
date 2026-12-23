@@ -21,12 +21,13 @@ const PROBED: &str = include_str!("../src/areas/creator/fixtures/registry_probed
 fn shoot(h: &mut Harness<'_, Shell>, name: &str) {
     let report = audit_harness(h);
     assert!(report.is_clean(), "{name}: {report:?}");
+    // The harness checks every still when it drops: taking the results per still panics.
     h.snapshot_options(name, &SnapshotOptions::new().output_path(EVIDENCE));
-    h.take_snapshot_results().unwrap();
 }
 
 fn evidence(theme: &str, size: Vec2, width: &str) {
-    let engine = Fake::with_registry(PROBED);
+    // A probe from the future reads "just now" on any day; a real time would age the still.
+    let engine = Fake::with_registry(&PROBED.replace("\"at\": ", "\"at\": 9"));
     engine.on("GET /api/build-info", &build_info(Build::Creator));
     let mut shell = Shell::new(Box::new(engine));
     shell.set_theme(theme);

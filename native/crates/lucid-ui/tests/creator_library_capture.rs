@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 const EVIDENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
 const JOBS: &str = include_str!("../src/areas/creator/fixtures/jobs.json");
 const LIBRARY: &str = include_str!("../src/areas/creator/fixtures/library.json");
+const PROBED: &str = include_str!("../src/areas/creator/fixtures/registry_probed.json");
 
 fn evidence(theme: &str, size: Vec2, width: &str) {
     // No providers: the jobs and the library are what these stills are of.
@@ -29,7 +30,9 @@ fn evidence(theme: &str, size: Vec2, width: &str) {
         data["stats"] = library["stats"].clone();
     });
     let engine = Fake::with_registry(&registry);
-    engine.on("GET /api/creator/jobs", JOBS);
+    // A running job counts up on the wall clock; an end time keeps the still the same on any day.
+    let jobs = JOBS.replace("\"endedAt\": null", "\"endedAt\": 1791468030000");
+    engine.on("GET /api/creator/jobs", &jobs);
     engine.on("GET /api/build-info", &build_info(Build::Creator));
     let mut shell = Shell::new(Box::new(engine));
     shell.set_theme(theme);
@@ -47,7 +50,6 @@ fn evidence(theme: &str, size: Vec2, width: &str) {
         let report = audit_harness(&h);
         assert!(report.is_clean(), "{name}: {report:?}");
         h.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
-        h.take_snapshot_results().unwrap();
     }
 }
 
@@ -69,4 +71,42 @@ fn creator_220_lucid_light_wide() {
 #[test]
 fn creator_220_lucid_light_narrow() {
     evidence("lucid-light", NARROW, "narrow");
+}
+
+/// CREATOR-333: the whole studio in one window tall enough not to scroll: every provider with its
+/// probe line, the jobs and the library.
+fn whole(theme: &str, size: Vec2, width: &str) {
+    // A probe from the future and ended jobs keep the still the same on any day.
+    let registry = edited(&PROBED.replace("\"at\": ", "\"at\": 9"), |data| {
+        let library: Value = serde_json::from_str(LIBRARY).expect("fixture");
+        data["tracks"] = library["tracks"].clone();
+        data["stats"] = library["stats"].clone();
+    });
+    let engine = Fake::with_registry(&registry);
+    let jobs = JOBS.replace("\"endedAt\": null", "\"endedAt\": 1791468030000");
+    engine.on("GET /api/creator/jobs", &jobs);
+    engine.on("GET /api/build-info", &build_info(Build::Creator));
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(size.x, 5400.0))
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    let nav = h.state().nav().open(AreaId::Creator);
+    h.state_mut().set_nav(nav);
+    h.run();
+    let name = format!("CREATOR-333-after-{theme}-{width}");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
+}
+
+#[test]
+fn creator_333_lucid_dark_wide() {
+    whole("lucid-dark", WIDE, "wide");
+}
+
+#[test]
+fn creator_333_lucid_light_narrow() {
+    whole("lucid-light", NARROW, "narrow");
 }
