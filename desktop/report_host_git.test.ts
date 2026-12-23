@@ -222,14 +222,14 @@ describe("report fetch over https", () => {
     symlinkSync(join(root, "outside"), join(work, ".git", "info", "outside-link"));
     git(work, "pack-refs", "--all");
     advanceServed();
-    const snap = (dir: string): string[] => readdirSync(dir, { recursive: true }).map(String).sort().map((rel) => {
-      const p = join(dir, rel);
-      const st = lstatSync(p);
-      if (st.isSymbolicLink()) return `${rel} link ${readlinkSync(p)}`;
-      if (st.isDirectory()) return `${rel} dir ${st.mode.toString(8)}`;
+    const snap = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
+      const p = join(e.parentPath, e.name);
+      const rel = p.slice(dir.length + 1);
+      if (e.isSymbolicLink()) return `${rel} link ${readlinkSync(p)}`;
+      if (e.isDirectory()) return `${rel} dir ${lstatSync(p).mode.toString(8)}`;
       const fd = openSync(p, "r");
       try { return `${rel} file ${fstatSync(fd).mode.toString(8)} ${Bun.hash(readFileSync(fd)).toString(16)}`; } finally { closeSync(fd); }
-    });
+    }).sort();
     const refs = git(work, "for-each-ref", "--format=%(refname) %(objectname)");
     const before = snap(join(work, ".git"));
     const { acts } = await collect([work], { fetch: true, prs: false });
