@@ -561,6 +561,23 @@ mod os {
             )
         }
 
+        /// Opens a file without sharing deletion.
+        pub(super) fn keep(&self, name: &str) -> io::Result<File> {
+            open_at(
+                &self.held,
+                name,
+                FILE_GENERIC_READ | DELETE,
+                HELD,
+                FILE_OPEN,
+                FILE_NON_DIRECTORY_FILE,
+            )
+        }
+
+        /// Opens a file under this name and its second name in `other`.
+        pub(super) fn keep_both(&self, name: &str, other: &Self) -> io::Result<(File, File)> {
+            Ok((self.keep(name)?, other.entry(name, 0, SHARED)?))
+        }
+
         pub(super) fn info(&self, name: &str) -> io::Result<Info> {
             info_of(&self.entry(name, 0, SHARED)?)
         }
@@ -639,15 +656,7 @@ mod os {
         /// new name in one step and then the old file goes. Both are held without sharing deletion, so no other
         /// process moves or removes either of them meanwhile.
         pub(super) fn rename_new(&self, name: &str, to: &Self) -> io::Result<()> {
-            let access = FILE_GENERIC_READ | DELETE;
-            let mut source = open_at(
-                &self.held,
-                name,
-                access,
-                HELD,
-                FILE_OPEN,
-                FILE_NON_DIRECTORY_FILE,
-            )?;
+            let mut source = self.keep(name)?;
             if !info_of(&source)?.single() {
                 return Err(refused("not a plain file"));
             }
@@ -696,9 +705,9 @@ mod os {
             other: &Self,
             quiet: Duration,
         ) -> io::Result<()> {
-            let file = self.entry(name, DELETE, HELD)?;
+            let (file, kept) = self.keep_both(name, other)?;
             let here = info_of(&file)?;
-            if !here.half_moved(&other.info(name)?) || !here.quiet_for(quiet) {
+            if !here.half_moved(&info_of(&kept)?) || !here.quiet_for(quiet) {
                 return Err(moving());
             }
             dispose(&file)
@@ -1218,8 +1227,7 @@ mod tests {
         use std::path::Path;
         use std::ptr;
         use windows_sys::Win32::Storage::FileSystem::{
-            DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         };
         use windows_sys::Win32::System::IO::DeviceIoControl;
         use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
@@ -1295,28 +1303,55 @@ mod tests {
             }
         }
 
-        /// What a move relies on: a file held without sharing deletion keeps all its names.
+        /// Every way another program takes a name from a file: removing it, moving it, and moving a file over it.
+        fn taken(name: &Path, base: &Path) -> Vec<&'static str> {
+            let (away, over) = (base.join("away"), base.join("over"));
+            fs::write(&over, "another").expect("another file");
+            let calls = [
+                ("removed", fs::remove_file(name)),
+                ("moved", fs::rename(name, &away)),
+                ("replaced", fs::rename(&over, name)),
+            ];
+            calls
+                .into_iter()
+                .filter_map(|(what, done)| done.is_ok().then_some(what))
+                .collect()
+        }
+
+        /// What a move relies on: the name a file is held by stays, also when the file's second name goes.
         #[test]
-        fn a_held_file_cannot_be_moved_or_removed_under_any_name() {
-            let s = Shelves::new("held");
+        fn a_file_that_is_kept_keeps_the_name_it_was_opened_by() {
+            let s = Shelves::new("kept");
             let (here, there) = (s.active.path().join(NAME), s.archived.path().join(NAME));
-            let other = s.base.0.join("other");
+            fs::write(&here, "report").expect("report");
+            let kept = s.active.keep(NAME).expect("kept");
+            assert_eq!(taken(&here, &s.base.0), [""; 0]);
+            fs::hard_link(&here, &there).expect("second name");
+            assert_eq!(taken(&here, &s.base.0), [""; 0]);
+            assert!(fs::rename(&there, &here).is_err());
+            // Local drives share deletion name by name, some network drives file by file: either will do.
+            let _ = fs::remove_file(&there);
+            assert_eq!(taken(&here, &s.base.0), [""; 0]);
+            assert_eq!(fs::read_to_string(&here).expect("read"), "report");
+            drop(kept);
+        }
+
+        /// What finishing a move relies on: neither name goes while both are looked at.
+        #[test]
+        fn a_file_that_is_kept_by_both_names_keeps_both() {
+            let s = Shelves::new("kept-both");
+            let (here, there) = (s.active.path().join(NAME), s.archived.path().join(NAME));
             fs::write(&here, "report").expect("report");
             fs::hard_link(&here, &there).expect("second name");
-            let held = File::options()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(&here)
-                .expect("held");
+            let kept = s.active.keep_both(NAME, &s.archived).expect("kept");
             for name in [&here, &there] {
-                assert!(fs::remove_file(name).is_err());
-                assert!(fs::rename(name, &other).is_err());
+                assert_eq!(taken(name, &s.base.0), [""; 0], "{}", name.display());
                 assert_eq!(fs::read_to_string(name).expect("read"), "report");
             }
             assert!(fs::rename(&here, &there).is_err());
             assert!(fs::rename(&there, &here).is_err());
-            drop(held);
-            assert!(here.exists() && there.exists());
+            drop(kept);
+            assert!(s.active.shares(NAME, &s.archived));
         }
 
         /// What a rename relies on: the file it opens keeps the folder a folder.
