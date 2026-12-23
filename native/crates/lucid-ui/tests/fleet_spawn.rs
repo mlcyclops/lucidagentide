@@ -7,8 +7,8 @@
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
-use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, SnapshotOptions};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
 };
@@ -682,4 +682,42 @@ fn spawn_clicking_the_words_toggles_the_box() {
         "Remember turned off by its words"
     );
     assert_eq!(spawn_bodies(&h)[0]["worktree"], true);
+}
+
+#[test]
+fn spawn_repo_field_shows_the_url_placeholder() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, None);
+    h.get_by_label("Clone from a URL").click();
+    h.run();
+    // `fleet_grid.ts:2687`.
+    assert_eq!(
+        h.get_by_label("A GitHub, GitLab or Azure DevOps repository URL to clone")
+            .accesskit_node()
+            .placeholder(),
+        Some("https://github.com/org/repo.git or git@github.com:org/repo.git")
+    );
+}
+
+/// The empty repo field with its placeholder, "Clone from a URL" expanded.
+#[test]
+fn spawn_repo_placeholder_stills() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for (tag, size) in [("wide", WIDE), ("narrow", NARROW)] {
+            let name = format!("WORKSPACE-309-after-{theme_id}-{tag}");
+            let mut h = harness(theme_id, size, WORKSPACE, None);
+            h.get_by_label("Clone from a URL").click();
+            h.run();
+            h.get_by_label("A GitHub, GitLab or Azure DevOps repository URL to clone")
+                .scroll_to_me();
+            h.run();
+            h.get_by_label("LUCID Fleet").hover();
+            h.run();
+            let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+            h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{name}: {report:?}");
+            results.extend_harness(&mut h);
+        }
+    }
 }
