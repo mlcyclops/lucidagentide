@@ -25,6 +25,8 @@ pub const LABEL_MAX: usize = 46;
 pub const SHOWN: usize = 3;
 /// Questions the welcome lists.
 pub const WELCOME: usize = 4;
+/// Seconds between trail samples (`REC_SAMPLE_MS`).
+pub const SAMPLE_S: f64 = 20.0;
 /// Surfaces the trail keeps.
 pub const TRAIL_MAX: usize = 12;
 /// Passed-over ids remembered.
@@ -887,6 +889,7 @@ pub struct Recs {
     pub surfaces: Vec<RecSurface>,
     /// The page showing in the Preview panel.
     pub preview_title: Option<String>,
+    sampled_at: Option<f64>,
     /// The surfaces sampled while following closely (see [`push_trail`]); cleared on Normal.
     pub trail: Vec<String>,
     /// Features not used yet, as suggestions (the onboarding catalog's).
@@ -907,6 +910,23 @@ impl Recs {
     /// How closely Lucid follows the screen now.
     pub fn follow(&self) -> Follow {
         follow_mode(&self.memory)
+    }
+
+    /// While following closely, notes the surface the user is on every [`SAMPLE_S`] seconds.
+    /// The seconds until the next sample, or `None` while not following.
+    pub fn sample(&mut self, now: f64) -> Option<f64> {
+        if self.follow() == Follow::Normal {
+            self.sampled_at = None;
+            return None;
+        }
+        let due = self.sampled_at.map_or(0.0, |at| at + SAMPLE_S - now);
+        if due > 0.0 {
+            return Some(due);
+        }
+        self.sampled_at = Some(now);
+        let kind = self.surfaces.first().map_or("", |s| s.kind.as_str());
+        self.trail = push_trail(&self.trail, kind);
+        Some(SAMPLE_S)
     }
 
     /// Reads a fresh set on the next frame (`refreshRecs`).
@@ -1095,6 +1115,23 @@ impl Recs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surfaces_are_sampled_every_20_s_only_while_following() {
+        let mut r = Recs {
+            surfaces: vec![RecSurface {
+                kind: "Settings".to_owned(),
+                title: String::new(),
+            }],
+            ..Recs::default()
+        };
+        assert_eq!(r.sample(0.0), None, "not following");
+        r.memory.misses = 1;
+        assert_eq!(r.sample(1.0), Some(SAMPLE_S));
+        assert_eq!(r.sample(11.0), Some(10.0));
+        assert_eq!(r.sample(21.0), Some(SAMPLE_S));
+        assert_eq!(r.trail, ["Settings", "Settings"]);
+    }
 
     #[test]
     fn short_cuts_utf16_units_with_an_ellipsis() {
