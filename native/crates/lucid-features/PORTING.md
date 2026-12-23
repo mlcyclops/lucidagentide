@@ -68,3 +68,13 @@ Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
 - `Debug` of actions, pages and freshness prints no label, value, address or text.
 
 Tests: all 12 of `browser_snapshot.test.ts`. The 2 "parses as a JS expression" tests are covered by holding the scripts to the TS bytes, which the TS tests parse; no JavaScript engine runs here. Untested: behaviour inside a live page (the TS leaves it to its smoke run).
+
+## browser_control (`desktop/browser_control.ts`)
+
+- The module globals are one `BrowserControl` to share behind an `Arc`; `resetBrowserControl` (a test seam) is a new instance.
+- `waitBrowserResult`'s promise is `wait_result`, which registers at once, then `BrowserWaiter::wait`, which blocks the calling thread for at most the timeout (as `chat_gate::when_idle`). Dropping the waiter unregisters it.
+- `BrowserCommandResult` is built by the caller; parsing the window's POST body stays with the route (`BrowserPage::from_value` for the page).
+- `Debug` prints no typed text, key combination, address, title, picture or error message.
+- `lucid-api::remote::BrowserStatusView` is the client's view of the status route.
+
+Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Debug`.

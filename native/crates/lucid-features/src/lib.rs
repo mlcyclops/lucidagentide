@@ -9,6 +9,7 @@ pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;
 pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
+pub mod browser_control;
 pub mod browser_snapshot;
 pub mod fleet_goal;
 mod js;
